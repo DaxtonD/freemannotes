@@ -5753,7 +5753,13 @@ export function App(): React.JSX.Element {
 
 	React.useEffect(() => {
 		if (authStatus !== 'authed' || !authUserId || !authOfflineMode || typeof window === 'undefined') return;
-		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+		// Deliberately NOT gated on navigator.onLine. It used to return here when the browser
+		// said offline, and because this effect's deps carry no connectivity signal it then
+		// never re-armed - the only way back in was a real `online` event, and this file's own
+		// notes record that those do not always come (a backend restart never fires one, and a
+		// radio that recovers quietly does not either). Being in offline mode is the whole
+		// condition; whether the radio happens to be up right now only decides whether THIS
+		// tick bothers to probe. Arm regardless, and let the ticks sort it out.
 
 		let cancelled = false;
 		let running = false;
@@ -5770,9 +5776,15 @@ export function App(): React.JSX.Element {
 
 		const attemptRecovery = async (): Promise<void> => {
 			if (cancelled || running) return;
-			if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 			running = true;
 			try {
+				// Inside the try on purpose, so the `finally` below still reschedules. This check
+				// used to sit above `running = true` and return outright, which meant a single
+				// moment of the radio being down did not skip one probe - it ENDED the loop, for
+				// the life of the page, with nothing anywhere to restart it. That is the shape of
+				// "edits sat on the phone for hours and only a force-close fixed it": skipping a
+				// tick is fine, stopping is not.
+				if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 				await probeSession({ allowOfflineRestore: true });
 			} finally {
 				running = false;
