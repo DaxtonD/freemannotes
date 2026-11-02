@@ -3,6 +3,7 @@ import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import type { EditorToolbarMode } from '../../core/deviceAppearancePreferences';
 import { fetchAboutHudStats, type AboutHudStatsResponse, devClearAllNotifications, devClearInbox } from '../../core/noteManagementApi';
 import { readPwaDebugLog, clearPwaDebugLog, getPwaDebugEnabled, setPwaDebugEnabled } from '../../core/pwa';
+import { formatSyncBreadcrumbs } from '../../core/syncBreadcrumbs';
 import {
 	auditOrphanDocuments,
 	purgeOrphanDocuments,
@@ -411,6 +412,17 @@ function AboutSectionContent(props: {
 		setDevToolsResult('PWA debug log cleared.');
 	}, []);
 
+	// Deliberately NOT gated on the SW debug toggle below. The sync breadcrumbs are always
+	// collecting, because the fault they exist for cannot be reproduced on demand - asking
+	// someone to have switched logging on before a once-a-month bug strikes is a bad bet.
+	const handleCopySyncBreadcrumbs = React.useCallback(() => {
+		const text = formatSyncBreadcrumbs();
+		navigator.clipboard.writeText(text).catch(() => {
+			window.prompt('Copy these sync breadcrumbs:', text);
+		});
+		setDevToolsResult(props.t('prefs.devToolsSyncBreadcrumbsCopied'));
+	}, [props]);
+
 	const fetchHud = React.useCallback(async () => {
 		setHudLoading(true);
 		setHudError(null);
@@ -625,6 +637,13 @@ function AboutSectionContent(props: {
 							onClick={handleClearPwaDebugLog}
 						>
 							{props.t('prefs.devToolsClearSwLog')}
+						</button>
+						<button
+							type="button"
+							className={styles.footerButton}
+							onClick={handleCopySyncBreadcrumbs}
+						>
+							{props.t('prefs.devToolsCopySyncBreadcrumbs')}
 						</button>
 						<button
 							type="button"

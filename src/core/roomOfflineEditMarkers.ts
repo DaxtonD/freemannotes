@@ -32,6 +32,8 @@
  * logout alongside the other device caches.
  */
 
+import { recordSyncBreadcrumb } from './syncBreadcrumbs';
+
 const STORAGE_KEY = 'freemannotes.roomOfflineEdits.v1';
 
 type MarkerState = {
@@ -120,18 +122,30 @@ export function markRoomOfflineEdit(roomName: string): void {
 	const state = read();
 	if (state.roomNames.includes(name)) return;
 	write({ initialised: state.initialised, roomNames: [...state.roomNames, name] });
+	// Past the early-return, so this only fires on a real transition - never per keystroke.
+	recordSyncBreadcrumb('marker-set', { room: name, owing: state.roomNames.length + 1 });
 }
 
-/** Those edits have gone out — this room completed a sync. */
-export function clearRoomOfflineEdit(roomName: string): void {
+/**
+ * Drop this room's marker.
+ *
+ * `reason` is recorded, not acted on, and it is here because of a live open question: the
+ * only caller clears on the provider's `synced` event, which fires when the SERVER answers
+ * OUR state request - not when the server receives ours. Those are two different, uncorrelated
+ * messages and there is no acknowledgement in the protocol at all, so "this room completed a
+ * sync" is weaker evidence than the old comment here claimed. Until that is resolved, every
+ * clear leaves a breadcrumb naming what triggered it.
+ */
+export function clearRoomOfflineEdit(roomName: string, reason?: string): void {
 	const name = String(roomName || '').trim();
 	if (!name) return;
 	const state = read();
 	if (!state.roomNames.includes(name)) return;
-	write({
-		initialised: state.initialised,
-		roomNames: state.roomNames.filter((candidate) => candidate !== name),
-	});
+	const roomNames = state.roomNames.filter((candidate) => candidate !== name);
+	write({ initialised: state.initialised, roomNames });
+	// Only reached when a marker genuinely existed, so this records the interesting case -
+	// "we believed we owed the server this room, and then stopped believing it".
+	recordSyncBreadcrumb('marker-cleared', { room: name, by: reason ?? 'unlabelled', stillOwing: roomNames.length });
 }
 
 /** Must be called on logout — the next user on this device has no business seeing these. */

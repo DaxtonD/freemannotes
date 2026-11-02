@@ -255,6 +255,8 @@ const FALLBACK_MESSAGES: Dictionary = {
 		devToolsDisableSwDebug: 'Disable SW debug logging',
 		devToolsCopySwLog: 'Copy SW debug log',
 		devToolsClearSwLog: 'Clear SW debug log',
+		devToolsCopySyncBreadcrumbs: 'Copy sync breadcrumbs',
+		devToolsSyncBreadcrumbsCopied: 'Copied sync breadcrumbs to clipboard.',
 		devToolsRunning: 'Running…',
 		updateAvailable: 'A new app version is ready.',
 		updateAvailableBadge: 'Update',

@@ -24,6 +24,7 @@ import {
 	markRoomOfflineEdit,
 	markRoomOfflineEditTrackingInitialised,
 } from './roomOfflineEditMarkers';
+import { recordSyncBreadcrumb } from './syncBreadcrumbs';
 import {
 	recordSyncDiagClose,
 	recordSyncDiagRoomDestroyed,
@@ -566,6 +567,14 @@ export class DocumentManager {
 			// happened and the teardown was pure waste.
 			+ ` ws=${(this.activeWorkspaceId ?? 'none').slice(0, 8)}`
 		);
+		// Always-on durable trail. syncDiag's lifecycle log answers the same question but keeps
+		// 60 events and is off unless somebody armed it before the fault; this survives a
+		// rollover and Android killing the process. See syncBreadcrumbs.ts.
+		recordSyncBreadcrumb(next ? 'ws-on' : 'ws-off', {
+			reason: reason ?? 'unlabelled',
+			providers: this.websocketProviders.size,
+			workspace: (this.activeWorkspaceId ?? 'none').slice(0, 8),
+		});
 		if (!next && typeof window !== 'undefined' && this.onlineReconnectTimer !== null) {
 			window.clearTimeout(this.onlineReconnectTimer);
 			this.onlineReconnectTimer = null;
@@ -2083,7 +2092,7 @@ export class DocumentManager {
 				// This room's edits have demonstrably gone out. Unconditional, unlike the
 				// workspace clear below: a sync is proof about THIS room no matter which
 				// workspace is active, which is the whole reason the per-room marker exists.
-				clearRoomOfflineEdit(roomName);
+				clearRoomOfflineEdit(roomName, 'ws-sync');
 				const syncedWorkspaceId = this.workspaceIdForRoom(roomName);
 				if (syncedWorkspaceId && syncedWorkspaceId === this.activeWorkspaceId) {
 					// Only for the active workspace. A non-active one stays marked until a real

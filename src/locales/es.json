@@ -187,6 +187,8 @@
     "devToolsDisableSwDebug": "Desactivar registro de depuración SW",
     "devToolsCopySwLog": "Copiar registro de depuración SW",
     "devToolsClearSwLog": "Limpiar registro de depuración SW",
+    "devToolsCopySyncBreadcrumbs": "Copiar rastro de sincronización",
+    "devToolsSyncBreadcrumbsCopied": "Rastro de sincronización copiado al portapapeles.",
     "devToolsRunning": "Ejecutando…",
     "comingSoon": "Esta sección se implementará en una fase futura.",
     "appearanceTitle": "Configuración de apariencia",

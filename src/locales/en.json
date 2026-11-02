@@ -187,6 +187,8 @@
     "devToolsDisableSwDebug": "Disable SW debug logging",
     "devToolsCopySwLog": "Copy SW debug log",
     "devToolsClearSwLog": "Clear SW debug log",
+    "devToolsCopySyncBreadcrumbs": "Copy sync breadcrumbs",
+    "devToolsSyncBreadcrumbsCopied": "Copied sync breadcrumbs to clipboard.",
     "devToolsRunning": "Running…",
     "comingSoon": "This section is planned for a future phase.",
     "appearanceTitle": "Appearance Settings",
