@@ -886,6 +886,29 @@ type OverlayHistoryState = {
  */
 const INBOX_ACCESS_CHECK_TIMEOUT_MS = 6000;
 
+/**
+ * Ceiling on the requests that sit BETWEEN `setWebsocketEnabled(false)` and the matching `true`.
+ *
+ * Every one of those used to be a bare `fetch`, and bare fetch has no opinion about a dead
+ * connection: on a link bad enough that nothing completes but nothing fails either, the request
+ * neither resolves nor rejects. That is not a slow sync, it is a permanent one - sync stays off,
+ * and because the function never returns, the two "already running" latches above it are held for
+ * the life of the page, so later `online` events are ignored outright.
+ *
+ * The surrounding code is already correct for a FAILURE: every catch here sets `authOfflineMode`,
+ * which is exactly what arms the 5s recovery probe. All that was missing was the ability to fail
+ * at all. So this converts a permanent wedge into a state that already has a watcher.
+ *
+ * NOT a number chosen because it felt safe. `WorkspaceSwitcherModal`'s `fetchJson` already wraps
+ * THIS SAME `/activate` endpoint at 8000ms, for this same reason, and the `/api/auth/me` session
+ * probe uses the same ceiling. This is that existing decision applied to the paths that were
+ * missed, not a new one.
+ *
+ * Fails in the safe direction: too short merely drops us into offline mode a little early, and
+ * offline mode is recoverable with a probe loop watching it. Too long is the bug.
+ */
+const WORKSPACE_ACTIVATE_TIMEOUT_MS = 8000;
+
 /** Shared empty set, so "nothing unavailable" is always the same object and never re-renders. */
 const NO_NOTE_IDS: ReadonlySet<string> = new Set();
 
@@ -4967,7 +4990,13 @@ export function App(): React.JSX.Element {
 		// reconnect Yjs rooms against the new workspace namespace.
 		for (let attempt = 0; attempt < 3; attempt++) {
 			try {
-				const res = await fetch('/api/workspace', { credentials: 'include' });
+				// Bracketed by the same disable/enable pair in activateWorkspaceFromSidebar, and
+				// three attempts are worth nothing if the first one never settles.
+				const res = await fetchWithTimeout('/api/workspace', {
+					credentials: 'include',
+					timeoutMs: WORKSPACE_ACTIVATE_TIMEOUT_MS,
+					requestName: 'workspace-session-confirm',
+				});
 				const contentType = String(res.headers.get('content-type') || '').toLowerCase();
 				if (res.ok && contentType.includes('application/json')) {
 					const body = await res.json().catch(() => null);
@@ -5141,13 +5170,15 @@ export function App(): React.JSX.Element {
 					let flushNetworkFailed = false;
 					for (const wsId of idsToFlush.filter((id) => id !== workspaceId)) {
 						try {
-							const res = await fetch(
+							const res = await fetchWithTimeout(
 								`/api/workspaces/${encodeURIComponent(wsId)}/activate`,
 								{
 									method: 'POST',
 									credentials: 'include',
 									headers: { 'Content-Type': 'application/json' },
 									body: JSON.stringify({ deviceId }),
+									timeoutMs: WORKSPACE_ACTIVATE_TIMEOUT_MS,
+									requestName: 'workspace-activate-flush',
 								}
 							);
 							if (!res.ok) continue; // Lost access to this workspace — skip it.
@@ -5167,13 +5198,15 @@ export function App(): React.JSX.Element {
 						let activatedWorkspaceId: string | null = effectiveWorkspaceId;
 						let activationNetworkError = false;
 						try {
-							const activateRes = await fetch(
+							const activateRes = await fetchWithTimeout(
 								`/api/workspaces/${encodeURIComponent(effectiveWorkspaceId)}/activate`,
 								{
 									method: 'POST',
 									credentials: 'include',
 									headers: { 'Content-Type': 'application/json' },
 									body: JSON.stringify({ deviceId }),
+									timeoutMs: WORKSPACE_ACTIVATE_TIMEOUT_MS,
+									requestName: 'workspace-activate-target',
 								}
 							);
 							if (!activateRes.ok) {
@@ -5228,13 +5261,15 @@ export function App(): React.JSX.Element {
 						let flushNetworkFailed = false;
 						for (const wsId of idsToFlush) {
 							try {
-								const res = await fetch(
+								const res = await fetchWithTimeout(
 									`/api/workspaces/${encodeURIComponent(wsId)}/activate`,
 									{
 										method: 'POST',
 										credentials: 'include',
 										headers: { 'Content-Type': 'application/json' },
 										body: JSON.stringify({ deviceId }),
+										timeoutMs: WORKSPACE_ACTIVATE_TIMEOUT_MS,
+										requestName: 'workspace-activate-flush',
 									}
 								);
 								if (!res.ok) continue; // Lost access to this workspace — skip it.
@@ -5252,13 +5287,15 @@ export function App(): React.JSX.Element {
 							// DIFFERENT workspace to flush it — re-point it back at the real
 							// target before re-enabling WS.
 							try {
-								const activateRes = await fetch(
+								const activateRes = await fetchWithTimeout(
 									`/api/workspaces/${encodeURIComponent(targetWorkspaceId)}/activate`,
 									{
 										method: 'POST',
 										credentials: 'include',
 										headers: { 'Content-Type': 'application/json' },
 										body: JSON.stringify({ deviceId }),
+										timeoutMs: WORKSPACE_ACTIVATE_TIMEOUT_MS,
+										requestName: 'workspace-activate-target',
 									}
 								);
 								manager.setWebsocketEnabled(activateRes.ok, 'probeSession#11');
@@ -9057,11 +9094,13 @@ export function App(): React.JSX.Element {
 				return;
 			}
 			try {
-				const res = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/activate`, {
+				const res = await fetchWithTimeout(`/api/workspaces/${encodeURIComponent(workspaceId)}/activate`, {
 					method: 'POST',
 					credentials: 'include',
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify({ deviceId }),
+					timeoutMs: WORKSPACE_ACTIVATE_TIMEOUT_MS,
+					requestName: 'workspace-activate-sidebar',
 				});
 				const body = await res.json().catch(() => null);
 				if (!res.ok) {
