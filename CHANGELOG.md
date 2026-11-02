@@ -2,6 +2,34 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.24.1 - 2026-11-01
+
+The release where sync loses the ability to give up permanently. One bug report, four separate things wrong underneath it, and the honest summary is that any one of them on its own was enough to leave your notes sitting on your phone until you force-closed the app.
+
+### Fixed
+
+- **Notes edited on a bad connection could sit on your phone for hours and reach nobody.** Ticking things off a grocery list in a shop with no usable signal: every tick saved perfectly, none of them left the device, the connection indicator animated away reassuringly the whole time, and hours later at home on good wifi it was still "connecting" and the list still looked mostly untouched to everyone else. Force-closing the app and reopening it fixed it instantly, which is a wonderful quality in a bug because it tells you the data was never the problem.
+
+  Four things, and they compounded:
+
+  - **A request that can never answer and never fail.** Six requests sit between the moment we switch sync off to re-point the server session and the moment we switch it back on, and every one was a bare `fetch`. Bare fetch has no opinion about a dead connection: on a link bad enough that nothing completes but nothing errors either, the request neither resolves nor rejects. That is not a slow sync, it is a permanent one — sync stays off, the function never returns, and the two "already running" latches above it are held for the life of the page, so every later reconnect attempt hits them and does nothing at all. What makes this a small fix is that the surrounding code was already correct for a *failure*: every catch sets offline mode, which is exactly what arms the recovery probe. All that was missing was the ability to fail at all. The ceiling is not a number we liked the look of either — the workspace switcher already wrapped this same endpoint at the same value, for this same reason.
+
+  - **The one thing that could heal it was killing itself.** There is a probe that re-checks the session every five seconds while the app is in offline mode, and it is the only self-healing path out of this state. Its "is the browser online?" check sat one line above the bookkeeping, so it returned *before* the block that schedules the next tick. A phone whose radio is down for a single tick therefore did not skip one probe — it ended the loop, for the life of the page, with nothing anywhere to start it again. Moving one line fixed it. It also refused to start at all if the browser said offline when it first armed, and because nothing in its dependencies tracks connectivity it then never re-armed, so it depended entirely on an "online" event that the comment four lines below already explains does not always come.
+
+  - **A refused workspace activation turned sync off and walked away.** When the server says no to activating the workspace you want — a 403, a 404, a gateway error, a captive portal answering with HTML — sync has to stay off, because opening that workspace's rooms against a session pointed somewhere else is what produces the reconnect storm we spent 1.21.4 taming. Staying off is correct. Leaving nothing watching is not: that path returned normally without throwing, so the recovery probe never armed and nothing short of a restart got out of it. A refused activation is no more permanent than a dropped one, and it is now treated the same way.
+
+  - **And the indicator was reassuring about all of it.** "Connecting" currently means at least six different things, including "sync is deliberately switched off", which is mapped to connecting on purpose to cover the first second of boot — and the value is only ever recomputed when a socket event fires, so with nothing attempting anything it was stale as well as wrong. We have deliberately *not* made it more articulate. Someone using a note-taking app should not have to learn a taxonomy of connection states; the right fix is for the thing to work, and a truthful six-state indicator that still sat there for three hours would only be a better description of a broken app. The detail now lives where an engineer looks and a user never does.
+
+- **Honesty, because this changelog does that:** the flag that records "we still owe the server these edits" is *still* cleared by the wrong signal, and that is not fixed here. It clears when the server answers *our* request for *its* state — which is proof of the opposite direction of transfer — and there is no acknowledgement anywhere in the protocol to clear it correctly. So an edit can still end up in a note that is off-screen with no connection. The difference after this release is that it goes out the next time you look at that note, instead of waiting for you to force-close the app. Severity down, class not closed, fix designed and next.
+
+### Added
+
+- **Sync leaves a trail now, whether or not anyone asked it to.** The old instruments were all the wrong bet for this: the sync diagnostics keep sixty events, the sampler covers ten minutes, and both are switched off unless somebody armed them *before* the fault. For something that happens once a month in a shop, that is useless. So this is always on, with no flag, and it records only state transitions — sync going on or off and what did it, a note's unsent-edit flag appearing or clearing and what cleared it. Every call sits past an existing early return, so none of it runs per keystroke and "always on" costs essentially nothing.
+
+  The part that earns its keep is that the verdict survives the trail rolling over: after twelve hours the event that stranded everything is long gone, so the last disable and the last enable get their own slots and the totals never roll. The two questions that actually matter stay answerable — what switched sync off, and did anything ever switch it back on — and it says so in plain words rather than making you compare timestamps by eye. It orders by a counter rather than the clock, which a test insisted on after two events in the same millisecond got the answer exactly backwards, and which matters more in the field anyway: this runs on a phone that has been asleep for hours, and the clock jumps when it finally reaches a time server.
+
+  Preferences → Developer Tools → Copy sync breadcrumbs.
+
 ## 1.24.0 - 2026-10-24
 
 The release where cards stop moving around under your hands. This one was a slog, and a fair bit of what follows is us fixing things we broke on the way to fixing the original thing, so settle in.
