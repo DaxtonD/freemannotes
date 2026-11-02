@@ -5298,6 +5298,20 @@ export function App(): React.JSX.Element {
 										requestName: 'workspace-activate-target',
 									}
 								);
+								if (!activateRes.ok) {
+									// The server refused to activate the workspace we want - 403, 404, a 5xx, or a
+									// captive portal answering with HTML. Sync has to stay off either way: opening
+									// this workspace's rooms against a session pointed somewhere else is exactly
+									// what produces the forbidden-namespace storm.
+									//
+									// But "off" with nothing watching is how edits get stranded for hours. The
+									// recovery probe only runs while authOfflineMode is true, and it was set false
+									// much earlier in this function - so this branch used to turn sync off, return
+									// normally without throwing, and leave no loop anywhere to try again. The catch
+									// just below already does the right thing for a DROPPED activation; a REFUSED
+									// one is no more permanent, so it gets the same treatment.
+									setAuthOfflineMode(true);
+								}
 								manager.setWebsocketEnabled(activateRes.ok, 'probeSession#11');
 								// The unconditional flushQueuedNoteLinkSync effect elsewhere fires
 								// as soon as authStatus flips to 'authed' — which happens well
