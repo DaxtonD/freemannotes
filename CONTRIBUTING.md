@@ -2064,12 +2064,34 @@ If you add a new conversion function:
 ## Running Tests
 
 ```bash
-npm test
+npm test             # the suite alone
+npm run verify       # the whole gate: tsc error-set diff + tests + a throwaway build
+npm run verify:fast  # same, minus the build (~20s faster)
+npm run verify:accept  # re-record the tsc baseline after genuinely fixing errors
 ```
+
+**Use `npm run verify` before every commit.** It replaced a three-command ritual plus a comparison done by eye, and the comparison was the part that got skipped.
+
+The tree carries a pile of pre-existing `tsc` errors, so "did the type-check pass" is not a question anyone can answer usefully here — the only meaningful check is **whether the error *set* changed**. Counting is actively misleading: two errors can cancel out and the total holds steady while something real broke. So `scripts/verify.cjs` normalises each error (strips line/column so moving code around isn't 72 new errors and 72 fixed ones), compares against the committed `scripts/tsc-baseline.txt` as a multiset, and prints only the difference. New errors fail the gate; errors you fixed pass it and tell you to run `verify:accept` so the gain is locked in and can't silently regress.
+
+The build goes to a temp directory on purpose: building into `dist/` while a production-style server is running fails `EPERM` on Windows and can leave `dist/` empty, which presents as a completely broken app.
 
 Tests live in the `tests/` directory. The test runner is Node's built-in `node:test`; TypeScript source files are required directly via `ts-node/register/transpile-only` (no separate build step).
 
 **A TS module is only testable if it doesn't drag the client graph in with it.** `ts-node` here transpiles to CommonJS, and several client dependencies are ESM-only (TipTap most notably), so requiring a module that reaches them fails with `exports is not defined` — not a type error, not your test's fault, and it will not be obvious. `mergeSearchResults` was moved out of `offlineSearch.ts` into `src/core/searchResultMerge.ts` for exactly this reason: the function that decides whether a bad network costs you your search results deserved real tests, and its old home transitively imported Yjs, TipTap and the IndexedDB stores. If a pure function is worth testing, give it a module whose only imports are `type` ones — those are erased at compile time, so the module has no runtime dependencies at all.
+
+### Testing a sync or merge bug: don't go to the shop, write three Y.Docs
+
+**A multi-user merge bug does not need multiple devices, a bad connection, or a reproduction you can't summon.** CRDT convergence is pure logic. `tests/checklist-convergence.test.js` is the pattern: N `Y.Doc`s, each with an `online` flag, a `syncAll()` that exchanges state between whichever ones are "online", and assertions that they converge without duplicating anything.
+
+It was written for a report that had taken weeks to see twice — three people on one shared checklist in a warehouse with no signal, every label coming back repeated once per person — and it reproduced the bug deterministically, in milliseconds, on the first run. The counts matched the report exactly (three shoppers, three copies). Reach for this before reasoning about a merge from the source; the odds here are not good (see [Reporting a Layout Bug](#reporting-a-layout-bug) for the same lesson in a different subsystem).
+
+Two things make the difference between a harness that proves something and one that just agrees with you:
+
+- **Use the real functions wherever they'll load.** `y-prosemirror` and `prosemirror-model` both load in Node fine, so the conversion at the heart of that bug is exercised for real; only the four-line wrapper around it is mirrored. Where a module genuinely can't be loaded (see the paragraph above — `richText.ts` and `noteModel.ts` both fail today), transcribe the operation **and** add a block that reads the real source and asserts the pattern is still there. Otherwise the harness quietly keeps describing code that no longer exists.
+- **Keep the broken version around.** That file still contains the old clear-then-insert in one `REGRESSION GUARD` test, which reproduces the original bug on demand. A comment hopes the next person reads it; a failing test tells them what they just re-broke.
+
+**The lesson worth carrying out of it: "the CRDT merged it wrong" is almost never true.** Yjs converges, and merging never duplicates — that's the entire point of the data structure. So duplication means something *other than* the merge is creating nodes, and the thing to suspect first in this codebase is a helper that clears a shared Y type before rewriting it. Clear-then-insert is only a replace on one client; across two, each client's delete cancels only what that client can see and both inserts survive.
 
 **UI copy lives in three places and `tests/locale-parity.test.js` enforces it**: `src/locales/en.json`, `src/locales/es.json`, and `FALLBACK_MESSAGES` in `src/core/i18n.tsx`. `t()` falls back English → key name, so a missing translation never crashes — which is exactly why this needs a test rather than trust, and four keys had already drifted out of Spanish before it existed. It also checks that `{placeholder}` tokens survive translation, since a string that loses its `{n}` silently drops the number at runtime. `public/locales/` is deliberately not checked: it's a legacy URL-served copy, not the runtime source.
 

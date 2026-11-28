@@ -2,6 +2,38 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.24.2 - 2026-11-27
+
+The release where a shared shopping list stops multiplying. One bug report from a warehouse with no signal, two completely unrelated causes under it, and a two-line fix for the ugly one -- which we only believed after measuring it, because two lines is not what the worst bug in the project is supposed to cost.
+
+### Fixed
+
+- **A shared checklist duplicated every item once per person.** Three of us walking around a big shop separately, ticking things off the same list, most of the store with no usable signal. When it came back the list read `Milk / Milk / Milk` under one checkbox, `Bread / Bread` under the next, and items completed weeks earlier were somehow back in the active list. It then happened a second time with a *good* connection on both ends, in a different building, on a different list -- which was the detail that cracked it open, because it meant being offline was never really the point.
+
+  Two separate things, and they had nothing to do with each other beyond landing in the same report:
+
+  - **We cleared a row before rewriting it, which is only a "replace" if you are the only person in the document.** Every checklist row keeps its text in a shared rich-text fragment, and the helper that writes to one deleted the whole fragment first and then inserted the new content. On a single client that is exactly a replace and it had worked fine for months. Across two clients it is not a replace at all: each person's delete only cancels the nodes *that person can see*, both inserts survive the merge, and the row ends up holding both copies. Three people, three copies -- the counts in the report were not approximate, they were arithmetic.
+
+    The fix was deleting the delete, which is a deeply unsatisfying sentence to write about the worst bug in the project, so we went and measured it through the real library in both directions before touching anything: clear-then-insert gives you two Milks in one row, and the insert on its own gives you one. It turns out the conversion we were calling already did the right thing and had done all along -- it diffs the existing content against what you are asking for and applies only the difference, which means two people writing the *same* thing produce **no operations at all** and therefore have nothing to merge. Clearing first destroyed the very content it needed to diff against, which is how a careful diffing update became a blind double insert. We had even documented this exact mechanism a few lines further up the same file, for a different trigger, and never connected the two.
+
+    It never needed a bad connection either. Any two edits between syncs are concurrent, and on a slow link "between syncs" is a couple of seconds -- hence the second sighting with full bars.
+
+  - **Typing an item hauled last week's ticked-off copy back into the list.** This one was not a race, it was a feature working precisely as designed, which is a worse feeling. If you typed something matching an already-completed row, we reactivated that row and quietly deleted the row you were typing in, rather than leave what looked like a duplicate -- reusing the old row on purpose so it kept its sub-items, its count and its formatting. Entirely reasonable, right up until you meet a weekly shopping list, where typing "milk" drags last week's ticked-off "milk" back along with everything attached to it. On a list shared with family, the row that jumps is somebody else's, on their phone, while they are standing in a different aisle.
+
+    So typing just makes a new row now. We did consider only merging into *recently* completed items, and rejected it: that hides the surprise behind a number nobody can see, and this project has a standing grudge against invented time windows. Two rows with the same text is visible and you can fix it in a second; a row moving on its own is neither. Three people adding "milk" offline now get three rows, which looks like a bug and isn't -- three people did add an item -- so there is a test saying so, specifically to stop a future us from "fixing" it back.
+
+### Added
+
+- **A way to reproduce a sync bug without going to the shop.** The above was found with three `Y.Doc`s and an `online` flag, in milliseconds, deterministically, on the first run -- for a fault that had taken weeks to witness twice. Merge convergence is pure logic, so it never needed a phone, a store or a bad radio. It lives in `tests/checklist-convergence.test.js` and it keeps the broken version of the code in one test that reproduces the original bug on demand, because a comment only hopes the next person reads it whereas a failing test tells them what they just re-broke.
+
+- **`npm run verify`** -- the type-check, the tests and a throwaway build behind one command. The type-check is the interesting part: this tree carries a stack of pre-existing errors, so "did it pass" is not a useful question and *counting* them is actively misleading, since two can cancel out while something real breaks. It now diffs the error **set** against a committed baseline and prints only what changed. That comparison was always the step that got skipped, which is precisely why it is now a script and not a paragraph.
+
+### Changed
+
+- **A room's "these edits haven't been sent yet" marker now clears on evidence rather than optimism.** It was cleared when the sync library reported a completed sync, under a comment claiming the edits had demonstrably gone out. They had not: that event fires when the server answers *our* request for *its* state, which is the opposite direction of travel, and the protocol has no acknowledgement in it anywhere. A socket dying between those two messages lost the edits *and* the only record that we still owed them. We now ask outright, over the socket the room already has, and only when we are actually holding a marker -- so it costs nothing the rest of the time. The server replies with what it really holds, and the marker clears only if that covers every one of our changes, including ones from previous sessions (a document gets a fresh identity each time the app starts, so yesterday's offline edits are filed under a name today has never used -- checking only today's would miss exactly the edits this exists for).
+
+  The reply also repairs the gap, which is what makes it a fix rather than a diagnosis: what the server sends back is precisely the input needed to work out what it's missing, so the message telling us there's a problem also carries the means to solve it. One round trip both repairs and confirms. No timers anywhere.
+
 ## 1.24.1 - 2026-11-01
 
 The release where sync loses the ability to give up permanently. One bug report, four separate things wrong underneath it, and the honest summary is that any one of them on its own was enough to leave your notes sitting on your phone until you force-closed the app.
