@@ -51,6 +51,26 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const Y = require('yjs');
+// The REAL conversion the app uses, not a stand-in. y-prosemirror and prosemirror-model both
+// load in Node, so the one operation at the heart of this bug is exercised for real; only the
+// four-line wrapper around it is mirrored here, and the source-guard block at the bottom pins
+// that the wrapper still matches.
+const { Schema } = require('prosemirror-model');
+const { prosemirrorJSONToYXmlFragment } = require('y-prosemirror');
+
+/**
+ * A checklist row's rich content is a minimal doc: paragraphs of text. That is all this bug
+ * needs, and a cut-down schema keeps the harness free of TipTap (which cannot load in Node).
+ */
+const schema = new Schema({
+	nodes: {
+		doc: { content: 'paragraph+' },
+		paragraph: { content: 'text*', toDOM: () => ['p', 0] },
+		text: {},
+	},
+});
+
+const richDoc = (text) => ({ type: 'doc', content: [{ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }] });
 
 const CHECKLIST_FIELD = 'checklist';
 const RICH_FIELD = 'contentRich';
@@ -118,12 +138,10 @@ function seed(shoppers, items) {
 
 // ─── Operations, transcribed from the shipped code ───────────────────────────
 
-/** The rich fragment for a row: one paragraph holding the row's text. */
+/** The rich fragment for a row: one paragraph holding the row's text, built the real way. */
 function makeRichFragment(text) {
 	const fragment = new Y.XmlFragment();
-	const paragraph = new Y.XmlElement('paragraph');
-	paragraph.insert(0, [new Y.XmlText(text)]);
-	fragment.insert(0, [paragraph]);
+	prosemirrorJSONToYXmlFragment(schema, richDoc(text), fragment);
 	return fragment;
 }
 
@@ -148,25 +166,52 @@ function addRow(checklist, { id, text, completed = false, completedAt = null }, 
 }
 
 /**
- * `replaceRichFragmentFromJson` (richText.ts:1818).
+ * `replaceRichFragmentFromJson` as it stands NOW (richText.ts:1818) - no pre-clear.
  *
- *     if (doc && fragment.length > 0) fragment.delete(0, fragment.length);
- *     prosemirrorJSONToYXmlFragment(schema, json, fragment);
- *
- * Delete-everything-then-insert, inside one transaction. On a single client that
- * is a replace. Across two clients it is not, and that is the whole bug.
+ * `prosemirrorJSONToYXmlFragment` runs y-prosemirror's `updateYFragment`, which diffs the
+ * existing fragment against the target and applies only the difference. Identical content means
+ * zero operations, which is what makes two clients writing the same thing a no-op rather than a
+ * double insert.
  */
 function replaceRichFragment(map, text) {
 	const fragment = map.get(RICH_FIELD);
 	const doc = map.doc;
 	const apply = () => {
-		if (fragment.length > 0) fragment.delete(0, fragment.length);
-		const paragraph = new Y.XmlElement('paragraph');
-		paragraph.insert(0, [new Y.XmlText(text)]);
-		fragment.insert(0, [paragraph]);
+		prosemirrorJSONToYXmlFragment(schema, richDoc(text), fragment);
 	};
 	if (doc) doc.transact(apply);
 	else apply();
+}
+
+/**
+ * The OLD wrapper, kept so the bug stays reproducible on demand.
+ *
+ * This is the shape that caused the Costco report: clear the whole fragment, then insert. Its
+ * only job now is to prove the pattern is unsafe, so that if anyone reintroduces a clear in the
+ * real function the tests below say why it cannot come back.
+ */
+function clobberRichFragment(map, text) {
+	const fragment = map.get(RICH_FIELD);
+	const doc = map.doc;
+	const apply = () => {
+		if (fragment.length > 0) fragment.delete(0, fragment.length);
+		prosemirrorJSONToYXmlFragment(schema, richDoc(text), fragment);
+	};
+	if (doc) doc.transact(apply);
+	else apply();
+}
+
+function setRich(map, paragraphs) {
+	const fragment = map.get(RICH_FIELD);
+	const doc = map.doc;
+	const json = {
+		type: 'doc',
+		content: paragraphs.length > 0
+			? paragraphs.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] }))
+			: [{ type: 'paragraph', content: [] }],
+	};
+	const apply = () => { prosemirrorJSONToYXmlFragment(schema, json, fragment); };
+	if (doc) doc.transact(apply); else apply();
 }
 
 /**
@@ -266,18 +311,14 @@ describe('baseline: the CRDT itself is not the problem', () => {
 	});
 });
 
-describe('BUG 1 — a "replace" of a row\'s rich content duplicates it under concurrency', () => {
-	it('two people editing the same row end up with the text twice INSIDE one row', { todo: 'KNOWN BUG, not yet fixed - this is the Costco duplication. Remove the todo flag when the fix lands.' }, () => {
-		// This is the exact shape in the report: one checkbox, the label repeated
-		// underneath it. Not two rows — one row rendering two paragraphs.
+describe('FIXED: concurrent writes to one row converge to a single copy', () => {
+	it('two people writing the same row', () => {
 		const dax = new Shopper('dax');
 		const carol = new Shopper('carol');
 		seed([dax, carol], [{ id: 'a', text: 'Milk' }]);
 
 		dax.online = false;
 		carol.online = false;
-		// Both "replace" the fragment. Each deletes only the paragraph IT can see and
-		// inserts its own; the deletes cancel their own targets, both inserts survive.
 		replaceRichFragment(dax.find('a'), 'Milk');
 		replaceRichFragment(carol.find('a'), 'Milk');
 		dax.online = true;
@@ -285,32 +326,28 @@ describe('BUG 1 — a "replace" of a row\'s rich content duplicates it under con
 		syncAll(dax, carol);
 
 		assertConverged([dax, carol]);
-		assert.equal(dax.rows().length, 1, 'still one row - so this is not a row-level duplicate');
-		assert.equal(
-			dax.rows()[0].rendered,
-			'Milk',
-			`REPRODUCED: one row renders its text more than once -> ${JSON.stringify(dax.rows()[0].rendered)}`
-		);
+		assert.equal(dax.rows().length, 1);
+		assert.equal(dax.rows()[0].rendered, 'Milk');
 	});
 
-	it('three people produce three copies, which is what the report showed', { todo: 'KNOWN BUG, not yet fixed - this is the Costco duplication. Remove the todo flag when the fix lands.' }, () => {
+	it('three people - the shape in the report', () => {
 		const all = [new Shopper('dax'), new Shopper('carol'), new Shopper('son')];
-		seed(all, [{ id: 'a', text: 'Milk' }]);
+		seed(all, [{ id: 'a', text: 'Milk' }, { id: 'b', text: 'Bread' }]);
 
 		for (const s of all) s.online = false;
-		for (const s of all) replaceRichFragment(s.find('a'), 'Milk');
+		for (const s of all) {
+			replaceRichFragment(s.find('a'), 'Milk');
+			replaceRichFragment(s.find('b'), 'Bread');
+		}
 		for (const s of all) s.online = true;
 		syncAll(...all);
 
-		const rendered = all[0].rows()[0].rendered;
-		const copies = rendered.split('Milk').length - 1;
-		assert.equal(copies, 1, `REPRODUCED: ${copies} copies of "Milk" in one row -> ${JSON.stringify(rendered)}`);
+		assertConverged(all);
+		for (const s of all) assertNoTextDuplicatedInsideRow(s);
+		assert.deepEqual(all[0].rows().map((r) => r.rendered), ['Milk', 'Bread']);
 	});
 
-	it('and it needs no bad connection at all - only two edits close together', { todo: 'KNOWN BUG, not yet fixed - this is the Costco duplication. Remove the todo flag when the fix lands.' }, () => {
-		// The second sighting had good signal on both ends. Concurrency is not the same
-		// thing as being offline: any two edits between syncs are concurrent, and on a
-		// slow link "between syncs" can be a couple of seconds.
+	it('and with every client online, which is the second sighting', () => {
 		const dax = new Shopper('dax');
 		const carol = new Shopper('carol');
 		seed([dax, carol], [{ id: 'a', text: 'Bread' }]);
@@ -319,11 +356,71 @@ describe('BUG 1 — a "replace" of a row\'s rich content duplicates it under con
 		replaceRichFragment(carol.find('a'), 'Bread');
 		syncAll(dax, carol); // first sync AFTER both edits, as a round trip would be
 
-		assert.equal(
-			dax.rows()[0].rendered,
-			'Bread',
-			`REPRODUCED with both clients online -> ${JSON.stringify(dax.rows()[0].rendered)}`
-		);
+		assert.equal(dax.rows()[0].rendered, 'Bread');
+	});
+
+	it('REGRESSION GUARD: the old clear-then-insert still duplicates, so it must not come back', () => {
+		// This is the only test that uses the old wrapper. It exists so the reason for the fix
+		// cannot be lost: if someone reintroduces a clear in replaceRichFragmentFromJson, the
+		// source guard at the bottom fails and this explains what they just re-broke.
+		const all = [new Shopper('dax'), new Shopper('carol'), new Shopper('son')];
+		seed(all, [{ id: 'a', text: 'Milk' }]);
+
+		for (const s of all) s.online = false;
+		for (const s of all) clobberRichFragment(s.find('a'), 'Milk');
+		for (const s of all) s.online = true;
+		syncAll(...all);
+
+		assert.equal(all[0].rows()[0].rendered, ['Milk', 'Milk', 'Milk'].join('\n'), 'the original bug, on demand');
+		assert.equal(all[0].rows().length, 1, 'one row - the duplication is INSIDE it');
+	});
+});
+
+describe('the fix did not turn the write into a no-op', () => {
+	// Removing a clear is exactly the kind of change that quietly stops content from being
+	// written at all, or leaves stale text behind when the new content is shorter. These are the
+	// cases that would make the fix worse than the bug.
+
+	it('a real edit still lands and still propagates', () => {
+		const dax = new Shopper('dax');
+		const carol = new Shopper('carol');
+		seed([dax, carol], [{ id: 'a', text: 'Milk' }]);
+
+		replaceRichFragment(dax.find('a'), 'Oat milk');
+		syncAll(dax, carol);
+
+		assert.equal(dax.rows()[0].rendered, 'Oat milk');
+		assert.equal(carol.rows()[0].rendered, 'Oat milk');
+	});
+
+	it('replacing longer content with shorter removes the surplus', () => {
+		// The job the clear used to do. updateYFragment's diff has to delete the extra nodes.
+		const dax = new Shopper('dax');
+		seed([dax], [{ id: 'a', text: 'x' }]);
+		const map = dax.find('a');
+
+		setRich(map, ['one', 'two', 'three']);
+		assert.equal(renderRich(map), ['one', 'two', 'three'].join('\n'));
+
+		setRich(map, ['one']);
+		assert.equal(renderRich(map), 'one', 'surplus paragraphs must be gone');
+
+		setRich(map, []);
+		assert.equal(renderRich(map), '', 'emptying still works');
+	});
+
+	it('clearing a row to empty and back is still correct across clients', () => {
+		const dax = new Shopper('dax');
+		const carol = new Shopper('carol');
+		seed([dax, carol], [{ id: 'a', text: 'Milk' }]);
+
+		replaceRichFragment(dax.find('a'), '');
+		syncAll(dax, carol);
+		assert.equal(carol.rows()[0].rendered, '');
+
+		replaceRichFragment(carol.find('a'), 'Milk');
+		syncAll(dax, carol);
+		assert.equal(dax.rows()[0].rendered, 'Milk');
 	});
 });
 
@@ -361,17 +458,35 @@ describe('BUG 2 — a weeks-old completed item is revived into the active list',
 	});
 });
 
-describe('the real source still does it this way', () => {
-	// The operations above are transcribed, not imported, so these guard against the
-	// harness quietly describing code that no longer exists. If one of these fails,
-	// the fix landed and the transcription needs updating to match.
+describe('the real source still matches this harness', () => {
+	// The fragment conversion above is the REAL y-prosemirror function, so that part needs no
+	// guarding. What does need guarding is the four-line wrapper around it and the document
+	// shape, both of which are mirrored here. If one of these fails, the app changed and this
+	// file is now describing code that no longer exists.
 	const read = (relative) => fs.readFileSync(path.join(__dirname, '..', relative), 'utf8');
 
-	it('replaceRichFragmentFromJson still clears the whole fragment before inserting', () => {
+	it('replaceRichFragmentFromJson does NOT clear the fragment first', () => {
+		// THE fix. Clearing first destroys the content updateYFragment needs to diff against,
+		// which turns a careful diffing update into a blind double insert on every client.
+		// The REGRESSION GUARD test above shows exactly what comes back if this is undone.
 		const source = read('src/core/richText.ts');
-		const body = source.slice(source.indexOf('export function replaceRichFragmentFromJson'));
-		assert.match(body.slice(0, 700), /fragment\.delete\(0,\s*fragment\.length\)/);
-		assert.match(body.slice(0, 700), /prosemirrorJSONToYXmlFragment/);
+		const start = source.indexOf('export function replaceRichFragmentFromJson');
+		assert.notEqual(start, -1, 'the function was renamed or removed');
+		const body = source.slice(start, source.indexOf('\n}', start));
+		assert.doesNotMatch(
+			body,
+			/^\s*fragment\.delete\(/m,
+			'a clear is back in replaceRichFragmentFromJson - this is the Costco bug'
+		);
+		assert.match(body, /prosemirrorJSONToYXmlFragment/, 'it must still write the content');
+	});
+
+	it('the conversion it relies on still diffs rather than appends', () => {
+		// Removing our clear is only correct because y-prosemirror diffs internally. If the
+		// library ever stops doing that, the fix silently becomes an append.
+		const lib = read('node_modules/y-prosemirror/src/lib.js');
+		const body = lib.slice(lib.indexOf('export function prosemirrorToYXmlFragment'));
+		assert.match(body.slice(0, 400), /updateYFragment\(/);
 	});
 
 	it('a checklist row still stores its rich content in a nested fragment', () => {

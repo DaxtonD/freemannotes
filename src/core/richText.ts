@@ -1818,11 +1818,30 @@ export function getPlainTextFromRichFragment(fragment: Y.XmlFragment, variant: R
 export function replaceRichFragmentFromJson(fragment: Y.XmlFragment, json: JSONContent, variant: RichTextVariant): void {
 	const doc = (fragment as unknown as { doc?: Y.Doc | null }).doc ?? null;
 	const apply = (): void => {
-		// Detached fragments log a noisy Yjs warning when their length is read.
-		// Only clear existing content once the fragment is attached to a real doc.
-		if (doc && fragment.length > 0) {
-			fragment.delete(0, fragment.length);
-		}
+		// DO NOT clear the fragment first. It used to, and that was the "Costco bug": three
+		// people on one shared checklist in a warehouse with no signal, and the list came back
+		// with every label repeated once per person - one checkbox, "Milk" three times under it.
+		//
+		// Clear-then-insert is only a replace on ONE client. Across two it is not: each client's
+		// delete cancels only the nodes that client can see, both inserts survive the merge, and
+		// the fragment ends up holding both copies. It needs no bad connection either - any two
+		// edits between syncs are concurrent, and on a slow link that is a couple of seconds.
+		//
+		// `prosemirrorJSONToYXmlFragment` already does the right thing on its own: it runs
+		// y-prosemirror's `updateYFragment`, which diffs the existing fragment against the target
+		// (common prefix, common suffix, then the middle) and applies only what differs. Identical
+		// content therefore produces ZERO operations, so two clients writing the same thing have
+		// nothing to merge. Deleting everything first destroyed the very content it needed to diff
+		// against, which turned a careful diffing update into a blind double insert.
+		//
+		// The guard that used to live here was about a Yjs warning when a detached fragment's
+		// `length` is read. We no longer read it, and `prosemirrorToYXmlFragment` handles a
+		// detached fragment itself, so the guard went with the delete.
+		//
+		// A few lines down, `ensureTextNoteRichContent` already described this exact merge
+		// behaviour for a different trigger - "it cannot overwrite those items; instead they
+		// merge, producing extra blank paragraphs that persist and compound". Same mechanism.
+		// See tests/checklist-convergence.test.js, which fails if the clear comes back.
 		prosemirrorJSONToYXmlFragment(getSchemaForVariant(variant), json, fragment);
 	};
 	if (doc) doc.transact(apply);
