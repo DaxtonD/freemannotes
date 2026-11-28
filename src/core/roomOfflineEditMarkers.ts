@@ -15,9 +15,14 @@
  * nothing is wrong on screen, and the other person simply never sees it.
  *
  * So: mark a room the moment a local edit lands on it with no live connection to push it,
- * clear it the moment that room syncs, and treat a marked room as always worth a socket
- * regardless of where it is on screen. The set is normally empty, and anything in it is
- * something we owe the server.
+ * clear it when the server confirms it actually holds those edits, and treat a marked room as
+ * always worth a socket regardless of where it is on screen. The set is normally empty, and
+ * anything in it is something we owe the server.
+ *
+ * "When the server confirms" used to be "when that room syncs", which was wrong in a way that
+ * took a field incident to notice: the provider's `synced` event fires when the server answers
+ * OUR request for ITS state, and says nothing about whether ours ever arrived. See
+ * `syncConfirm.ts` — the clear now waits for a state vector that covers our own.
  *
  * `initialised` is the upgrade guard, same reasoning as the workspace version. On the first
  * boot after this ships nobody has ever written a room marker, and "no markers" would be
@@ -129,12 +134,19 @@ export function markRoomOfflineEdit(roomName: string): void {
 /**
  * Drop this room's marker.
  *
- * `reason` is recorded, not acted on, and it is here because of a live open question: the
- * only caller clears on the provider's `synced` event, which fires when the SERVER answers
- * OUR state request - not when the server receives ours. Those are two different, uncorrelated
- * messages and there is no acknowledgement in the protocol at all, so "this room completed a
- * sync" is weaker evidence than the old comment here claimed. Until that is resolved, every
- * clear leaves a breadcrumb naming what triggered it.
+ * `reason` is recorded, not acted on. It exists because this used to be called on the
+ * provider's `synced` event, which fires when the SERVER answers OUR state request - not when
+ * the server receives ours. Those are two different, uncorrelated messages, and the protocol
+ * has no acknowledgement at all, so "this room completed a sync" was evidence about the wrong
+ * direction of transfer entirely. That is settled now: the only clear on the sync path is
+ * `ws-confirmed`, which means the server sent us a state vector covering our own (see
+ * `syncConfirm.ts`).
+ *
+ * The reason stays, because it is what makes the breadcrumb trail able to answer "we believed
+ * we owed the server this room, and then stopped believing it - on what grounds?" As of now
+ * `ws-confirmed` is the ONLY reason any single room's marker is dropped; the only other way one
+ * goes away is `clearRoomOfflineEditMarkers()` wiping the lot on logout. A breadcrumb showing
+ * some other reason means a new clear path appeared, and that is the thing to go and read.
  */
 export function clearRoomOfflineEdit(roomName: string, reason?: string): void {
 	const name = String(roomName || '').trim();

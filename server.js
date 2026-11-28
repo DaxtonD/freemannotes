@@ -97,6 +97,25 @@ const { markupRoomName, parseMarkupRoomName, resolveMarkupRoomAccess } = require
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
+/**
+ * "Have you actually received my edits?" — our own addition to the protocol, because Yjs has no
+ * answer for it. A client holding an unsent-edit marker for a room asks, we reply with our live
+ * state vector, and it clears the marker only if ours covers its own.
+ *
+ * It exists because `provider.synced` fires on an INBOUND SyncStep2 (us answering their
+ * SyncStep1), which is evidence about the wrong direction of transfer entirely. The client used
+ * to clear its marker on that, so a socket dying between their SyncStep1 reply and their
+ * SyncStep2 lost the edits silently and permanently. See `src/core/syncConfirm.ts` for the full
+ * story.
+ *
+ * ## THESE INTEGERS ARE DUPLICATED IN `src/core/syncConfirm.ts` AND MUST AGREE.
+ * `tests/sync-confirm-protocol-parity.test.js` reads both files and fails if they drift. There
+ * is no shared module across the CJS/ESM boundary here, so the duplication is deliberate.
+ */
+const MESSAGE_SYNC_CONFIRM_REQUEST = 120;
+const MESSAGE_SYNC_CONFIRM_STATE = 121;
+/** Bit 0 of the reply's flags: this connection may not write, so do not try to push us a diff. */
+const SYNC_CONFIRM_FLAG_READ_ONLY = 1;
 const WS_READY_STATE_CONNECTING = 0;
 const WS_READY_STATE_OPEN = 1;
 const PING_TIMEOUT_MS = 30_000;
@@ -224,6 +243,27 @@ function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice
 				case MESSAGE_AWARENESS:
 					awarenessProtocol.applyAwarenessUpdate(doc.awareness, decoding.readVarUint8Array(decoder), conn);
 					break;
+				case MESSAGE_SYNC_CONFIRM_REQUEST: {
+					// Answer from the LIVE doc, not from Postgres. The persisted stateVector trails by
+					// up to the 5s trailing debounce in YjsPersistenceAdapter, and the question being
+					// asked is "did you receive this", not "did you write it to disk" — answering the
+					// latter would mean either stalling on that debounce or forcing a database write
+					// per confirmation.
+					//
+					// The doc is guaranteed loaded here: attachRoomConnection awaits `doc.__fnLoaded`
+					// (holding the client's messages meanwhile) before this handler is ever attached,
+					// so there is no window where we could answer with a convincingly empty vector.
+					//
+					// No auth work: this socket already passed the room access check in the upgrade
+					// handler, and a state vector is strictly less than the document contents we are
+					// already streaming over it.
+					const confirmEncoder = encoding.createEncoder();
+					encoding.writeVarUint(confirmEncoder, MESSAGE_SYNC_CONFIRM_STATE);
+					encoding.writeVarUint(confirmEncoder, readOnly ? SYNC_CONFIRM_FLAG_READ_ONLY : 0);
+					encoding.writeVarUint8Array(confirmEncoder, Y.encodeStateVector(doc));
+					sendRoleAware(doc, conn, encoding.toUint8Array(confirmEncoder));
+					break;
+				}
 			}
 		} catch (err) {
 			console.error(err);

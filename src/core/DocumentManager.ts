@@ -26,6 +26,15 @@ import {
 } from './roomOfflineEditMarkers';
 import { recordSyncBreadcrumb } from './syncBreadcrumbs';
 import {
+	SYNC_CONFIRM_STATE_MESSAGE_TYPE,
+	describeUncoveredClients,
+	encodeSyncConfirmRequest,
+	encodeSyncRepairUpdate,
+	readSyncConfirmState,
+	stateVectorCovers,
+	type SyncConfirmDecoder,
+} from './syncConfirm';
+import {
 	recordSyncDiagClose,
 	recordSyncDiagRoomDestroyed,
 	recordSyncDiagWatchdogRescue,
@@ -209,6 +218,19 @@ export class DocumentManager {
 	// reads pendingNoteWsSync (= this.noIdbContentRooms.size) to hold the shimmer
 	// until all note content has arrived, preventing empty-card flashes.
 	private readonly noIdbContentRooms = new Set<string>();
+	/**
+	 * Rooms we have already pushed a repair diff for on the CURRENT connection.
+	 *
+	 * The only bound on the confirm/repair exchange, and it needs no timer: a reply saying "I am
+	 * still behind" triggers one repair and one re-ask, and after that we stop until the
+	 * connection is replaced. Without it, a server that somehow never catches up would get an
+	 * ask/repair/ask ping-pong for as long as the socket stayed open.
+	 *
+	 * Cleared on `connection-close`, which is the natural reset: a new socket means the server
+	 * sends a fresh SyncStep1, we answer with our full state, and the whole question is live
+	 * again on better evidence.
+	 */
+	private readonly syncRepairAttempted = new Set<string>();
 	private readonly wsCleanup = new Map<string, () => void>();
 	private readonly docCleanup = new Map<string, () => void>();
 	private readonly readyPromises = new Map<string, Promise<void>>();
@@ -1414,8 +1436,8 @@ export class DocumentManager {
 	 * caught by an alias refresh would simply vanish.
 	 *
 	 * The cost of refusing is a room lingering under a name the alias map no longer wants,
-	 * which is untidy and recoverable. The cost of not refusing is lost data. Once the room
-	 * syncs its marker clears and a later pass can collect it.
+	 * which is untidy and recoverable. The cost of not refusing is lost data. Once the server
+	 * confirms it holds those edits the marker clears and a later pass can collect it.
 	 */
 	private destroyRoom(roomName: string, reason?: string): boolean {
 		const doc = this.docs.get(roomName);
@@ -2033,6 +2055,8 @@ export class DocumentManager {
 			this.emitConnectionStatus();
 		};
 		const onConnectionClose = (event?: CloseEvent): void => {
+			// A new socket re-offers our full state, so the repair budget resets with it.
+			this.syncRepairAttempted.delete(roomName);
 			recordSyncDiagClose(roomName, (event as any)?.code ?? null);
 			logClientEvent('WS_LIFECYCLE', {
 				...peekNoteDebugContext(roomName),
@@ -2089,10 +2113,15 @@ export class DocumentManager {
 				if (this.isNotesRegistryRoom(roomName) && !this.registryWsSynced) {
 					this.registryWsSynced = true;
 				}
-				// This room's edits have demonstrably gone out. Unconditional, unlike the
-				// workspace clear below: a sync is proof about THIS room no matter which
-				// workspace is active, which is the whole reason the per-room marker exists.
-				clearRoomOfflineEdit(roomName, 'ws-sync');
+				// This used to clear the room's unsent-edit marker outright, under a comment
+				// claiming the edits had "demonstrably gone out". They had not. `synced` fires on
+				// the server answering OUR SyncStep1; our edits leave on a different, uncorrelated
+				// message, and the protocol has no acknowledgement at all. So a socket dying
+				// between the two dropped the edits AND the only record that they were owed.
+				//
+				// Now we ask, and only when we are actually owing something — so the common case
+				// costs no frames. The marker is cleared in the reply handler, or not at all.
+				if (hasRoomOfflineEdit(roomName)) this.requestSyncConfirmation(roomName, wsProvider);
 				const syncedWorkspaceId = this.workspaceIdForRoom(roomName);
 				if (syncedWorkspaceId && syncedWorkspaceId === this.activeWorkspaceId) {
 					// Only for the active workspace. A non-active one stays marked until a real
@@ -2114,6 +2143,13 @@ export class DocumentManager {
 			}
 		};
 
+		// Register our confirmation reply on THIS provider's own handler table. y-websocket does
+		// `this.messageHandlers = messageHandlers.slice()` per instance, so this adds a type
+		// without patching the library and without touching how sync or awareness are handled.
+		wsProvider.messageHandlers[SYNC_CONFIRM_STATE_MESSAGE_TYPE] = (_encoder, decoder) => {
+			this.handleSyncConfirmation(roomName, wsProvider, decoder);
+		};
+
 		(wsProvider as any).on?.('status', onStatus);
 		(wsProvider as any).on?.('connection-close', onConnectionClose);
 		(wsProvider as any).on?.('connection-error', onConnectionError);
@@ -2132,6 +2168,109 @@ export class DocumentManager {
 		}
 		this.updateConnectionState();
 		this.emitConnectionStatus();
+	}
+
+	// ─── "Did you actually receive my edits?" ────────────────────────────
+	//
+	// The Yjs protocol cannot answer that, so we ask. See `src/core/syncConfirm.ts` for why
+	// `provider.synced` is the wrong signal and what the exchange looks like on the wire.
+
+	/** Raw send on a provider's socket. Returns false when there is nothing open to send on. */
+	private sendOnProviderSocket(provider: WebsocketProvider, frame: Uint8Array): boolean {
+		const socket = provider.ws;
+		if (!socket || socket.readyState !== socket.OPEN) return false;
+		try {
+			socket.send(frame);
+			return true;
+		} catch {
+			// A socket that throws on send is already gone. The marker stays set and the next
+			// connection asks again, which is exactly the behaviour we want here.
+			return false;
+		}
+	}
+
+	/**
+	 * Ask the server what it actually holds for this room.
+	 *
+	 * Only ever called while we hold an unsent-edit marker, so this costs nothing in the common
+	 * case. A failed send is not an error worth reporting: the marker stays set, the room keeps
+	 * its socket, and the next sync asks again.
+	 */
+	private requestSyncConfirmation(roomName: string, provider: WebsocketProvider): void {
+		this.sendOnProviderSocket(provider, encodeSyncConfirmRequest());
+	}
+
+	/**
+	 * The server told us what it holds. Decide whether we still owe it anything.
+	 *
+	 * Three outcomes, and the marker only clears in the first:
+	 *
+	 * 1. **Covered** — the server has every clientID we have, at or past our clock. The edits
+	 *    really did land. Clear the marker, on evidence this time.
+	 * 2. **Behind, and we may write** — send it precisely the diff it is missing (the vector it
+	 *    just gave us is the argument `encodeStateAsUpdate` wants) and ask again on the same
+	 *    socket. WebSocket ordering guarantees it processes the diff before the second question,
+	 *    so one round trip both repairs and confirms. Once per connection; see
+	 *    `syncRepairAttempted`.
+	 * 3. **Behind, and we may not write** — a VIEWER connection. The server drops a read-only
+	 *    client's state deliberately and would close us with 1008 for pushing an update, so
+	 *    there is nothing to attempt. The marker stays set, which is the honest answer: those
+	 *    edits are on this device and are not going anywhere. (This is half of sub-bug S1 — the
+	 *    marker used to be cleared here, making it silent data loss. It is now merely stuck,
+	 *    and visible in the breadcrumbs.)
+	 */
+	private handleSyncConfirmation(roomName: string, provider: WebsocketProvider, decoder: SyncConfirmDecoder): void {
+		const doc = this.docs.get(roomName);
+		if (!doc) return;
+
+		// Kept as raw bytes as well as a parsed Map: the Map answers "are we covered", and the
+		// bytes are exactly what `encodeStateAsUpdate` wants if we are not.
+		let serverVectorBytes: Uint8Array;
+		let serverVector: Map<number, number>;
+		let readOnly: boolean;
+		try {
+			const state = readSyncConfirmState(decoder);
+			readOnly = state.readOnly;
+			serverVectorBytes = state.stateVector;
+			serverVector = Y.decodeStateVector(serverVectorBytes);
+		} catch {
+			// A malformed or truncated reply is no evidence at all, so it must not be treated as
+			// permission to forget the edits.
+			recordSyncBreadcrumb('confirm-unreadable', { room: roomName });
+			return;
+		}
+
+		// Round trip because yjs exposes no public accessor for the store's state vector as a Map.
+		// State vectors are a few bytes per client, so this is not worth avoiding.
+		const localVector = Y.decodeStateVector(Y.encodeStateVector(doc));
+
+		if (stateVectorCovers(serverVector, localVector)) {
+			clearRoomOfflineEdit(roomName, 'ws-confirmed');
+			return;
+		}
+
+		const behind = describeUncoveredClients(serverVector, localVector);
+
+		if (readOnly) {
+			recordSyncBreadcrumb('confirm-readonly', { room: roomName, behind });
+			return;
+		}
+
+		if (this.syncRepairAttempted.has(roomName)) {
+			// Already pushed a diff on this connection and the server still says it is behind.
+			// Stop asking rather than loop; the marker holds the room's socket and the next
+			// reconnect starts the conversation over with a full state offer.
+			recordSyncBreadcrumb('confirm-still-behind', { room: roomName, behind });
+			return;
+		}
+		this.syncRepairAttempted.add(roomName);
+
+		// Not a full resend: diffed against the server's own vector, so this carries only what it
+		// told us it was missing.
+		const repair = encodeSyncRepairUpdate(Y.encodeStateAsUpdate(doc, serverVectorBytes));
+		if (!this.sendOnProviderSocket(provider, repair)) return;
+		recordSyncBreadcrumb('confirm-repair-sent', { room: roomName, behind, bytes: repair.length });
+		this.requestSyncConfirmation(roomName, provider);
 	}
 
 	// ─── Reconnect-on-foreground ─────────────────────────────────────────
