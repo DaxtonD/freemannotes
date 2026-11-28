@@ -215,18 +215,24 @@ function setRich(map, paragraphs) {
 }
 
 /**
- * `findMostRecentCompletedChecklistMatch` + the merge branch in
- * `insertChecklistItemAfter` / `acceptChecklistAutocompleteSuggestion`
- * (NoteEditor.tsx:3344-3358 and :3408-3416).
+ * Typing a new row, as `insertChecklistItemAfter` does now: it just adds a row.
  *
- * Typing text that matches an already-COMPLETED row revives that row and deletes
- * the one you just typed. The match is computed against this client's own local
- * state — which is the part that does not survive concurrency.
+ * It used to look for an already-COMPLETED row with the same text and, if it found one, revive
+ * that row and delete the one you had just typed. That is what put weeks-old ticked-off items
+ * back in the active list, and it was removed on 2026-11-27. `typeRowOldWay` below keeps the old
+ * behaviour so the tests can show what changed.
  */
 function typeRow(shopper, { id, text }) {
+	return addRow(shopper.checklist, { id, text });
+}
+
+/** The removed merge, kept only so a test can state what it used to do. */
+function typeRowOldWay(shopper, { id, text }) {
 	const checklist = shopper.checklist;
 	const newRow = addRow(checklist, { id, text });
 
+	// The match was computed against this client's OWN local state, which is the part that never
+	// survived concurrency: offline, neither client can see the other's new row.
 	const matched = checklist
 		.toArray()
 		.filter((map) => map.get('completed') === true && map.get('text') === text && map.get('id') !== id)
@@ -424,25 +430,38 @@ describe('the fix did not turn the write into a no-op', () => {
 	});
 });
 
-describe('BUG 2 — a weeks-old completed item is revived into the active list', () => {
-	it('typing an item that matches a completed row un-completes the old row', () => {
-		// Single client, no concurrency: this is the designed behaviour, and it is also
-		// precisely "completed items from weeks ago ended up merging into the list".
+describe('FIXED: a weeks-old completed item is left where it is', () => {
+	it('typing an item that matches a completed row no longer revives it', () => {
+		// The report: "completed items from weeks ago somehow ended up merging into the list".
+		// That was this, working exactly as designed.
 		const dax = new Shopper('dax');
 		seed([dax], [{ id: 'old', text: 'Milk', completed: true, completedAt: 1 }]);
 
 		typeRow(dax, { id: 'new', text: 'Milk' });
 
 		const rows = dax.rows();
-		assert.equal(rows.length, 1, 'the row you typed is deleted and the old one reused');
-		assert.equal(rows[0].id, 'old', 'REVIVED: a completed row from weeks ago is now the active row');
+		assert.equal(rows.length, 2, 'the typed row stays and the completed one is untouched');
+		const old = rows.find((r) => r.id === 'old');
+		assert.equal(old.completed, true, 'last week’s milk stays ticked off');
+		assert.equal(rows.find((r) => r.id === 'new').completed, false);
+	});
+
+	it('for comparison: the OLD behaviour hauled the old row back into the active list', () => {
+		const dax = new Shopper('dax');
+		seed([dax], [{ id: 'old', text: 'Milk', completed: true, completedAt: 1 }]);
+
+		typeRowOldWay(dax, { id: 'new', text: 'Milk' });
+
+		const rows = dax.rows();
+		assert.equal(rows.length, 1, 'the row you typed was deleted');
+		assert.equal(rows[0].id, 'old', 'and a weeks-old completed row became the active one');
 		assert.equal(rows[0].completed, false);
 	});
 
-	it('two people typing the same item each keep a row, because neither saw the other', () => {
-		// The match is computed from local state. Offline, neither client can see the
-		// other's new row, so neither suppresses it - and the old completed row gets
-		// revived twice over. Three shoppers, three "Milk"s.
+	it('three people adding the same item offline get three rows, which is now correct', () => {
+		// Each of them genuinely added an item, so three rows is the honest outcome and it is
+		// what the user chose: visible, and fixable by hand. Do not "fix" this back into a
+		// merge - that is the behaviour above.
 		const all = [new Shopper('dax'), new Shopper('carol'), new Shopper('son')];
 		seed(all, [{ id: 'old', text: 'Milk', completed: true, completedAt: 1 }]);
 
@@ -454,7 +473,11 @@ describe('BUG 2 — a weeks-old completed item is revived into the active list',
 		syncAll(...all);
 
 		assertConverged(all);
-		assertNoDuplicateRowText(all[0]);
+		assert.equal(all[0].rows().length, 4, 'three new rows plus the untouched completed one');
+		assert.equal(all[0].rows().find((r) => r.id === 'old').completed, true);
+		// And critically, none of the four has its own text duplicated INSIDE it - that was
+		// the other bug, and it is the one that was never acceptable.
+		for (const s of all) assertNoTextDuplicatedInsideRow(s);
 	});
 });
 
@@ -494,11 +517,15 @@ describe('the real source still matches this harness', () => {
 		assert.match(read('src/core/noteModel.ts'), /getArray<Y\.Map<any>>\('checklist'\)/);
 	});
 
-	it('the completed-match merge still revives a completed row and deletes the typed one', () => {
+	it('the completed-match merge is gone and stays gone', () => {
+		// Removed 2026-11-27 by product decision. If any of these come back, a typed row can
+		// once again revive somebody else's weeks-old completed item.
 		const source = read('src/components/Editors/NoteEditor.tsx');
-		assert.match(source, /findMostRecentCompletedChecklistMatch/);
-		// The revive: completed -> false on a row the user did not touch.
-		assert.match(source, /matchedCompleted\.set\('completed',\s*false\)/);
-		assert.match(source, /checklistArray\.delete\(index,\s*1\)/);
+		assert.doesNotMatch(
+			source,
+			/^(?!\/\/).*findMostRecentCompletedChecklistMatch\s*\(/m,
+			'the completed-match merge is back'
+		);
+		assert.doesNotMatch(source, /matchedCompleted\.set\('completed',\s*false\)/, 'a revive is back');
 	});
 });

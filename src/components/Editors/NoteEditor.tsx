@@ -345,37 +345,24 @@ function getChecklistAutocompleteSuggestion(
 	return null;
 }
 
-// "Remove all completed items" clutter, take two: rather than waiting for the
-// user to clean up manually, a newly-finished active item that exactly matches
-// an already-completed one (case/whitespace-insensitive — same normalization as
-// autocomplete matching above) reactivates that completed row instead of adding
-// a visible duplicate. Reactivating (not "delete completed, keep the new one")
-// preserves whatever the original completed row was carrying — nested children,
-// a count value, rich formatting — that a freshly-typed row never had. When more
-// than one completed row shares the same text (e.g. "apples" bought in three
-// separate weeks), only the MOST RECENTLY completed one is reactivated; older
-// duplicates are left alone rather than guessing which of several should merge.
-function findMostRecentCompletedChecklistMatch(
-	checklistArray: Y.Array<Y.Map<any>>,
-	text: string,
-	excludeId?: string
-): Y.Map<any> | null {
-	const normalizedTarget = normalizeChecklistAutocompleteText(text);
-	if (!normalizedTarget) return null;
-	let best: Y.Map<any> | null = null;
-	let bestCompletedAt = -Infinity;
-	for (const item of checklistArray.toArray()) {
-		if (!item.get('completed')) continue;
-		if (excludeId && String(item.get('id') ?? '') === excludeId) continue;
-		if (normalizeChecklistAutocompleteText(String(item.get('text') ?? '')) !== normalizedTarget) continue;
-		const completedAt = Number(item.get('completedAt') ?? 0) || 0;
-		if (!best || completedAt > bestCompletedAt) {
-			best = item;
-			bestCompletedAt = completedAt;
-		}
-	}
-	return best;
-}
+// REMOVED 2026-11-27: findMostRecentCompletedChecklistMatch.
+//
+// It reactivated an already-completed row when you typed its text again, instead of adding what
+// would have looked like a duplicate, and it reused the completed row specifically to keep the
+// children, count and formatting a freshly-typed row would not have. Reasonable on paper.
+//
+// In practice it was reported as a bug, twice. On a weekly shopping list, typing "milk" hauled
+// last week's ticked-off "milk" back into the active list along with whatever it was carrying,
+// and on a list shared with family the row that jumped was somebody else's. "Completed items
+// from weeks ago somehow ended up merging into the list" was the report, and this was it
+// working as designed.
+//
+// Decision (user, 2026-11-27): typing always makes a new row. The alternative on the table was
+// to only merge into recently-completed items, which just moves the surprise behind a number
+// nobody can see - and arbitrary time windows are a standing no in this codebase. Two rows with
+// the same text is visible and fixable by hand; a row moving on its own is neither.
+//
+// tests/checklist-convergence.test.js covers the behaviour this replaced.
 
 function materializeChecklistItems(yarray: Y.Array<Y.Map<any>>): readonly ChecklistItem[] {
 	return yarray
@@ -3343,22 +3330,20 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 				const split = splitMinimalRichTextAtSelection(editor);
 				const currentMap = findChecklistItemMapById(checklistArray, rowId);
 				if (currentMap) {
-					const matchedCompleted = findMostRecentCompletedChecklistMatch(checklistArray, split.beforeText, rowId);
-					if (matchedCompleted) {
-						const doc = (checklistArray as any).doc as Y.Doc | null | undefined;
-						const mergeIntoCompleted = (): void => {
-							matchedCompleted.set('completed', false);
-							matchedCompleted.set('completedAt', null);
-							const index = checklistArray.toArray().indexOf(currentMap);
-							if (index !== -1) checklistArray.delete(index, 1);
-						};
-						if (doc) doc.transact(mergeIntoCompleted);
-						else mergeIntoCompleted();
-					} else {
-						currentMap.set('text', split.beforeText);
-						const fragment = ensureChecklistItemRichContent(currentMap);
-						replaceRichFragmentFromJson(fragment, split.before, 'minimal');
-					}
+					// Typing a word that matches an already-completed row used to REVIVE that row
+					// and delete the one you were typing in, to avoid a visible duplicate. It read
+					// as a bug and was reported as one: on a weekly shopping list, typing "milk"
+					// dragged last week's ticked-off "milk" back into the active list, carrying its
+					// old children and count with it. Worse on a shared list, where the row that
+					// moved was somebody else's.
+					//
+					// So typing always makes a new row now. Simple, predictable, and nothing the
+					// user did not ask for moves. The cost is that you can end up with an active
+					// "milk" and a completed "milk" at once, which is visible and fixable by hand -
+					// unlike the old behaviour, which was neither.
+					currentMap.set('text', split.beforeText);
+					const fragment = ensureChecklistItemRichContent(currentMap);
+					replaceRichFragmentFromJson(fragment, split.before, 'minimal');
 				}
 				const currentItem = items.find((row) => row.id === rowId) ?? null;
 				const currentIndex = items.findIndex((row) => row.id === rowId);
@@ -3385,48 +3370,27 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		const map = findChecklistItemMapById(checklistArray, rowId);
 		if (!map) return;
 		const doc = (checklistArray as any).doc as Y.Doc | null | undefined;
-		// A suggestion can itself come from a completed item's text (see
-		// getChecklistAutocompleteSuggestion's candidate pool). Accepting it is the
-		// same "would create a visible duplicate of a completed item" case
-		// insertChecklistItemAfter handles for manually-typed text — merge into the
-		// existing completed row instead of keeping this one as a separate active row.
-		const matchedCompleted = findMostRecentCompletedChecklistMatch(checklistArray, suggestion, rowId);
-		// The merge deletes the row you're typing in, which unmounts its editor. On mobile
-		// that dropped focus, so the keyboard closed, the keyboard-close de-selection
-		// effect cleared the active row, and the list reflowed twice over (a row gone AND
-		// the keyboard's space handed back) — which reads as "the checklist scrolled away
-		// on its own the moment I tapped the suggestion". Hand focus to the proxy textarea
-		// first and straight on to the revived row afterwards — the same handoff deleting
-		// a row already does — so the caret just moves to the row it merged into and the
-		// keyboard never leaves. A plain (non-merge) accept keeps its editor mounted and
-		// needs none of this.
-		const revivedRowId = matchedCompleted ? String(matchedCompleted.get('id') ?? '') : '';
-		if (revivedRowId) {
-			suppressAutoActivateAfterDeleteRef.current = false;
-			prepareChecklistRowFocusHandoff();
-		}
+		// A suggestion can come from a completed item's text (see
+		// getChecklistAutocompleteSuggestion's candidate pool), and accepting one used to revive
+		// that completed row and delete the row you were typing in - the same merge
+		// insertChecklistItemAfter did, and removed for the same reason: it dragged weeks-old
+		// ticked-off items back into the active list.
+		//
+		// Suggestions still offer completed items, which is the useful half ("you bought this
+		// before"). Accepting one now just fills in the row you are typing, and the completed row
+		// stays where it is. That also deleted the whole focus-handoff dance this used to need:
+		// the merge unmounted the row you were typing in, which dropped the keyboard on mobile and
+		// read as "the checklist scrolled away on its own". A plain accept keeps its editor
+		// mounted, so there is nothing to hand off.
 		const apply = (): void => {
-			if (matchedCompleted) {
-				matchedCompleted.set('completed', false);
-				matchedCompleted.set('completedAt', null);
-				const index = checklistArray.toArray().indexOf(map);
-				if (index !== -1) checklistArray.delete(index, 1);
-				return;
-			}
 			map.set('text', suggestion);
 			const fragment = ensureChecklistItemRichContent(map);
 			replaceRichFragmentFromJson(fragment, createRichTextDocFromPlainText(suggestion), 'minimal');
 		};
 		if (doc) doc.transact(apply);
 		else apply();
-		if (revivedRowId) {
-			// The revived row remounts (it moves out of the completed list and into the
-			// active one), so autoFocus on the new mount is what actually lands the caret.
-			setActiveChecklistRowId(revivedRowId);
-			setFocusRowId(revivedRowId);
-		}
 		setActiveChecklistAutocompleteText(suggestion);
-	}, [checklistArray, prepareChecklistRowFocusHandoff, type]);
+	}, [checklistArray, type]);
 
 	const incrementActiveChecklistCount = React.useCallback((): void => {
 		if (type !== 'checklist' || !activeChecklistCountItem || !isChecklistCountItem(activeChecklistCountItem)) return;
