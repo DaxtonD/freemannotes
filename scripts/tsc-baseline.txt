@@ -1,0 +1,72 @@
+src/App.tsx: error TS2322: Type 'number' is not assignable to type 'Timeout'.
+src/App.tsx: error TS2322: Type 'number' is not assignable to type 'Timeout'.
+src/App.tsx: error TS2322: Type 'undefined' is not assignable to type 'string | null'.
+src/App.tsx: error TS2345: Argument of type 'Record<string, string | null>' is not assignable to parameter of type 'Record<string, NoteColorToken | null>'.
+src/App.tsx: error TS2345: Argument of type 'Record<string, string | null>' is not assignable to parameter of type 'Record<string, NoteColorToken | null>'.
+src/App.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
+src/App.tsx: error TS2352: Conversion of type 'readonly CachedWorkspaceListItem[]' to type 'BubbleWorkspaceInfo[]' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
+src/App.tsx: error TS2367: This comparison appears to be unintentional because the types '"documents" | "images" | "notes"' and '"archive"' have no overlap.
+src/App.tsx: error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Record<ToggleableSortMode, SortDirection>'.
+src/App.tsx: error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Record<ToggleableSortMode, SortDirection>'.
+src/components/Admin/UserManagementModal.tsx: error TS2339: Property 'title' does not exist on type '{ readonly key: "db"; readonly icon: IconDefinition; readonly label: "Database"; readonly value: string; } | { readonly key: "files"; readonly icon: IconDefinition; readonly label: "Files"; readonly value: string; } | { ...; } | { ...; }'.
+src/components/Editors/DrawingEditor.tsx: error TS2322: Type '{ id: string; version: number; pos: string | null; }[]' is not assignable to type 'LastKnownOrderedElement[] & { id: string; version: number; pos: string | null; }[]'.
+src/components/Editors/DrawingEditor.tsx: error TS2322: Type '{ id: string; version: number; pos: string | null; }[]' is not assignable to type 'LastKnownOrderedElement[] & { id: string; version: number; pos: string | null; }[]'.
+src/components/Editors/DrawingEditor.tsx: error TS2322: Type '{ id: string; version: number; pos: string | null; }[]' is not assignable to type 'LastKnownOrderedElement[] & { id: string; version: number; pos: string | null; }[]'.
+src/components/Editors/DrawingEditor.tsx: error TS2322: Type '{ id: string; version: number; pos: string | null; }[]' is not assignable to type 'LastKnownOrderedElement[] & { id: string; version: number; pos: string | null; }[]'.
+src/components/Editors/DrawingEditor.tsx: error TS2322: Type '{ id: string; version: number; pos: string | null; }[]' is not assignable to type 'LastKnownOrderedElement[] & { id: string; version: number; pos: string | null; }[]'.
+src/components/Editors/DrawingEditor.tsx: error TS2345: Argument of type 'readonly ExcalidrawElement[]' is not assignable to parameter of type 'readonly Ordered<NonDeletedExcalidrawElement>[]'.
+src/components/Editors/DrawingEditor.tsx: error TS2740: Type 'Record<string, unknown>' is missing the following properties from type 'Pick<AppState, keyof AppState>': name, theme, height, width, and 85 more.
+src/components/Editors/DrawingEditor.tsx: error TS2749: 'CaptureUpdateAction' refers to a value, but is being used as a type here. Did you mean 'typeof CaptureUpdateAction'?
+src/components/Import/ImportVerificationModal.tsx: error TS2741: Property 'docId' is missing in type '{ id: string; type: "text" | "drawing" | "checklist"; title: string; content: string; richContent: null; checklistItems: { id: string; text: string; completed: boolean; completedAt: null; parentId: string | null; countValue: null; richContent: null; }[]; ... 16 more ...; previewCards: never[]; }' but required in type 'WorkspaceRenderSnapshotNote'.
+src/components/Invites/SendInviteModal.tsx: error TS7006: Parameter 'next' implicitly has an 'any' type.
+src/components/Invites/SendInviteModal.tsx: error TS7006: Parameter 'next' implicitly has an 'any' type.
+src/components/NoteGrid/NoteGrid.tsx: error TS2488: Type 'NodeListOf<HTMLElement>' must have a '[Symbol.iterator]()' method that returns an iterator.
+src/components/NoteGrid/useNoteGridDragManager.ts: error TS2345: Argument of type 'string' is not assignable to parameter of type 'Record<string, unknown>'.
+src/components/NoteGrid/useNoteGridDragManager.ts: error TS2554: Expected 2 arguments, but got 1.
+src/components/NoteMedia/NoteImageViewer.tsx: error TS2774: This condition will always return true since this function is always defined. Did you mean to call it instead?
+src/components/NoteMedia/WorkspaceImagesGallery.tsx: error TS2339: Property 'thumbnailUrl' does not exist on type '{ src: string; fallbackThumbnailBlob?: Blob | null | undefined; title: string; subtitle?: string | null | undefined; }'.
+src/components/Share/NoteShareModal.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
+src/components/Share/NoteShareModal.tsx: error TS2345: Argument of type 'string' is not assignable to parameter of type '{ docId: string; permission: NoteShareRole; expiresInDays: ShareExpiryDays; }'.
+src/components/Share/NoteShareModal.tsx: error TS7006: Parameter 'next' implicitly has an 'any' type.
+src/components/Workspaces/NoteLabelsModal.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
+src/components/Workspaces/NoteLabelsModal.tsx: error TS2722: Cannot invoke an object which is possibly 'undefined'.
+src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2322: Type 'WorkspaceRole | null' is not assignable to type 'WorkspaceRole | undefined'.
+src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2345: Argument of type 'CachedWorkspaceListItem[]' is not assignable to parameter of type 'SetStateAction<readonly WorkspaceListItem[]>'.
+src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2345: Argument of type 'CachedWorkspaceListItem[]' is not assignable to parameter of type 'SetStateAction<readonly WorkspaceListItem[]>'.
+src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2345: Argument of type 'CachedWorkspaceListItem[]' is not assignable to parameter of type 'SetStateAction<readonly WorkspaceListItem[]>'.
+src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2345: Argument of type 'CachedWorkspaceListItem[]' is not assignable to parameter of type 'SetStateAction<readonly WorkspaceListItem[]>'.
+src/core/clipboardConversion.ts: error TS7006: Parameter 'content' implicitly has an 'any' type.
+src/core/clipboardConversion.ts: error TS7006: Parameter 'node' implicitly has an 'any' type.
+src/core/clipboardConversion.ts: error TS7006: Parameter 'node' implicitly has an 'any' type.
+src/core/clipboardConversion.ts: error TS7006: Parameter 'node' implicitly has an 'any' type.
+src/core/clipboardConversion.ts: error TS7016: Could not find a declaration file for module 'turndown'. 'c:/Users/Daxton/github/freemannotes/node_modules/turndown/lib/turndown.cjs.js' implicitly has an 'any' type.
+src/core/clipboardConversion.ts: error TS7016: Could not find a declaration file for module 'turndown-plugin-gfm'. 'c:/Users/Daxton/github/freemannotes/node_modules/turndown-plugin-gfm/lib/turndown-plugin-gfm.cjs.js' implicitly has an 'any' type.
+src/core/collapsibleRichHeadings.ts: error TS2352: Conversion of type 'Node' to type '{ content: HeadingLike[]; }' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
+src/core/collapsibleRichHeadings.ts: error TS2352: Conversion of type 'Node' to type '{ content: HeadingLike[]; }' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
+src/core/dndSensors.ts: error TS2367: This comparison appears to be unintentional because the types '"pending" | "dragging"' and '"idle"' have no overlap.
+src/core/dndSensors.ts: error TS2367: This comparison appears to be unintentional because the types '"pending" | "dragging"' and '"idle"' have no overlap.
+src/core/noteShareCollaboratorStore.ts: error TS2322: Type '{ role: CollaboratorRole | null; updatedAt: string; id: string; userId: string; accessSource?: "workspace" | "direct" | undefined; revokedAt: string | null; createdAt: string; user: CachedUser | null; }[]' is not assignable to type 'CachedCollaborator[]'.
+src/core/offlineSearch.ts: error TS18047: 'left' is possibly 'null'.
+src/core/offlineSearch.ts: error TS18047: 'right' is possibly 'null'.
+src/core/offlineSearch.ts: error TS2322: Type '({ docId: string; noteId: string; title: string; archived: boolean; type: NoteSearchNoteType; group: NoteSearchGroup; matchKinds: NoteSearchMatchKind[]; ... 9 more ...; folderName: string | null; } | null)[]' is not assignable to type 'readonly NoteSearchResult[]'.
+src/core/offlineSearch.ts: error TS2677: A type predicate's type must be assignable to its parameter's type.
+src/core/pwa.ts: error TS2307: Cannot find module 'virtual:pwa-register' or its corresponding type declarations.
+src/core/pwa.ts: error TS7006: Parameter '_swUrl' implicitly has an 'any' type.
+src/core/pwa.ts: error TS7006: Parameter 'registration' implicitly has an 'any' type.
+src/core/richText.ts: error TS2322: Type 'boolean' is not assignable to type 'false | Partial<UndoRedoOptions> | undefined'.
+src/core/richText.ts: error TS2322: Type 'boolean' is not assignable to type 'false | Partial<UndoRedoOptions> | undefined'.
+src/core/richText.ts: error TS2339: Property 'checked' does not exist on type 'Element'.
+src/core/richText.ts: error TS2339: Property 'noteId' does not exist on type 'HeadingOptions'.
+src/core/richText.ts: error TS2339: Property 'noteId' does not exist on type 'HeadingOptions'.
+src/core/richText.ts: error TS2339: Property 'noteId' does not exist on type 'HeadingOptions'.
+src/core/richText.ts: error TS2353: Object literal may only specify known properties, and 'noteId' does not exist in type 'Partial<HeadingOptions>'.
+src/core/richText.ts: error TS7016: Could not find a declaration file for module 'markdown-it-task-lists'. 'c:/Users/Daxton/github/freemannotes/node_modules/markdown-it-task-lists/index.js' implicitly has an 'any' type.
+src/core/richText.ts: error TS7031: Binding element 'dispatch' implicitly has an 'any' type.
+src/core/richText.ts: error TS7031: Binding element 'state' implicitly has an 'any' type.
+src/core/syncOutbox.ts: error TS2322: Type '{ id: string; email: string; name: string | null; profileImage: string | null; role: string; inviteUrl: string | null; expiresAt: string | null; status: string; detail: string; error: string | null; isLocalOnly: boolean; }[]' is not assignable to type 'WorkspaceInviteItem[]'.
+src/core/workspaceMetadataStore.ts: error TS18047: 'left' is possibly 'null'.
+src/core/workspaceMetadataStore.ts: error TS18047: 'right' is possibly 'null'.
+src/core/workspaceMetadataStore.ts: error TS2322: Type '({ id: string; name: string; role: WorkspaceRole; ownerUserId: string | null; ownerName: string | null; ownerEmail: string | null; ownerProfileImage: string | null; ... 4 more ...; pendingSyncKind: null; } | null)[]' is not assignable to type 'CachedWorkspaceListItem[]'.
+src/core/workspaceMetadataStore.ts: error TS2677: A type predicate's type must be assignable to its parameter's type.
+src/core/workspaceRenderSnapshot.ts: error TS2322: Type '{ id: string; type: string; title: string; content: string; richContent: JSONContent | null; checklistItems: WorkspaceRenderSnapshotChecklistItem[]; ... 17 more ...; previewCards: WorkspaceRenderSnapshotPreviewCard[]; }[]' is not assignable to type 'WorkspaceRenderSnapshotNote[]'.
+src/core/workspaceRenderSnapshot.ts: error TS2322: Type '{ normalizedUrl: string; originalUrl: string; hostname: string; rootDomain: string; siteName: string | null; title: string | null; description: string | null; mainContent: string | null; imageUrl: string | null; imageUrls: string[]; sortOrder: number; status: string; }[]' is not assignable to type 'WorkspaceRenderSnapshotPreviewCard[]'.
