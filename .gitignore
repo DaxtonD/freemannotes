@@ -91,3 +91,10 @@ legal-review/
 # Session handoff briefing + its state dump - local workflow tooling, not project code.
 HANDOFF.md
 scripts/handoff-state.cjs
+
+# Playwright output. Traces and screenshots from a failed e2e run are big, binary
+# and only meaningful on the machine that produced them.
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/

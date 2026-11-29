@@ -2148,6 +2148,46 @@ Two things make the difference between a harness that proves something and one t
 
 **UI copy lives in three places and `tests/locale-parity.test.js` enforces it**: `src/locales/en.json`, `src/locales/es.json`, and `FALLBACK_MESSAGES` in `src/core/i18n.tsx`. `t()` falls back English → key name, so a missing translation never crashes — which is exactly why this needs a test rather than trust, and four keys had already drifted out of Spanish before it existed. It also checks that `{placeholder}` tokens survive translation, since a string that loses its `{n}` silently drops the number at runtime. `public/locales/` is deliberately not checked: it's a legacy URL-served copy, not the runtime source.
 
+### End-to-End Smoke Journeys
+
+```bash
+npm run test:e2e         # headless, what you'd run before committing
+npm run test:e2e:ui      # Playwright's visual runner — watch it click through the app
+npm run test:e2e:headed  # a real visible browser window
+```
+
+One-time setup, since the browser binary and the credentials aren't in the repo:
+
+```bash
+npx playwright install chromium
+```
+
+Then add a **dev-instance** account to your gitignored `.env`:
+
+```dotenv
+E2E_EMAIL=you@example.test
+E2E_PASSWORD=whatever-you-set
+```
+
+There is no committed default and there must never be one — this repository is public, and a password in a tracked file is a password in everyone's hands however disposable the account is. Point it at your development database, never production: these journeys create and delete real notes.
+
+The runner starts `npm run dev` itself and shuts it down afterwards, so you don't need a server already up — though it will reuse one if you have it running. It forces `VITE_DEV_HMR=0` for the run, and that's load-bearing rather than tidiness: Vite's dev client calls `location.reload()` whenever its HMR socket closes, with no way to opt out, so without it a reload can land mid-assertion and present as a random failure.
+
+**What this suite is for, and it's narrower than it looks.** One job: catching the app failing to boot, render or persist. Above all React error #310 — *"Rendered more hooks than during the previous render"* — which `App.tsx` invites, because it holds 536 hook calls above a set of early `return`s for the unauthenticated states, and React requires every one of those hooks to run in the same order on every render. Move one across an early return and React throws, the tree unmounts, and you get a white screen.
+
+So the most valuable thing in `e2e/` isn't any assertion we wrote. It's the auto-fixture in `e2e/support/fixtures.ts` that **fails a test on any uncaught page error**, whether or not that test thought to look. Without it, `page.goto()` resolves, the document exists, and a test checking "the login form is visible" passes happily while the app is dead a moment later on another route.
+
+`console.error` deliberately does *not* fail a test, and that's a judgement call rather than laziness. This app is offline-first: it fires requests that are *expected* to fail and logs about it. A suite that goes red for healthy behaviour is a suite everyone learns to ignore, which is the one outcome worth avoiding. Console errors get attached to the report instead, for when something else has already gone wrong.
+
+**What this suite is deliberately NOT for: mobile.** We spent a day on that in July 2026 and got nothing. Real soft-keyboard `visualViewport` geometry doesn't simulate in a headless browser; `hasTouch: true` silently forces the entire mobile app shell regardless of viewport width, so you can't have "desktop toolbar plus real touch" in one context; and the mobile formatting toolbar only mounts once a real on-screen keyboard has resized the viewport, which automation can never cause. Worse than useless — a Playwright "reproduction" of a mobile keyboard bug actively pointed away from the real cause, which was found by reading code. **Mobile is verified by a human on a real Android device, and that is not a gap in this suite.** Desktop boot/render/persist, by contrast, is deterministic logic and exactly what a browser harness is good at.
+
+Two conventions that keep it from rotting:
+
+- **Selectors key on structure, never on visible text.** `form.auth-form input[type="email"]`, not `getByLabel('Email')`. Every user-facing string is supposed to go through `t()` and the app ships English and Spanish, so a test written against English copy breaks on a locale change or a reworded button. Structural selectors also survive the constant copy edits.
+- **No retries, and a hard rule: a test that can't pass ten runs out of ten gets deleted, not retried.** `retries` is `0` in `playwright.config.ts` on purpose. A retry turns a flaky test into a green tick, and a suite you've learned to re-run is a suite you've learned to ignore. `--repeat-each=4` is the cheap way to check a new journey before committing it.
+
+`fullyParallel` is off and `workers` is 1, because every journey logs into the same account against the same database and two of them creating notes at once would fight over the note grid and the Yjs registry. Parallelism would buy seconds and cost a trustworthy suite.
+
 ## Global Search
 
 **Local and remote results are independent, and that is the whole design.** The device's own index and `/api/search` run as two separate requests; whichever answers first is rendered, the other is merged in by `mergeSearchResults` when it arrives. They used to be a single `Promise.all`, which made the local results hostage to the network: one rejected fetch discarded an offline result set that had already resolved, blanked the list, and printed the raw DOMException (`"signal is aborted without reason"`) in its place. If you touch this effect, the invariant is that **a network failure must never remove a result that is already on screen**.
