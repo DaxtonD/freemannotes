@@ -37,13 +37,18 @@
 	"author": "Daxton Day",
 	"license": "AGPL-3.0-only",
 	"description": "",
+	"overrides": {
+		"y-websocket": {
+			"ws": "^6.2.7"
+		}
+	},
 	"dependencies": {
 		"@atlaskit/pragmatic-drag-and-drop": "^1.7.9",
 		"@atlaskit/pragmatic-drag-and-drop-auto-scroll": "^2.1.5",
 		"@atlaskit/pragmatic-drag-and-drop-flourish": "^2.0.12",
 		"@atlaskit/pragmatic-drag-and-drop-hitbox": "^1.1.0",
 		"@excalidraw/excalidraw": "^0.18.1",
-		"@extractus/article-extractor": "^8.0.20",
+		"@extractus/article-extractor": "^8.1.0",
 		"@fortawesome/fontawesome-svg-core": "^7.2.0",
 		"@fortawesome/free-regular-svg-icons": "^7.2.0",
 		"@fortawesome/free-solid-svg-icons": "^7.2.0",
@@ -69,7 +74,7 @@
 		"@tiptap/extension-underline": "^3.20.1",
 		"@tiptap/react": "^3.20.1",
 		"@tiptap/starter-kit": "^3.20.1",
-		"@tiptap/suggestion": "^3.27.1",
+		"@tiptap/suggestion": "^3.35.1",
 		"@tiptap/y-tiptap": "^3.0.2",
 		"bcryptjs": "^3.0.3",
 		"busboy": "^1.6.0",
@@ -80,7 +85,7 @@
 		"jsonwebtoken": "^9.0.3",
 		"jszip": "^3.10.1",
 		"mammoth": "^1.12.0",
-		"markdown-it": "^14.1.1",
+		"markdown-it": "^14.3.3",
 		"markdown-it-task-lists": "^2.1.1",
 		"nodemailer": "^8.0.1",
 		"pdf-lib": "^1.17.1",
@@ -96,7 +101,7 @@
 		"turndown": "^7.2.2",
 		"turndown-plugin-gfm": "^1.0.2",
 		"web-push": "^3.6.7",
-		"ws": "^8.19.0",
+		"ws": "^8.23.1",
 		"xlsx": "^0.18.5",
 		"y-excalidraw": "^2.0.12",
 		"y-indexeddb": "^9.0.12",

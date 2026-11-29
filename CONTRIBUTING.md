@@ -116,6 +116,14 @@ cd freemannotes
 npm install
 ```
 
+**There is one `overrides` entry in `package.json`, and it is deliberate.** `y-websocket` 2.1.0 pins
+`ws` at `^6`, and the 6.2.3 it resolved to carries the same memory-exhaustion advisory as the 8.x
+line the server runs on. The override holds that nested copy at the patched **6.2.7** rather than
+forcing it up to 8.x, because `y-websocket` was written against the v6 API and a major jump inside
+someone else's dependency is a gamble with no upside here — in the browser that copy is never loaded
+at all, since `y-websocket` uses the native `WebSocket` there. If you ever remove the override,
+`npm audit` will start reporting `ws` again and that is the reason why.
+
 Copy the config templates:
 
 ```bash
