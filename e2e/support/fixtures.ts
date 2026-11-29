@@ -9,7 +9,7 @@ import { test as base, expect, type Page } from '@playwright/test';
  *
  * Here is why. The failure mode we are actually defending against while splitting
  * App.tsx apart is React error #310: "Rendered more hooks than during the previous
- * render". App.tsx has 536 hook calls and a set of early `return`s for the
+ * render". App.tsx has ~700 hook calls and a set of early `return`s for the
  * unauthenticated states, and React requires that every one of those hooks runs in
  * the same order on every render. Move a single hook across an early return and
  * React throws, the tree unmounts, and the user gets a white screen.
