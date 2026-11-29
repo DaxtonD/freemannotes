@@ -57,6 +57,7 @@ class DrawingEditorErrorBoundary extends React.Component<
 }
 import { UserManagementModal } from './components/Admin/UserManagementModal';
 import { UserRegistrationInviteModal } from './components/Admin/UserRegistrationInviteModal';
+import { ForgotPasswordModal } from './components/Auth/ForgotPasswordModal';
 import { PreferencesModal } from './components/Preferences/PreferencesModal';
 import { AppearanceModal } from './components/Preferences/AppearanceModal';
 import { UserModal } from './components/Preferences/UserModal';
@@ -1627,11 +1628,10 @@ export function App(): React.JSX.Element {
 	 * same reasoning as the splash's slow-connection line.
 	 */
 	const [authSlowHint, setAuthSlowHint] = React.useState(false);
+	// Only whether the dialog is open lives here now. Its email/busy/message/error
+	// state belongs to ForgotPasswordModal, which is mounted only while open — see
+	// the note in that file about why that is what makes the seeding work.
 	const [forgotPasswordOpen, setForgotPasswordOpen] = React.useState(false);
-	const [forgotPasswordEmail, setForgotPasswordEmail] = React.useState('');
-	const [forgotPasswordBusy, setForgotPasswordBusy] = React.useState(false);
-	const [forgotPasswordMessage, setForgotPasswordMessage] = React.useState<string | null>(null);
-	const [forgotPasswordError, setForgotPasswordError] = React.useState<string | null>(null);
 	const [passwordResetToken, setPasswordResetToken] = React.useState<string | null>(() => {
 		if (typeof window === 'undefined') return null;
 		return new URL(window.location.href).searchParams.get('resetPassword');
@@ -9653,31 +9653,6 @@ export function App(): React.JSX.Element {
 		return () => window.clearTimeout(timerId);
 	}, [authBusy]);
 
-	const submitForgotPassword = React.useCallback(async () => {
-		if (forgotPasswordBusy) return;
-		setForgotPasswordBusy(true);
-		setForgotPasswordError(null);
-		setForgotPasswordMessage(null);
-		try {
-			const res = await fetch('/api/auth/forgot-password', {
-				method: 'POST',
-				credentials: 'include',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ email: forgotPasswordEmail }),
-			});
-			const body = await res.json().catch(() => null);
-			if (!res.ok) {
-				setForgotPasswordError(typeof body?.error === 'string' ? body.error : 'Unable to send reset link');
-				return;
-			}
-			setForgotPasswordMessage(typeof body?.message === 'string' ? body.message : 'If the email exists, a reset link has been sent.');
-		} catch {
-			setForgotPasswordError('Unable to send reset link');
-		} finally {
-			setForgotPasswordBusy(false);
-		}
-	}, [forgotPasswordBusy, forgotPasswordEmail]);
-
 	const submitPasswordReset = React.useCallback(async () => {
 		if (resetPasswordBusy || !passwordResetToken) return;
 		if (resetPassword !== resetPasswordConfirm) {
@@ -9928,12 +9903,10 @@ export function App(): React.JSX.Element {
 						<button
 							type="button"
 							className="auth-link"
-							onClick={() => {
-								setForgotPasswordOpen(true);
-								setForgotPasswordEmail(authEmail);
-								setForgotPasswordError(null);
-								setForgotPasswordMessage(null);
-							}}
+							// Seeding the email and clearing the previous error/message used to
+							// happen here in three extra lines. Mounting the modal fresh each
+							// time does all of it for free.
+							onClick={() => setForgotPasswordOpen(true)}
 							disabled={authBusy || authStatus === 'loading'}
 						>
 							Forgot password?
@@ -10001,31 +9974,10 @@ export function App(): React.JSX.Element {
 					)}
 				</form>
 				{forgotPasswordOpen ? (
-					<div className="auth-modal-backdrop" role="presentation" onClick={() => setForgotPasswordOpen(false)}>
-						<div className="auth-modal" role="dialog" aria-modal="true" aria-label="Reset password" onClick={(event) => event.stopPropagation()}>
-							<div className="auth-modal-title">Reset password</div>
-							<div className="auth-modal-copy">Enter the email address for your account and we will send you a password reset link.</div>
-							<label className="auth-label">
-								Email
-								<input
-									type="email"
-									autoComplete="email"
-									value={forgotPasswordEmail}
-									onChange={(e) => setForgotPasswordEmail(e.target.value)}
-									disabled={forgotPasswordBusy}
-									required
-								/>
-							</label>
-							{forgotPasswordError ? <div className="auth-error">{forgotPasswordError}</div> : null}
-							{forgotPasswordMessage ? <div className="auth-success">{forgotPasswordMessage}</div> : null}
-							<div className="auth-modal-actions">
-								<button type="button" className="auth-secondary-button" onClick={() => setForgotPasswordOpen(false)} disabled={forgotPasswordBusy}>Close</button>
-								<button type="button" onClick={() => void submitForgotPassword()} disabled={forgotPasswordBusy || !forgotPasswordEmail.trim()}>
-									{forgotPasswordBusy ? 'Sending…' : 'Send reset link'}
-								</button>
-							</div>
-						</div>
-					</div>
+					<ForgotPasswordModal
+						initialEmail={authEmail}
+						onClose={() => setForgotPasswordOpen(false)}
+					/>
 				) : null}
 				{passwordResetToken ? (
 					<div className="auth-modal-backdrop" role="presentation" onClick={() => clearPasswordResetTokenFromUrl()}>
