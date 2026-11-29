@@ -940,6 +940,9 @@
     "labelPrefix": "Label:"
   },
   "note": {
+    "addReminder": "Add reminder",
+    "collection": "Collection",
+    "labels": "Labels",
     "untitled": "(untitled)",
 
     "pendingSync": "Pending sync",

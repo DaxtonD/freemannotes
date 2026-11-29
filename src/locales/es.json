@@ -940,6 +940,9 @@
     "labelPrefix": "Etiqueta:"
   },
   "note": {
+    "addReminder": "Añadir recordatorio",
+    "collection": "Colección",
+    "labels": "Etiquetas",
     "untitled": "(sin título)",
     "pendingSync": "Sincronización pendiente",
     "changedBy": "Modificada por {names}",

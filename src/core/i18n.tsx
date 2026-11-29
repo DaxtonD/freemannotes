@@ -1041,6 +1041,9 @@ const FALLBACK_MESSAGES: Dictionary = {
 		},
 	},
 	note: {
+		addReminder: 'Add reminder',
+		collection: 'Collection',
+		labels: 'Labels',
 		untitled: '(untitled)',
 		pendingSync: 'Pending sync',
 		changedBy: 'Changed by {names}',
