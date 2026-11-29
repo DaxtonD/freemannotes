@@ -66,4 +66,52 @@ export async function login(page: Page): Promise<void> {
 	await expect(page.locator('.app-shell')).toBeVisible({ timeout: 30_000 });
 
 	await dismissPwaInstallPromptIfPresent(page);
+	await waitForSplashToClear(page);
+}
+
+/**
+ * Waits for the startup splash to detach.
+ *
+ * `.app-shell` becomes visible BEFORE `.splash-overlay` goes away, and the splash
+ * sits on top covering the whole viewport — so anything that clicks immediately
+ * after login gets "element intercepts pointer events" instead of a click. That
+ * reads like a flaky test and is in fact a perfectly deterministic race we lost.
+ */
+export async function waitForSplashToClear(page: Page): Promise<void> {
+	const splash = page.locator('.splash-overlay');
+	await splash.waitFor({ state: 'detached', timeout: 30_000 }).catch(async () => {
+		// Some paths never mount a splash at all; "it was never there" is success.
+		await expect(splash).toHaveCount(0);
+	});
+}
+
+/**
+ * Switches note view (Card / List / Detailed list / Bubble).
+ *
+ * The four option buttons live inside a popover that the "Choose note view"
+ * trigger opens. They are in the DOM and have a real bounding box even while the
+ * popover is closed, so a naive "is it visible" check says yes and the click then
+ * lands on the header instead. Open the picker first, every time — it closes again
+ * after a selection.
+ */
+export async function switchNoteView(
+	page: Page,
+	label: 'Card view' | 'List view' | 'Detailed list view' | 'Bubble view',
+): Promise<void> {
+	await page.locator('button[aria-label="Choose note view"]').click();
+	await page.locator(`.app-view-mode-option[aria-label="${label}"]`).click();
+}
+
+/**
+ * Closes a modal by clicking its backdrop.
+ *
+ * Deliberately not `Escape`: PreferencesModal has no key handler, so Escape does
+ * nothing there (noted as a real a11y gap, since it is `role="dialog"
+ * aria-modal="true"`). Deliberately not the close button either, because its only
+ * stable handle is `aria-label={t('common.close')}` — translated text, which this
+ * suite does not key on. The backdrop is a plain overlay with `onClick={onClose}`
+ * and covers the viewport, so a click near the corner reliably lands on it.
+ */
+export async function closeModalViaBackdrop(page: Page): Promise<void> {
+	await page.mouse.click(6, 6);
 }
