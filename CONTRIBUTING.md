@@ -6,6 +6,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
 
 ## Table of Contents
 
+- [Branches and Deploy Channels](#branches-and-deploy-channels)
 - [Prerequisites](#prerequisites)
 - [Local Setup](#local-setup)
 - [Running the App](#running-the-app)
@@ -43,6 +44,58 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [Browser extension](#browser-extension)
   - [Adding or changing conversion logic](#adding-or-changing-conversion-logic)
 - [Running Tests](#running-tests)
+
+---
+
+## Branches and Deploy Channels
+
+**Open pull requests against `dev`, not `main`.**
+
+| Branch | Container tag | Who runs it |
+|---|---|---|
+| `main` | `ghcr.io/daxtond/freemannotes:latest` | Production. Real people with real notes. |
+| `dev` | `ghcr.io/daxtond/freemannotes:dev` | Staging. Maintainer testing only. |
+| `feature/<thing>` | — nothing is built | One per piece of work; branched from `dev`, merged back into `dev`, then deleted. |
+
+A release is cut by tagging on `main`, which publishes `X.Y.Z`, `X.Y` and `X`, plus `:latest` when
+that tag is the highest semver in the repository. Older tags can therefore be rebuilt without
+dragging `:latest` backwards.
+
+**A branch other than `main` or `dev` builds no image at all.** `.github/workflows/docker.yml`
+filters on exactly those two names, so a push elsewhere does not start the workflow — there is no
+failed run to notice, just silence. If you are wondering why your staging container has not changed,
+check which branch you actually pushed.
+
+### Running a staging container alongside production
+
+The two channels are meant to run as two containers. They must not share state, and three of these
+are easy to get wrong:
+
+- **Give the staging container its own Redis, or no Redis at all.** This is the one that can corrupt
+  real data. Yjs document state is cached in Redis under `fn:yjs:<workspaceId>:<docName>`
+  (`server/YjsPersistenceAdapter.js`) with a 24-hour TTL, and **that key contains nothing that
+  identifies the environment.** Point staging at production's Redis with a copied database — same
+  workspace IDs, same document IDs — and staging's writes become cache hits that production serves
+  as authoritative. Note content, silently, in the live app.
+  A different Redis *database number* (`redis://host:6379/1`) is **not sufficient**: it isolates
+  keys, but Redis pub/sub is instance-wide regardless of the selected database, so the
+  `freemannotes:workspace:metadata` channel (`server/workspaceMetadataEvents.js`) would still
+  cross-broadcast workspace events between the two environments. Use a separate Redis container, or
+  leave `REDIS_URL` unset on staging — it is optional, and PostgreSQL remains the source of truth.
+- **Separate `DATABASE_URL` and separate `UPLOAD_DIR` volume.** Sharing the upload volume mixes both
+  environments' images and documents into one directory, and the soft-delete/cleanup jobs will
+  happily act across the whole thing.
+- **Separate `APP_URL`, port, and `AUTH_JWT_SECRET`.** `APP_URL` is baked into invite links and deep
+  links, so a staging invite emailed with the production URL sends people to the wrong instance. A
+  distinct JWT secret keeps a session from one environment from validating against the other.
+
+### Why `main` is protected
+
+`main` is the production channel: every push to it builds and moves `:latest`, and running
+containers pull that. Direct pushes, force-pushes and branch deletion are therefore blocked. This is
+not about distrust of contributors — contributors cannot push to this repository at all without
+being added as collaborators, and the normal path is a fork plus a pull request. The protection
+exists to stop an accidental local push from deploying straight to production.
 
 ---
 

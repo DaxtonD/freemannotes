@@ -3,7 +3,13 @@ name: Docker Publish
 on:
   push:
     branches:
+      # main publishes :latest — the channel the production container tracks.
       - main
+      # dev publishes :dev — the staging channel, and NEVER touches :latest.
+      # Without this line a dev branch builds nothing at all, which means there is
+      # no image for a staging container to pull and no way to test on real
+      # hardware. That is not a loud failure; the workflow simply never runs.
+      - dev
     tags:
       - '*.*.*'
 
@@ -84,6 +90,13 @@ jobs:
             version="main"
             publish_latest="true"
             tags+=("${image}:latest")
+          elif [[ "${ref_type}" == "branch" && "${ref_name}" == "dev" ]]; then
+            # The staging channel. publish_latest stays false on purpose: a dev build
+            # must never become the image production pulls, however convenient that
+            # would be in the moment. :dev is mutable and overwritten every push, which
+            # is the whole point — the staging container just repulls :dev.
+            version="dev"
+            tags+=("${image}:dev")
           else
             echo "::error::Unsupported ref '${GITHUB_REF}'."
             exit 1
