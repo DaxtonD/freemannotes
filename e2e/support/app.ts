@@ -105,12 +105,16 @@ export async function switchNoteView(
 /**
  * Closes a modal by clicking its backdrop.
  *
- * Deliberately not `Escape`: PreferencesModal has no key handler, so Escape does
- * nothing there (noted as a real a11y gap, since it is `role="dialog"
- * aria-modal="true"`). Deliberately not the close button either, because its only
- * stable handle is `aria-label={t('common.close')}` — translated text, which this
- * suite does not key on. The backdrop is a plain overlay with `onClick={onClose}`
- * and covers the viewport, so a click near the corner reliably lands on it.
+ * Kept because it is the only locale-independent way out of a modal that has no
+ * Escape handler: a close button's one stable handle is usually
+ * `aria-label={t('common.close')}`, and this suite does not key on translated
+ * text. The backdrop is a plain overlay with `onClick={onClose}` covering the
+ * viewport, so a click near the corner lands on it.
+ *
+ * Prefer `Escape` where the modal supports it — that is the gesture a real person
+ * reaches for, so testing it is testing something that matters. PreferencesModal
+ * had no key handler at all until it was given one; if you find another modal in
+ * that state, the fix belongs in the modal, not here.
  */
 export async function closeModalViaBackdrop(page: Page): Promise<void> {
 	await page.mouse.click(6, 6);

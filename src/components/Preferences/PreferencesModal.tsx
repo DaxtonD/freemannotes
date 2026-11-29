@@ -1020,6 +1020,37 @@ export function PreferencesModal(props: PreferencesModalProps): React.JSX.Elemen
 		setActiveSection(null);
 	}, [activeSection, props.installAvailable]);
 
+	/**
+	 * Escape closes one layer at a time: an open section first, then the modal itself.
+	 *
+	 * This genuinely did nothing before. The dialog announces itself as `role="dialog"
+	 * aria-modal="true"`, which is a promise that Escape dismisses it, and there was no key
+	 * handler anywhere in the file — so the only way out was clicking the backdrop or finding the
+	 * small × . Keyboard users had to tab for it; anyone expecting the universal gesture just
+	 * pressed a dead key.
+	 *
+	 * Closing the section before the whole modal is what makes it feel right. Escaping out of a
+	 * sub-page straight to the note grid loses your place for no reason, and the back button
+	 * inside a section already works this way, so the two now agree.
+	 *
+	 * Window-level listener rather than an onKeyDown on the dialog, matching
+	 * NoteColorPickerModal and friends: focus may be sitting on any control inside, or on nothing
+	 * at all if the last click landed on a non-focusable element.
+	 */
+	React.useEffect(() => {
+		if (!props.isOpen || typeof window === 'undefined') return;
+		const onKeyDown = (event: KeyboardEvent): void => {
+			if (event.key !== 'Escape') return;
+			if (activeSection) {
+				setActiveSection(null);
+				return;
+			}
+			props.onClose();
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [props.isOpen, props.onClose, activeSection]);
+
 	if (!props.isOpen) return null;
 
 	return (

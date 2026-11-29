@@ -1,5 +1,5 @@
 import { test, expect } from './support/fixtures';
-import { login, switchNoteView, closeModalViaBackdrop } from './support/app';
+import { login, switchNoteView } from './support/app';
 
 /**
  * Journey 2: every top-level render path survives being navigated to.
@@ -85,7 +85,7 @@ test.describe('navigation render paths', () => {
 		}
 	});
 
-	test('preferences opens and closes', async ({ page }) => {
+	test('preferences closes with Escape, one layer at a time', async ({ page }) => {
 		await login(page);
 
 		await page.locator('.avatar-trigger[aria-label="Preferences"]').click();
@@ -97,8 +97,31 @@ test.describe('navigation render paths', () => {
 		// behaves deliberately differently by pointer type.
 		await expect(page.locator('body')).toHaveClass(/body-scroll-locked/);
 
-		await closeModalViaBackdrop(page);
+		/**
+		 * Open a section so there are two layers to escape out of. The LAST section row
+		 * is Support, which is always present and opens an in-modal sub-page — unlike
+		 * User and Appearance, which hand off to entirely separate modals and would
+		 * make this test about something else.
+		 */
+		await page.locator('[class*="sectionButton"]').last().click();
+		/**
+		 * Note the trailing underscore. CSS-module classes come out as
+		 * `_name_<hash>_<line>`, so `[class*="subModal"]` also matches `_subModalBody_`
+		 * and the locator resolves to two elements. Anchoring both underscores pins the
+		 * exact source class while staying immune to the hash.
+		 */
+		const subModal = page.locator('section[class*="_subModal_"]');
+		await expect(subModal).toBeVisible();
 
+		// First Escape closes the section only. Escaping from a sub-page straight out
+		// to the note grid would throw away your place for no reason.
+		await page.keyboard.press('Escape');
+		await expect(subModal).toHaveCount(0);
+		await expect(page.locator('[role="dialog"]').first()).toBeVisible();
+		await expect(page.locator('body')).toHaveClass(/body-scroll-locked/);
+
+		// Second Escape closes Preferences itself.
+		await page.keyboard.press('Escape');
 		await expect(page.locator('body')).not.toHaveClass(/body-scroll-locked/);
 		await expect(page.locator('.app-shell')).toBeVisible();
 	});
