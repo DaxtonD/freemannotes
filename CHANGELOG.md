@@ -2,6 +2,39 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased
+
+Landed on `dev`, not yet in a release. A day spent mostly on scaffolding -- a staging channel, a browser test suite, the first piece carved off the 15,000-line file -- which then immediately paid for itself by finding two bugs we had been shipping for months without noticing.
+
+### Fixed
+
+- **A button on every note card was reading out "note.addReminder" to screen readers.** Not a label, not placeholder text: the literal dotted key, spoken aloud. The translation lookup falls back English -> the key name itself when a key is missing, which means asking for one that does not exist never throws, never logs, and never looks wrong to anyone who can see the screen. The key is `noteMenu.addReminder`; six places asked for `note.addReminder`. Since it is an icon button, the only places the broken text ever surfaced were a tooltip and the accessible name -- which is to say, out loud, to exactly the people least able to shrug it off.
+
+  Found by accident while poking at the DOM for something else, which raised the obvious question of how many others there were. Three resolved nowhere at all (`note.addReminder`, `note.collection`, `note.labels`) and another thirty-two existed only in the hardcoded English fallback table, invisible to us and untranslatable for anyone else. There is now a test that reads all 1,876 of these lookups in the codebase and fails if any of them points at nothing.
+
+- **Escape did nothing in Preferences.** The dialog has announced itself to assistive technology as a modal dialog this whole time, which is a promise that Escape closes it, and there was no key handler in the file at all. You could click the backdrop or hunt for the small x; anyone who reached for the universal gesture just pressed a dead key. It now closes one layer at a time -- an open section first, then the dialog -- which is what the in-section back button already did, so the two finally agree.
+
+### Added
+
+- **Thirty-two strings are now actually in Spanish.** Most of the camera interface -- flash, zoom, lenses, the permission error, "Capture photo" -- plus every one of the move-note warnings, which are the messages that tell you your collections and labels are about to be dropped. All of them lived only in the English fallback table, so they rendered fine for us and there was no entry in the Spanish file that anybody could have translated even if they had noticed.
+
+- **A `:dev` container channel.** `main` publishes `:latest` as before; `dev` now publishes `:dev`, and never touches `:latest`. Work can be tested on real hardware without pushing it to people. Worth knowing if you run two instances: give the second one its own Redis or none at all, because the Yjs cache keys carry nothing that says which environment wrote them. The details are in CONTRIBUTING.md and getting this wrong can corrupt real notes.
+
+- **Browser tests.** Nine end-to-end journeys covering boot, login, every view mode, the sidebar destinations, and a note surviving a reload. Deliberately desktop-only -- we spent a day in July proving that mobile keyboard behaviour does not simulate, and a convincing-looking fake reproduction is worse than none. The useful part is not the assertions but a fixture that fails any test the moment the page throws, which is how the blank-white-screen class of bug actually presents.
+
+### Security
+
+- **Five advisories patched, none of which needed a breaking upgrade.** `ws` 8.19.0 -> 8.23.1 is the one that counted: it is the live socket every browser connects to, with uninitialised memory disclosure and a memory-exhaustion path from tiny fragments. `y-websocket` bundles its own ancient copy that a normal install will not touch, so that one needed an explicit override. Also `markdown-it` (quadratic-time parsing hangs), `@extractus/article-extractor`, and `@tiptap/suggestion`.
+
+  Deliberately skipped: `nodemailer`, which is flagged HIGH for three things our mail code does not do; `xlsx`, which has no published fix because SheetJS left npm entirely and needs a decision rather than a patch; and Excalidraw, where the suggested "fix" is an older version than the one we run.
+
+- **`sharp` 0.34 -> 0.35.** This is the one with teeth, because an uploaded photo goes straight into native image decoders and the CVEs are in there -- four in libvips, two in libheif, one in librsvg. Fine while it is family; a different proposition the moment strangers can upload. **Not yet verified on the container**, only on a developer machine, which is not where it runs.
+
+### Infrastructure
+
+- `dev` and feature branches, with `main` protected against force-pushes and deletion. Contributors should open pull requests against `dev`.
+- The forgot-password dialog moved out of `App.tsx` into its own component. Sixty lines, which is nothing, and that was the point: the method got proven on something harmless first -- write the test against the existing code, watch it pass, move the code, watch the same test pass unchanged. A test written *after* a refactor just agrees with whatever the refactor did.
+
 ## 1.24.2 - 2026-11-27
 
 The release where a shared shopping list stops multiplying. One bug report from a warehouse with no signal, two completely unrelated causes under it, and a two-line fix for the ugly one -- which we only believed after measuring it, because two lines is not what the worst bug in the project is supposed to cost.

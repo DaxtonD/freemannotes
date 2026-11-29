@@ -855,7 +855,24 @@ class YjsPersistenceAdapter {
 	 * Constructs the Redis key for a given doc room name.
 	 * Namespaced under `fn:yjs:<workspaceName>:<docName>`.
 	 *
+	 * **This key says nothing about WHICH INSTANCE wrote it, and that is a trap worth
+	 * knowing about before you point two deployments at one Redis.** Clone a production
+	 * database into a staging one — the obvious thing to do, since you want real data to
+	 * test against — and both environments now have identical workspace and document ids,
+	 * so these keys collide exactly. Staging's writes come back out of the cache as
+	 * authoritative in production, with a 24-hour TTL to think about it. That is live note
+	 * content, silently replaced.
+	 *
+	 * Selecting a different Redis *database number* does not save you either: it isolates
+	 * keys, but pub/sub is instance-wide regardless, so `freemannotes:workspace:metadata`
+	 * (server/workspaceMetadataEvents.js) still cross-broadcasts between the two.
+	 *
+	 * Until this grows a configurable prefix, the answer is a separate Redis per instance,
+	 * or no Redis on the second one — it is only a cache, Postgres is the truth. Written up
+	 * in CONTRIBUTING.md under "Running a staging container alongside production".
+	 *
 	 * @param {string} docName — Yjs room name.
+	 * @param {string} [workspaceId] — Owning workspace; falls back to the adapter's own.
 	 * @returns {string} Redis key string.
 	 */
 	_redisKey(docName, workspaceId) {
