@@ -17,6 +17,13 @@
     "offline": "Estás sin conexión."
   },
   "app": {
+    "addNewDrawing": "Añadir un dibujo nuevo",
+    "chooseView": "Elegir vista de notas",
+    "viewBubble": "Vista de burbujas",
+    "viewCard": "Vista de tarjetas",
+    "viewDetailedList": "Vista de lista detallada",
+    "viewInbox": "Bandeja de entrada",
+    "viewList": "Vista de lista",
     "splashSyncProgress": "{synced} de {total} notas cargadas",
     "splashSlowConnection": "Seguimos esperando al servidor: un momento.",
     "newTextNote": "Nueva nota de texto",
@@ -323,7 +330,14 @@
     "today": "Hoy",
     "tomorrow": "Mañana"
   },
+  "attachments": {
+    "chipLabel": "Adjuntos"
+  },
   "editors": {
+    "decrementCountItem": "Reducir elemento de recuento",
+    "incrementCountItem": "Aumentar elemento de recuento",
+    "makeCountItem": "Convertir en elemento de recuento",
+    "removeCountItem": "Quitar elemento de recuento",
     "newText": "Nueva nota de texto",
     "newChecklist": "Nueva lista",
     "titlePlaceholder": "Título",
@@ -823,6 +837,18 @@
     "useFile": "Elegir una imagen"
   },
   "media": {
+    "cameraFlash": "Flash",
+    "cameraFlashUnavailable": "El flash no está disponible en este dispositivo",
+    "cameraLenses": "Lentes de la cámara",
+    "cameraPermissionDenied": "Se denegó el permiso de la cámara. Habilita el acceso a la cámara e inténtalo de nuevo.",
+    "cameraStarting": "Iniciando la cámara…",
+    "cameraUnavailable": "El acceso a la cámara no está disponible en este dispositivo",
+    "cameraZoom": "Zoom de la cámara",
+    "cameraZoomUnavailable": "El zoom no está disponible en este dispositivo",
+    "cancelCamera": "Cancelar cámara",
+    "capturePhoto": "Capturar foto",
+    "capturingPhoto": "Capturando…",
+    "takePhoto": "Tomar foto",
     "summaryEmpty": "Todavía no hay imágenes adjuntas",
     "imageSingular": "imagen",
     "imagePlural": "imágenes",
@@ -973,6 +999,12 @@
     "workspaceNotYetSyncedOffline": "Este espacio de trabajo aún no ha terminado de sincronizarse en este dispositivo. Conéctate a internet para cargarlo."
   },
   "workspace": {
+    "moveNoteWarningCollection": "Se eliminará la asignación de colección actual.",
+    "moveNoteWarningCollectionNamed": "Se eliminará la asignación de la colección \"{name}\".",
+    "moveNoteWarningDescription": "Las colecciones y las etiquetas pertenecen al espacio de trabajo actual. Al mover esta nota se borrarán esas asignaciones en el espacio de trabajo de destino.",
+    "moveNoteWarningLabelsCount": "Se eliminarán {count} asignaciones de etiquetas.",
+    "moveNoteWarningLabelsNamed": "Se eliminarán estas asignaciones de etiquetas: {names}.",
+    "moveNoteWarningTitle": "Se eliminarán los metadatos específicos del espacio de trabajo",
     "title": "Espacios de trabajo",
     "sidebarTitle": "Espacio de trabajo",
     "personal": "Personal",
@@ -1092,6 +1124,8 @@
     "contributorsEmpty": "¡Sé el primero en apoyar Freeman Notes!"
   },
   "share": {
+    "duplicateCollaborator": "Este colaborador ya tiene acceso o una invitaci\u00f3n pendiente.",
+    "generateNew": "Generar enlace nuevo",
     "trashSharedTitle": "Enviar esta nota a la papelera finaliza la colaboraci\u00f3n",
     "trashSharedWho": "{names} perder\u00e1n el acceso a esta nota de inmediato.",
     "trashSharedWhoOverflow": "{names} y {count} m\u00e1s",

@@ -17,6 +17,13 @@
     "offline": "You are offline."
   },
   "app": {
+    "addNewDrawing": "Add a new drawing",
+    "chooseView": "Choose note view",
+    "viewBubble": "Bubble view",
+    "viewCard": "Card view",
+    "viewDetailedList": "Detailed list view",
+    "viewInbox": "Inbox",
+    "viewList": "List view",
     "splashSyncProgress": "{synced} of {total} notes loaded",
     "splashSlowConnection": "Still waiting on the server — hang on.",
     "newTextNote": "New Text Note",
@@ -323,7 +330,14 @@
     "today": "Today",
     "tomorrow": "Tomorrow"
   },
+  "attachments": {
+    "chipLabel": "Attachments"
+  },
   "editors": {
+    "decrementCountItem": "Decrease count item",
+    "incrementCountItem": "Increase count item",
+    "makeCountItem": "Make count item",
+    "removeCountItem": "Remove count item",
     "newText": "New Text Note",
     "newChecklist": "New Checklist Note",
     "titlePlaceholder": "Title",
@@ -823,6 +837,18 @@
     "useFile": "Choose an image"
   },
   "media": {
+    "cameraFlash": "Flash",
+    "cameraFlashUnavailable": "Flash is unavailable on this device",
+    "cameraLenses": "Camera lenses",
+    "cameraPermissionDenied": "Camera permission was denied. Enable camera access and try again.",
+    "cameraStarting": "Starting camera…",
+    "cameraUnavailable": "Camera access is unavailable on this device",
+    "cameraZoom": "Camera zoom",
+    "cameraZoomUnavailable": "Zoom is unavailable on this device",
+    "cancelCamera": "Cancel camera",
+    "capturePhoto": "Capture photo",
+    "capturingPhoto": "Capturing…",
+    "takePhoto": "Take Photo",
     "summaryEmpty": "No images attached yet",
     "imageSingular": "image",
     "imagePlural": "images",
@@ -974,6 +1000,12 @@
     "workspaceNotYetSyncedOffline": "This workspace hasn't finished syncing to this device yet. Connect to the internet to load it."
   },
   "workspace": {
+    "moveNoteWarningCollection": "The current collection assignment will be removed.",
+    "moveNoteWarningCollectionNamed": "The collection assignment \"{name}\" will be removed.",
+    "moveNoteWarningDescription": "Collections and labels belong to the current workspace. Moving this note will clear those assignments in the destination workspace.",
+    "moveNoteWarningLabelsCount": "{count} label assignments will be removed.",
+    "moveNoteWarningLabelsNamed": "These label assignments will be removed: {names}.",
+    "moveNoteWarningTitle": "Workspace-specific metadata will be removed",
     "title": "Workspaces",
     "sidebarTitle": "Workspace",
     "personal": "Personal",
@@ -1093,6 +1125,8 @@
     "contributorsEmpty": "Be the first to support Freeman Notes!"
   },
   "share": {
+    "duplicateCollaborator": "This collaborator already has access or a pending invite.",
+    "generateNew": "Generate new link",
     "trashSharedTitle": "Trashing this note ends the collaboration",
     "trashSharedWho": "{names} will lose access to this note immediately.",
     "trashSharedWhoOverflow": "{names} and {count} others",

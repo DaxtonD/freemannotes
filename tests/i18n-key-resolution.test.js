@@ -123,38 +123,9 @@ function scanCallSites() {
  * gets shorter.
  */
 const FALLBACK_ONLY_BASELINE = [
-	'app.addNewDrawing',
-	'app.chooseView',
-	'app.viewBubble',
-	'app.viewCard',
-	'app.viewDetailedList',
-	'app.viewInbox',
-	'app.viewList',
-	'attachments.chipLabel',
-	'editors.decrementCountItem',
-	'editors.incrementCountItem',
-	'editors.makeCountItem',
-	'editors.removeCountItem',
-	'media.cameraFlash',
-	'media.cameraFlashUnavailable',
-	'media.cameraLenses',
-	'media.cameraPermissionDenied',
-	'media.cameraStarting',
-	'media.cameraUnavailable',
-	'media.cameraZoom',
-	'media.cameraZoomUnavailable',
-	'media.cancelCamera',
-	'media.capturePhoto',
-	'media.capturingPhoto',
-	'media.takePhoto',
-	'share.duplicateCollaborator',
-	'share.generateNew',
-	'workspace.moveNoteWarningCollection',
-	'workspace.moveNoteWarningCollectionNamed',
-	'workspace.moveNoteWarningDescription',
-	'workspace.moveNoteWarningLabelsCount',
-	'workspace.moveNoteWarningLabelsNamed',
-	'workspace.moveNoteWarningTitle',
+	// Empty, and worth keeping that way. It started at 32 — most of the camera UI, the
+	// move-note warnings and the view switcher — all of which rendered English to
+	// Spanish users with no locale entry that could ever have been translated.
 ];
 
 describe('i18n key resolution', () => {
