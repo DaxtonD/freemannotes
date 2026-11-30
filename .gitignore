@@ -91,6 +91,9 @@ legal-review/
 # Session handoff briefing + its state dump - local workflow tooling, not project code.
 HANDOFF.md
 scripts/handoff-state.cjs
+# What to test on the :dev container before dev merges to main, keyed by commit.
+# Describes the current dev/main gap, so it is reset after each merge.
+DEV-TEST-CHECKLIST.md
 
 # Playwright output. Traces and screenshots from a failed e2e run are big, binary
 # and only meaningful on the machine that produced them.
