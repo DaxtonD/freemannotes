@@ -58,6 +58,7 @@ class DrawingEditorErrorBoundary extends React.Component<
 import { UserManagementModal } from './components/Admin/UserManagementModal';
 import { UserRegistrationInviteModal } from './components/Admin/UserRegistrationInviteModal';
 import { ForgotPasswordModal } from './components/Auth/ForgotPasswordModal';
+import { ResetPasswordModal } from './components/Auth/ResetPasswordModal';
 import { PreferencesModal } from './components/Preferences/PreferencesModal';
 import { AppearanceModal } from './components/Preferences/AppearanceModal';
 import { UserModal } from './components/Preferences/UserModal';
@@ -1632,15 +1633,12 @@ export function App(): React.JSX.Element {
 	// state belongs to ForgotPasswordModal, which is mounted only while open — see
 	// the note in that file about why that is what makes the seeding work.
 	const [forgotPasswordOpen, setForgotPasswordOpen] = React.useState(false);
+	// Same arrangement for the reset-link dialog: App holds only the token, which
+	// doubles as "is it open". Everything typed into it lives in ResetPasswordModal.
 	const [passwordResetToken, setPasswordResetToken] = React.useState<string | null>(() => {
 		if (typeof window === 'undefined') return null;
 		return new URL(window.location.href).searchParams.get('resetPassword');
 	});
-	const [resetPassword, setResetPassword] = React.useState('');
-	const [resetPasswordConfirm, setResetPasswordConfirm] = React.useState('');
-	const [resetPasswordBusy, setResetPasswordBusy] = React.useState(false);
-	const [resetPasswordMessage, setResetPasswordMessage] = React.useState<string | null>(null);
-	const [resetPasswordError, setResetPasswordError] = React.useState<string | null>(null);
 	const [authUserId, setAuthUserId] = React.useState<string | null>(() => cachedAuth?.userId ?? null);
 	const [authUserRole, setAuthUserRole] = React.useState<GlobalUserRole | null>(() => cachedAuth?.role ?? null);
 	const [authProfileImage, setAuthProfileImage] = React.useState<string | null>(() => cachedAuth?.profileImage ?? null);
@@ -9359,10 +9357,6 @@ export function App(): React.JSX.Element {
 		const url = new URL(window.location.href);
 		const nextToken = url.searchParams.get('resetPassword');
 		setPasswordResetToken(nextToken);
-		setResetPassword('');
-		setResetPasswordConfirm('');
-		setResetPasswordError(null);
-		setResetPasswordMessage(null);
 	}, []);
 
 	React.useEffect(() => {
@@ -9653,45 +9647,6 @@ export function App(): React.JSX.Element {
 		return () => window.clearTimeout(timerId);
 	}, [authBusy]);
 
-	const submitPasswordReset = React.useCallback(async () => {
-		if (resetPasswordBusy || !passwordResetToken) return;
-		if (resetPassword !== resetPasswordConfirm) {
-			setResetPasswordError('Passwords do not match');
-			return;
-		}
-		if (getPasswordStrengthScore(resetPassword) < 2) {
-			setResetPasswordError('Password is too weak');
-			return;
-		}
-		setResetPasswordBusy(true);
-		setResetPasswordError(null);
-		setResetPasswordMessage(null);
-		try {
-			const res = await fetch('/api/auth/reset-password', {
-				method: 'POST',
-				credentials: 'include',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ token: passwordResetToken, password: resetPassword }),
-			});
-			const body = await res.json().catch(() => null);
-			if (!res.ok) {
-				setResetPasswordError(typeof body?.error === 'string' ? body.error : 'Unable to reset password');
-				return;
-			}
-			setResetPasswordMessage(typeof body?.message === 'string' ? body.message : 'Password updated successfully');
-			setAuthMode('login');
-			setAuthPassword('');
-			setAuthPasswordConfirm('');
-			window.setTimeout(() => {
-				clearPasswordResetTokenFromUrl();
-			}, 1200);
-		} catch {
-			setResetPasswordError('Unable to reset password');
-		} finally {
-			setResetPasswordBusy(false);
-		}
-	}, [clearPasswordResetTokenFromUrl, passwordResetToken, resetPassword, resetPasswordBusy, resetPasswordConfirm]);
-
 	const handleSaveUserAvatar = React.useCallback(
 		async ({ imageUrl, crop }: { imageUrl: string; crop: CropAreaPixels | null }) => {
 			if (userModalBusy) return;
@@ -9980,50 +9935,15 @@ export function App(): React.JSX.Element {
 					/>
 				) : null}
 				{passwordResetToken ? (
-					<div className="auth-modal-backdrop" role="presentation" onClick={() => clearPasswordResetTokenFromUrl()}>
-						<div className="auth-modal" role="dialog" aria-modal="true" aria-label="Choose a new password" onClick={(event) => event.stopPropagation()}>
-							<form onSubmit={(e) => e.preventDefault()}>
-							<div className="auth-modal-title">Choose a new password</div>
-							<div className="auth-modal-copy">This secure link lets you set a new password for your FreemanNotes account.</div>
-							<label className="auth-label">
-								New password
-								<input
-									type="password"
-									autoComplete="new-password"
-									value={resetPassword}
-									onChange={(e) => setResetPassword(e.target.value)}
-									disabled={resetPasswordBusy}
-									required
-								/>
-							</label>
-							<div className="auth-password-strength" aria-live="polite">
-								<div className="auth-password-strength-bar" aria-hidden="true">
-									<span className={`auth-password-strength-fill auth-password-strength-${getPasswordStrengthLabel(resetPassword).toLowerCase()}`} style={{ width: `${Math.max(8, getPasswordStrengthScore(resetPassword) * 25)}%` }} />
-								</div>
-								<div className="auth-password-strength-copy">Password strength: {getPasswordStrengthLabel(resetPassword)}</div>
-							</div>
-							<label className="auth-label">
-								Confirm password
-								<input
-									type="password"
-									autoComplete="new-password"
-									value={resetPasswordConfirm}
-									onChange={(e) => setResetPasswordConfirm(e.target.value)}
-									disabled={resetPasswordBusy}
-									required
-								/>
-							</label>
-							{resetPasswordError ? <div className="auth-error">{resetPasswordError}</div> : null}
-							{resetPasswordMessage ? <div className="auth-success">{resetPasswordMessage}</div> : null}
-							<div className="auth-modal-actions">
-								<button type="button" className="auth-secondary-button" onClick={() => clearPasswordResetTokenFromUrl()} disabled={resetPasswordBusy}>Cancel</button>
-								<button type="button" onClick={() => void submitPasswordReset()} disabled={resetPasswordBusy || !resetPassword || !resetPasswordConfirm}>
-									{resetPasswordBusy ? 'Updating…' : 'Update password'}
-								</button>
-							</div>
-							</form>
-						</div>
-					</div>
+					<ResetPasswordModal
+						token={passwordResetToken}
+						onClose={clearPasswordResetTokenFromUrl}
+						onPasswordUpdated={() => {
+							setAuthMode('login');
+							setAuthPassword('');
+							setAuthPasswordConfirm('');
+						}}
+					/>
 				) : null}
 			</div>
 		</div>

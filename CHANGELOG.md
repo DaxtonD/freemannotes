@@ -20,7 +20,7 @@ Landed on `dev`, not yet in a release. A day spent mostly on scaffolding -- a st
 
 - **A `:dev` container channel.** `main` publishes `:latest` as before; `dev` now publishes `:dev`, and never touches `:latest`. Work can be tested on real hardware without pushing it to people. Worth knowing if you run two instances: give the second one its own Redis or none at all, because the Yjs cache keys carry nothing that says which environment wrote them. The details are in CONTRIBUTING.md and getting this wrong can corrupt real notes.
 
-- **Browser tests.** Nine end-to-end journeys covering boot, login, every view mode, the sidebar destinations, and a note surviving a reload. Deliberately desktop-only -- we spent a day in July proving that mobile keyboard behaviour does not simulate, and a convincing-looking fake reproduction is worse than none. The useful part is not the assertions but a fixture that fails any test the moment the page throws, which is how the blank-white-screen class of bug actually presents.
+- **Browser tests.** Thirteen end-to-end journeys covering boot, login, every view mode, the sidebar destinations, the password-reset link, and a note surviving a reload. Deliberately desktop-only -- we spent a day in July proving that mobile keyboard behaviour does not simulate, and a convincing-looking fake reproduction is worse than none. The useful part is not the assertions but a fixture that fails any test the moment the page throws, which is how the blank-white-screen class of bug actually presents.
 
 ### Security
 
@@ -36,6 +36,7 @@ Landed on `dev`, not yet in a release. A day spent mostly on scaffolding -- a st
 
 - `dev` and feature branches, with `main` protected against force-pushes and deletion. Contributors should open pull requests against `dev`.
 - The forgot-password dialog moved out of `App.tsx` into its own component. Sixty lines, which is nothing, and that was the point: the method got proven on something harmless first -- write the test against the existing code, watch it pass, move the code, watch the same test pass unchanged. A test written *after* a refactor just agrees with whatever the refactor did.
+- The reset-password dialog followed it out, by the same method. Four new journeys first, each run ten times against the old inline code, then the move, then the same four another ten times each, untouched. `App.tsx` is down to 15,165 lines. The one that took thought was the success path, which would change the test account's real password on every run if done honestly, so that single journey fakes the server's "yes" and the other three talk to the real thing.
 
 ## 1.24.2 - 2026-11-27
 
