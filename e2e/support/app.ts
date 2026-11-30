@@ -29,9 +29,16 @@ export function requireTestCredentials(): { email: string; password: string } {
 /**
  * Dismisses the "Install Freeman Notes" PWA prompt if it is on screen.
  *
- * This has to be tolerant of the prompt simply not appearing. Whether it shows
- * depends on install state and on a previous dismissal being remembered, so a test
- * that *requires* it to be there is a test that fails on the second run.
+ * Against the suite's normal target (`npm run dev` in a plain browser tab) this
+ * never finds anything, and that is measured, not assumed: `initPwa()` returns
+ * before it starts listening for the browser's `beforeinstallprompt` in exactly
+ * that situation, so the prompt cannot appear at all, even when a test dispatches
+ * the event itself. It stays because pointing the suite at a production build
+ * would bring the prompt back, and then it would cover the first click after login.
+ *
+ * The same fact is why the install prompt has no journey of its own and was left
+ * in App.tsx: there is no way to watch it work under dev without changing what
+ * the app does under dev.
  */
 export async function dismissPwaInstallPromptIfPresent(page: Page): Promise<void> {
 	const dismiss = page.locator('.pwa-install-btn-secondary');
