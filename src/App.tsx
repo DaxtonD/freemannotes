@@ -57,6 +57,8 @@ class DrawingEditorErrorBoundary extends React.Component<
 import { UserManagementModal } from './components/Admin/UserManagementModal';
 import { UserRegistrationInviteModal } from './components/Admin/UserRegistrationInviteModal';
 import { AuthGate } from './components/Auth/AuthGate';
+import { InviteRouteScreen, type InviteRouteState } from './components/ExternalRoute/InviteRouteScreen';
+import { ShareRouteScreen, type ShareRouteState } from './components/ExternalRoute/ShareRouteScreen';
 import { useRegisterAvatar } from './components/Auth/RegisterAvatarPicker';
 import { PreferencesModal } from './components/Preferences/PreferencesModal';
 import { AppearanceModal } from './components/Preferences/AppearanceModal';
@@ -1505,21 +1507,11 @@ export function App(): React.JSX.Element {
 	const startupHydration = useStartupHydration();
 	const { t, locale, locales, setLocale } = useI18n();
 	const [externalRoute, setExternalRoute] = React.useState<ExternalRoute | null>(() => readExternalRoute());
-	const [inviteRouteState, setInviteRouteState] = React.useState<{ status: 'idle' | 'accepting' | 'error'; message: string | null }>({
+	const [inviteRouteState, setInviteRouteState] = React.useState<InviteRouteState>({
 		status: 'idle',
 		message: null,
 	});
-	const [shareRouteState, setShareRouteState] = React.useState<{
-		// 'choose' is where a note share waits for you to say where it should go. Accepting used to
-		// happen the instant the link opened, which is why a link accept never asked and an
-		// invitation accept always did.
-		status: 'idle' | 'loading' | 'choose' | 'accepting' | 'ready' | 'error';
-		message: string | null;
-		label: string | null;
-		entityType: 'note' | 'workspace' | null;
-		openWorkspaceId: string | null;
-		openNoteId: string | null;
-	}>({
+	const [shareRouteState, setShareRouteState] = React.useState<ShareRouteState>({
 		status: 'idle',
 		message: null,
 		label: null,
@@ -9744,31 +9736,14 @@ export function App(): React.JSX.Element {
 	);
 
 	const inviteRouteView = (
-		<div className="auth-shell">
-			<div className="auth-card">
-				<div className="auth-title">{t('invite.joinTitle')}</div>
-				<div className="auth-subtitle">
-					{inviteRouteState.status === 'accepting' ? t('invite.accepting') : t('invite.joinDescription')}
-				</div>
-				{inviteRouteState.message ? <div className="auth-error">{inviteRouteState.message}</div> : null}
-				<div className="auth-mode-row">
-					{inviteRouteState.status === 'error' ? (
-						<button
-							type="button"
-							onClick={() => {
-								setInviteRouteState({ status: 'idle', message: null });
-								setInviteAttemptKey((value) => value + 1);
-							}}
-						>
-							{t('share.refresh')}
-						</button>
-					) : null}
-					<button type="button" onClick={handleExitExternalRoute}>
-						{t('share.backToApp')}
-					</button>
-				</div>
-			</div>
-		</div>
+		<InviteRouteScreen
+			state={inviteRouteState}
+			onRetry={() => {
+				setInviteRouteState({ status: 'idle', message: null });
+				setInviteAttemptKey((value) => value + 1);
+			}}
+			onBack={handleExitExternalRoute}
+		/>
 	);
 
 	const handleOpenSharedEntity = React.useCallback(async () => {
@@ -9822,61 +9797,23 @@ export function App(): React.JSX.Element {
 	}, [t]);
 
 	const shareRouteView = (
-		<div className="auth-shell">
-			<div className="auth-card">
-				<div className="auth-title">{shareRouteState.label || 'Shared item'}</div>
-				<div className="auth-subtitle">
-					{shareRouteState.status === 'loading'
-						? 'Verifying share link…'
-						: shareRouteState.status === 'choose'
-							? t('share.whereShouldItGo')
-						: shareRouteState.status === 'accepting'
-							? t('share.accepting')
-						: shareRouteState.entityType === 'workspace'
-							? 'Workspace sharing'
-							: 'Note sharing'}
-				</div>
-				{shareRouteState.message ? <div className={shareRouteState.status === 'error' ? 'auth-error' : 'auth-hint'}>{shareRouteState.message}</div> : null}
-				<div className="auth-mode-row">
-					{shareRouteState.status === 'error' ? (
-						<button
-							type="button"
-							onClick={() => {
-								setShareRouteState({
-									status: 'idle',
-									message: null,
-									label: null,
-									entityType: null,
-									openWorkspaceId: null,
-									openNoteId: null,
-								});
-								setShareAttemptKey((value) => value + 1);
-							}}
-						>
-							{t('share.refresh')}
-						</button>
-					) : null}
-					{shareRouteState.status === 'choose' ? (
-						<>
-							<button type="button" onClick={() => void acceptSharedNoteInto('personal')}>
-								{t('share.placeInPersonal')}
-							</button>
-							<button type="button" onClick={() => void acceptSharedNoteInto('shared')}>
-								{t('share.placeInSharedWithMe')}
-							</button>
-						</>
-					) : null}
-					{shareRouteState.status === 'ready' ? (
-						<button type="button" onClick={() => void handleOpenSharedEntity()}>
-							Open {shareRouteState.entityType === 'workspace' ? 'workspace' : 'note'}
-						</button>
-					) : null}
-					<button type="button" onClick={handleExitExternalRoute}>
-						{t('share.backToApp')}
-					</button>
-				</div>
-			</div>
-		</div>
+		<ShareRouteScreen
+			state={shareRouteState}
+			onRetry={() => {
+				setShareRouteState({
+					status: 'idle',
+					message: null,
+					label: null,
+					entityType: null,
+					openWorkspaceId: null,
+					openNoteId: null,
+				});
+				setShareAttemptKey((value) => value + 1);
+			}}
+			onAccept={(target) => void acceptSharedNoteInto(target)}
+			onOpen={() => void handleOpenSharedEntity()}
+			onBack={handleExitExternalRoute}
+		/>
 	);
 
 	const themeOptions = React.useMemo(() => {

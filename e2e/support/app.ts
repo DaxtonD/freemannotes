@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 
 /**
  * Shared helpers for driving the app.
@@ -74,6 +74,48 @@ export async function login(page: Page): Promise<void> {
 
 	await dismissPwaInstallPromptIfPresent(page);
 	await waitForSplashToClear(page);
+}
+
+/**
+ * The session cookies from this worker's last real sign-in. Module state, so it
+ * lives exactly as long as the worker process: a failed test restarts the worker,
+ * which throws it away and makes the next test sign in properly.
+ */
+let reusableSessionCookies: Awaited<ReturnType<BrowserContext['cookies']>> | null = null;
+
+/**
+ * Signs in once per worker, then hands later tests the same session cookie
+ * instead of typing the password again.
+ *
+ * Exists because the server allows 30 sign-ins per 15 minutes per IP
+ * (`loginLimiter`, server/authRouter.js), and a carve's journey runs ten times
+ * over. Five signed-in tests at `--repeat-each=10` is fifty sign-ins: the first 25
+ * tests passed, and every one after that "failed" on a sign-in screen saying
+ * "Too many requests", which looks exactly like a broken app.
+ *
+ * Use plain `login()` in a journey that is ABOUT signing in. Use this one where
+ * signing in is only how you get to the screen being tested. It still checks
+ * that the app shell really appears, and if the reused cookie has stopped
+ * working it falls back to a real sign-in rather than failing on a stale one.
+ */
+export async function loginReusingSession(page: Page): Promise<void> {
+	if (reusableSessionCookies) {
+		await page.context().addCookies(reusableSessionCookies);
+		await page.goto('/');
+
+		const shell = page.locator('.app-shell');
+		const signInForm = page.locator('form.auth-form');
+		await expect(shell.or(signInForm)).toBeVisible({ timeout: 30_000 });
+		if (await shell.isVisible()) {
+			await dismissPwaInstallPromptIfPresent(page);
+			await waitForSplashToClear(page);
+			return;
+		}
+		reusableSessionCookies = null;
+	}
+
+	await login(page);
+	reusableSessionCookies = await page.context().cookies();
 }
 
 /**
