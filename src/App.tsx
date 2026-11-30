@@ -1,7 +1,6 @@
 import React from 'react';
 import * as ReactDOM from 'react-dom';
 import type * as Y from 'yjs';
-import Cropper from 'react-easy-crop';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import {
@@ -59,6 +58,7 @@ import { UserManagementModal } from './components/Admin/UserManagementModal';
 import { UserRegistrationInviteModal } from './components/Admin/UserRegistrationInviteModal';
 import { ForgotPasswordModal } from './components/Auth/ForgotPasswordModal';
 import { ResetPasswordModal } from './components/Auth/ResetPasswordModal';
+import { RegisterAvatarPicker, useRegisterAvatar } from './components/Auth/RegisterAvatarPicker';
 import { PreferencesModal } from './components/Preferences/PreferencesModal';
 import { AppearanceModal } from './components/Preferences/AppearanceModal';
 import { UserModal } from './components/Preferences/UserModal';
@@ -1787,10 +1787,10 @@ export function App(): React.JSX.Element {
 	// can read the latest value without capturing a stale closure.
 	const authOfflineModeRef = React.useRef(authOfflineMode);
 	authOfflineModeRef.current = authOfflineMode;
-	const [registerAvatarUrl, setRegisterAvatarUrl] = React.useState<string | null>(null);
-	const [registerAvatarCrop, setRegisterAvatarCrop] = React.useState({ x: 0, y: 0 });
-	const [registerAvatarZoom, setRegisterAvatarZoom] = React.useState(1);
-	const [registerAvatarAreaPixels, setRegisterAvatarAreaPixels] = React.useState<CropAreaPixels | null>(null);
+	// The sign-up photo's state lives in this hook, called here so it lives as long
+	// as App does; the sign-up submit below reads its url and areaPixels. Why it is
+	// a hook and not a self-contained component is in RegisterAvatarPicker.tsx.
+	const registerAvatar = useRegisterAvatar(authMode === 'register');
 	const authPasswordStrengthScore = React.useMemo(() => getPasswordStrengthScore(authPassword), [authPassword]);
 	const authPasswordStrengthLabel = React.useMemo(() => getPasswordStrengthLabel(authPassword), [authPassword]);
 	const [isSidebarCollapsed, setIsSidebarCollapsed] = React.useState(false);
@@ -9336,23 +9336,6 @@ export function App(): React.JSX.Element {
 	}, [authWorkspaceId, pendingRestoredSharedFolder, sidebarWorkspaces]);
 
 	React.useEffect(() => {
-		// Switching away from registration should clear any staged avatar/crop state
-		// so we don't accidentally upload a stale image on a later register attempt.
-		if (authMode !== 'register') {
-			setRegisterAvatarUrl(null);
-			setRegisterAvatarAreaPixels(null);
-		}
-	}, [authMode]);
-
-	React.useEffect(() => {
-		// Prevent object URL leaks when the chosen avatar file changes or when the
-		// component unmounts.
-		return () => {
-			if (registerAvatarUrl) URL.revokeObjectURL(registerAvatarUrl);
-		};
-	}, [registerAvatarUrl]);
-
-	React.useEffect(() => {
 		if (typeof window === 'undefined') return;
 		const url = new URL(window.location.href);
 		const nextToken = url.searchParams.get('resetPassword');
@@ -9521,9 +9504,9 @@ export function App(): React.JSX.Element {
 			// Optional post-register avatar upload.
 			// Delay this until after /api/auth/me succeeds so the fresh session cookie is
 			// definitely active before the multipart upload hits the authenticated route.
-			if (authMode === 'register' && registerAvatarUrl) {
+			if (authMode === 'register' && registerAvatar.url) {
 				try {
-					const blob = await getAvatarUploadBlob(registerAvatarUrl, registerAvatarAreaPixels, 256);
+					const blob = await getAvatarUploadBlob(registerAvatar.url, registerAvatar.areaPixels, 256);
 					const form = new FormData();
 					form.append('file', blob, 'avatar.png');
 					const uploadRes = await fetchWithTimeout('/api/user/profile-image', {
@@ -9635,7 +9618,7 @@ export function App(): React.JSX.Element {
 		} finally {
 			setAuthBusy(false);
 		}
-	}, [authBusy, authEmail, authMode, authName, authPassword, authPasswordConfirm, authPasswordStrengthScore, clearRegistrationInviteFromUrl, deviceId, manager, primeAuthenticatedThemeBeforeWorkspaceLoad, registerAvatarAreaPixels, registerAvatarUrl, registrationInviteToken, showBriefDialog, t]);
+	}, [authBusy, authEmail, authMode, authName, authPassword, authPasswordConfirm, authPasswordStrengthScore, clearRegistrationInviteFromUrl, deviceId, manager, primeAuthenticatedThemeBeforeWorkspaceLoad, registerAvatar.areaPixels, registerAvatar.url, registrationInviteToken, showBriefDialog, t]);
 
 	React.useEffect(() => {
 		if (typeof window === 'undefined') return;
@@ -9785,63 +9768,7 @@ export function App(): React.JSX.Element {
 						</label>
 					) : null}
 					{authMode === 'register' ? (
-						<div className="auth-avatar">
-							<label className="auth-label">
-								Profile photo (optional)
-								<input
-									type="file"
-									accept="image/*"
-									disabled={authBusy || authStatus === 'loading'}
-									onChange={(e) => {
-										const file = e.currentTarget.files && e.currentTarget.files[0] ? e.currentTarget.files[0] : null;
-										if (!file) {
-											setRegisterAvatarUrl(null);
-											setRegisterAvatarAreaPixels(null);
-											return;
-										}
-										const url = URL.createObjectURL(file);
-										setRegisterAvatarUrl(url);
-										setRegisterAvatarZoom(1);
-										setRegisterAvatarCrop({ x: 0, y: 0 });
-										setRegisterAvatarAreaPixels(null);
-									}}
-								/>
-							</label>
-							{registerAvatarUrl ? (
-								<div className="auth-avatar-crop">
-									<div className="auth-avatar-cropper">
-										<Cropper
-											image={registerAvatarUrl}
-											crop={registerAvatarCrop}
-											zoom={registerAvatarZoom}
-											aspect={1}
-											onCropChange={setRegisterAvatarCrop}
-											onZoomChange={setRegisterAvatarZoom}
-											onCropComplete={(_area, areaPixels) => {
-												setRegisterAvatarAreaPixels({
-													width: areaPixels.width,
-													height: areaPixels.height,
-													x: areaPixels.x,
-													y: areaPixels.y,
-												});
-											}}
-										/>
-									</div>
-									<label className="auth-avatar-zoom">
-										Zoom
-										<input
-											type="range"
-											min={1}
-											max={3}
-											step={0.1}
-											value={registerAvatarZoom}
-											onChange={(e) => setRegisterAvatarZoom(Number(e.target.value))}
-											disabled={authBusy || authStatus === 'loading'}
-										/>
-									</label>
-								</div>
-							) : null}
-						</div>
+						<RegisterAvatarPicker avatar={registerAvatar} disabled={authBusy || authStatus === 'loading'} />
 					) : null}
 					<label className="auth-label">
 						Password

@@ -43,6 +43,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [iOS](#ios)
   - [Browser extension](#browser-extension)
   - [Adding or changing conversion logic](#adding-or-changing-conversion-logic)
+- [Moving Code Out of App.tsx](#moving-code-out-of-apptsx)
 - [Running Tests](#running-tests)
 
 ---
@@ -2137,6 +2138,39 @@ If you add a new conversion function:
 4. Update each platform to call the new function if needed
 
 ---
+
+## Moving Code Out of App.tsx
+
+`src/App.tsx` is around 15,000 lines and was never meant to be. The project's rule from the start
+was component-scoped files, and it slipped. It is being taken apart one self-contained piece at a
+time ("carved"), and the method matters more than the speed:
+
+1. **Pick a cluster that only talks to itself.** State names group by subject (`auth*`,
+   `bubble*`, `import*`), and a group nothing else reads is the easy case.
+2. **Write the end-to-end journey against the existing code first**, and run it with
+   `--repeat-each=10`. A test written after the move only proves the move agrees with itself.
+3. **Move the code and change nothing else.** No rewording, no translation fixes, no tidying,
+   however tempting. A move with a behaviour change mixed in is a diff nobody can check. Those
+   fixes get their own commits.
+4. **Run the same journey, unedited, ten more times**, then the unit tests, the type-check error
+   set and the build.
+
+**Component or hook? It depends on whether App reads the state.**
+
+- If nothing outside the piece needs its state (the two password dialogs), make it a component
+  that owns its state, and have App mount it only while it's open. Fresh state on every open,
+  with no reset logic to forget.
+- If App needs the result (the sign-up photo, which App's submit uploads), keep the state in a
+  custom hook that App calls, and make the component plain markup that takes the hook's value.
+  The tempting alternative, a component that owns the state and reports it upward, leaves two
+  copies of the same thing, and they will disagree eventually. For the photo, that meant a
+  released picture still referenced in App and an "upload failed" error for someone who never
+  picked one.
+
+Hooks inside a custom hook still run as part of App's render, so React sees the same hooks in the
+same order either way. Call the custom hook where the original `useState` calls were. **Never move
+it below App's early `return`s**: that changes the hook count between renders (React error #310),
+and the result is a blank white screen.
 
 ## Running Tests
 
