@@ -124,6 +124,22 @@ someone else's dependency is a gamble with no upside here — in the browser tha
 at all, since `y-websocket` uses the native `WebSocket` there. If you ever remove the override,
 `npm audit` will start reporting `ws` again and that is the reason why.
 
+**`xlsx` comes from SheetJS's own CDN, not the npm registry — so install needs `cdn.sheetjs.com`
+reachable.** SheetJS stopped publishing to npm at 0.18.5, and that version has two HIGH advisories
+(prototype pollution, fixed in 0.19.3; a ReDoS, fixed in 0.20.2). It matters here more than most:
+the server runs it on spreadsheets that users upload, so a crafted file goes straight into the
+parser, and a ReDoS in Node stalls the whole server, not one request. `package.json` therefore names
+the vendor tarball by URL, and the lockfile pins its SHA-512, so a build fails rather than installing
+anything that doesn't match. Two consequences:
+
+- **Do not run `npm install xlsx`** (or accept a bot PR that "updates" it from the registry). It
+  quietly replaces the patched build with the vulnerable one and nothing breaks.
+  `tests/note-document-workbook.test.js` checks the installed version and fails if this happens.
+- **To upgrade,** check `https://cdn.sheetjs.com/` for the newest version and install its URL:
+  `npm install https://cdn.sheetjs.com/xlsx-<version>/xlsx-<version>.tgz --legacy-peer-deps`.
+  The same test file round-trips `.xlsx`, `.xls` and `.ods` through the real extractor, which is
+  how you find out whether the upgrade still reads everything we accept.
+
 Copy the config templates:
 
 ```bash
