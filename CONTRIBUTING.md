@@ -2166,6 +2166,12 @@ time ("carved"), and the method matters more than the speed:
   copies of the same thing, and they will disagree eventually. For the photo, that meant a
   released picture still referenced in App and an "upload failed" error for someone who never
   picked one.
+- If App reads only *whether it's open* (to highlight the button that opened it, say), App keeps
+  that, and everything that exists only while it's open moves into the component: refs,
+  document-level listeners, positioning. The Bubble view colour picker is the example. Its
+  outside-click listener used to sit in App behind an `if (!open) return`; in the component it is
+  attached on mount and removed on unmount, which is the same thing said by React instead of by
+  hand.
 
 Hooks inside a custom hook still run as part of App's render, so React sees the same hooks in the
 same order either way. Call the custom hook where the original `useState` calls were. **Never move

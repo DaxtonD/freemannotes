@@ -323,7 +323,8 @@ import { readWorkspaceListLocalCache, writeWorkspaceListLocalCache, clearWorkspa
 import { clearWorkspaceSelectionCache, readWorkspaceSelectionCache, writeWorkspaceSelectionCache } from './core/workspaceSelectionCache';
 import { type ViewMode, loadViewMode, saveViewMode } from './core/viewMode';
 import { BUBBLE_ZOOM_MAX, BUBBLE_ZOOM_MIN, loadBubbleZoom, saveBubbleZoom } from './core/bubbleZoom';
-import { getWorkspaceBubbleColorSchemeOverridden, toWorkspaceBubbleColorStyle, WORKSPACE_COLOR_TOKENS } from './core/bubbleWorkspaceColors';
+import { getWorkspaceBubbleColorSchemeOverridden, toWorkspaceBubbleColorStyle } from './core/bubbleWorkspaceColors';
+import { BubbleWorkspaceColorPicker } from './components/BubbleView/BubbleWorkspaceColorPicker';
 import { setLiveUserAvatar } from './core/liveUserAvatarCache';
 import { refreshUserAvatarsCache, invalidateWorkspaceMembersCache, initWorkspaceMembersCacheForUser } from './core/references/providers/UserReferenceProvider';
 import { isNoteDenied, markNoteDenied } from './core/references/noteAccessCache';
@@ -2388,8 +2389,6 @@ export function App(): React.JSX.Element {
 	const [bubbleColorPickerWorkspaceId, setBubbleColorPickerWorkspaceId] = React.useState<string | null>(null);
 	// Viewport-relative rect of the swatch button that opened the color picker.
 	const [bubbleColorPickerAnchorRect, setBubbleColorPickerAnchorRect] = React.useState<DOMRect | null>(null);
-	// Ref to the portal-rendered picker div, used to skip close() when clicking inside it.
-	const bubbleColorPickerRef = React.useRef<HTMLDivElement | null>(null);
 	// Inline owner overlay shown when clicking an owner avatar chip in the workspace sidebar.
 	const [wsOwnerPopup, setWsOwnerPopup] = React.useState<{ workspaceId: string } | null>(null);
 	const [wsOwnerPopupClosing, setWsOwnerPopupClosing] = React.useState(false);
@@ -9184,23 +9183,6 @@ export function App(): React.JSX.Element {
 		void flushUserPreferences(deviceId);
 	}, [bubbleWorkspaceColorOverrides, deviceId]);
 
-	// Close the bubble color picker when the user clicks or taps outside it.
-	React.useEffect(() => {
-		if (!bubbleColorPickerWorkspaceId) return;
-		const close = (e: MouseEvent | TouchEvent): void => {
-			// Skip closing when the interaction is inside the picker itself.
-			if (bubbleColorPickerRef.current?.contains(e.target as Node)) return;
-			setBubbleColorPickerWorkspaceId(null);
-			setBubbleColorPickerAnchorRect(null);
-		};
-		window.addEventListener('mousedown', close, true);
-		window.addEventListener('touchstart', close, true);
-		return () => {
-			window.removeEventListener('mousedown', close, true);
-			window.removeEventListener('touchstart', close, true);
-		};
-	}, [bubbleColorPickerWorkspaceId]);
-
 	const openCreateEditorForCurrentContext = React.useCallback(
 		async (mode: 'text' | 'checklist' | 'drawing', opts?: { replaceTop?: boolean }) => {
 			if (viewMode === 'bubble') {
@@ -14117,52 +14099,18 @@ export function App(): React.JSX.Element {
 					onClose={closeCrossWorkspaceNote}
 				/>
 			) : null}
-			{/* Bubble workspace color picker — rendered as a portal so it escapes
-			    the sidebar's overflow:hidden clipping, regardless of scroll position. */}
-			{bubbleColorPickerWorkspaceId && bubbleColorPickerAnchorRect ? ReactDOM.createPortal(
-				<div
-					ref={bubbleColorPickerRef}
-					className="sidebar-bubble-color-picker"
-					role="listbox"
-					aria-label="Bubble color"
-					style={(() => {
-						const PICKER_HEIGHT = 162;
-						const PICKER_WIDTH = 212;
-						const MARGIN = 6;
-						const spaceBelow = window.innerHeight - bubbleColorPickerAnchorRect.bottom;
-						const top = spaceBelow >= PICKER_HEIGHT + MARGIN
-							? bubbleColorPickerAnchorRect.bottom + MARGIN
-							: bubbleColorPickerAnchorRect.top - PICKER_HEIGHT - MARGIN;
-						const left = Math.min(
-							bubbleColorPickerAnchorRect.left,
-							window.innerWidth - PICKER_WIDTH - MARGIN,
-						);
-						return { top, left };
-					})()}
-					onMouseDown={(e) => e.stopPropagation()}
-					onTouchStart={(e) => e.stopPropagation()}
-				>
-					{WORKSPACE_COLOR_TOKENS.map((token) => {
-						const scheme = getWorkspaceBubbleColorSchemeOverridden(themeId, bubbleColorPickerWorkspaceId, { [bubbleColorPickerWorkspaceId]: token });
-						const isSelected = bubbleWorkspaceColorOverrides[bubbleColorPickerWorkspaceId] === token;
-						return (
-							<button
-								key={token}
-								type="button"
-								role="option"
-								aria-selected={isSelected}
-								className={`sidebar-bubble-color-picker-swatch${isSelected ? ' is-selected' : ''}`}
-								style={toWorkspaceBubbleColorStyle(scheme)}
-								title={token}
-								onClick={(e) => {
-									e.stopPropagation();
-									handleBubbleWorkspaceColorChange(bubbleColorPickerWorkspaceId, token);
-								}}
-							/>
-						);
-					})}
-				</div>,
-				document.body,
+			{bubbleColorPickerWorkspaceId && bubbleColorPickerAnchorRect ? (
+				<BubbleWorkspaceColorPicker
+					workspaceId={bubbleColorPickerWorkspaceId}
+					anchorRect={bubbleColorPickerAnchorRect}
+					themeId={themeId}
+					selectedToken={bubbleWorkspaceColorOverrides[bubbleColorPickerWorkspaceId]}
+					onPick={(token) => handleBubbleWorkspaceColorChange(bubbleColorPickerWorkspaceId, token)}
+					onClose={() => {
+						setBubbleColorPickerWorkspaceId(null);
+						setBubbleColorPickerAnchorRect(null);
+					}}
+				/>
 			) : null}
 			{/* A document opened from a search result, without opening its note first. */}
 			{searchDocumentView ? (
