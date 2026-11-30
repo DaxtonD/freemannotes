@@ -56,9 +56,8 @@ class DrawingEditorErrorBoundary extends React.Component<
 }
 import { UserManagementModal } from './components/Admin/UserManagementModal';
 import { UserRegistrationInviteModal } from './components/Admin/UserRegistrationInviteModal';
-import { ForgotPasswordModal } from './components/Auth/ForgotPasswordModal';
-import { ResetPasswordModal } from './components/Auth/ResetPasswordModal';
-import { RegisterAvatarPicker, useRegisterAvatar } from './components/Auth/RegisterAvatarPicker';
+import { AuthGate } from './components/Auth/AuthGate';
+import { useRegisterAvatar } from './components/Auth/RegisterAvatarPicker';
 import { PreferencesModal } from './components/Preferences/PreferencesModal';
 import { AppearanceModal } from './components/Preferences/AppearanceModal';
 import { UserModal } from './components/Preferences/UserModal';
@@ -9703,177 +9702,45 @@ export function App(): React.JSX.Element {
 		[authStatus, authUserId, authUserRole, authWorkspaceId, bumpCollaborationRefreshToken, showBriefDialog, t, userModalBusy]
 	);
 
-	const authGateSubtitle = externalRoute?.kind === 'invite'
-		? t('invite.authPrompt')
-		: externalRoute?.kind === 'share'
-			? 'Sign in to open this shared item.'
-			: authStatus === 'loading'
-				? 'Checking session…'
-				: null;
-
+	// The sign-in / sign-up screen. Every value it shows still lives here, because
+	// submitAuth above reads all of them; AuthGate is the markup.
 	const authGateView = (
-		<div className="auth-shell">
-			<div className="auth-card">
-				<div className="auth-title">Freeman Notes</div>
-				{authGateSubtitle ? <div className="auth-subtitle">{authGateSubtitle}</div> : null}
-				{externalRoute?.kind === 'invite' ? <div className="auth-hint">{t('invite.emailMatchNotice')}</div> : null}
-				{externalRoute?.kind === 'share' ? <div className="auth-hint">Share links require an authenticated account before access is applied.</div> : null}
-				{registrationInviteToken ? <div className="auth-hint">{t('adminInvite.authHint')}</div> : null}
-				<form
-					className="auth-form"
-					onSubmit={(e) => {
-						e.preventDefault();
-						void submitAuth();
-					}}
-				>
-					<label className="auth-label">
-						Email
-						<input
-							type="email"
-							autoComplete="email"
-							value={authEmail}
-							onChange={(e) => setAuthEmail(e.target.value)}
-							disabled={authBusy || authStatus === 'loading'}
-							readOnly={Boolean(registrationInviteToken && registrationInviteEmail)}
-							required
-						/>
-					</label>
-					{registrationInviteToken && registrationInviteEmail ? <div className="auth-hint">{t('adminInvite.emailLockedNotice')}</div> : null}
-					{authMode === 'register' ? (
-						<label className="auth-label">
-							Name
-							<input
-								type="text"
-								autoComplete="name"
-								value={authName}
-								onChange={(e) => setAuthName(e.target.value)}
-								disabled={authBusy || authStatus === 'loading'}
-								required
-							/>
-						</label>
-					) : null}
-					{authMode === 'register' ? (
-						<label className="auth-label">
-							{t('auth.language')}
-							<select
-								value={locale}
-								onChange={(e) => setLocale(e.target.value as typeof locale)}
-								disabled={authBusy || authStatus === 'loading'}
-							>
-								{locales.map((opt) => (
-									<option key={opt.code} value={opt.code}>{opt.label}</option>
-								))}
-							</select>
-							<span className="auth-field-hint">{t('auth.languageHint')}</span>
-						</label>
-					) : null}
-					{authMode === 'register' ? (
-						<RegisterAvatarPicker avatar={registerAvatar} disabled={authBusy || authStatus === 'loading'} />
-					) : null}
-					<label className="auth-label">
-						Password
-						<input
-							type="password"
-							autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-							value={authPassword}
-							onChange={(e) => setAuthPassword(e.target.value)}
-							disabled={authBusy || authStatus === 'loading'}
-							required
-						/>
-					</label>
-					{authMode === 'login' ? (
-						<button
-							type="button"
-							className="auth-link"
-							// Seeding the email and clearing the previous error/message used to
-							// happen here in three extra lines. Mounting the modal fresh each
-							// time does all of it for free.
-							onClick={() => setForgotPasswordOpen(true)}
-							disabled={authBusy || authStatus === 'loading'}
-						>
-							Forgot password?
-						</button>
-					) : null}
-					{authMode === 'register' ? (
-						<>
-							<div className="auth-password-strength" aria-live="polite">
-								<div className="auth-password-strength-bar" aria-hidden="true">
-									<span className={`auth-password-strength-fill auth-password-strength-${authPasswordStrengthLabel.toLowerCase()}`} style={{ width: `${Math.max(8, authPasswordStrengthScore * 25)}%` }} />
-								</div>
-								<div className="auth-password-strength-copy">Password strength: {authPasswordStrengthLabel}</div>
-							</div>
-							<label className="auth-label">
-								Confirm password
-								<input
-									type="password"
-									autoComplete="new-password"
-									value={authPasswordConfirm}
-									onChange={(e) => setAuthPasswordConfirm(e.target.value)}
-									disabled={authBusy || authStatus === 'loading'}
-									required
-								/>
-							</label>
-							{authPasswordConfirm && authPassword !== authPasswordConfirm ? <div className="auth-error">Passwords do not match</div> : null}
-						</>
-					) : null}
-					{authError ? <div className="auth-error">{authError}</div> : null}
-					<button type="submit" disabled={authBusy || authStatus === 'loading'}>
-						{authBusy ? t('auth.pleaseWait') : authMode === 'register' ? 'Create account' : 'Sign in'}
-					</button>
-					{authBusy && authSlowHint ? (
-						<div className="auth-slow-hint" role="status" aria-live="polite">
-							{t('auth.signInStillWorking')}
-						</div>
-					) : null}
-					{authMode === 'login' ? (
-						<button
-							type="button"
-							className="auth-secondary-button auth-form-secondary-button"
-							onClick={() => {
-								// Keep registration reachable without the old top toggle while
-								// preserving the same underlying auth mode/state transitions.
-								setAuthMode('register');
-								setAuthPasswordConfirm('');
-								setAuthError(null);
-							}}
-							disabled={authBusy || authStatus === 'loading'}
-						>
-							Register
-						</button>
-					) : (
-						<button
-							type="button"
-							className="auth-secondary-button auth-form-secondary-button"
-							onClick={() => {
-								setAuthMode('login');
-								setAuthPasswordConfirm('');
-								setAuthError(null);
-							}}
-							disabled={authBusy || authStatus === 'loading'}
-						>
-							Back to sign in
-						</button>
-					)}
-				</form>
-				{forgotPasswordOpen ? (
-					<ForgotPasswordModal
-						initialEmail={authEmail}
-						onClose={() => setForgotPasswordOpen(false)}
-					/>
-				) : null}
-				{passwordResetToken ? (
-					<ResetPasswordModal
-						token={passwordResetToken}
-						onClose={clearPasswordResetTokenFromUrl}
-						onPasswordUpdated={() => {
-							setAuthMode('login');
-							setAuthPassword('');
-							setAuthPasswordConfirm('');
-						}}
-					/>
-				) : null}
-			</div>
-		</div>
+		<AuthGate
+			externalRouteKind={externalRoute?.kind ?? null}
+			loading={authStatus === 'loading'}
+			registrationInviteToken={registrationInviteToken}
+			registrationInviteEmail={registrationInviteEmail}
+			mode={authMode}
+			onSwitchMode={(next) => {
+				setAuthMode(next);
+				setAuthPasswordConfirm('');
+				setAuthError(null);
+			}}
+			email={authEmail}
+			onEmailChange={setAuthEmail}
+			name={authName}
+			onNameChange={setAuthName}
+			password={authPassword}
+			onPasswordChange={setAuthPassword}
+			passwordConfirm={authPasswordConfirm}
+			onPasswordConfirmChange={setAuthPasswordConfirm}
+			passwordStrengthScore={authPasswordStrengthScore}
+			passwordStrengthLabel={authPasswordStrengthLabel}
+			registerAvatar={registerAvatar}
+			busy={authBusy}
+			slowHint={authSlowHint}
+			error={authError}
+			onSubmit={() => void submitAuth()}
+			forgotPasswordOpen={forgotPasswordOpen}
+			onForgotPasswordOpenChange={setForgotPasswordOpen}
+			passwordResetToken={passwordResetToken}
+			onClosePasswordReset={clearPasswordResetTokenFromUrl}
+			onPasswordUpdated={() => {
+				setAuthMode('login');
+				setAuthPassword('');
+				setAuthPasswordConfirm('');
+			}}
+		/>
 	);
 
 	const inviteRouteView = (
