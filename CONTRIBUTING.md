@@ -2174,9 +2174,12 @@ time ("carved"), and the method matters more than the speed:
   hand.
 
 Hooks inside a custom hook still run as part of App's render, so React sees the same hooks in the
-same order either way. Call the custom hook where the original `useState` calls were. **Never move
-it below App's early `return`s**: that changes the hook count between renders (React error #310),
-and the result is a blank white screen.
+same order either way. Call the custom hook after everything it takes is declared and before
+anything reads what it returns, which is usually where the original `useState` calls were but not
+always: `useGlobalSearch` needs `viewMode`, declared a couple of hundred lines after the search
+state used to be, so it is called just after `viewMode` instead. **Never move it below App's early
+`return`s**: that changes the hook count between renders (React error #310), and the result is a
+blank white screen.
 
 ## Running Tests
 
