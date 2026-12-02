@@ -2181,6 +2181,13 @@ state used to be, so it is called just after `viewMode` instead. **Never move it
 `return`s**: that changes the hook count between renders (React error #310), and the result is a
 blank white screen.
 
+**When a lot of props cross, give each the name it already had in App.** A markup move out of App
+routinely hands over twenty or thirty values, several of the same type: a few booleans, some
+string-or-null ids, a handful of setters. The type checker accepts any two of those swapped, and a
+swap throws nothing. Keeping every prop's name identical to App's variable, passed as
+`name={name}`, leaves nothing to swap, and a generated prop list keeps it that way. See
+`SidebarWorkspacesMenu`.
+
 **Plain helpers above `App` are the exception to step 2.** Types, constants and functions that sit
 outside the component have no render timing to get wrong, and the type checker is the stronger
 guard for them: a misspelled name or a missing import fails every time, where a browser test only
@@ -2258,12 +2265,16 @@ So the most valuable thing in `e2e/` isn't any assertion we wrote. It's the auto
 
 **What this suite is deliberately NOT for: mobile.** We spent a day on that in July 2026 and got nothing. Real soft-keyboard `visualViewport` geometry doesn't simulate in a headless browser; `hasTouch: true` silently forces the entire mobile app shell regardless of viewport width, so you can't have "desktop toolbar plus real touch" in one context; and the mobile formatting toolbar only mounts once a real on-screen keyboard has resized the viewport, which automation can never cause. Worse than useless — a Playwright "reproduction" of a mobile keyboard bug actively pointed away from the real cause, which was found by reading code. **Mobile is verified by a human on a real Android device, and that is not a gap in this suite.** Desktop boot/render/persist, by contrast, is deterministic logic and exactly what a browser harness is good at.
 
-Four conventions that keep it from rotting:
+Five conventions that keep it from rotting:
 
 - **Selectors key on structure, never on visible text.** `form.auth-form input[type="email"]`, not `getByLabel('Email')`. Every user-facing string is supposed to go through `t()` and the app ships English and Spanish, so a test written against English copy breaks on a locale change or a reworded button. Structural selectors also survive the constant copy edits.
 - **No retries, and a hard rule: a test that can't pass ten runs out of ten gets deleted, not retried.** `retries` is `0` in `playwright.config.ts` on purpose. A retry turns a flaky test into a green tick, and a suite you've learned to re-run is a suite you've learned to ignore. `--repeat-each=4` is the cheap way to check a new journey before committing it.
 - **Fake a server's answer only when the real one would cost something.** The password-reset journeys send a made-up token to the real endpoint, because the server can only ever refuse it. The one journey that needs a *yes* fakes the 200 with `page.route`, since the honest alternative is resetting the test account's password on every run. A faked response proves the client handles that answer and proves nothing about the server, so use the real endpoint whenever it's safe to.
 - **Mind the server's rate limits, because tripping one looks exactly like a broken app.** They're in-memory, per IP, and count refused attempts too (`server/rateLimit.js`): 30 sign-ins per 15 minutes, 40 invite accepts, 10 forgot-password requests, and so on. A journey that signs in five times, run `--repeat-each=10`, passes for the first 25 tests and then "fails" every remaining one on a sign-in screen reading *Too many requests*. Where signing in is only the way to the screen under test, use `loginReusingSession()` from `e2e/support/app.ts`, which signs in once per worker and reuses the cookie; keep plain `login()` for journeys that are about signing in. If you've already tripped one, restarting the dev server clears it, or wait out the window.
+
+- **Check the dev server didn't restart under a failed run before blaming the code.** `npm run dev:server` runs `node --watch server.js`, and on Windows that watcher restarts the server now and then with no file changed. Usually it comes back and costs one test a 502 at sign-in; occasionally the restart fails outright (`Failed running server.js`) and every test after it fails the same way. Count `Restarting` in the server's output before and after a long run, and redo a run that lost a test to one. (Running `node server.js` directly to dodge the watcher was tried and is not a fix: that process served pages fine but reset every sign-in without logging why.)
+
+Also worth knowing before writing a journey that cares which workspace it starts in: it may not be the one you expect. A few seconds after start-up the app quietly activates each of your other workspaces on the server to preload them, then activates yours again. A test that finishes inside that window (and plenty do) leaves the server remembering the other one, and a fresh browser context, with no device-side choice of its own, signs in there. Find rows by their `is-active` class, not by assuming position.
 
 `fullyParallel` is off and `workers` is 1, because every journey logs into the same account against the same database and two of them creating notes at once would fight over the note grid and the Yjs registry. Parallelism would buy seconds and cost a trustworthy suite.
 

@@ -268,7 +268,7 @@ import { replaceCollapsedRichHeadingPrefs, setCollapsibleHeadingPreferenceScope 
 import { useStartupHydration } from './core/StartupHydrationContext';
 import { cancelSyncOutboxWorker, flushSyncOutbox, getWorkspaceInviteConflictEventName, getWorkspaceInviteStateEventName, scheduleSyncOutboxFlush } from './core/syncOutbox';
 import { listWorkspacePendingInvites } from './core/workspaceInviteApi';
-import { canEditWorkspaceContent, canManageWorkspace, getWorkspaceRoleLabelKey, normalizeWorkspaceRole, type WorkspaceRole } from './core/workspaceRoles';
+import { canEditWorkspaceContent, canManageWorkspace, normalizeWorkspaceRole, type WorkspaceRole } from './core/workspaceRoles';
 import {
 	cacheActiveWorkspaceSelection,
 	cacheWorkspaceDetails,
@@ -320,6 +320,7 @@ import { type ExternalRoute, readExternalRoute, clearExternalRoute, readRegistra
 import { detectStandaloneDisplayMode, detectIosStandaloneDisplayMode, detectIosSafariBrowser, detectAndroidStandaloneDisplayMode } from './core/displayMode';
 import { readSharedWorkspacesPrefetchInformedCache, writeSharedWorkspacesPrefetchInformedCache, readSharedPlacementsCache, writeSharedPlacementsCache, clearSharedPlacementsCache, readActiveWorkspaceSharedPlacementsCache, writeActiveWorkspaceSharedPlacementsCache, clearActiveWorkspaceSharedPlacementsCache } from './core/sharedPlacementsSeedCache';
 import { resolveFlushableWorkspaceIds } from './core/flushableWorkspaces';
+import { SidebarWorkspacesMenu } from './components/Sidebar/SidebarWorkspacesMenu';
 
 type NoteImageModalState = {
 	noteId: string;
@@ -1399,45 +1400,6 @@ export function App(): React.JSX.Element {
 	const [bubbleColorPickerWorkspaceId, setBubbleColorPickerWorkspaceId] = React.useState<string | null>(null);
 	// Viewport-relative rect of the swatch button that opened the color picker.
 	const [bubbleColorPickerAnchorRect, setBubbleColorPickerAnchorRect] = React.useState<DOMRect | null>(null);
-	// Inline owner overlay shown when clicking an owner avatar chip in the workspace sidebar.
-	const [wsOwnerPopup, setWsOwnerPopup] = React.useState<{ workspaceId: string } | null>(null);
-	const [wsOwnerPopupClosing, setWsOwnerPopupClosing] = React.useState(false);
-	const wsOwnerPopupCloseTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-	const closeOwnerPopup = React.useCallback(() => {
-		// Keep the row mounted long enough for the close animation to play before
-		// removing the inline owner overlay from the sidebar.
-		if (wsOwnerPopupCloseTimer.current !== null) {
-			clearTimeout(wsOwnerPopupCloseTimer.current);
-			wsOwnerPopupCloseTimer.current = null;
-		}
-		setWsOwnerPopupClosing(true);
-		wsOwnerPopupCloseTimer.current = setTimeout(() => {
-			setWsOwnerPopup(null);
-			setWsOwnerPopupClosing(false);
-			wsOwnerPopupCloseTimer.current = null;
-		}, 210);
-	}, []);
-	React.useEffect(() => {
-		return () => {
-			if (wsOwnerPopupCloseTimer.current !== null) {
-				clearTimeout(wsOwnerPopupCloseTimer.current);
-			}
-		};
-	}, []);
-	React.useEffect(() => {
-		if (!wsOwnerPopup) return;
-		const handlePointerDown = (event: PointerEvent) => {
-			const target = event.target;
-			if (!(target instanceof Element)) return;
-			if (target.closest('.sidebar-workspace-owner-inline-overlay')) return;
-			if (target.closest('.sidebar-workspace-owner-avatar')) return;
-			closeOwnerPopup();
-		};
-		document.addEventListener('pointerdown', handlePointerDown, true);
-		return () => {
-			document.removeEventListener('pointerdown', handlePointerDown, true);
-		};
-	}, [closeOwnerPopup, wsOwnerPopup]);
 	// Cross-workspace note opened from bubble view without switching active workspace.
 	const [crossWorkspaceNote, setCrossWorkspaceNote] = React.useState<{ noteId: string; workspaceId: string; workspaceName: string } | null>(_restoredOverlay?.crossWorkspaceNote ?? null);
 	// The rest of global search lives in useGlobalSearch, called after viewMode below.
@@ -10471,12 +10433,6 @@ export function App(): React.JSX.Element {
 	}, [ensureManualRoomAlias, manager, selectedNoteId, selectedNoteRoomId]);
 
 	const sidebarIsCollapsed = !isMobileViewport && isSidebarCollapsed;
-	React.useEffect(() => {
-		if (!wsOwnerPopup) return;
-		if (sidebarIsCollapsed || (isMobileViewport && !isMobileSidebarOpen)) {
-			closeOwnerPopup();
-		}
-	}, [closeOwnerPopup, isMobileSidebarOpen, isMobileViewport, sidebarIsCollapsed, wsOwnerPopup]);
 	const collapseAllSidebarGroups = React.useCallback(() => {
 		restoreFocusFromHiddenRegion(workspaceMenuRef.current, sidebarEntryButtonRefs.current.workspaces);
 		setSidebarGroupsOpen(CLOSED_SIDEBAR_GROUPS);
@@ -11399,251 +11355,38 @@ export function App(): React.JSX.Element {
 									</button>
 
 									{entry.id === 'workspaces' && !sidebarIsCollapsed ? (
-										<div className={`sidebar-submenu-shell${isOpen ? ' is-open' : ''}`}>
-											<div ref={workspaceMenuRef} className="sidebar-submenu sidebar-workspace-menu" aria-label={sidebarUsesBubbleSummaryMenus ? 'Workspaces' : t('workspace.listAria')} aria-hidden={!isOpen}>
-											{sidebarUsesBubbleSummaryMenus ? (
-												<>
-													<div className="sidebar-workspace-muted sidebar-submenu-muted sidebar-workspace-legend-summary" style={{ ['--sidebar-item-index' as const]: 0 }}>
-															Workspaces
-													</div>
-													{sidebarWorkspacesBusy ? (
-															<div className="sidebar-workspace-muted sidebar-submenu-muted" style={{ ['--sidebar-item-index' as const]: 1 }}>{t('common.loading')}</div>
-													) : null}
-													{sidebarWorkspacesError ? (
-															<div className="sidebar-workspace-muted sidebar-submenu-muted" style={{ ['--sidebar-item-index' as const]: 2 }}>{sidebarWorkspacesError}</div>
-													) : null}
-													{bubbleWorkspaceLegend.length === 0 && !sidebarWorkspacesBusy ? (
-															<div className="sidebar-workspace-muted sidebar-submenu-muted" style={{ ['--sidebar-item-index' as const]: 3 }}>{t('workspace.none')}</div>
-													) : null}
-													{bubbleWorkspaceLegend.map((workspace, index) => (
-															<div
-															key={workspace.id}
-															className="sidebar-workspace-legend-item"
-															style={{ ['--sidebar-item-index' as const]: index + 4 } as React.CSSProperties}
-														>
-															<button
-																type="button"
-																className={`sidebar-workspace-legend-swatch-btn${bubbleColorPickerWorkspaceId === workspace.id ? ' is-active' : ''}`}
-																style={workspace.style}
-																aria-label={`Change color for ${workspace.name}`}
-																onClick={(e) => {
-																	e.stopPropagation();
-																	if (bubbleColorPickerWorkspaceId === workspace.id) {
-																		setBubbleColorPickerWorkspaceId(null);
-																		setBubbleColorPickerAnchorRect(null);
-																	} else {
-																		setBubbleColorPickerWorkspaceId(workspace.id);
-																		setBubbleColorPickerAnchorRect(e.currentTarget.getBoundingClientRect());
-																	}
-																}}
-															/>
-															<OverflowMarqueeText
-																value={workspace.name}
-																viewportClassName="sidebar-overflow-label-viewport"
-																trackClassName="sidebar-workspace-legend-label sidebar-overflow-label"
-															/>
-															</div>
-													))}
-												</>
-											) : (
-												<>
-												<button
-												type="button"
-												className="sidebar-workspace-manage sidebar-workspace-manage-top sidebar-submenu-action"
-												onClick={() => {
-													closeWorkspaceSidebarGroup();
-													openWorkspaceSwitcher({ replaceTop: isMobileViewport && isMobileSidebarOpen });
-												}}
-												style={{ ['--sidebar-item-index' as const]: 0 }}
-											>
-												{t('workspace.manage')}
-											</button>
-											{sidebarWorkspacesError ? (
-													<div className="sidebar-workspace-muted sidebar-submenu-muted" style={{ ['--sidebar-item-index' as const]: 1 }}>{sidebarWorkspacesError}</div>
-											) : null}
-											{sidebarWorkspacesSorted.length === 0 && !sidebarWorkspacesBusy ? (
-													<div className="sidebar-workspace-muted sidebar-submenu-muted" style={{ ['--sidebar-item-index' as const]: 2 }}>{t('workspace.none')}</div>
-											) : null}
-											{sidebarWorkspacesSorted.map((ws, index) => {
-												const workspaceDisplayName = getWorkspaceDisplayName(ws, t);
-												const isActive = Boolean(authWorkspaceId && ws.id === authWorkspaceId);
-												const canShareWorkspace = canManageWorkspace(ws.role) && ws.systemKind !== 'SHARED_WITH_ME' && !isPersonalWorkspace(ws);
-												const sharedFolderGroupId = `workspace-folders:${ws.id}`;
-												const hasSharedFolders = ws.systemKind === 'SHARED_WITH_ME' && sharedFolderNames.length > 0;
-												const showSharedFolders = hasSharedFolders && Boolean(sidebarGroupsOpen[sharedFolderGroupId]);
-												const itemIndex = (sidebarWorkspacesError ? 2 : 0) + index;
-												// Show owner avatar for any workspace the current user does not own
-												// so they can always see whose workspace they are in.
-												const showOwnerAvatar = ws.systemKind !== 'SHARED_WITH_ME' && ws.ownerUserId !== authUserId && ws.ownerUserId != null;
-												const ownerDisplayName = ws.ownerName?.trim() || ws.ownerEmail?.trim() || null;
-												const isOwnerOverlayOpen = wsOwnerPopup?.workspaceId === ws.id;
-												const ownerInitials = ws.ownerName
-													? ws.ownerName.trim().split(/\s+/).map((n) => n[0]).join('').toUpperCase().slice(0, 2)
-													: (ws.ownerUserId ? '?' : '');
-												return (
-													<div key={ws.id} className="sidebar-workspace-group">
-														<div className={`sidebar-workspace-row${canShareWorkspace ? ' has-share-action' : ''}${showOwnerAvatar ? ' has-owner-avatar' : ''}${(canShareWorkspace || showOwnerAvatar) ? ' has-inline-summary' : ''}${isOwnerOverlayOpen ? ' is-owner-overlay-open' : ''}`}>
-															{hasSharedFolders ? (
-																<button
-																	type="button"
-																	className="sidebar-workspace-disclosure-toggle"
-																	onClick={(event) => {
-																		event.stopPropagation();
-																		setSidebarGroupsOpen((prev) => ({
-																			...prev,
-																			[sharedFolderGroupId]: !Boolean(prev[sharedFolderGroupId]),
-																		}));
-																	}}
-																	aria-label={workspaceDisplayName}
-																	aria-expanded={showSharedFolders}
-																>
-																	<span className={`sidebar-disclosure-icon${showSharedFolders ? ' is-open' : ''}`} aria-hidden="true" />
-																</button>
-															) : (
-																<span className="sidebar-workspace-disclosure-placeholder" aria-hidden="true" />
-															)}
-															<button
-																type="button"
-																className={`sidebar-workspace-item sidebar-submenu-item${isActive ? ' is-active' : ''}`}
-																onClick={() => {
-																	if (ws.systemKind === 'SHARED_WITH_ME') {
-																		setActiveSharedFolder(null);
-																		setSidebarView('notes');
-																	}
-																	if (hasSharedFolders) {
-																		setSidebarGroupsOpen((prev) => ({ ...prev, [sharedFolderGroupId]: true }));
-																	}
-																	if (ws.id !== authWorkspaceId) {
-																		setSidebarView('notes');
-																		void activateWorkspaceFromSidebar(ws.id, { activeSharedFolder: null });
-																	} else if (sidebarView === 'trash' || sidebarView === 'archive' || sidebarView === 'images' || sidebarView === 'documents') {
-																		setActiveSharedFolder(null);
-																		setSidebarView('notes');
-																		if (isMobileViewport) closeMobileSidebar();
-																	} else if (ws.systemKind === 'SHARED_WITH_ME') {
-																		void persistSharedWorkspaceSelection(ws.id, null);
-																	} else if (isMobileViewport) {
-																		closeMobileSidebar();
-																	}
-																}}
-																title={workspaceDisplayName}
-																style={{ ['--sidebar-item-index' as const]: itemIndex }}
-															>
-																<OverflowMarqueeText
-																	value={workspaceDisplayName}
-																	viewportClassName="sidebar-overflow-label-viewport"
-																	trackClassName="sidebar-submenu-item-label sidebar-overflow-label"
-																/>
-															</button>
-															{canShareWorkspace || showOwnerAvatar ? (
-																<div className="sidebar-workspace-row-summary">
-																	{canShareWorkspace ? (
-																		<button
-																			type="button"
-																			className="sidebar-workspace-share"
-																			onClick={(event) => {
-																				event.stopPropagation();
-																				openSendInviteForWorkspace(ws);
-																			}}
-																			aria-label={t('invite.sidebarShareAria')}
-																			title={t('invite.sidebarShareAria')}
-																			style={{ ['--sidebar-item-index' as const]: itemIndex }}
-																		>
-																			<FontAwesomeIcon icon={faShareNodes} aria-hidden="true" />
-																		</button>
-																	) : null}
-																	{showOwnerAvatar ? (
-																		<button
-																			type="button"
-																			className="sidebar-workspace-owner-avatar"
-																			title={ownerDisplayName ?? undefined}
-																			aria-label={ownerDisplayName ? `${t('workspace.ownedBy')} ${ownerDisplayName}` : t('workspace.ownedByUnknown')}
-																			onClick={(e) => {
-																				e.stopPropagation();
-																				setWsOwnerPopupClosing(false);
-																				setWsOwnerPopup({ workspaceId: ws.id });
-																			}}
-																		>
-																			{ws.ownerProfileImage ? (
-																				<img
-																					src={ws.ownerProfileImage}
-																					alt=""
-																					className="sidebar-workspace-owner-img"
-																				/>
-																			) : (
-																				<span className="sidebar-workspace-owner-initials" aria-hidden="true">{ownerInitials}</span>
-																			)}
-																		</button>
-																	) : null}
-																</div>
-															) : null}
-																	{showOwnerAvatar && isOwnerOverlayOpen ? (
-																		<div
-																			className={`sidebar-workspace-owner-inline-overlay${wsOwnerPopupClosing ? ' is-closing' : ''}`}
-																			onClick={(event) => event.stopPropagation()}
-																		>
-																			<div className="sidebar-workspace-owner-inline-avatar-shell" aria-hidden="true">
-																				{ws.ownerProfileImage ? (
-																					<img src={ws.ownerProfileImage} alt="" className="sidebar-workspace-owner-inline-avatar" />
-																				) : (
-																					<div className="sidebar-workspace-owner-inline-avatar-initials">{ownerInitials}</div>
-																				)}
-																			</div>
-																			<div className="sidebar-workspace-owner-inline-copy">
-																				<span className="sidebar-workspace-owner-inline-name">{ownerDisplayName ?? t('workspace.ownedByUnknown')}</span>
-																				<span className="sidebar-workspace-owner-inline-role">({t(getWorkspaceRoleLabelKey('OWNER'))})</span>
-																			</div>
-																			<button
-																				type="button"
-																				className="sidebar-workspace-owner-inline-close"
-																				onClick={(event) => {
-																					event.stopPropagation();
-																					closeOwnerPopup();
-																				}}
-																				aria-label={t('common.close')}
-																				title={t('common.close')}
-																			>
-																				<FontAwesomeIcon icon={faXmark} aria-hidden="true" />
-																			</button>
-																		</div>
-																	) : null}
-														</div>
-														{showSharedFolders ? (
-															<div className="sidebar-nested-submenu-shell is-open">
-																<div className="sidebar-nested-submenu sidebar-workspace-folders" aria-hidden="false">
-																	{sharedFolderNames.length === 0 ? (
-																		<div className="sidebar-submenu-muted sidebar-workspace-folder-muted">{t('share.noSharedFolders')}</div>
-																	) : sharedFolderNames.map((folderName, folderIndex) => (
-																		<button
-																			key={`${ws.id}:${folderName}`}
-																			type="button"
-																			className={`sidebar-submenu-item sidebar-workspace-folder${activeSharedFolder === folderName ? ' is-active' : ''}`}
-																			onClick={() => {
-																				setSidebarView(filterSidebarView);
-																				if (ws.id !== authWorkspaceId) {
-																					setPendingSharedFolderReveal({ workspaceId: ws.id, folderName });
-																					void activateWorkspaceFromSidebar(ws.id, { activeSharedFolder: folderName });
-																				} else {
-																					setActiveSharedFolder(folderName);
-																					void persistSharedWorkspaceSelection(ws.id, folderName);
-																				}
-																				if (isMobileViewport) closeMobileSidebar();
-																			}}
-																			style={{ ['--sidebar-item-index' as const]: folderIndex }}
-																		>
-																			<span className="sidebar-submenu-item-label">{truncateUiName(folderName, 44)}</span>
-																		</button>
-																	))}
-																</div>
-															</div>
-														) : null}
-													</div>
-												);
-											})}
-												</>
-											)}
-											</div>
-										</div>
+										<SidebarWorkspacesMenu
+											t={t}
+											isOpen={isOpen}
+											workspaceMenuRef={workspaceMenuRef}
+											sidebarUsesBubbleSummaryMenus={sidebarUsesBubbleSummaryMenus}
+											sidebarWorkspacesBusy={sidebarWorkspacesBusy}
+											sidebarWorkspacesError={sidebarWorkspacesError}
+											sidebarWorkspacesSorted={sidebarWorkspacesSorted}
+											bubbleWorkspaceLegend={bubbleWorkspaceLegend}
+											bubbleColorPickerWorkspaceId={bubbleColorPickerWorkspaceId}
+											setBubbleColorPickerWorkspaceId={setBubbleColorPickerWorkspaceId}
+											setBubbleColorPickerAnchorRect={setBubbleColorPickerAnchorRect}
+											authWorkspaceId={authWorkspaceId}
+											authUserId={authUserId}
+											isMobileViewport={isMobileViewport}
+											isMobileSidebarOpen={isMobileSidebarOpen}
+											sidebarView={sidebarView}
+											setSidebarView={setSidebarView}
+											filterSidebarView={filterSidebarView}
+											sidebarGroupsOpen={sidebarGroupsOpen}
+											setSidebarGroupsOpen={setSidebarGroupsOpen}
+											sharedFolderNames={sharedFolderNames}
+											activeSharedFolder={activeSharedFolder}
+											setActiveSharedFolder={setActiveSharedFolder}
+											setPendingSharedFolderReveal={setPendingSharedFolderReveal}
+											closeWorkspaceSidebarGroup={closeWorkspaceSidebarGroup}
+											closeMobileSidebar={closeMobileSidebar}
+											openWorkspaceSwitcher={openWorkspaceSwitcher}
+											openSendInviteForWorkspace={openSendInviteForWorkspace}
+											activateWorkspaceFromSidebar={activateWorkspaceFromSidebar}
+											persistSharedWorkspaceSelection={persistSharedWorkspaceSelection}
+										/>
 									) : null}
 
 									{entry.id !== 'workspaces' && isGroup && (entry.id === 'collections' || groupContent.length > 0) && !sidebarIsCollapsed ? (
