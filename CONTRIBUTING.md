@@ -2141,7 +2141,7 @@ If you add a new conversion function:
 
 ## Moving Code Out of App.tsx
 
-`src/App.tsx` is around 15,000 lines and was never meant to be. The project's rule from the start
+`src/App.tsx` reached 15,293 lines and was never meant to be. The project's rule from the start
 was component-scoped files, and it slipped. It is being taken apart one self-contained piece at a
 time ("carved"), and the method matters more than the speed:
 
@@ -2180,6 +2180,16 @@ always: `useGlobalSearch` needs `viewMode`, declared a couple of hundred lines a
 state used to be, so it is called just after `viewMode` instead. **Never move it below App's early
 `return`s**: that changes the hook count between renders (React error #310), and the result is a
 blank white screen.
+
+**Plain helpers above `App` are the exception to step 2.** Types, constants and functions that sit
+outside the component have no render timing to get wrong, and the type checker is the stronger
+guard for them: a misspelled name or a missing import fails every time, where a browser test only
+fails if it happens to reach that line. They move with the type check, the unit tests, the build
+and one full browser run. The one thing the type checker cannot see is *when* module-level code
+runs. Code at the top level of `App.tsx` runs after all of its imports have loaded; the same code in
+a new module runs part-way through them. So anything that **does** something at load time (reads
+`history.state`, touches the URL, writes storage) stays in `App.tsx`, as the overlay-restore read
+does.
 
 ## Running Tests
 

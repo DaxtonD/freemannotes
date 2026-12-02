@@ -33,23 +33,6 @@ const DrawingEditor = React.lazy(async () => {
 	const module = await import('./components/Editors/DrawingEditor');
 	return { default: module.DrawingEditor };
 });
-
-class DrawingEditorErrorBoundary extends React.Component<
-	{ children: React.ReactNode; fallback: React.ReactNode },
-	{ hasError: boolean }
-> {
-	constructor(props: { children: React.ReactNode; fallback: React.ReactNode }) {
-		super(props);
-		this.state = { hasError: false };
-	}
-	static getDerivedStateFromError(): { hasError: boolean } {
-		return { hasError: true };
-	}
-	override render(): React.ReactNode {
-		if (this.state.hasError) return this.props.fallback;
-		return this.props.children;
-	}
-}
 import { UserManagementModal } from './components/Admin/UserManagementModal';
 import { UserRegistrationInviteModal } from './components/Admin/UserRegistrationInviteModal';
 import { AuthGate } from './components/Auth/AuthGate';
@@ -149,7 +132,6 @@ import {
 	revokeNoteShareCollaborator,
 	syncNoteShareCollaborators,
 	syncAttachedDrawingCollaborators,
-	type NoteShareCollaboratorSnapshot,
 	updateSharedNotePlacementMetadata,
 	type SharedNotePlacement,
 } from './core/noteShareApi';
@@ -162,9 +144,6 @@ import {
 import {
 	clearWorkspaceOfflineEdit,
 	clearWorkspaceOfflineEditMarkers,
-	isWorkspaceOfflineEditTrackingInitialised,
-	markWorkspaceOfflineEditTrackingInitialised,
-	readWorkspacesWithOfflineEdits,
 } from './core/workspaceOfflineEditMarkers';
 import { clearRoomOfflineEditMarkers } from './core/roomOfflineEditMarkers';
 import {
@@ -294,7 +273,6 @@ import {
 	cacheActiveWorkspaceSelection,
 	cacheWorkspaceDetails,
 	cacheWorkspaceSnapshot,
-	type CachedWorkspaceListItem,
 	getWorkspaceMetadataChangedEventName,
 	readPendingWorkspaceMutations,
 	removePendingWorkspaceMutation,
@@ -330,15 +308,18 @@ import { BubbleView, type BubbleWorkspaceInfo } from './components/BubbleView/Bu
 import { BubbleZoomSlider } from './components/BubbleView/BubbleZoomSlider';
 import { InboxView } from './components/InboxView/InboxView';
 import { CrossWorkspaceNoteModal } from './components/BubbleView/CrossWorkspaceNoteModal';
-
-type EditorMode = 'none' | 'text' | 'checklist';
-type GlobalUserRole = 'USER' | 'ADMIN';
-
-type CollaboratorModalState = {
-	noteId: string;
-	docId: string;
-	title: string;
-};
+import { DrawingEditorErrorBoundary } from './components/Editors/DrawingEditorErrorBoundary';
+import { type EditorMode, type SidebarView, type CollaboratorModalState, type NoteAttachmentBrowserState, type OverlaySnapshot, OVERLAY_HISTORY_KEY, type OverlayHistoryState, EMPTY_OVERLAY_SNAPSHOT, stripRestoredOverlayToCurrentView, isOverlayHistoryState, SS_OVERLAY_KEY, isMoreMenuHistoryState, isNoteImageUploadHistoryState, isNoteImageViewerHistoryState, isNotePdfViewerHistoryState, isNoteEditorMediaDockHistoryState, isMobileDismissLayerHistoryState, hasOverlaySnapshotContent, shouldUseMobileOverlayHistory } from './core/overlayHistory';
+import { type GlobalUserRole, normalizeGlobalUserRole, readAuthCache, writeAuthCache, clearAuthCache, readAuthTimeoutRecoveryAttempted, markAuthTimeoutRecoveryAttempted, isOwnRequestTimeout } from './core/authCache';
+import { type SidebarCollaboratorEntry, type ToggleableSortMode, type SidebarFilterReminderMode, type SidebarFilterSortMode, SIDEBAR_COLLECTION_INDENT_CAP, isToggleableSortMode, isSidebarFilterReminderMode, isSidebarFilterSortMode, getSortDirectionMarker, truncateUiName, getSidebarCollaboratorInitial, buildWorkspaceCollaboratorEntries, getCompressedSidebarCollectionPrefix, scrollExpandedCollectionNodeIntoView, clampMobileSidebarProgress, getMobileSidebarWidth } from './components/Sidebar/sidebarHelpers';
+import { OverflowMarqueeText, ScrollingScopeChipLabel } from './components/shared/OverflowMarqueeText';
+import { closeBackdropFromPointerEvent } from './core/backdropPointer';
+import { useEffectiveNoteMetadataSnapshot } from './core/useNoteMetadataSnapshot';
+import { type SidebarWorkspaceListItem, mapWorkspaceList, isLocalWorkspaceSelectionNewer } from './core/workspaceListMapping';
+import { type ExternalRoute, readExternalRoute, clearExternalRoute, readRegistrationInviteFromUrl } from './components/ExternalRoute/externalRoute';
+import { detectStandaloneDisplayMode, detectIosStandaloneDisplayMode, detectIosSafariBrowser, detectAndroidStandaloneDisplayMode } from './core/displayMode';
+import { readSharedWorkspacesPrefetchInformedCache, writeSharedWorkspacesPrefetchInformedCache, readSharedPlacementsCache, writeSharedPlacementsCache, clearSharedPlacementsCache, readActiveWorkspaceSharedPlacementsCache, writeActiveWorkspaceSharedPlacementsCache, clearActiveWorkspaceSharedPlacementsCache } from './core/sharedPlacementsSeedCache';
+import { resolveFlushableWorkspaceIds } from './core/flushableWorkspaces';
 
 type NoteImageModalState = {
 	noteId: string;
@@ -356,21 +337,9 @@ type SearchDocumentView = {
 	query: string;
 };
 
-type NoteAttachmentBrowserState = {
-	kind: NoteAttachmentBrowserKind;
-	noteId: string;
-	docId: string;
-	title: string;
-	canEdit: boolean;
-};
-
 type MoveNoteModalState = {
 	noteId: string;
 	title: string;
-};
-
-type SidebarCollaboratorEntry = NoteGridCollaboratorFilter & {
-	noteCount: number;
 };
 
 const FAB_LIGHT_ICON_SRC = '/icons/FAB-light.png';
@@ -381,369 +350,6 @@ const APP_HEADER_DARK_ICON_SRC = '/icons/app-header-dark.png';
 type SendInviteContext =
 	| { kind: 'workspace'; workspaceId: string | null; workspaceName: string | null }
 	| { kind: 'registration' };
-
-type ToggleableSortMode = Extract<NoteSortMode, 'date-created' | 'date-updated' | 'alphabetical'>;
-type SidebarFilterReminderMode = Extract<ReminderFilterMode, 'past-due' | 'due-soon'>;
-type SidebarFilterSortMode = Extract<NoteSortMode, 'least-accessed' | 'most-edited'>;
-
-const SIDEBAR_FILTER_REMINDER_MODES: readonly SidebarFilterReminderMode[] = ['past-due', 'due-soon'];
-const SIDEBAR_FILTER_SORT_MODES: readonly SidebarFilterSortMode[] = ['least-accessed', 'most-edited'];
-const SIDEBAR_COLLECTION_INDENT_CAP = 3;
-
-function isToggleableSortMode(value: string): value is ToggleableSortMode {
-	return value === 'date-created' || value === 'date-updated' || value === 'alphabetical';
-}
-
-function isSidebarFilterReminderMode(value: string): value is SidebarFilterReminderMode {
-	return value === 'past-due' || value === 'due-soon';
-}
-
-function isSidebarFilterSortMode(value: string): value is SidebarFilterSortMode {
-	return value === 'least-accessed' || value === 'most-edited';
-}
-
-function getSortDirectionMarker(direction: SortDirection): string {
-	return direction === 'asc' ? '▲' : '▼';
-}
-
-function truncateUiName(value: string, maxLength = 48): string {
-	const normalized = String(value ?? '').trim();
-	if (normalized.length <= maxLength) return normalized;
-	return `${normalized.slice(0, Math.max(1, maxLength - 1)).trimEnd()}...`;
-}
-
-function normalizeSidebarCollaboratorEmail(value: unknown): string {
-	return String(value ?? '').trim().toLowerCase();
-}
-
-function buildSidebarCollaboratorKey(args: { userId?: string | null; email?: string | null }): string {
-	const userId = typeof args.userId === 'string' ? args.userId.trim() : '';
-	if (userId) return `user:${userId}`;
-	return `email:${normalizeSidebarCollaboratorEmail(args.email)}`;
-}
-
-function getSidebarCollaboratorLabel(user: { id?: string | null; name?: string | null; email?: string | null } | null | undefined): string {
-	return String(user?.name || user?.email || user?.id || '').trim();
-}
-
-function getSidebarCollaboratorInitial(label: string): string {
-	const trimmed = String(label || '').trim();
-	return trimmed ? trimmed.slice(0, 1).toUpperCase() : '?';
-}
-
-function buildWorkspaceCollaboratorEntries(snapshots: readonly (NoteShareCollaboratorSnapshot | null)[]): SidebarCollaboratorEntry[] {
-	const collaboratorsByKey = new Map<string, SidebarCollaboratorEntry>();
-	for (const snapshot of snapshots) {
-		if (!snapshot) continue;
-		const seenInSnapshot = new Set<string>();
-		const upsert = (candidate: { id?: string | null; name?: string | null; email?: string | null; profileImage?: string | null } | null | undefined): void => {
-			const label = getSidebarCollaboratorLabel(candidate);
-			const email = String(candidate?.email || '').trim();
-			const userId = typeof candidate?.id === 'string' ? candidate.id : null;
-			if (!label && !email) return;
-			const key = buildSidebarCollaboratorKey({ userId, email });
-			if (seenInSnapshot.has(key)) return;
-			seenInSnapshot.add(key);
-			const existing = collaboratorsByKey.get(key);
-			if (existing) {
-				existing.noteCount += 1;
-				if (!existing.avatar && candidate?.profileImage) existing.avatar = candidate.profileImage;
-				if ((!existing.label || existing.label === existing.email) && label) existing.label = label;
-				if (!existing.email && email) existing.email = email;
-				return;
-			}
-			collaboratorsByKey.set(key, {
-				key,
-				userId,
-				label: label || email,
-				email,
-				avatar: candidate?.profileImage ?? null,
-				noteCount: 1,
-			});
-		};
-
-		upsert(snapshot.sharedBy);
-		for (const collaborator of snapshot.collaborators ?? []) {
-			upsert({
-				id: collaborator.userId,
-				name: collaborator.user?.name,
-				email: collaborator.user?.email,
-				profileImage: collaborator.user?.profileImage,
-			});
-		}
-	}
-	return Array.from(collaboratorsByKey.values()).sort((left, right) => left.label.localeCompare(right.label));
-}
-
-function getCompressedSidebarCollectionPrefix(path: string, depth: number): string | null {
-	if (depth <= SIDEBAR_COLLECTION_INDENT_CAP) return null;
-	const segments = String(path ?? '')
-		.split(' / ')
-		.map((segment) => segment.trim())
-		.filter(Boolean);
-	const ancestorSegments = segments.slice(0, -1);
-	if (ancestorSegments.length === 0) return null;
-	return `${ancestorSegments[ancestorSegments.length - 1]} / `;
-}
-
-function scrollExpandedCollectionNodeIntoView(toggleButton: HTMLButtonElement): void {
-	if (typeof window === 'undefined') return;
-	const collectionNode = toggleButton.closest('.sidebar-collection-node');
-	const scrollContainer = toggleButton.closest('.sidebar-collections-menu');
-	const nestedShell = collectionNode?.querySelector(':scope > .sidebar-nested-submenu-shell');
-	if (!(collectionNode instanceof HTMLElement) || !(scrollContainer instanceof HTMLElement)) return;
-
-	const alignExpandedNode = (): void => {
-		const nodeRect = collectionNode.getBoundingClientRect();
-		const containerRect = scrollContainer.getBoundingClientRect();
-		if (nodeRect.bottom > containerRect.bottom) {
-			scrollContainer.scrollTop += nodeRect.bottom - containerRect.bottom + 10;
-		}
-		if (nodeRect.top < containerRect.top) {
-			scrollContainer.scrollTop -= containerRect.top - nodeRect.top + 10;
-		}
-	};
-
-	let rafId = 0;
-	const deadline = window.performance.now() + 360;
-
-	const tick = (): void => {
-		alignExpandedNode();
-		if (window.performance.now() < deadline) {
-			rafId = window.requestAnimationFrame(tick);
-		}
-	};
-
-	const handleTransitionEnd = (): void => {
-		alignExpandedNode();
-		if (rafId) window.cancelAnimationFrame(rafId);
-		if (nestedShell instanceof HTMLElement) nestedShell.removeEventListener('transitionend', handleTransitionEnd);
-	};
-
-	if (nestedShell instanceof HTMLElement) {
-		nestedShell.addEventListener('transitionend', handleTransitionEnd);
-	}
-
-	rafId = window.requestAnimationFrame(tick);
-}
-
-function OverflowMarqueeText(props: {
-	value: string;
-	title?: string;
-	titleClassName?: string;
-	viewportClassName: string;
-	trackClassName: string;
-}): React.JSX.Element {
-	const viewportRef = React.useRef<HTMLSpanElement | null>(null);
-	const trackRef = React.useRef<HTMLSpanElement | null>(null);
-	const [marqueeState, setMarqueeState] = React.useState<{ distancePx: number; durationSec: number } | null>(null);
-	const [isVisible, setIsVisible] = React.useState(false);
-
-	React.useLayoutEffect(() => {
-		if (typeof window === 'undefined') return;
-		const viewport = viewportRef.current;
-		const track = trackRef.current;
-		if (!viewport || !track) return;
-
-		const evaluateVisibility = (): boolean => {
-			const rect = viewport.getBoundingClientRect();
-			if (rect.width <= 1 || rect.height <= 1) return false;
-			if (viewport.closest('[aria-hidden="true"]')) return false;
-			const computedStyle = window.getComputedStyle(viewport);
-			if (computedStyle.display === 'none' || computedStyle.visibility === 'hidden') return false;
-			return true;
-		};
-
-		const measure = (): void => {
-			setIsVisible(evaluateVisibility());
-			const viewportWidth = Math.round(viewport.clientWidth);
-			const trackWidth = Math.round(track.scrollWidth);
-			const overflowPx = Math.max(0, trackWidth - viewportWidth);
-			if (overflowPx <= 4) {
-				setMarqueeState((previous) => (previous === null ? previous : null));
-				return;
-			}
-			const durationSec = Math.max(3.8, Math.min(14, overflowPx / 32 + 4.6));
-			setMarqueeState((previous) => {
-				if (previous && previous.distancePx === overflowPx && previous.durationSec === durationSec) return previous;
-				return { distancePx: overflowPx, durationSec };
-			});
-		};
-
-		measure();
-		const rafId = window.requestAnimationFrame(measure);
-		const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measure()) : null;
-		observer?.observe(viewport);
-		observer?.observe(track);
-		const intersectionObserver = typeof IntersectionObserver !== 'undefined'
-			? new IntersectionObserver((entries) => {
-				const nextEntry = entries[0];
-				setIsVisible(Boolean(nextEntry?.isIntersecting) && evaluateVisibility());
-			}, { threshold: 0.2 })
-			: null;
-		intersectionObserver?.observe(viewport);
-		window.addEventListener('resize', measure);
-		window.addEventListener('orientationchange', measure);
-		return () => {
-			window.cancelAnimationFrame(rafId);
-			observer?.disconnect();
-			intersectionObserver?.disconnect();
-			window.removeEventListener('resize', measure);
-			window.removeEventListener('orientationchange', measure);
-		};
-	}, [props.value, props.title]);
-
-	const shouldAnimate = marqueeState !== null && isVisible;
-
-	return (
-		<>
-			{props.title ? <span className={props.titleClassName}>{props.title}</span> : null}
-			<span
-				ref={viewportRef}
-				className={`${props.viewportClassName}${shouldAnimate ? ' is-overflowing' : ''}`}
-			>
-				<span
-					ref={trackRef}
-					className={`${props.trackClassName}${shouldAnimate ? ' is-overflowing' : ''}`}
-					style={marqueeState
-						? {
-							['--chip-marquee-distance' as any]: `${marqueeState.distancePx}px`,
-							['--chip-marquee-duration' as any]: `${marqueeState.durationSec}s`,
-						}
-						: undefined}
-				>
-					{props.value}
-				</span>
-			</span>
-		</>
-	);
-}
-
-function ScrollingScopeChipLabel(props: { title?: string; value: string }): React.JSX.Element {
-	return (
-		<OverflowMarqueeText
-			value={props.value}
-			title={props.title}
-			titleClassName="note-grid-scope-label-static"
-			viewportClassName="note-grid-scope-label-viewport"
-			trackClassName="note-grid-scope-label"
-		/>
-	);
-}
-
-function isCoarsePointerDevice(): boolean {
-	if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-	return window.matchMedia('(pointer: coarse)').matches;
-}
-
-function suppressNextDocumentCompatibilityMouseEvents(): void {
-	if (typeof window === 'undefined') return;
-	let timeoutId = 0;
-	const handler = (event: MouseEvent): void => {
-		if (event.cancelable) event.preventDefault();
-		event.stopPropagation();
-	};
-	const cleanup = (): void => {
-		window.removeEventListener('mousedown', handler, true);
-		window.removeEventListener('mouseup', handler, true);
-		window.removeEventListener('click', handler, true);
-		if (timeoutId) window.clearTimeout(timeoutId);
-	};
-	window.addEventListener('mousedown', handler, true);
-	window.addEventListener('mouseup', handler, true);
-	window.addEventListener('click', handler, true);
-	timeoutId = window.setTimeout(() => cleanup(), 500);
-}
-
-function closeBackdropFromPointerEvent(
-	event: React.PointerEvent<HTMLButtonElement>,
-	onClose: () => void
-): void {
-	if (event.pointerType !== 'touch' && !isCoarsePointerDevice()) return;
-	if (event.cancelable) event.preventDefault();
-	event.stopPropagation();
-	suppressNextDocumentCompatibilityMouseEvents();
-	onClose();
-}
-
-function clampMobileSidebarProgress(value: number): number {
-	if (!Number.isFinite(value)) return 0;
-	return Math.max(0, Math.min(1, value));
-}
-
-function getMobileSidebarWidth(drawer: HTMLElement): number {
-	const rect = drawer.getBoundingClientRect();
-	if (rect.width > 0) return rect.width;
-	if (typeof window !== 'undefined') return Math.min(window.innerWidth * 0.86, 320);
-	return 320;
-}
-
-type NoteMetadataSnapshot = {
-	collectionId: string | null;
-	labelIds: string[];
-	reminderAt: string | null;
-	isPinned: boolean;
-	lastAccessedAt: string;
-};
-
-const EMPTY_NOTE_METADATA_STATE: NoteMetadataSnapshot = { collectionId: null, labelIds: [], reminderAt: null, isPinned: false, lastAccessedAt: '' };
-
-function metadataSnapshotsEqual(
-	left: NoteMetadataSnapshot,
-	right: NoteMetadataSnapshot
-): boolean {
-	if (left.collectionId !== right.collectionId) return false;
-	if (left.reminderAt !== right.reminderAt) return false;
-	if (left.isPinned !== right.isPinned) return false;
-	if (left.lastAccessedAt !== right.lastAccessedAt) return false;
-	if (left.labelIds.length !== right.labelIds.length) return false;
-	for (let index = 0; index < left.labelIds.length; index++) {
-		if (left.labelIds[index] !== right.labelIds[index]) return false;
-	}
-	return true;
-}
-
-function useNoteMetadataSnapshot(doc: Y.Doc | null): NoteMetadataSnapshot {
-	const snapshotRef = React.useRef(EMPTY_NOTE_METADATA_STATE);
-	const subscribe = React.useCallback((onStoreChange: () => void) => {
-		if (!doc) return () => undefined;
-		const metadata = doc.getMap<any>('metadata');
-		const notify = (): void => onStoreChange();
-		metadata.observe(notify);
-		return () => {
-			metadata.unobserve(notify);
-		};
-	}, [doc]);
-	const getSnapshot = React.useCallback(() => {
-		if (!doc) {
-			snapshotRef.current = EMPTY_NOTE_METADATA_STATE;
-			return EMPTY_NOTE_METADATA_STATE;
-		}
-		const next = readNoteMetadataState(doc);
-		if (metadataSnapshotsEqual(snapshotRef.current, next)) {
-			return snapshotRef.current;
-		}
-		snapshotRef.current = next;
-		return next;
-	}, [doc]);
-	return React.useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_NOTE_METADATA_STATE);
-}
-
-function useEffectiveNoteMetadataSnapshot(doc: Y.Doc | null, sharedPlacement: SharedNotePlacement | null): NoteMetadataSnapshot {
-	const baseSnapshot = useNoteMetadataSnapshot(doc);
-	const placementLabelIdsKey = React.useMemo(
-		() => sharedPlacement ? sharedPlacement.labelIds.join('\u0000') : '',
-		[sharedPlacement]
-	);
-	return React.useMemo(() => {
-		if (!sharedPlacement) return baseSnapshot;
-		return {
-			...baseSnapshot,
-			collectionId: sharedPlacement.collectionId,
-			labelIds: [...sharedPlacement.labelIds],
-		};
-	}, [baseSnapshot, placementLabelIdsKey, sharedPlacement]);
-}
 
 type MetadataNoteModalState = {
 	noteId: string;
@@ -769,71 +375,6 @@ type PendingReminderSync = {
 	reminderAt: string | null;
 	noteTitle?: string;
 	updatedAt: string;
-};
-
-type SidebarView = 'notes' | 'images' | 'documents' | 'archive' | 'trash';
-
-type OverlaySnapshot = {
-	sidebarView: SidebarView;
-	editorMode: EditorMode;
-	selectedNoteId: string | null;
-	isMobileSearchOpen: boolean;
-	isPreferencesOpen: boolean;
-	isAppearanceOpen: boolean;
-	isUserOpen: boolean;
-	isUserManagementOpen: boolean;
-	isSendInviteOpen: boolean;
-	isWorkspaceSwitcherOpen: boolean;
-	collaboratorModalState: CollaboratorModalState | null;
-	noteAttachmentBrowserState: NoteAttachmentBrowserState | null;
-	/** Cross-workspace note viewer opened from bubble view. */
-	crossWorkspaceNote: { noteId: string; workspaceId: string; workspaceName: string } | null;
-	isMobileSidebarOpen: boolean;
-	isFabOpen: boolean;
-	/** Note-link navigation chain: [rootNoteId, ...linkedNoteIds]. Last entry === selectedNoteId when non-empty. */
-	noteNavHistory: string[];
-};
-
-type SidebarWorkspaceListItem = CachedWorkspaceListItem;
-
-function mapWorkspaceList(value: unknown): SidebarWorkspaceListItem[] {
-	if (!Array.isArray(value)) return [];
-	return value
-		.map<SidebarWorkspaceListItem | null>((entry) => {
-			if (!entry || typeof entry !== 'object') return null;
-			const workspace = entry as Record<string, unknown>;
-			const id = typeof workspace.id === 'string' ? workspace.id : '';
-			if (!id) return null;
-			return {
-				id,
-				name: typeof workspace.name === 'string' ? workspace.name : '',
-				role: normalizeWorkspaceRole(workspace.role),
-				ownerUserId: typeof workspace.ownerUserId === 'string' ? workspace.ownerUserId : null,
-				ownerName: typeof workspace.ownerName === 'string' ? workspace.ownerName : null,
-				ownerEmail: typeof workspace.ownerEmail === 'string' ? workspace.ownerEmail : null,
-				ownerProfileImage: typeof workspace.ownerProfileImage === 'string' ? workspace.ownerProfileImage : null,
-				systemKind: typeof workspace.systemKind === 'string' ? workspace.systemKind.toUpperCase() : null,
-				createdAt: typeof workspace.createdAt === 'string' ? workspace.createdAt : new Date(0).toISOString(),
-				updatedAt: typeof workspace.updatedAt === 'string' ? workspace.updatedAt : typeof workspace.createdAt === 'string' ? workspace.createdAt : new Date(0).toISOString(),
-			};
-		})
-		.filter((workspace): workspace is SidebarWorkspaceListItem => Boolean(workspace));
-}
-
-function isLocalWorkspaceSelectionNewer(localUpdatedAt: string | null, remoteUpdatedAt: string | null): boolean {
-	const localMs = localUpdatedAt ? Date.parse(localUpdatedAt) : Number.NaN;
-	const remoteMs = remoteUpdatedAt ? Date.parse(remoteUpdatedAt) : Number.NaN;
-	if (!Number.isFinite(localMs)) return false;
-	if (!Number.isFinite(remoteMs)) return true;
-	return localMs > remoteMs;
-}
-
-const OVERLAY_HISTORY_KEY = 'freemannotes.overlay.history.v1' as const;
-
-type OverlayHistoryState = {
-	[OVERLAY_HISTORY_KEY]: true;
-	snapshot: OverlaySnapshot;
-	kind?: 'overlay' | 'root';
 };
 
 /**
@@ -868,34 +409,6 @@ const WORKSPACE_ACTIVATE_TIMEOUT_MS = 8000;
 /** Shared empty set, so "nothing unavailable" is always the same object and never re-renders. */
 const NO_NOTE_IDS: ReadonlySet<string> = new Set();
 
-const EMPTY_OVERLAY_SNAPSHOT: OverlaySnapshot = {
-	sidebarView: 'notes',
-	editorMode: 'none',
-	selectedNoteId: null,
-	isMobileSearchOpen: false,
-	isPreferencesOpen: false,
-	isAppearanceOpen: false,
-	isUserOpen: false,
-	isUserManagementOpen: false,
-	isSendInviteOpen: false,
-	isWorkspaceSwitcherOpen: false,
-	collaboratorModalState: null,
-	noteAttachmentBrowserState: null,
-	crossWorkspaceNote: null,
-	isMobileSidebarOpen: false,
-	isFabOpen: false,
-	noteNavHistory: [],
-};
-
-function stripRestoredOverlayToCurrentView(snapshot: OverlaySnapshot): OverlaySnapshot {
-	// A hard refresh should reopen the underlying workspace view, not whichever
-	// transient modal/editor happened to be open when the page was reloaded.
-	return {
-		...EMPTY_OVERLAY_SNAPSHOT,
-		sidebarView: snapshot.sidebarView,
-	};
-}
-
 const CLOSED_SIDEBAR_GROUPS: Record<string, boolean> = {
 	workspaces: false,
 	reminders: false,
@@ -906,24 +419,16 @@ const CLOSED_SIDEBAR_GROUPS: Record<string, boolean> = {
 	collections: false,
 };
 
-type ExternalRoute = {
-	kind: 'share' | 'invite';
-	token: string;
-};
-
-function isOverlayHistoryState(value: unknown): value is OverlayHistoryState {
-	if (!value || typeof value !== 'object') return false;
-	return (value as Partial<OverlayHistoryState>)[OVERLAY_HISTORY_KEY] === true;
-}
-
-const SS_OVERLAY_KEY = '__freemannotes_overlay_snapshot';
-
 /**
  * Restore overlay snapshot on page init.
  * Android kills the webview while the camera Activity is open; on return the
  * browser does a full page reload.  The history stack is intact, so we try
  * history.state first.  If the current entry is a media-dock or image-viewer
  * entry (pushed on top of the overlay), fall back to sessionStorage.
+ *
+ * Its helpers live in core/overlayHistory.ts, but this read stays here on purpose: as App.tsx's
+ * own top-level code it runs after every imported module has loaded, which is when it always ran.
+ * Moved into a module it would run part-way through App's imports instead.
  */
 const _restoredOverlay: OverlaySnapshot | null = (() => {
 	try {
@@ -956,294 +461,11 @@ if (typeof window !== 'undefined') {
 	}
 }
 
-function isMoreMenuHistoryState(value: unknown): boolean {
-	if (!value || typeof value !== 'object') return false;
-	return (value as { __moreMenu?: boolean }).__moreMenu === true;
-}
-
-function isNoteImageUploadHistoryState(value: unknown): boolean {
-	if (!value || typeof value !== 'object') return false;
-	return typeof (value as { __noteImageUpload?: unknown }).__noteImageUpload === 'string';
-}
-
-function isNoteImageViewerHistoryState(value: unknown): boolean {
-	if (!value || typeof value !== 'object') return false;
-	return typeof (value as { __noteImageViewer?: unknown }).__noteImageViewer === 'string';
-}
-
-// The PDF viewer sits inside the media sheet or the attachment browser. Landing on its
-// entry is still "in the editor", not "back to the grid".
-function isNotePdfViewerHistoryState(value: unknown): boolean {
-	if (!value || typeof value !== 'object') return false;
-	return typeof (value as { __notePdfViewer?: unknown }).__notePdfViewer === 'string';
-}
-
-function isNoteEditorMediaDockHistoryState(value: unknown): boolean {
-	if (!value || typeof value !== 'object') return false;
-	return typeof (value as { __noteEditorMediaDock?: unknown }).__noteEditorMediaDock === 'string';
-}
-
-/**
- * Returns true for history markers pushed by coarse-pointer card-action modals
- * (⋮ menu, reminder, collection, labels, color picker, chip overlays).
- *
- * These entries are NOT App overlay snapshots — they are lightweight dismiss-layer
- * markers managed by individual modal components. Landing on one after history.back()
- * means we are still inside the app grid; we must NOT collapse the UI or fire the
- * exit guard. See memory/mobile-back-history.md for the full root-cause explanation.
- */
-function isMobileDismissLayerHistoryState(value: unknown): boolean {
-	if (!value || typeof value !== 'object') return false;
-	const state = value as Record<string, unknown>;
-	if (state.__moreMenu === true) return true;
-	if (state.__reminderModal === true) return true;
-	if (state.__quickReminderModal === true) return true;
-	if (state.__noteCollectionModal === true) return true;
-	if (state.__noteLabelsModal === true) return true;
-	if (state.__collectionManagementModal === true) return true;
-	if (state.__noteColorPicker === true) return true;
-	if (state.__noteBannerPicker === true) return true;
-	if (state.__confirmModal === true) return true;
-	const chipOverlay = state.__chipOverlay;
-	return chipOverlay === 'collaborator' || chipOverlay === 'attachments';
-}
-
-function hasOverlaySnapshotContent(snapshot: OverlaySnapshot): boolean {
-	return snapshot.sidebarView !== 'notes'
-		|| snapshot.editorMode !== 'none'
-		|| snapshot.selectedNoteId !== null
-		|| snapshot.isMobileSearchOpen
-		|| snapshot.isPreferencesOpen
-		|| snapshot.isAppearanceOpen
-		|| snapshot.isUserOpen
-		|| snapshot.isUserManagementOpen
-		|| snapshot.isSendInviteOpen
-		|| snapshot.isWorkspaceSwitcherOpen
-		|| snapshot.collaboratorModalState !== null
-		|| snapshot.noteAttachmentBrowserState !== null
-		|| snapshot.crossWorkspaceNote !== null
-		|| snapshot.isMobileSidebarOpen
-		|| snapshot.isFabOpen;
-}
-
-function readExternalRoute(): ExternalRoute | null {
-	// Public share pages and workspace invite acceptance reuse the main SPA shell.
-	// We parse those URLs up front so App can branch into the dedicated read-only
-	// or invite-accept views before the normal authenticated workspace UI renders.
-	if (typeof window === 'undefined') return null;
-	const pathname = window.location.pathname;
-	const shareMatch = pathname.match(/^\/share\/([^/]+)$/);
-	if (shareMatch) {
-		return { kind: 'share', token: decodeURIComponent(shareMatch[1]) };
-	}
-	const inviteMatch = pathname.match(/^\/invite\/([^/]+)$/);
-	if (inviteMatch) {
-		return { kind: 'invite', token: decodeURIComponent(inviteMatch[1]) };
-	}
-	return null;
-}
-
-function clearExternalRoute(): void {
-	// Once the user leaves a share/invite route we replace the history entry back
-	// to `/` so refreshes reopen the normal app instead of replaying the token flow.
-	if (typeof window === 'undefined') return;
-	try {
-		window.history.replaceState(window.history.state, '', '/');
-	} catch {
-		// ignore
-	}
-}
-
-function detectStandaloneDisplayMode(): boolean {
-	if (typeof window === 'undefined') return false;
-	const isManifestStandalone = Boolean(
-		window.matchMedia?.('(display-mode: standalone)')?.matches ||
-		window.matchMedia?.('(display-mode: fullscreen)')?.matches ||
-		window.matchMedia?.('(display-mode: minimal-ui)')?.matches ||
-		document.referrer.startsWith('android-app://')
-	);
-	return (
-		isManifestStandalone ||
-		// iOS Safari
-		Boolean((window.navigator as unknown as { standalone?: boolean }).standalone)
-	);
-}
-
-function shouldUseMobileOverlayHistory(isMobileViewport: boolean): boolean {
-	if (isMobileViewport) return true;
-	if (typeof window === 'undefined') return false;
-	return window.matchMedia('(pointer: coarse)').matches;
-}
-
-function detectIosStandaloneDisplayMode(): boolean {
-	if (typeof window === 'undefined') return false;
-	return detectIosSafariBrowser() && detectStandaloneDisplayMode();
-}
-
-function detectIosSafariBrowser(): boolean {
-	if (typeof window === 'undefined') return false;
-	const navigatorValue = window.navigator;
-	const ua = navigatorValue.userAgent || '';
-	const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigatorValue.platform === 'MacIntel' && navigatorValue.maxTouchPoints > 1);
-	const isWebkit = /WebKit/i.test(ua);
-	const isCriOS = /CriOS/i.test(ua);
-	const isFxiOS = /FxiOS/i.test(ua);
-	const isEdgiOS = /EdgiOS/i.test(ua);
-	return isIOS && isWebkit && !isCriOS && !isFxiOS && !isEdgiOS;
-}
-
-function detectAndroidStandaloneDisplayMode(): boolean {
-	if (typeof window === 'undefined') return false;
-	const ua = window.navigator.userAgent || '';
-	if (!/Android/i.test(ua)) return false;
-	return Boolean(
-		window.matchMedia?.('(display-mode: standalone)')?.matches ||
-		window.matchMedia?.('(display-mode: fullscreen)')?.matches ||
-		window.matchMedia?.('(display-mode: minimal-ui)')?.matches ||
-		document.referrer.startsWith('android-app://')
-	);
-}
-
-function normalizeGlobalUserRole(value: unknown): GlobalUserRole {
-	return String(value || '').trim().toUpperCase() === 'ADMIN' ? 'ADMIN' : 'USER';
-}
-
-function readRegistrationInviteFromUrl(): { token: string | null; email: string | null } {
-	if (typeof window === 'undefined') return { token: null, email: null };
-	const url = new URL(window.location.href);
-	const token = String(url.searchParams.get('registerInvite') || '').trim();
-	const email = String(url.searchParams.get('inviteEmail') || '').trim();
-	return {
-		token: token || null,
-		email: email || null,
-	};
-}
-
-type AuthCacheV1 = {
-	v: 1;
-	userId: string;
-	workspaceId: string | null;
-	profileImage: string | null;
-	role?: GlobalUserRole | null;
-};
-
-const AUTH_CACHE_KEY = 'freemannotes.auth.cache.v1';
-
-function readAuthCache(): AuthCacheV1 | null {
-	if (typeof window === 'undefined') return null;
-	try {
-		const raw = window.localStorage.getItem(AUTH_CACHE_KEY);
-		if (!raw) return null;
-		const parsed = JSON.parse(raw) as Partial<AuthCacheV1>;
-		if (parsed?.v !== 1) return null;
-		const userId = typeof parsed.userId === 'string' ? parsed.userId : '';
-		const workspaceId = typeof parsed.workspaceId === 'string' ? parsed.workspaceId : null;
-		const profileImage = typeof parsed.profileImage === 'string' ? parsed.profileImage : null;
-		const role = typeof parsed.role === 'string' ? normalizeGlobalUserRole(parsed.role) : null;
-		if (!userId) return null;
-		return { v: 1, userId, workspaceId, profileImage, role };
-	} catch {
-		return null;
-	}
-}
-
-const SHARED_WORKSPACES_PREFETCH_INFORMED_KEY_PREFIX = 'freemannotes.sharedWorkspacesPrefetchInformed.v1:';
-
-// sharedWorkspacesPrefetchInformed (see its own declaration) starts false on every
-// mount and only flips true once refreshNoteShareState has run with real knowledge
-// of the workspace list — on a warm relaunch that's still an async round trip, even
-// if usually a fast one. In the meantime, NoteGrid's Shared-With-Me folder filter
-// can't apply yet, so a warm boot briefly renders every folder's shared notes
-// unfiltered before the correct subset resolves a moment later — confirmed
-// 2026-08-22 as a visible "wrong notes flash in, then the right ones settle" bug,
-// the milder sibling of the "notes silently missing" bug this flag was originally
-// added to fix. Persisting the last-known-good value lets a warm mount start
-// already informed instead of starting blind every single time; a stale "true"
-// from an account/workspace change is harmless since the underlying data is still
-// verified fresh by the real async check that always follows on every mount, this
-// only ever changes how early the filter is ALLOWED to apply.
-//
-// Turns out fixing THIS flag alone wasn't remotely enough — it was step one of four.
-// sharedPlacements, sharedPlacementsHydrated, activeWorkspaceSystemKind, and
-// activeSharedFolder all had the exact same "starts blank, only becomes true after an
-// async round trip" disease, and any ONE of them still being wrong on first paint was
-// enough to reproduce the bug in a slightly different shape. See each of their own
-// useState declarations below for the rest of this saga. If you're fixing a "shared
-// notes flash / vanish / bounce back to the wrong folder on refresh" bug and you've
-// only found one culprit, you have not found all of them. Go check the others too.
-function readSharedWorkspacesPrefetchInformedCache(userId: string | null | undefined): boolean {
-	if (typeof window === 'undefined' || !userId) return false;
-	try {
-		return window.localStorage.getItem(`${SHARED_WORKSPACES_PREFETCH_INFORMED_KEY_PREFIX}${userId}`) === '1';
-	} catch {
-		return false;
-	}
-}
-
-function writeSharedWorkspacesPrefetchInformedCache(userId: string | null | undefined, informed: boolean): void {
-	if (typeof window === 'undefined' || !userId) return;
-	try {
-		if (informed) {
-			window.localStorage.setItem(`${SHARED_WORKSPACES_PREFETCH_INFORMED_KEY_PREFIX}${userId}`, '1');
-		} else {
-			window.localStorage.removeItem(`${SHARED_WORKSPACES_PREFETCH_INFORMED_KEY_PREFIX}${userId}`);
-		}
-	} catch {
-		// Best effort only.
-	}
-}
-
 // How long an open shared note has to look revoked before we say so out loud. Long
 // enough to outlast any open-a-note-then-load-its-placement ordering, short enough that
 // a real revoke doesn't leave someone typing into a note they've lost.
 const NOTE_ACCESS_LOST_CONFIRM_DELAY_MS = 1500;
 
-const SHARED_PLACEMENTS_CACHE_KEY_PREFIX = 'freemannotes.sharedPlacements.v1:';
-
-// sharedWorkspacesPrefetchInformed's own synchronous seed (above) turned out to
-// only be half of the "wrong notes flash in, then the right ones settle" bug —
-// it lets NoteGrid's Shared-With-Me folder filter start ALLOWED to apply on a
-// warm mount, but the filter also needs sharedPlacements itself (the actual
-// folderName data it filters by) and sharedPlacementsHydrated (the other half
-// of the gate NoteGrid checks) to be correct on that very first render too.
-// Both of those still started from a blank/false state and only caught up once
-// refreshNoteShareState's async IDB-cache read resolved a render or two later —
-// so a page refresh while sitting in "Shared With Me / <folder>" briefly showed
-// every folder's notes unfiltered before snapping to the right subset. Seeding
-// this from localStorage (synchronous, unlike IndexedDB) closes that gap the
-// same way sidebarWorkspaces/sharedWorkspacesPrefetchInformed already do — the
-// real IDB/network read below still runs on every mount and overwrites this
-// with authoritative data shortly after.
-function readSharedPlacementsCache(userId: string | null | undefined): readonly SharedNotePlacement[] | null {
-	if (typeof window === 'undefined' || !userId) return null;
-	try {
-		const raw = window.localStorage.getItem(`${SHARED_PLACEMENTS_CACHE_KEY_PREFIX}${userId}`);
-		if (!raw) return null;
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? (parsed as SharedNotePlacement[]) : null;
-	} catch {
-		return null;
-	}
-}
-
-function writeSharedPlacementsCache(userId: string | null | undefined, placements: readonly SharedNotePlacement[]): void {
-	if (typeof window === 'undefined' || !userId) return;
-	try {
-		window.localStorage.setItem(`${SHARED_PLACEMENTS_CACHE_KEY_PREFIX}${userId}`, JSON.stringify(placements));
-	} catch {
-		// Best effort only — if this fails (e.g. quota), the IDB/network read still corrects things.
-	}
-}
-
-/**
- * Did WE give up, or is the server actually unreachable?
- *
- * `isNetworkUnavailableError` deliberately lumps these together, which is right for a background
- * fetch that only needs to decide "retry or queue". It is wrong on the sign-in path: our own
- * AbortError means the server was reachable and merely slower than our budget, and telling
- * someone to "check your connection" when their connection is fine, just slow, sends them off to
- * fix something that is not broken.
- */
 /**
  * How long an attribution stays usable for correlating with a note-list diff.
  *
@@ -1285,170 +507,6 @@ const MAX_TRASH_DIALOG_NAMES = 3;
  * waits for the trickle to stop rather than for a fixed budget to elapse.
  */
 const PENDING_CHANGES_ARM_SETTLE_MS = 1200;
-
-const AUTH_TIMEOUT_RECOVERY_KEY = 'freemannotes.authTimeoutRecovery.v1';
-
-/**
- * Has this tab already tried reloading to recover a timed-out sign-in?
- *
- * sessionStorage rather than localStorage on purpose: the guard should last exactly one tab
- * lifetime. A session that reads valid but cannot finish booting would otherwise reload forever.
- */
-function readAuthTimeoutRecoveryAttempted(): boolean {
-	if (typeof window === 'undefined') return false;
-	try {
-		return window.sessionStorage.getItem(AUTH_TIMEOUT_RECOVERY_KEY) === '1';
-	} catch {
-		// No sessionStorage (private mode, blocked storage) means no guard, so decline to reload
-		// rather than risk a loop we cannot detect.
-		return true;
-	}
-}
-
-function markAuthTimeoutRecoveryAttempted(): void {
-	if (typeof window === 'undefined') return;
-	try {
-		window.sessionStorage.setItem(AUTH_TIMEOUT_RECOVERY_KEY, '1');
-	} catch {
-		// ignore
-	}
-}
-
-function isOwnRequestTimeout(error: unknown): boolean {
-	if (error instanceof DOMException && error.name === 'AbortError') return true;
-	if (error instanceof Error && error.name === 'AbortError') return true;
-	return false;
-}
-
-function clearSharedPlacementsCache(userId: string | null | undefined): void {
-	if (typeof window === 'undefined' || !userId) return;
-	try {
-		window.localStorage.removeItem(`${SHARED_PLACEMENTS_CACHE_KEY_PREFIX}${userId}`);
-	} catch {
-		// Best effort only.
-	}
-}
-
-const ACTIVE_WORKSPACE_SHARED_PLACEMENTS_CACHE_KEY_PREFIX = 'freemannotes.activeWorkspaceSharedPlacements.v1:';
-
-// Sibling gap to sharedPlacements above, and this is the one actually on the hook for
-// "shared notes pop in a beat after everything else on a cold app open" — a bug a user
-// reported as back AGAIN right after the sharedPlacements/folder-flash saga shipped.
-// It isn't back. It's a different, adjacent piece of the exact same disease that got
-// explicitly called out and deliberately left alone at the time: activeWorkspaceSharedPlacements
-// starting blank on every mount is what visibleSharedPlacements resolves to for any
-// non-Shared-With-Me workspace (i.e. a normal Personal workspace with some accepted
-// shares mixed in, post-1.8.6), and THAT is what NoteGrid actually reads to render a
-// shared note's title/content at all — not a chip, the whole card. It was scoped out
-// of the earlier fix because the reported symptom at the time was a chip flash, not a
-// card popping in — reasonable at the time, wrong in hindsight now that it's the more
-// visible bug. Workspace-scoped (unlike sharedPlacements, which is deliberately the
-// same array across every workspace) because activeWorkspaceSharedPlacements only ever
-// means "for THIS workspace" — a stale cross-workspace read here isn't a flash, it's
-// rendering the wrong notes.
-function readActiveWorkspaceSharedPlacementsCache(userId: string | null | undefined, workspaceId: string | null | undefined): readonly SharedNotePlacement[] | null {
-	if (typeof window === 'undefined' || !userId || !workspaceId) return null;
-	try {
-		const raw = window.localStorage.getItem(`${ACTIVE_WORKSPACE_SHARED_PLACEMENTS_CACHE_KEY_PREFIX}${userId}:${workspaceId}`);
-		if (!raw) return null;
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? (parsed as SharedNotePlacement[]) : null;
-	} catch {
-		return null;
-	}
-}
-
-function writeActiveWorkspaceSharedPlacementsCache(userId: string | null | undefined, workspaceId: string | null | undefined, placements: readonly SharedNotePlacement[]): void {
-	if (typeof window === 'undefined' || !userId || !workspaceId) return;
-	try {
-		window.localStorage.setItem(`${ACTIVE_WORKSPACE_SHARED_PLACEMENTS_CACHE_KEY_PREFIX}${userId}:${workspaceId}`, JSON.stringify(placements));
-	} catch {
-		// Best effort only — if this fails (e.g. quota), the IDB/network read still corrects things.
-	}
-}
-
-function clearActiveWorkspaceSharedPlacementsCache(userId: string | null | undefined, workspaceId: string | null | undefined): void {
-	if (typeof window === 'undefined' || !userId || !workspaceId) return;
-	try {
-		window.localStorage.removeItem(`${ACTIVE_WORKSPACE_SHARED_PLACEMENTS_CACHE_KEY_PREFIX}${userId}:${workspaceId}`);
-	} catch {
-		// Best effort only.
-	}
-}
-
-function writeAuthCache(next: AuthCacheV1): void {
-	if (typeof window === 'undefined') return;
-	try {
-		window.localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify(next));
-	} catch {
-		// ignore
-	}
-}
-
-function clearAuthCache(): void {
-	if (typeof window === 'undefined') return;
-	try {
-		window.localStorage.removeItem(AUTH_CACHE_KEY);
-	} catch {
-		// ignore
-	}
-}
-
-/**
- * Workspaces that have local IndexedDB data AND that this user still actually belongs to.
- *
- * `discoverLocalWorkspaceIds()` reports a workspace for every room this device has ever cached,
- * including ones the user has since left, been removed from, or deleted — the note data stays
- * resident on disk afterwards. The reconnect flush loop would then activate those on the server
- * every single time, get a 403/404 every single time, and never stop, because nothing prunes them.
- * Intersecting with the cached workspace list is the guard CLAUDE.md already prescribes for this;
- * it just was not applied on this path.
- *
- * Both fallbacks matter and they fail in opposite directions:
- *
- *  - no scan results: `indexedDB.databases()` is not implemented everywhere (Firefox, Safari), so
- *    an empty scan means "cannot tell", not "nothing cached". Use the cached list instead.
- *
- *  - no cached list: a cold device, cleared site data, or a first run while offline all leave the
- *    workspace cache empty. Filtering against an empty set would drop EVERY workspace and quietly
- *    strand the user's offline edits with no flush and no error — far worse than the wasted
- *    activate call this function exists to avoid. So when we have nothing to check against, we
- *    trust the scan and accept the noise.
- */
-async function resolveFlushableWorkspaceIds(
-	manager: { discoverLocalWorkspaceIds: () => Promise<string[]> },
-	userId: string,
-	deviceId: string,
-): Promise<string[]> {
-	const scanned = await manager.discoverLocalWorkspaceIds();
-	const snapshot = await readCachedWorkspaceSnapshot(userId, deviceId);
-	const known = new Set(snapshot.workspaces.map((w) => w.id));
-	const present = scanned.length === 0
-		? Array.from(known)
-		: known.size === 0
-			? scanned
-			: scanned.filter((id) => known.has(id));
-
-	// Having local data is not the same as owing the server anything, and the difference is
-	// most of the app's startup time. Each workspace returned here costs a POST /activate plus
-	// a flush that opens an IndexedDB provider AND a WebSocket for every room in it and waits
-	// up to five seconds — all sequentially, all with the active workspace's own sync held off.
-	// Measured on a phone over Cloudflare: 23 s before the first note socket was allowed to
-	// start connecting, ~15 s of it this, while the grid sat there showing cached content and
-	// looking perfectly settled. Desktop: 10.5 s.
-	//
-	// So flush only the workspaces that have actually recorded an offline edit. The markers are
-	// written by DocumentManager the moment a local edit lands on a room with no live
-	// connection, which is exactly the condition this flush exists to rescue.
-	if (!isWorkspaceOfflineEditTrackingInitialised()) {
-		// First boot after this shipped: nobody has written a marker yet, so an empty set is
-		// indistinguishable from "nothing to send". Do it the old way once, then trust markers.
-		markWorkspaceOfflineEditTrackingInitialised();
-		return present;
-	}
-	const owing = new Set(readWorkspacesWithOfflineEdits());
-	return present.filter((id) => owing.has(id));
-}
 
 export function App(): React.JSX.Element {
 	const manager = useDocumentManager();
