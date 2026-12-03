@@ -17,7 +17,7 @@ import styles from './MarkupPanel.module.css';
 
 type Translate = (key: string) => string;
 
-export type MarkupPanelTab = 'comments' | 'markup';
+export type MarkupPanelTab = 'comments' | 'markup' | 'layers';
 
 type Filter = 'all' | 'comments' | 'stamps' | 'symbols' | 'text' | 'shapes' | 'measure' | 'drawing';
 type StatusFilter = 'any' | 'open' | 'resolved';
@@ -153,6 +153,8 @@ type MarkupPanelProps = {
 	onToggleResolved: () => void;
 	onDeleteComment: () => void;
 	onClose: () => void;
+	/** The Layers tab's content (MarkupLayersTab), built by the viewer, which owns the layer state. */
+	layersTab: React.ReactNode;
 };
 
 // List filters stay put while the app is open, so going into a comment and back keeps your place.
@@ -166,6 +168,7 @@ function PanelHeader(props: MarkupPanelProps & { openCount: number }): React.JSX
 	const tabs: ReadonlyArray<{ id: MarkupPanelTab; label: string }> = [
 		{ id: 'comments', label: t('documents.markupComments') },
 		{ id: 'markup', label: t('documents.markupTabAllMarkup') },
+		{ id: 'layers', label: t('documents.markupTabLayers') },
 	];
 	return (
 		<div className={styles.header}>
@@ -650,5 +653,13 @@ export function MarkupPanel(props: MarkupPanelProps): React.JSX.Element {
 
 	if (props.comment) return <CommentView {...props} comment={props.comment} />;
 	if (props.tab === 'comments') return <CommentsTab {...props} comments={comments} openCount={openCount} />;
+	if (props.tab === 'layers') {
+		return (
+			<div className={props.variant === 'side' ? styles.side : styles.sheet} role="region" aria-label={props.t('documents.markupTabLayers')}>
+				<PanelHeader {...props} openCount={openCount} />
+				{props.layersTab}
+			</div>
+		);
+	}
 	return <AllMarkupTab {...props} openCount={openCount} />;
 }

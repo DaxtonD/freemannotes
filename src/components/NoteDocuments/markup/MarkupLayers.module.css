@@ -1,0 +1,406 @@
+/* The Layers tab in the markup panel, and the tool bar's "Move to layer" menu. */
+
+.body {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.controls {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	border-bottom: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+	flex: 0 0 auto;
+	max-height: 45%;
+	overflow-y: auto;
+	/* Every scroller in a sheet keeps its scroll to itself (CLAUDE.md, Scroll Lock). */
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+}
+
+.controlRow {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.action {
+	height: 34px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-surface-2);
+	color: var(--color-text);
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.actionActive {
+	background: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-2));
+}
+
+.hint {
+	margin: 0;
+	font-size: 12px;
+	color: var(--color-text-muted);
+}
+
+/* Wraps rather than scrolling sideways: a sideways-scrolling strip inside a sheet is where phones
+   withhold the click on the first tap (CLAUDE.md, Media Sheet). */
+.tradeList {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 6px;
+}
+
+.trade {
+	height: 34px;
+	padding: 0 12px;
+	border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+	border-radius: 999px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.trade:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.tradeDots {
+	display: inline-flex;
+	gap: 2px;
+}
+
+.tradeDots span {
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+}
+
+.tradeDone {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--color-text-muted);
+}
+
+.list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+	padding: 4px 0 8px;
+}
+
+.row {
+	padding: 4px 8px 8px 12px;
+	border-bottom: 1px solid color-mix(in srgb, var(--color-border) 40%, transparent);
+}
+
+.rowActive {
+	background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+
+.rowHidden .nameText,
+.rowHidden .slider,
+.rowHidden .percent,
+.rowHidden .dot {
+	opacity: 0.5;
+}
+
+.rowMain {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-height: 40px;
+}
+
+.dot {
+	flex: 0 0 auto;
+	box-sizing: border-box;
+	width: 14px;
+	height: 14px;
+	margin-right: 6px;
+	border-radius: 4px;
+}
+
+.dotEmpty {
+	border: 2px dashed var(--color-text-muted);
+}
+
+.name {
+	min-width: 0;
+	flex: 1 1 auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 4px;
+	border: 0;
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+span.name {
+	cursor: default;
+}
+
+.nameText {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.activeIcon {
+	flex: 0 0 auto;
+	font-size: 11px;
+	color: var(--color-accent);
+}
+
+.count {
+	flex: 0 0 auto;
+	min-width: 22px;
+	margin-right: 2px;
+	text-align: right;
+	font-size: 11px;
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.iconButton {
+	flex: 0 0 auto;
+	width: 34px;
+	height: 34px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--color-text);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+}
+
+.iconButton:hover,
+.iconButton:focus-visible {
+	background: var(--color-surface-2);
+}
+
+.iconButton:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.iconButtonOn {
+	background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+	color: var(--color-accent);
+}
+
+.iconButtonOff {
+	color: var(--color-text-muted);
+}
+
+.opacityRow {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 4px 0 20px;
+}
+
+.slider {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 28px;
+	margin: 0;
+	accent-color: var(--color-accent);
+	cursor: pointer;
+}
+
+.percent {
+	flex: 0 0 auto;
+	width: 38px;
+	text-align: right;
+	font-size: 11px;
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.options {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 6px 0 2px 20px;
+	padding: 10px;
+	border-radius: 12px;
+	background: var(--color-surface-2);
+}
+
+.rename {
+	width: 100%;
+	height: 36px;
+	box-sizing: border-box;
+	padding: 0 10px;
+	border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+	border-radius: 8px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: inherit;
+	font-size: 14px;
+}
+
+.swatches {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.swatch {
+	width: 28px;
+	height: 28px;
+	border: 2px solid var(--color-surface);
+	border-radius: 999px;
+	cursor: pointer;
+}
+
+.swatchActive {
+	box-shadow: 0 0 0 2px var(--color-text);
+}
+
+.optionButtons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.optionButton {
+	height: 32px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.optionButton:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.danger {
+	color: #e02424;
+}
+
+.dangerSolid {
+	background: #e02424;
+	color: #ffffff;
+}
+
+.confirm {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.confirm p {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.35;
+}
+
+.footer {
+	margin: 0;
+	padding: 8px 12px 10px;
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+	flex: 0 0 auto;
+	font-size: 11px;
+	color: var(--color-text-muted);
+}
+
+/* "Move to layer": a short list in the same floating panel as the symbol library. */
+.menuTitle {
+	margin: 0;
+	padding: 10px 14px 6px;
+	font-size: 11px;
+	font-weight: 800;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--color-text-muted);
+}
+
+.menuList {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+	padding-bottom: 6px;
+}
+
+.menuItem {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px 14px;
+	border: 0;
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+.menuItem:hover,
+.menuItem:focus-visible {
+	background: var(--color-surface-2);
+}
+
+/* The active layer's chip in the tool bar. */
+.chipDot {
+	width: 10px;
+	height: 10px;
+	border-radius: 999px;
+	flex: 0 0 auto;
+}
+
+.chipName {
+	max-width: 140px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+@media (pointer: coarse) {
+	/* 16px stops iOS zooming into the field. */
+	.rename {
+		font-size: 16px;
+	}
+}

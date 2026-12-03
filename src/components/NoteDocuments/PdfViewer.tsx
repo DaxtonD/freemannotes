@@ -1,7 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowLeft, faArrowsRotate, faChevronDown, faChevronUp, faCloud, faCloudArrowUp, faCommentDots, faTriangleExclamation, faMagnifyingGlass, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faPen, faTableColumns, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faArrowLeft, faArrowsRotate, faChevronDown, faChevronUp, faCloud, faCloudArrowUp, faCommentDots, faLayerGroup, faTriangleExclamation, faMagnifyingGlass, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faPen, faTableColumns, faXmark } from '@fortawesome/free-solid-svg-icons';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -34,8 +34,12 @@ import {
 	MarkupSelectionLayer,
 	MarkupTextEditor,
 	MarkupTextLayer,
+	type LayerPaint,
 	type MarkupTextEditorHandlers,
 } from './markup/MarkupLayer';
+import { BASE_LAYER_ID, layerOf, sortByLayer, withLayer } from './markup/markupLayers';
+import { useMarkupLayers } from './markup/useMarkupLayers';
+import { MarkupLayersTab } from './markup/MarkupLayersTab';
 import { scaleLabel, type MeasureContext } from './markup/markupMeasure';
 import { MarkupScalePanel } from './markup/MarkupScalePanel';
 import { MarkupToolbar, type MarkupStyleControls } from './markup/MarkupToolbar';
@@ -187,6 +191,10 @@ type PdfPageProps = {
 	pageWidth: number;
 	pageHeight: number;
 	markups: readonly Markup[];
+	/** Which layer each markup is on, the layers' order and how faded each one is (markupLayers.ts). */
+	layerPaint: LayerPaint;
+	/** The layer being drawn on: the shape under the pointer is drawn at its opacity. */
+	activeLayerOpacity: number;
 	draftStore: MarkupDraftStore;
 	/** The selected markup, when it's on this page and it's the only one selected. */
 	selectedMarkup: Markup | null;
@@ -417,17 +425,19 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 					aria-hidden="true"
 				/>
 			))) : null}
-			{shouldRender ? <MarkupLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} /> : null}
-			{shouldRender ? <MarkupTextLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} /> : null}
+			{shouldRender ? <MarkupLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} paint={props.layerPaint} /> : null}
+			{shouldRender ? <MarkupTextLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} paint={props.layerPaint} /> : null}
 			{shouldRender ? (
 				<MarkupPinLayer items={props.markups} pending={props.pendingComment} activeId={props.activeCommentId} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
 			) : null}
-			{shouldRender ? <MarkupDraftLayer store={props.draftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} /> : null}
+			{shouldRender ? (
+				<MarkupDraftLayer store={props.draftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
+			) : null}
 			{shouldRender ? (
 				<MarkupCalibrationLayer store={props.calibrationStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
 			) : null}
 			{shouldRender ? (
-				<MarkupGroupPreviewLayer store={props.groupDraftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} />
+				<MarkupGroupPreviewLayer store={props.groupDraftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
 			) : null}
 			{shouldRender && props.selectedMarkup ? (
 				<MarkupSelectionLayer markup={props.selectedMarkup} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
@@ -546,7 +556,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const canMarkup = props.canEdit === true && Boolean(markupVersionId);
 	// Markup syncs through the same server address as notes (the server checks access per room).
 	const documentManager = useDocumentManager();
-	const markup = usePdfMarkup(markupVersionId, { websocketUrl: documentManager.getWebsocketUrl(), canEdit: canMarkup });
+	// The layer new markup lands on. Set by useMarkupLayers below, once the layers have been read.
+	const activeLayerRef = React.useRef<string>(BASE_LAYER_ID);
+	const markup = usePdfMarkup(markupVersionId, { websocketUrl: documentManager.getWebsocketUrl(), canEdit: canMarkup, activeLayerRef });
 	const [markupPrefs, updateMarkupPrefs] = useMarkupPrefs();
 	const [markupTool, setMarkupTool] = React.useState<MarkupTool | null>(null);
 	const markupToolRef = React.useRef(markupTool);
@@ -631,6 +643,19 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	React.useEffect(() => () => {
 		if (markupNoticeTimerRef.current !== null) window.clearTimeout(markupNoticeTimerRef.current);
 	}, []);
+	// Layers (markup/useMarkupLayers.ts): which are shown and how faded, which one new markup goes on,
+	// and which markup the pointer tools may touch. With no layers made, all of it is a no-op.
+	const markupLayers = useMarkupLayers({
+		versionId: markupVersionId,
+		userId: props.authUserId ?? null,
+		canEdit: canMarkup,
+		markup,
+		activeLayerRef,
+		t,
+		onPenColor: (color) => updateMarkupPrefs({ penColor: color, textColor: color }),
+	});
+	const editableMarkupItemsRef = React.useRef(markupLayers.editableItems);
+	editableMarkupItemsRef.current = markupLayers.editableItems;
 	// The markup being dragged: hidden on its page while its preview follows the pointer.
 	const [previewMarkupId, setPreviewMarkupId] = React.useState<string | null>(null);
 	const [textEdit, setTextEdit] = React.useState<{ markup: TypedMarkup; isNew: boolean } | null>(null);
@@ -1116,10 +1141,11 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	}, [canMarkup, collectSelectedForClipboard, copySelectedMarkup, removeMarkups, selectOnlyMarkup]);
 
 	/** Ctrl+A picks up everything on the page you're looking at, not the whole document — a plan set
-	 *  can carry thousands of markups, and "select all" across 200 sheets is never what anyone meant. */
+	 *  can carry thousands of markups, and "select all" across 200 sheets is never what anyone meant.
+	 *  Only on the layer being drawn on, like every other pointer and keyboard tool. */
 	const selectAllOnCurrentPage = React.useCallback((): void => {
 		const page = currentPageRef.current;
-		const ids = markupItemsRef.current
+		const ids = editableMarkupItemsRef.current
 			.filter((item) => item.page === page && item.kind !== 'comment')
 			.map((item) => item.id);
 		selectManyMarkups(ids);
@@ -1139,7 +1165,10 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			targetSize: pageSizesRef.current[targetPage - 1] ?? null,
 		});
 		if (markups.length > 0) {
-			putMarkups(markups);
+			// Onto the layer being drawn on, wherever they were copied from: copied markup still names
+			// its old layer, which may not even exist on this print.
+			const active = activeLayerRef.current;
+			putMarkups(markups.map((item) => withLayer(item, active)));
 			selectManyMarkups(markups.map((item) => item.id));
 		}
 		if (skippedMeasurements > 0) {
@@ -1171,6 +1200,30 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (target?.kind !== 'symbol') return;
 		putMarkup({ ...rotateSymbol(target), updatedAt: Date.now() });
 	}, [putMarkup]);
+
+	// "Move to layer": the selection goes, and with it the selection itself — it's no longer on the
+	// layer being drawn on, so the pointer can't touch it. The notice says where it went.
+	const { moveMarkups, nameOf: layerNameOf } = markupLayers;
+	const moveSelectionToLayer = React.useCallback((layerId: string): void => {
+		const ids = Array.from(selectedMarkupIdsRef.current);
+		if (ids.length === 0) return;
+		moveMarkups(ids, layerId);
+		selectOnlyMarkup(null);
+		showMarkupNotice(t('documents.markupMovedToLayer').replace('{name}', layerNameOf(layerId)));
+	}, [layerNameOf, moveMarkups, selectOnlyMarkup, showMarkupNotice, t]);
+
+	// Switching layer (or a layer vanishing under you) leaves selected markup the pointer can no
+	// longer touch; let go of it. Only once there are layers: without them nothing changes here.
+	const { editableItems: editableMarkupItems } = markupLayers;
+	const hasLayers = markupLayers.layers.length > 1;
+	// The exported PDF draws in list order: bottom layer first keeps a top layer on top there too.
+	const exportMarkupItems = React.useMemo(() => sortByLayer(markup.items, markup.layers), [markup.items, markup.layers]);
+	React.useEffect(() => {
+		if (!hasLayers || selectedMarkupIds.size === 0) return;
+		const editable = new Set(editableMarkupItems.map((item) => item.id));
+		const kept = Array.from(selectedMarkupIds).filter((id) => editable.has(id));
+		if (kept.length !== selectedMarkupIds.size) selectManyMarkups(kept);
+	}, [editableMarkupItems, hasLayers, selectManyMarkups, selectedMarkupIds]);
 
 	// ── Comments and the markup panel ───────────────────────────────────────
 
@@ -1257,6 +1310,14 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (isCoarsePointer) closeNavigator();
 		setMarkupPanelOpen(true);
 	}, [closeMarkupPanel, closeNavigator, isCoarsePointer]);
+
+	/** The tool bar's layer chip: straight to the Layers tab. */
+	const openLayersPanel = React.useCallback((): void => {
+		showMarkupList();
+		setMarkupPanelTab('layers');
+		if (isCoarsePointer) closeNavigator();
+		setMarkupPanelOpen(true);
+	}, [closeNavigator, isCoarsePointer, showMarkupList]);
 
 	const placeComment = React.useCallback((point: { page: number; x: number; y: number }): void => {
 		commitTextEditRef.current();
@@ -1376,19 +1437,23 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	}, [openComment]);
 
 	/** Tapping a row in the list: go to it, and select it if marking up. */
+	const { focusLayerOf } = markupLayers;
 	const handleRevealFromList = React.useCallback((target: Markup): void => {
 		revealMarkup(target);
 		if (target.kind === 'comment') {
 			openComment(target);
 			return;
 		}
+		// Something on a hidden or faded layer: switch to its layer, or there'd be nothing to see and
+		// the selection below would land on markup the pointer can't touch.
+		focusLayerOf(target);
 		if (markupToolRef.current) {
 			setMarkupTool('select');
 			selectOnlyMarkup(target.id);
 		}
 		// On a phone the sheet would cover it.
 		if (isCoarsePointer) closeMarkupPanel();
-	}, [closeMarkupPanel, isCoarsePointer, openComment, revealMarkup]);
+	}, [closeMarkupPanel, focusLayerOf, isCoarsePointer, openComment, revealMarkup]);
 
 	// Phones have room for one sheet at a time.
 	React.useEffect(() => {
@@ -1785,7 +1850,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		onOpenComment: openCommentFromPin,
 		author: markupAuthor,
 		pageSizes: load.status === 'ready' ? load.pageSizes : NO_PAGE_SIZES,
-		items: markup.items,
+		// Only the layer being drawn on (plus comment pins): a faded layer is there to look at, so a
+		// tap near a faint lighting run while drawing power must not pick it up.
+		items: markupLayers.editableItems,
 		selectedId: selectedMarkupId,
 		selectedIds: selectedMarkupIds,
 		marqueeEnabled,
@@ -1824,12 +1891,15 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	}, [editingMarkupId, erasingMarkupIds, groupPreviewIds, previewMarkupId]);
 
 	// Per-page markup lists. A page whose markup didn't change keeps the same array, so drawing on
-	// page 3 doesn't re-render every other page.
+	// page 3 doesn't re-render every other page. Hidden layers are left out here; comment pins are
+	// on no layer and always stay.
 	const markupsByPageRef = React.useRef(new Map<number, readonly Markup[]>());
+	const { knownLayerIds, visibleLayerIds } = markupLayers;
 	const markupsByPage = React.useMemo(() => {
 		const grouped = new Map<number, Markup[]>();
 		for (const item of markup.items) {
 			if (hiddenMarkupIds.has(item.id)) continue;
+			if (item.kind !== 'comment' && !visibleLayerIds.has(layerOf(item, knownLayerIds))) continue;
 			const list = grouped.get(item.page);
 			if (list) list.push(item);
 			else grouped.set(item.page, [item]);
@@ -1842,7 +1912,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		}
 		markupsByPageRef.current = stable;
 		return stable;
-	}, [hiddenMarkupIds, markup.items]);
+	}, [hiddenMarkupIds, knownLayerIds, markup.items, visibleLayerIds]);
 
 	// A multi-selection and a group mid-move are both page-local, so they're grouped the same way.
 	// Pages not involved get NO_MARKUPS at the call site — the same array every time, so they don't
@@ -2469,6 +2539,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			onClose={closeMarkupPanel}
 			pageScales={markup.pageScales}
 			noScaleLabel={noScaleLabel}
+			layersTab={<MarkupLayersTab t={t} canEdit={canMarkup} layers={markupLayers} />}
 		/>
 	) : null;
 	const showMarkupListButton = load.status === 'ready' && (canMarkup || markup.items.length > 0);
@@ -2557,6 +2628,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			onUndo={markupUndo}
 			onRedo={markupRedo}
 			onDone={() => setMarkupTool(null)}
+			// Always there while marking up, even with only Base: the chip is the quickest way to Layers.
+			layers={{
+				entries: markupLayers.entries,
+				activeId: markupLayers.view.active,
+				onOpen: openLayersPanel,
+				onMoveSelection: moveSelectionToLayer,
+			}}
 		/>
 	) : null;
 
@@ -2614,15 +2692,37 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								{showMarkupListButton ? (
 									<button
 										type="button"
-										className={`${styles.iconButton}${markupPanelOpen ? ` ${styles.iconButtonActive}` : ''}`}
-										onClick={toggleMarkupPanel}
+										className={`${styles.iconButton}${markupPanelOpen && markupPanelTab !== 'layers' ? ` ${styles.iconButtonActive}` : ''}`}
+										onClick={() => {
+											// Left on the Layers tab by the button beside this one: comments are what this
+											// button promises, so it goes back to them rather than reopening Layers.
+											if (markupPanelTab === 'layers') {
+												setMarkupPanelTab('comments');
+												if (!markupPanelOpen) toggleMarkupPanel();
+												return;
+											}
+											toggleMarkupPanel();
+										}}
 										aria-label={openCommentCount > 0 ? `${t('documents.markupComments')}: ${openCommentCount} ${t('documents.markupCommentOpen')}` : t('documents.markupComments')}
-										aria-pressed={markupPanelOpen}
+										aria-pressed={markupPanelOpen && markupPanelTab !== 'layers'}
 										title={t('documents.markupComments')}
 									>
 										<FontAwesomeIcon icon={faCommentDots} />
 										{/* Open comments at a glance, without scrolling the set looking for pins. */}
 										{openCommentCount > 0 ? <span className={styles.iconBadge} aria-hidden="true">{openCommentCount > 99 ? '99+' : openCommentCount}</span> : null}
+									</button>
+								) : null}
+								{showMarkupListButton ? (
+									// Its own button: found only as a third tab behind Comments, nobody found it at all.
+									<button
+										type="button"
+										className={`${styles.iconButton}${markupPanelOpen && markupPanelTab === 'layers' ? ` ${styles.iconButtonActive}` : ''}`}
+										onClick={() => (markupPanelOpen && markupPanelTab === 'layers' ? closeMarkupPanel() : openLayersPanel())}
+										aria-label={t('documents.markupTabLayers')}
+										aria-pressed={markupPanelOpen && markupPanelTab === 'layers'}
+										title={t('documents.markupTabLayers')}
+									>
+										<FontAwesomeIcon icon={faLayerGroup} />
 									</button>
 								) : null}
 								<button
@@ -2681,7 +2781,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 						<DocumentShareMenu
 							document={noteDocument}
 							t={t}
-							live={load.status === 'ready' ? { pdf: load.pdf, items: markup.items, replies: markup.replies, pageScales: markup.pageScales } : null}
+							live={load.status === 'ready' ? {
+								pdf: load.pdf,
+								items: exportMarkupItems,
+								replies: markup.replies,
+								pageScales: markup.pageScales,
+								hiddenLayers: markupLayers.hiddenWithMarkup > 0 ? { count: markupLayers.hiddenWithMarkup, isHidden: markupLayers.isHiddenMarkup } : null,
+							} : null}
 							onDownloadOriginal={props.onDownload}
 							buttonClassName={styles.iconButton}
 							buttonActiveClassName={styles.iconButtonActive}
@@ -2777,6 +2883,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 										pageWidth={pageSizes[index].width}
 										pageHeight={pageSizes[index].height}
 										markups={markupsByPage.get(index + 1) ?? NO_MARKUPS}
+										layerPaint={markupLayers.paint}
+										activeLayerOpacity={markupLayers.activeOpacity}
 										draftStore={markupDraftStore}
 										selectedMarkup={selectedMarkup && selectedMarkup.page === index + 1 && previewMarkupId !== selectedMarkup.id ? selectedMarkup : null}
 										groupSelection={groupSelectionByPage.get(index + 1) ?? NO_MARKUPS}

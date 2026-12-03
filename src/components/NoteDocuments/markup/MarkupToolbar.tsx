@@ -8,6 +8,7 @@ import {
 	faEraser,
 	faFont,
 	faHighlighter,
+	faLayerGroup,
 	faPen,
 	faRotate,
 	faRotateLeft,
@@ -34,6 +35,9 @@ import {
 	type StampPreset,
 } from './markupTypes';
 import { MarkupSymbolLibrary } from './MarkupSymbolLibrary';
+import { MarkupLayerMenu } from './MarkupLayerMenu';
+import type { MarkupLayerEntry } from './useMarkupLayers';
+import layerStyles from './MarkupLayers.module.css';
 import { SymbolGlyph, symbolById, type SymbolDefinition } from './markupSymbols';
 import styles from './Markup.module.css';
 
@@ -199,6 +203,18 @@ type MarkupToolbarProps = {
 	onUndo: () => void;
 	onRedo: () => void;
 	onDone: () => void;
+	/**
+	 * Layers: a chip naming the layer being drawn on, which opens the Layers tab (shown even when Base
+	 * is the only layer, so the tab is always one tap away), and "Move to layer" for a selection once
+	 * there is another layer to move it to. Null hides both.
+	 */
+	layers: {
+		/** Top first. */
+		entries: readonly MarkupLayerEntry[];
+		activeId: string;
+		onOpen: () => void;
+		onMoveSelection: (layerId: string) => void;
+	} | null;
 };
 
 export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
@@ -219,6 +235,13 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 		if (tool !== 'symbol') setLibraryOpen(false);
 	}, [tool]);
 	const closeLibrary = React.useCallback((): void => setLibraryOpen(false), []);
+	const [layerMenuOpen, setLayerMenuOpen] = React.useState(false);
+	const closeLayerMenu = React.useCallback((): void => setLayerMenuOpen(false), []);
+	const canMoveToLayer = (props.layers?.entries.length ?? 0) > 1 && props.hasSelection && props.canCopy;
+	React.useEffect(() => {
+		if (!canMoveToLayer) setLayerMenuOpen(false);
+	}, [canMoveToLayer]);
+	const activeLayer = props.layers?.entries.find((entry) => entry.id === props.layers?.activeId) ?? null;
 
 	const toolButton = (entry: ToolEntry, active: boolean): React.JSX.Element => (
 		<button
@@ -238,6 +261,26 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 	const addDivider = (): void => {
 		if (options.length > 0) options.push(<span key={`divider-${options.length}`} className={styles.divider} aria-hidden="true" />);
 	};
+	// First thing in the options row, so whatever tool is out you can see which layer it draws on.
+	if (props.layers && activeLayer) {
+		options.push(
+			<button
+				key="layer"
+				type="button"
+				className={styles.libraryButton}
+				onClick={props.layers.onOpen}
+				title={t('documents.markupLayerChip').replace('{name}', activeLayer.name)}
+				aria-label={t('documents.markupLayerChip').replace('{name}', activeLayer.name)}
+			>
+				<span
+					className={`${layerStyles.chipDot}${activeLayer.color ? '' : ` ${layerStyles.dotEmpty}`}`}
+					style={activeLayer.color ? { background: activeLayer.color } : undefined}
+					aria-hidden="true"
+				/>
+				<span className={layerStyles.chipName}>{activeLayer.name}</span>
+			</button>,
+		);
+	}
 	if (isCoarsePointer && activeGroup.tools.length > 1) {
 		options.push(<div key="subtools" className={styles.group}>{activeGroup.tools.map((entry) => toolButton(toolEntry(entry), entry === groupTool))}</div>);
 	}
@@ -446,6 +489,19 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 							</button>
 						</>
 					) : null}
+					{canMoveToLayer ? (
+						<button
+							type="button"
+							data-layer-menu-toggle="true"
+							className={`${styles.tool}${layerMenuOpen ? ` ${styles.toolActive}` : ''}`}
+							onClick={() => setLayerMenuOpen((open) => !open)}
+							aria-expanded={layerMenuOpen}
+							aria-label={t('documents.markupMoveToLayer')}
+							title={t('documents.markupMoveToLayer')}
+						>
+							<FontAwesomeIcon icon={faLayerGroup} />
+						</button>
+					) : null}
 					<button type="button" className={styles.tool} onClick={props.onDeleteSelection} aria-label={t('documents.markupDelete')} title={label('documents.markupDelete', 'Del')}>
 						<FontAwesomeIcon icon={faTrashCan} />
 					</button>
@@ -498,6 +554,18 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 						setLibraryOpen(false);
 					}}
 					onClose={closeLibrary}
+				/>
+			) : null}
+			{layerMenuOpen && canMoveToLayer && props.layers ? (
+				<MarkupLayerMenu
+					placement={props.placement}
+					targets={props.layers.entries.filter((entry) => entry.id !== props.layers?.activeId)}
+					t={t}
+					onPick={(layerId) => {
+						setLayerMenuOpen(false);
+						props.layers?.onMoveSelection(layerId);
+					}}
+					onClose={closeLayerMenu}
 				/>
 			) : null}
 			{props.panel ?? null}

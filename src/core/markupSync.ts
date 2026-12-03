@@ -15,6 +15,8 @@ const MARKUP_DB_PREFIX = 'freemannotes-markup:';
 const REGISTRY_EVENT = 'freemannotes:markup-registry';
 /** Fired on sign-out so open markup docs close their IndexedDB connections before the delete. */
 export const MARKUP_LOGOUT_EVENT = 'freemannotes:markup-logout';
+/** Personal layer view (hidden / faded / active / solo), one key per user. Wiped at sign-out. */
+export const MARKUP_LAYER_VIEW_KEY_PREFIX = 'freemannotes.markupLayerView.v1:';
 // Same settle delay the document sync uses: DNS and TLS can lag the online event.
 const ONLINE_SETTLE_MS = 2500;
 
@@ -173,6 +175,12 @@ export async function clearMarkupDeviceDataForLogout(): Promise<void> {
 	}
 	try {
 		window.localStorage.removeItem(REGISTRY_KEY);
+		// Which layers you'd hidden or faded on which print (useMarkupLayerView). Cleared here rather
+		// than by a listener in that module, which might never have loaded this session.
+		for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+			const key = window.localStorage.key(index);
+			if (key && key.startsWith(MARKUP_LAYER_VIEW_KEY_PREFIX)) window.localStorage.removeItem(key);
+		}
 	} catch {
 		// Ignore.
 	}

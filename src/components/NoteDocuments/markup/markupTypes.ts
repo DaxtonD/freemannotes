@@ -33,6 +33,13 @@ type MarkupBase = {
 	width: number;
 	createdAt: number;
 	updatedAt: number;
+	/**
+	 * The layer it's on (markupLayers.ts). Absent means the base layer, which is also what every
+	 * markup drawn before layers existed, or by an older version of the app, reads as. Deliberately
+	 * NOT checked by isMarkup: a malformed layer id must never make a markup vanish, so layerOf()
+	 * treats anything it doesn't recognise as base instead.
+	 */
+	layerId?: string;
 };
 
 /** Who made a callout or stamp. The name is a snapshot, so it still reads right if they leave. */

@@ -11,6 +11,7 @@ import {
 	subscribeMarkupRegistry,
 } from '../../../core/markupSync';
 import { isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupReply, type PageScale } from './markupTypes';
+import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
 
 // One Yjs doc per document version holds its markup: a map of markup id → plain object, comment
 // replies in a map of their own (so two people replying at once both land), and a small "meta" map
@@ -54,6 +55,9 @@ type MarkupDocHandle = {
 	 *  and works offline, and so it's scoped to THIS version — page 12 of revision B is
 	 *  rarely page 12 of revision A. */
 	pageNames: Y.Map<string>;
+	/** Layer id → its name, colour and order (markupLayers.ts). Which layers are hidden or faded is
+	 *  personal and never stored here. */
+	layers: Y.Map<MarkupLayerDef>;
 	meta: Y.Map<unknown>;
 	undo: Y.UndoManager;
 	persistence: IndexeddbPersistence | null;
@@ -188,11 +192,13 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 	const replies = doc.getMap<MarkupReply>('replies');
 	const scales = doc.getMap<PageScale>('scales');
 	const pageNames = doc.getMap<string>('pageNames');
+	const layers = doc.getMap<MarkupLayerDef>('layers');
 	const meta = doc.getMap<unknown>('meta');
 	// captureTimeout 0: every stroke is its own undo step, however quickly you draw the next one.
 	// The comment counter (meta) is deliberately not undoable: undoing a new comment must not hand
-	// its number to the next one.
-	const undo = new Y.UndoManager([items, replies, scales, pageNames], { trackedOrigins: new Set([LOCAL_ORIGIN]), captureTimeout: 0 });
+	// its number to the next one. Layers are: deleting one takes its markup with it, and Undo has to
+	// bring both back together.
+	const undo = new Y.UndoManager([items, replies, scales, pageNames, layers], { trackedOrigins: new Set([LOCAL_ORIGIN]), captureTimeout: 0 });
 	let persistence: IndexeddbPersistence | null = null;
 	try {
 		persistence = new IndexeddbPersistence(markupDatabaseName(versionId), doc);
@@ -206,6 +212,7 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 		replies,
 		scales,
 		pageNames,
+		layers,
 		meta,
 		undo,
 		persistence,
@@ -275,8 +282,8 @@ if (typeof window !== 'undefined') {
 	});
 }
 
-/** What a doc holds right now: markup and replies checked and in the order they were made, plus page scales. */
-function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string> } {
+/** What a doc holds right now: markup and replies checked and in the order they were made, plus page scales and layers. */
+function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string>; layers: MarkupLayerDef[] } {
 	const items = Array.from(handle.items.values())
 		.filter(isMarkup)
 		.sort((left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : 1));
@@ -295,7 +302,7 @@ function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies
 		const trimmed = label.trim();
 		if (trimmed) pageNames.set(page, trimmed);
 	}
-	return { items, replies, pageScales, pageNames };
+	return { items, replies, pageScales, pageNames, layers: orderedLayers(handle.layers.values()) };
 }
 
 /**
@@ -307,7 +314,7 @@ function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies
 export async function readMarkupSnapshot(
 	versionId: string,
 	options: { websocketUrl: string | null; timeoutMs?: number },
-): Promise<{ items: readonly Markup[]; replies: readonly MarkupReply[]; pageScales: ReadonlyMap<number, PageScale> }> {
+): Promise<{ items: readonly Markup[]; replies: readonly MarkupReply[]; pageScales: ReadonlyMap<number, PageScale>; layers: readonly MarkupLayerDef[] }> {
 	const handle = acquireMarkupDoc(versionId, { websocketUrl: options.websocketUrl, canEdit: false });
 	try {
 		await handle.whenReady;
@@ -379,6 +386,15 @@ export type PdfMarkup = {
 	pageNames: ReadonlyMap<number, string>;
 	/** Renames a page for everyone, or clears the name with an empty string. */
 	setPageName: (page: number, name: string) => void;
+	/** Every layer, bottom first, always including base. The same array for as long as no layer
+	 *  changes, so drawing a stroke doesn't re-render every page's layers. */
+	layers: readonly MarkupLayerDef[];
+	/** Creates or updates layers (name, colour, order), all as one undo step. */
+	putLayers: (layers: readonly MarkupLayerDef[]) => void;
+	/** Deletes a layer and every markup on it, as one undo step. The base layer can't be deleted. */
+	deleteLayer: (layerId: string) => void;
+	/** Moves markups onto a layer, as one undo step. Comments aren't on layers and are left alone. */
+	moveToLayer: (ids: readonly string[], layerId: string) => void;
 	/** Adds a markup, or replaces the one with the same id (moves, resizes, recolours, text edits). */
 	add: (markup: Markup) => void;
 	/** Adds or replaces several at once as a single undo step. Group moves and paste use this. */
@@ -395,19 +411,29 @@ export type PdfMarkup = {
 	redo: () => void;
 };
 
-type MarkupSnapshot = Pick<PdfMarkup, 'ready' | 'items' | 'replies' | 'canUndo' | 'canRedo' | 'syncState' | 'unsynced' | 'pageScales' | 'pageNames'>;
+type MarkupSnapshot = Pick<PdfMarkup, 'ready' | 'items' | 'replies' | 'canUndo' | 'canRedo' | 'syncState' | 'unsynced' | 'pageScales' | 'pageNames' | 'layers'>;
 
 /** Long enough for "Level 3 — Mechanical (Rev C)", short enough not to wreck the list. */
 export const MAX_PAGE_NAME_LENGTH = 80;
 
 const NO_SCALES: ReadonlyMap<number, PageScale> = new Map();
 const NO_PAGE_NAMES: ReadonlyMap<number, string> = new Map();
-const EMPTY_SNAPSHOT: MarkupSnapshot = { ready: false, items: [], replies: [], canUndo: false, canRedo: false, syncState: 'local', unsynced: false, pageScales: NO_SCALES, pageNames: NO_PAGE_NAMES };
+const NO_LAYERS: readonly MarkupLayerDef[] = Object.freeze(orderedLayers([]));
+const EMPTY_SNAPSHOT: MarkupSnapshot = { ready: false, items: [], replies: [], canUndo: false, canRedo: false, syncState: 'local', unsynced: false, pageScales: NO_SCALES, pageNames: NO_PAGE_NAMES, layers: NO_LAYERS };
 
-export function usePdfMarkup(versionId: string | null, options: { websocketUrl: string | null; canEdit: boolean }): PdfMarkup {
+export function usePdfMarkup(
+	versionId: string | null,
+	options: {
+		websocketUrl: string | null;
+		canEdit: boolean;
+		/** The layer new markup goes on. A ref, because the viewer only knows it once the layers
+		 *  this hook returns have been read; read at save time, so it's always the current one. */
+		activeLayerRef?: { readonly current: string };
+	},
+): PdfMarkup {
 	const [snapshot, setSnapshot] = React.useState<MarkupSnapshot>(EMPTY_SNAPSHOT);
 	const handleRef = React.useRef<MarkupDocHandle | null>(null);
-	const { websocketUrl, canEdit } = options;
+	const { websocketUrl, canEdit, activeLayerRef } = options;
 
 	React.useEffect(() => {
 		if (!versionId) {
@@ -419,23 +445,27 @@ export function usePdfMarkup(versionId: string | null, options: { websocketUrl: 
 		let active = true;
 		const publish = (): void => {
 			if (!active || handle.destroyed) return;
-			const { items, replies, pageScales, pageNames } = readHandleContents(handle);
-			setSnapshot({
+			const { items, replies, pageScales, pageNames, layers } = readHandleContents(handle);
+			setSnapshot((previous) => ({
 				ready: handle.ready,
 				items,
 				replies,
 				pageScales,
 				pageNames,
+				// Kept as the same array while nothing about the layers changed: everything that draws
+				// a page depends on it, and a fresh array per stroke would redraw every page.
+				layers: sameLayers(previous.layers, layers) ? previous.layers : layers,
 				canUndo: handle.undo.canUndo(),
 				canRedo: handle.undo.canRedo(),
 				syncState: handle.syncState,
 				unsynced: isMarkupUnsynced(versionId),
-			});
+			}));
 		};
 		handle.items.observe(publish);
 		handle.replies.observe(publish);
 		handle.scales.observe(publish);
 		handle.pageNames.observe(publish);
+		handle.layers.observe(publish);
 		handle.undo.on('stack-item-added', publish);
 		handle.undo.on('stack-item-popped', publish);
 		handle.undo.on('stack-cleared', publish);
@@ -450,6 +480,7 @@ export function usePdfMarkup(versionId: string | null, options: { websocketUrl: 
 				handle.replies.unobserve(publish);
 				handle.scales.unobserve(publish);
 				handle.pageNames.unobserve(publish);
+				handle.layers.unobserve(publish);
 				handle.undo.off('stack-item-added', publish);
 				handle.undo.off('stack-item-popped', publish);
 				handle.undo.off('stack-cleared', publish);
@@ -461,21 +492,61 @@ export function usePdfMarkup(versionId: string | null, options: { websocketUrl: 
 		};
 	}, [canEdit, versionId, websocketUrl]);
 
+	// Every save goes through here, so this is the one place that decides a markup's layer: new
+	// markup lands on the layer being drawn on, and an edit stays on the layer it's already on
+	// whatever the code that built the edited copy remembered to carry over (stampLayer).
 	const add = React.useCallback((markup: Markup): void => {
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed) return;
-		handle.doc.transact(() => handle.items.set(markup.id, markup), LOCAL_ORIGIN);
-	}, []);
+		const active = activeLayerRef?.current ?? BASE_LAYER_ID;
+		handle.doc.transact(() => handle.items.set(markup.id, stampLayer(markup, handle.items.get(markup.id), active)), LOCAL_ORIGIN);
+	}, [activeLayerRef]);
 
 	const addMany = React.useCallback((markups: readonly Markup[]): void => {
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed || markups.length === 0) return;
+		const active = activeLayerRef?.current ?? BASE_LAYER_ID;
 		// One transaction, same reason removeMany is one: moving twelve selected markups is a
 		// single thing the user did, so Ctrl+Z has to put all twelve back at once. With
 		// captureTimeout 0 on the UndoManager, twelve separate add() calls would be twelve
 		// separate undo steps, which is maddening.
 		handle.doc.transact(() => {
-			for (const markup of markups) handle.items.set(markup.id, markup);
+			for (const markup of markups) handle.items.set(markup.id, stampLayer(markup, handle.items.get(markup.id), active));
+		}, LOCAL_ORIGIN);
+	}, [activeLayerRef]);
+
+	const putLayers = React.useCallback((layers: readonly MarkupLayerDef[]): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed || layers.length === 0) return;
+		handle.doc.transact(() => {
+			for (const layer of layers) handle.layers.set(layer.id, layer);
+		}, LOCAL_ORIGIN);
+	}, []);
+
+	const deleteLayer = React.useCallback((layerId: string): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed || layerId === BASE_LAYER_ID) return;
+		// Resolved the same way the page draws them, so what goes is exactly what was on it.
+		const known = new Set(orderedLayers(handle.layers.values()).map((layer) => layer.id));
+		handle.doc.transact(() => {
+			for (const [id, item] of Array.from(handle.items.entries())) {
+				if (item && item.kind !== 'comment' && layerOf(item, known) === layerId) handle.items.delete(id);
+			}
+			handle.layers.delete(layerId);
+		}, LOCAL_ORIGIN);
+	}, []);
+
+	const moveToLayer = React.useCallback((ids: readonly string[], layerId: string): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed || ids.length === 0) return;
+		const updatedAt = Date.now();
+		handle.doc.transact(() => {
+			for (const id of ids) {
+				const item = handle.items.get(id);
+				if (!item || item.kind === 'comment') continue;
+				const moved = withLayer(item, layerId);
+				if (moved !== item) handle.items.set(id, { ...moved, updatedAt });
+			}
 		}, LOCAL_ORIGIN);
 	}, []);
 
@@ -549,7 +620,7 @@ export function usePdfMarkup(versionId: string | null, options: { websocketUrl: 
 		if (handle && !handle.destroyed) handle.undo.redo();
 	}, []);
 
-	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, undo, redo };
+	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, putLayers, deleteLayer, moveToLayer, undo, redo };
 }
 
 /** The shape being drawn right now. Kept out of React state so a stroke doesn't re-render the viewer. */
