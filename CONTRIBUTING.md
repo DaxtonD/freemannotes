@@ -936,6 +936,24 @@ Selection is one `ReadonlySet<string>`, not an id plus a set. A single selection
 
 Marquee selection is mouse and pen by default; on touch it is behind an explicit toolbar toggle, because a one-finger drag has to keep scrolling a plan set. The toggle disarms itself when the select tool is left, so nobody is stranded with a viewer that won't scroll and no explanation.
 
+## PDF Markup: Layers
+
+The rules live in `markup/markupLayers.ts` (plain data, pinned by `tests/markup-layers.test.js`); `markup/useMarkupLayers.ts` wires them into the viewer so `PdfViewer.tsx` only passes things along.
+
+**Two halves, kept apart.** Shared, in the version's markup doc: the `layers` Y.Map (name, colour, order) and each markup's optional `layerId`. Personal, never synced: the active layer, hidden layers, per-layer opacity and solo, in localStorage per user and per version (`useMarkupLayerView.ts`), wiped at sign-out in `core/markupSync.ts`. Don't move a personal setting into the doc; one person fading a layer must not fade it for everyone.
+
+**Base is "no field".** Markup without a `layerId`, or with one that names no existing layer, is on the base layer. That is what makes old markup and older app versions work untouched, and what keeps markup visible when its layer was deleted on another device. `isMarkup` deliberately does not check `layerId`: a bad value must read as base, never make the markup disappear.
+
+**One place decides the layer.** `add`/`addMany` in `markupStore.ts` run everything through `stampLayer`. Don't stamp layers at the call sites; there are too many of them and one will forget. Paste is the exception that sets it explicitly (`withLayer`), because copied markup still names the layer it came from.
+
+**Only the active layer is reachable.** The pointer tools get `editableItems` (the active layer plus comment pins), not `markup.items`. Anything that hit-tests or selects in bulk must use it too.
+
+**Fade with `<g opacity>`, never CSS opacity on a wrapper.** A wrapper becomes an isolated group and the highlighter's `mix-blend-mode: multiply` stops blending with the page.
+
+**Trade sets carry identity.** `tradeLayerId` gives fixed ids so offline devices converge; `planTradeSet` also skips existing names. Don't switch them to random ids.
+
+**`layers` is the same array while nothing changed** (`sameLayers` in the store's publish), and the paint/visibility memos key on strings, so a stroke or an opacity drag doesn't redraw every page. Keep both if you touch them.
+
 ## Photos as Documents
 
 A photo becomes a real `NoteDocument` rather than a new kind of attachment: `buildScanPdf` embeds it in a single-page PDF, which then inherits markup, versions, page naming, export and offline sync for free. `ScanModal`'s `mode` prop is the whole difference — `'photo'` skips edge detection and the crop step, uses the full frame, and starts in colour instead of black and white, which is right for paper and ruinous for a photo of a site. It also drops `capture="environment"` from the file input, because that attribute forces the camera and hides the gallery on Android, and "one I took earlier" is the entire point.

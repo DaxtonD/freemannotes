@@ -2,6 +2,33 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.25.0 - 2026-12-03
+
+The release where a PDF gets layers, because an electrical print with lighting, power, controls, data and emergency lighting all drawn on top of each other stops being a plan and starts being modern art.
+
+### Added
+
+- **Layers for PDF markup.** One layer per system, each with an eye to hide it, a slider to fade it anywhere from 10% to fully there, and a solo button that shows only that one. Pick a layer and everything you draw lands on it; fade the rest back to a ghost and plan the next run over the top without losing track of where the last one went. Get to it from the new stacked-layers button in the viewer's top bar, or from the chip in the markup tool bar that names the layer you're drawing on.
+
+  The split that matters: which layers exist, what they're called, their colours and what's on which one are **shared**. They live in the version's markup document, sync live, and work offline like the rest of it. What you've hidden, how faded each one is and which one you're drawing on are **yours**: kept on this device, per print, and wiped at sign-out along with the markup itself. Fading lighting so you can plan power is your business, and it would be deeply weird if it faded on everyone else's screen too.
+
+  - **Only the layer you're drawing on answers the pointer.** Select, move, erase, marquee and Ctrl+A all leave the other layers alone. A faded layer is there to look at; grabbing a faint lighting run while you're drawing power would make the whole fade pointless.
+  - **Trade starter sets** for every trade the symbol library already knows: Electrical, Plumbing, HVAC, IT & AV, and Fire & life safety. One tap gives the print a layer per system, each in its own colour, every one of them renameable. Their ids are fixed rather than random, so two people adding the same set on two offline phones end up with one set after syncing instead of two of everything -- identity, not timing, same as everywhere else in this codebase. Adding two sets that overlap skips a name that's already there, so Electrical then IT & AV gives you one "Data", not two.
+  - **A colour per layer.** Switching to a layer switches your pen to its colour, so Power stays red without you having to remember that Power is red.
+  - **Move to layer**, for the markup you drew on the wrong one. You will.
+  - **Exports follow what you're showing.** Download or share from the viewer and hidden layers stay out, with an "Include hidden layers" box for when you want them anyway. Faded layers export at full strength, because a 20% fade is a planning aid and nobody wants it printed. Exporting from the Documents list includes every layer: nobody is looking at the print there, and quietly dropping a layer somebody hid three weeks ago is exactly the kind of surprise we don't do. The PDF now draws layers in their stacking order too, so the top layer stays on top on paper.
+  - **Deleting a layer takes its markup with it**, says how many first, and one Undo brings both back.
+
+  Nothing changes on a print until you make a layer. Everything already drawn sits on a starting layer called **Base**, and an older version of the app opening a layered print just sees everything at full strength and draws onto Base. No server change, no database change, no migration, nothing for Docker or Unraid to do.
+
+  The first build of this put the entire feature behind the Comments speech bubble as a third tab, where it was found by precisely nobody, including the person it was built for. Hence the button.
+
+### Under the hood
+
+- **A layer fades as a `<g opacity>` inside the markup SVG, never as CSS `opacity` on a wrapper.** A wrapper with opacity becomes an isolated group, and the highlighter's `mix-blend-mode: multiply` would then multiply with nothing in particular instead of with the drawing underneath -- a faded highlighter would quietly turn into a flat coloured smear. As a group the layer also fades as one piece, so where two of its strokes cross they don't show up darker than the rest.
+- **A markup's layer is decided in exactly one place**, the markup store's save path: new markup lands on the layer you're drawing on, an edit stays on the layer it was already on (even when whatever built the edited copy forgot to carry the field over), paste lands on the active layer, and comments never get one. A layer id the app doesn't recognise reads as Base instead of making the markup vanish, which also covers someone deleting a layer while someone else is still drawing on it offline.
+- 51 new unit tests in `tests/markup-layers.test.js`, including one that builds the trade-set convergence out of two real offline `Y.Doc`s and one that pins deleting a layer and its markup to a single undo step.
+
 ## 1.24.2 - 2026-11-27
 
 The release where a shared shopping list stops multiplying. One bug report from a warehouse with no signal, two completely unrelated causes under it, and a two-line fix for the ugly one -- which we only believed after measuring it, because two lines is not what the worst bug in the project is supposed to cost.

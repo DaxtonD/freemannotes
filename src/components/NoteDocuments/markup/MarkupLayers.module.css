@@ -16,7 +16,8 @@
 	flex: 0 0 auto;
 	max-height: 45%;
 	overflow-y: auto;
-	/* Every scroller in a sheet keeps its scroll to itself (CLAUDE.md, Scroll Lock). */
+	/* Every scroller in a sheet keeps its scroll to itself, or a drag that runs out of list scrolls
+	   the page behind the sheet instead. */
 	overscroll-behavior: contain;
 	touch-action: pan-y;
 }
@@ -53,8 +54,8 @@
 	color: var(--color-text-muted);
 }
 
-/* Wraps rather than scrolling sideways: a sideways-scrolling strip inside a sheet is where phones
-   withhold the click on the first tap (CLAUDE.md, Media Sheet). */
+/* Wraps rather than scrolling sideways: inside a sheet, phones withhold the click from the first tap
+   on a sideways-scrolling strip (measured on the note editor's media sheet), so buttons need two. */
 .tradeList {
 	display: flex;
 	flex-wrap: wrap;
