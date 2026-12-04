@@ -1,7 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowLeft, faArrowsRotate, faChevronDown, faChevronUp, faCloud, faCloudArrowUp, faCommentDots, faLayerGroup, faTriangleExclamation, faMagnifyingGlass, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faPen, faTableColumns, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faArrowLeft, faArrowsRotate, faBookmark, faChevronDown, faChevronUp, faCloud, faCloudArrowUp, faCommentDots, faLayerGroup, faTriangleExclamation, faMagnifyingGlass, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faPen, faTableColumns, faXmark } from '@fortawesome/free-solid-svg-icons';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -13,6 +13,9 @@ import { useI18n } from '../../core/i18n';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { PdfPageNavigator, type PdfThumbnailCache } from './PdfPageNavigator';
 import { createPdfPageRenderer, pdfRenderBudget, type PdfPageRenderer, type PdfRenderTask } from './pdfPageRenderer';
+import { PdfBookmarksPanel } from './PdfBookmarksPanel';
+import { readPdfOutline, type PdfOutlineEntry } from './pdfOutline';
+import { defaultBookmarkName, viewFromRects, zoomForView, type BookmarkView, type PdfBookmark } from './markup/markupBookmarks';
 import {
 	EMPTY_PDF_PAGE_TEXT,
 	buildOcrPageText,
@@ -650,6 +653,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const [navigatorOpen, setNavigatorOpen] = React.useState(false);
 	const navigatorOpenRef = React.useRef(navigatorOpen);
 	navigatorOpenRef.current = navigatorOpen;
+	// Bookmarks (markup/markupBookmarks.ts): a dropdown under the header button on desktop, a sheet
+	// from the page pill on phones.
+	const [bookmarksOpen, setBookmarksOpen] = React.useState(false);
 	const [searchOpen, setSearchOpen] = React.useState(Boolean(props.initialSearch));
 	const searchOpenRef = React.useRef(searchOpen);
 	searchOpenRef.current = searchOpen;
@@ -912,6 +918,21 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const loadedPdf = load.status === 'ready' ? load.pdf : null;
 	React.useEffect(() => () => pageRenderer.releaseKept(), [loadedPdf, pageRenderer]);
 
+	// The PDF's own bookmarks, read the first time the bookmarks panel opens (most documents are
+	// never asked), and kept for as long as the same file is open.
+	const [outlineState, setOutlineState] = React.useState<{ pdf: PDFDocumentProxy; entries: PdfOutlineEntry[] } | null>(null);
+	React.useEffect(() => {
+		if (!bookmarksOpen || !loadedPdf || outlineState?.pdf === loadedPdf) return undefined;
+		let cancelled = false;
+		void readPdfOutline(loadedPdf).then((entries) => {
+			if (!cancelled) setOutlineState({ pdf: loadedPdf, entries });
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [bookmarksOpen, loadedPdf, outlineState]);
+	const pdfOutline = outlineState && outlineState.pdf === loadedPdf ? outlineState.entries : null;
+
 	React.useEffect(() => {
 		const scroller = scrollerRef.current;
 		if (!scroller) return;
@@ -968,6 +989,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			} else if (name === 'navigator') {
 				navigatorOpenRef.current = false;
 				setNavigatorOpen(false);
+			} else if (name === 'bookmarks') {
+				setBookmarksOpen(false);
 			}
 		};
 		const onPopState = (event: PopStateEvent): void => {
@@ -1026,7 +1049,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	// closes the sheet and turns on the comment tool) the entry is reused instead of racing a
 	// history.go() against a pushState().
 	const openLayerKey = isCoarsePointer
-		? [markupTool ? 'markup' : '', searchOpen ? 'search' : '', navigatorOpen ? 'navigator' : '', markupPanelOpen ? 'panel' : '']
+		? [markupTool ? 'markup' : '', searchOpen ? 'search' : '', navigatorOpen ? 'navigator' : '', markupPanelOpen ? 'panel' : '', bookmarksOpen ? 'bookmarks' : '']
 			.filter(Boolean)
 			.join(',')
 		: '';
@@ -1078,6 +1101,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (state?.__notePdfViewer === historyTokenRef.current) {
 			navigatorOpenRef.current = false;
 			setNavigatorOpen(false);
+			setBookmarksOpen(false);
 			searchOpenRef.current = false;
 			setSearchOpen(false);
 			markupToolRef.current = null;
@@ -1684,6 +1708,102 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		// On a phone the panel covers half the page you just jumped to.
 		if (isCoarsePointer) closeNavigator();
 	}, [closeNavigator, goToPage, isCoarsePointer]);
+
+	// ── Bookmarks ───────────────────────────────────────────────────────────
+
+	/** What's on screen now, as a bookmark would remember it: the page under the middle of the view. */
+	const captureBookmarkView = React.useCallback((): BookmarkView | null => {
+		const scroller = scrollerRef.current;
+		const pages = pagesRef.current;
+		const layout = layoutRef.current;
+		if (!scroller || !pages || layout.offsets.length === 0 || gestureRef.current) return null;
+		const index = findLastAtOrBefore(layout.offsets, scroller.scrollTop + scroller.clientHeight / 2 - pages.offsetTop);
+		const host = pages.querySelector<HTMLElement>(`[data-pdf-page="${index + 1}"]`);
+		if (!host) return null;
+		const scrollerRect = scroller.getBoundingClientRect();
+		// clientWidth/Height, not the box: a desktop scrollbar isn't part of what you can see.
+		return viewFromRects(index + 1, host.getBoundingClientRect(), {
+			left: scrollerRect.left,
+			top: scrollerRect.top,
+			width: scroller.clientWidth,
+			height: scroller.clientHeight,
+		});
+	}, []);
+
+	/**
+	 * Lands on a bookmarked view: the zoom that shows its area on this screen, with its middle in the
+	 * middle of the view. Done as a zoom commit with no gesture in front of it, so it goes through the
+	 * same layout effect as a pinch (pendingCommitRef) instead of a second copy of that maths.
+	 */
+	const goToView = React.useCallback((view: BookmarkView): void => {
+		const scroller = scrollerRef.current;
+		const pages = pagesRef.current;
+		const layout = layoutRef.current;
+		if (!scroller || !pages || layout.offsets.length === 0 || layout.pageWidth <= 0 || gestureRef.current) return;
+		const index = Math.min(layout.offsets.length - 1, Math.max(0, view.page - 1));
+		const height = layout.heights[index] || 0;
+		if (height <= 0) return;
+		const currentZoom = zoomRef.current;
+		const targetZoom = zoomForView(view, {
+			viewWidth: scroller.clientWidth,
+			viewHeight: scroller.clientHeight,
+			fitPageWidth: layout.pageWidth / currentZoom,
+			pageAspect: height / layout.pageWidth,
+			minZoom: MIN_ZOOM,
+			maxZoom: maxZoomRef.current,
+		});
+		// The bookmarked spot in page-stack pixels at today's zoom. Padding and gaps scale with the zoom
+		// too (PAGE_GAP_PX), so at the new zoom it's exactly these times the ratio.
+		const localX = layout.padding + view.x * layout.pageWidth;
+		const localY = layout.offsets[index] + view.y * height;
+		const scale = targetZoom / currentZoom;
+		const focusX = scroller.clientWidth / 2;
+		const focusY = scroller.clientHeight / 2;
+		pendingCommitRef.current = { localX, localY, scale, focusX, focusY };
+		setZoom(targetZoom);
+		// Same render as the zoom, or that render works out which pages to draw from the old scroll
+		// position (see commitZoomGesture).
+		setScroll({ top: Math.max(0, pages.offsetTop + localY * scale - focusY), height: scroller.clientHeight });
+		// Commits even when the zoom doesn't change, so the scroll still lands.
+		setZoomCommitTick((tick) => tick + 1);
+	}, []);
+
+	const { putBookmark, removeBookmark, pageNames: markupPageNames } = markup;
+	const addBookmark = React.useCallback((): PdfBookmark | null => {
+		const view = captureBookmarkView();
+		if (!view) return null;
+		const now = Date.now();
+		const bookmark: PdfBookmark = {
+			id: createMarkupId(),
+			name: defaultBookmarkName(view.page, markupPageNames.get(view.page), t('documents.pageLabel')),
+			...view,
+			createdAt: now,
+			updatedAt: now,
+			...(markupAuthor ? { author: markupAuthor } : {}),
+		};
+		putBookmark(bookmark);
+		return bookmark;
+	}, [captureBookmarkView, markupAuthor, markupPageNames, putBookmark, t]);
+
+	const renameBookmark = React.useCallback((bookmark: PdfBookmark, name: string): void => {
+		putBookmark({ ...bookmark, name, updatedAt: Date.now() });
+	}, [putBookmark]);
+
+	const deleteBookmark = React.useCallback((bookmark: PdfBookmark): void => {
+		removeBookmark(bookmark.id);
+	}, [removeBookmark]);
+
+	const closeBookmarks = React.useCallback((): void => setBookmarksOpen(false), []);
+
+	const openBookmark = React.useCallback((bookmark: PdfBookmark): void => {
+		goToView(bookmark);
+		setBookmarksOpen(false);
+	}, [goToView]);
+
+	const openOutlinePage = React.useCallback((pageNumber: number): void => {
+		goToPage(pageNumber);
+		setBookmarksOpen(false);
+	}, [goToPage]);
 
 	// ── Zoom ────────────────────────────────────────────────────────────────
 
@@ -2558,6 +2678,28 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		/>
 	) : null;
 
+	// A function of the variant because the desktop dropdown is rendered inside its header button's
+	// anchor and the phone sheet at the bottom of the viewer: same panel, two places.
+	const bookmarksPanel = load.status === 'ready' && bookmarksOpen
+		? (variant: 'popover' | 'sheet'): React.JSX.Element => (
+			<PdfBookmarksPanel
+				variant={variant}
+				t={t}
+				bookmarks={markup.bookmarks}
+				pageNames={markup.pageNames}
+				currentPage={currentPage}
+				canEdit={canMarkup}
+				outline={pdfOutline}
+				onAdd={addBookmark}
+				onOpen={openBookmark}
+				onRename={renameBookmark}
+				onRemove={deleteBookmark}
+				onOpenPage={openOutlinePage}
+				onClose={closeBookmarks}
+			/>
+		)
+		: null;
+
 	const selectedMarkup = selectedMarkupId ? markup.items.find((item) => item.id === selectedMarkupId) ?? null : null;
 	// What the colour and size controls act on: the selected markup when using Select, the note or
 	// callout being typed when using Text or Callout, otherwise the current tool's defaults.
@@ -2884,6 +3026,22 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								>
 									<FontAwesomeIcon icon={faMagnifyingGlass} />
 								</button>
+								{/* Phones reach bookmarks from the page pill instead (desktopOnly hides this on touch). */}
+								<div className={`${styles.bookmarksAnchor} ${styles.desktopOnly}`}>
+									<button
+										type="button"
+										// Lets the dropdown tell a second press of this button from a press outside it.
+										data-bookmarks-toggle=""
+										className={`${styles.iconButton}${bookmarksOpen ? ` ${styles.iconButtonActive}` : ''}`}
+										onClick={() => setBookmarksOpen((open) => !open)}
+										aria-label={t('documents.bookmarks')}
+										aria-pressed={bookmarksOpen}
+										title={t('documents.bookmarks')}
+									>
+										<FontAwesomeIcon icon={faBookmark} />
+									</button>
+									{!isCoarsePointer && bookmarksPanel ? bookmarksPanel('popover') : null}
+								</div>
 								<button
 									type="button"
 									className={`${styles.iconButton} ${styles.desktopOnly}${navigatorOpen ? ` ${styles.iconButtonActive}` : ''}`}
@@ -3059,7 +3217,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 					{/* Phones: page number and zoom live in a small pill over the page instead of squeezing the
 					    title out of the header. Tap the page count for the page panel; the zoom part only shows
 					    once zoomed, and tapping it goes back to fit-width. */}
-					{isCoarsePointer && load.status === 'ready' && !navigatorOpen && !markupPanelOpen ? (
+					{isCoarsePointer && load.status === 'ready' && !navigatorOpen && !markupPanelOpen && !bookmarksOpen ? (
 						<div className={styles.pagePill}>
 							<button
 								type="button"
@@ -3069,6 +3227,15 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 							>
 								<FontAwesomeIcon icon={faTableColumns} />
 								<span>{currentPage} / {pageCount}</span>
+							</button>
+							<span className={styles.pagePillDivider} aria-hidden="true" />
+							<button
+								type="button"
+								className={styles.pagePillButton}
+								onClick={() => setBookmarksOpen(true)}
+								aria-label={t('documents.bookmarks')}
+							>
+								<FontAwesomeIcon icon={faBookmark} />
 							</button>
 							{zoom > MIN_ZOOM + 0.001 ? (
 								<>
@@ -3103,6 +3270,16 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 							}}
 						>
 							{markupPanel}
+						</div>
+					) : null}
+					{isCoarsePointer && bookmarksPanel ? (
+						<div
+							className={styles.sheetBackdrop}
+							onClick={(event) => {
+								if (event.target === event.currentTarget) closeBookmarks();
+							}}
+						>
+							{bookmarksPanel('sheet')}
 						</div>
 					) : null}
 				</div>

@@ -411,6 +411,13 @@
 	background: var(--color-surface-2);
 }
 
+/* Holds the header's bookmark button and the dropdown that hangs under it. */
+.bookmarksAnchor {
+	position: relative;
+	display: inline-flex;
+	flex-shrink: 0;
+}
+
 .pagePillDivider {
 	width: 1px;
 	height: 18px;

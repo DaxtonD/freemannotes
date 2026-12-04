@@ -12,6 +12,7 @@ import {
 } from '../../../core/markupSync';
 import { isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupReply, type PageScale } from './markupTypes';
 import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
+import { isPdfBookmark, MAX_BOOKMARK_NAME_LENGTH, sameBookmarks, sortBookmarks, type PdfBookmark } from './markupBookmarks';
 
 // One Yjs doc per document version holds its markup: a map of markup id → plain object, comment
 // replies in a map of their own (so two people replying at once both land), and a small "meta" map
@@ -58,6 +59,8 @@ type MarkupDocHandle = {
 	/** Layer id → its name, colour and order (markupLayers.ts). Which layers are hidden or faded is
 	 *  personal and never stored here. */
 	layers: Y.Map<MarkupLayerDef>;
+	/** Bookmark id → a named view to jump back to (markupBookmarks.ts). Shared, and not undoable. */
+	bookmarks: Y.Map<PdfBookmark>;
 	meta: Y.Map<unknown>;
 	undo: Y.UndoManager;
 	persistence: IndexeddbPersistence | null;
@@ -193,11 +196,13 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 	const scales = doc.getMap<PageScale>('scales');
 	const pageNames = doc.getMap<string>('pageNames');
 	const layers = doc.getMap<MarkupLayerDef>('layers');
+	const bookmarks = doc.getMap<PdfBookmark>('bookmarks');
 	const meta = doc.getMap<unknown>('meta');
 	// captureTimeout 0: every stroke is its own undo step, however quickly you draw the next one.
 	// The comment counter (meta) is deliberately not undoable: undoing a new comment must not hand
 	// its number to the next one. Layers are: deleting one takes its markup with it, and Undo has to
-	// bring both back together.
+	// bring both back together. Bookmarks aren't: the undo button belongs to the drawing, and Ctrl+Z
+	// after a stroke shouldn't quietly take away a bookmark made five minutes earlier.
 	const undo = new Y.UndoManager([items, replies, scales, pageNames, layers], { trackedOrigins: new Set([LOCAL_ORIGIN]), captureTimeout: 0 });
 	let persistence: IndexeddbPersistence | null = null;
 	try {
@@ -213,6 +218,7 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 		scales,
 		pageNames,
 		layers,
+		bookmarks,
 		meta,
 		undo,
 		persistence,
@@ -282,8 +288,8 @@ if (typeof window !== 'undefined') {
 	});
 }
 
-/** What a doc holds right now: markup and replies checked and in the order they were made, plus page scales and layers. */
-function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string>; layers: MarkupLayerDef[] } {
+/** What a doc holds right now: markup and replies checked and in the order they were made, plus page scales, layers and bookmarks. */
+function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string>; layers: MarkupLayerDef[]; bookmarks: PdfBookmark[] } {
 	const items = Array.from(handle.items.values())
 		.filter(isMarkup)
 		.sort((left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : 1));
@@ -302,7 +308,8 @@ function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies
 		const trimmed = label.trim();
 		if (trimmed) pageNames.set(page, trimmed);
 	}
-	return { items, replies, pageScales, pageNames, layers: orderedLayers(handle.layers.values()) };
+	const bookmarks = sortBookmarks(Array.from(handle.bookmarks.values()).filter(isPdfBookmark));
+	return { items, replies, pageScales, pageNames, layers: orderedLayers(handle.layers.values()), bookmarks };
 }
 
 /**
@@ -395,6 +402,11 @@ export type PdfMarkup = {
 	deleteLayer: (layerId: string) => void;
 	/** Moves markups onto a layer, as one undo step. Comments aren't on layers and are left alone. */
 	moveToLayer: (ids: readonly string[], layerId: string) => void;
+	/** Every bookmark in reading order. The same array for as long as none changes. */
+	bookmarks: readonly PdfBookmark[];
+	/** Adds a bookmark, or replaces the one with the same id (a rename). Shared, not undoable. */
+	putBookmark: (bookmark: PdfBookmark) => void;
+	removeBookmark: (id: string) => void;
 	/** Adds a markup, or replaces the one with the same id (moves, resizes, recolours, text edits). */
 	add: (markup: Markup) => void;
 	/** Adds or replaces several at once as a single undo step. Group moves and paste use this. */
@@ -411,7 +423,7 @@ export type PdfMarkup = {
 	redo: () => void;
 };
 
-type MarkupSnapshot = Pick<PdfMarkup, 'ready' | 'items' | 'replies' | 'canUndo' | 'canRedo' | 'syncState' | 'unsynced' | 'pageScales' | 'pageNames' | 'layers'>;
+type MarkupSnapshot = Pick<PdfMarkup, 'ready' | 'items' | 'replies' | 'canUndo' | 'canRedo' | 'syncState' | 'unsynced' | 'pageScales' | 'pageNames' | 'layers' | 'bookmarks'>;
 
 /** Long enough for "Level 3 — Mechanical (Rev C)", short enough not to wreck the list. */
 export const MAX_PAGE_NAME_LENGTH = 80;
@@ -419,7 +431,8 @@ export const MAX_PAGE_NAME_LENGTH = 80;
 const NO_SCALES: ReadonlyMap<number, PageScale> = new Map();
 const NO_PAGE_NAMES: ReadonlyMap<number, string> = new Map();
 const NO_LAYERS: readonly MarkupLayerDef[] = Object.freeze(orderedLayers([]));
-const EMPTY_SNAPSHOT: MarkupSnapshot = { ready: false, items: [], replies: [], canUndo: false, canRedo: false, syncState: 'local', unsynced: false, pageScales: NO_SCALES, pageNames: NO_PAGE_NAMES, layers: NO_LAYERS };
+const NO_BOOKMARKS: readonly PdfBookmark[] = Object.freeze([]);
+const EMPTY_SNAPSHOT: MarkupSnapshot = { ready: false, items: [], replies: [], canUndo: false, canRedo: false, syncState: 'local', unsynced: false, pageScales: NO_SCALES, pageNames: NO_PAGE_NAMES, layers: NO_LAYERS, bookmarks: NO_BOOKMARKS };
 
 export function usePdfMarkup(
 	versionId: string | null,
@@ -445,7 +458,7 @@ export function usePdfMarkup(
 		let active = true;
 		const publish = (): void => {
 			if (!active || handle.destroyed) return;
-			const { items, replies, pageScales, pageNames, layers } = readHandleContents(handle);
+			const { items, replies, pageScales, pageNames, layers, bookmarks } = readHandleContents(handle);
 			setSnapshot((previous) => ({
 				ready: handle.ready,
 				items,
@@ -455,6 +468,7 @@ export function usePdfMarkup(
 				// Kept as the same array while nothing about the layers changed: everything that draws
 				// a page depends on it, and a fresh array per stroke would redraw every page.
 				layers: sameLayers(previous.layers, layers) ? previous.layers : layers,
+				bookmarks: sameBookmarks(previous.bookmarks, bookmarks) ? previous.bookmarks : bookmarks,
 				canUndo: handle.undo.canUndo(),
 				canRedo: handle.undo.canRedo(),
 				syncState: handle.syncState,
@@ -466,6 +480,7 @@ export function usePdfMarkup(
 		handle.scales.observe(publish);
 		handle.pageNames.observe(publish);
 		handle.layers.observe(publish);
+		handle.bookmarks.observe(publish);
 		handle.undo.on('stack-item-added', publish);
 		handle.undo.on('stack-item-popped', publish);
 		handle.undo.on('stack-cleared', publish);
@@ -481,6 +496,7 @@ export function usePdfMarkup(
 				handle.scales.unobserve(publish);
 				handle.pageNames.unobserve(publish);
 				handle.layers.unobserve(publish);
+				handle.bookmarks.unobserve(publish);
 				handle.undo.off('stack-item-added', publish);
 				handle.undo.off('stack-item-popped', publish);
 				handle.undo.off('stack-cleared', publish);
@@ -597,6 +613,22 @@ export function usePdfMarkup(
 		}, LOCAL_ORIGIN);
 	}, []);
 
+	const putBookmark = React.useCallback((bookmark: PdfBookmark): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed) return;
+		const name = bookmark.name.trim().slice(0, MAX_BOOKMARK_NAME_LENGTH);
+		if (!name) return;
+		// LOCAL_ORIGIN so it's flagged unsynced and uploads like any other change. The undo manager
+		// doesn't track this map at all, so it never lands on the undo stack.
+		handle.doc.transact(() => handle.bookmarks.set(bookmark.id, { ...bookmark, name }), LOCAL_ORIGIN);
+	}, []);
+
+	const removeBookmark = React.useCallback((id: string): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed) return;
+		handle.doc.transact(() => handle.bookmarks.delete(id), LOCAL_ORIGIN);
+	}, []);
+
 	const removeMany = React.useCallback((ids: readonly string[]): void => {
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed || ids.length === 0) return;
@@ -620,7 +652,7 @@ export function usePdfMarkup(
 		if (handle && !handle.destroyed) handle.undo.redo();
 	}, []);
 
-	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, putLayers, deleteLayer, moveToLayer, undo, redo };
+	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo };
 }
 
 /** The shape being drawn right now. Kept out of React state so a stroke doesn't re-render the viewer. */
