@@ -181,8 +181,10 @@ function PanelHeader(props: MarkupPanelProps & { openCount: number }): React.JSX
 						aria-selected={props.tab === tab.id}
 						className={`${styles.tab}${props.tab === tab.id ? ` ${styles.tabActive}` : ''}`}
 						onClick={() => props.onTabChange(tab.id)}
+						// A label squeezed to an ellipsis (Spanish, mostly) is still readable on hover.
+						title={tab.label}
 					>
-						<span>{tab.label}</span>
+						<span className={styles.tabLabel}>{tab.label}</span>
 						{tab.id === 'comments' && props.openCount > 0 ? <span className={styles.tabBadge}>{props.openCount}</span> : null}
 					</button>
 				))}
