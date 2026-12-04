@@ -910,13 +910,13 @@ Rows are looked up by the id in the path, never the uploader folder, because mov
 
 **PDF markup** lives in `src/components/NoteDocuments/markup/`. Coordinates are page units: pdf.js's viewport at scale 1, y down, page rotation applied, so markup stays on the same spot at any zoom or screen size. Stroke widths and font sizes are page units too. Everything read from storage or another device goes through `isMarkup` / `isPageScale` before it's drawn.
 
-- One Yjs doc per document **version** (IndexedDB `freemannotes-markup:<versionId>`) with maps `markups`, `replies` (separate so two people replying at once both land), `scales` (page → `PageScale`) and `meta` (`lastCommentNumber`, deliberately not undoable). `Y.UndoManager` tracks the first three, local origin only.
+- One Yjs doc per document **version** (IndexedDB `freemannotes-markup:<versionId>`) with maps `markups`, `replies` (separate so two people replying at once both land), `scales` (page → `PageScale`), `pageNames`, `layers`, `bookmarks` and `meta` (`lastCommentNumber`). `Y.UndoManager` tracks markups, replies, scales, page names and layers, local origin only. `meta` and `bookmarks` are deliberately left out: undoing a comment must not hand its number to the next one, and the undo button belongs to the drawing.
 - Symbol ids (`markupSymbols.tsx`) and stamp presets are stored in documents: never rename or remove one. An unknown symbol draws as a placeholder.
 - Comment numbers come from `meta.lastCommentNumber` and are never reused. Duplicates from offline edits are renumbered by `planCommentRenumbering`, which is deterministic so every device agrees, and only runs for editors once synced.
 - **Sync:** room `markup:<versionId>` over the normal `/yjs` socket. `server/markupRooms.js` authorizes it (version → note document → `resolveDocAccess`; EDITOR writes, anyone else is read-only, deleted versions are refused) and stores state in `note_document_markup` with raw SQL. The persistence adapter's markup branches skip workspaces, Redis and entity references, never write back a room whose load failed, and skip empty saves. `src/core/markupSync.ts` keeps a per-device registry of versions with unsynced changes, flushes them after sign-in and on `online`, and wipes markup on sign-out (warning first if anything is unsynced).
 - **The server holds WebSocket messages from connection start** (up to 256 messages / 16 MB, then closes with 1009) until the room's saved state has loaded (`yDoc.__fnLoaded`, set in the `bindState` wrapper), then replays them. This covers every room, not just markup: without it the client's first sync step was lost during the async access checks.
 - **Export** (`exportMarkupPdf.ts`) uses `pdf-lib`, lazy-loaded so only that chunk carries it. `localSpaceMatrix(viewport.transform)` maps page units into PDF user space for any rotation or crop box. Helvetica can't draw every character, so text goes through a sanitizer. `shareFile.ts` wraps the Web Share API: files only, `canShare` checked per file type, and a share that outlives the tap's user activation needs a second tap.
-- **Viewer gotchas:** on phones each open layer (markup, search, page panel, markup panel) owns one history entry pushed when it opens. Never `pushState` from a `popstate` handler: Chrome skips entries added without a user activation and Back exits the app. `.page { isolation: isolate }` keeps page markup under the viewer's sheets. Tap-to-place tools place on release and cancel the phone's follow-up click with a time-windowed `touchend` preventDefault. The pinch commit must set the scroll state in the same render as the zoom, or the render window (worked out from the old scroll) unmounts the page under your fingers. Don't call `page.cleanup()` on a zoom change, it throws away the parsed operator list; clean up only when a page leaves the render window. Past `MAX_CANVAS_PIXELS`, a second canvas (`canvasDetail`) redraws just the visible part of the page using a render `transform`.
+- **Viewer gotchas:** on phones each open layer (markup, search, page panel, markup panel) owns one history entry pushed when it opens. Never `pushState` from a `popstate` handler: Chrome skips entries added without a user activation and Back exits the app. `.page { isolation: isolate }` keeps page markup under the viewer's sheets. Tap-to-place tools place on release and cancel the phone's follow-up click with a time-windowed `touchend` preventDefault. The pinch commit must set the scroll state in the same render as the zoom, or the render window (worked out from the old scroll) unmounts the page under your fingers; the render where the fit width changes (a side panel opening) has the same trap and works its window out from the reading anchor instead. Don't call `page.cleanup()` on a zoom change, it throws away the parsed operator list; clean up only when a page leaves the render window. Past the device's canvas cap (`renderer.maxCanvasPixels`), a second canvas (`canvasDetail`) redraws just the visible part of the page using a render `transform`. See "PDF Viewer: Drawing Pages" below for the render queue.
 
 ---
 
@@ -953,6 +953,36 @@ The rules live in `markup/markupLayers.ts` (plain data, pinned by `tests/markup-
 **Trade sets carry identity.** `tradeLayerId` gives fixed ids so offline devices converge; `planTradeSet` also skips existing names. Don't switch them to random ids.
 
 **`layers` is the same array while nothing changed** (`sameLayers` in the store's publish), and the paint/visibility memos key on strings, so a stroke or an opacity drag doesn't redraw every page. Keep both if you touch them.
+
+## PDF Markup: Bookmarks
+
+The rules live in `markup/markupBookmarks.ts` (plain data, pinned by `tests/markup-bookmarks.test.js`); the list is `PdfBookmarksPanel.tsx`, a dropdown on desktop and a sheet on phones.
+
+**A bookmark is a view, stored as page fractions:** the centre of the screen (`x`, `y`) and how much of the page it held (`w`, `h`). Never store a zoom level or pixels. Zoom is relative to fit width, which differs per screen, so "400%" means nothing on another device. `zoomForView` picks the largest zoom that still shows the whole saved area on this screen, and that is what keeps a bookmark made on a monitor useful on a phone.
+
+**Landing goes through the pinch commit.** `goToView` sets `pendingCommitRef` and commits a zoom with no gesture in front of it, so the scroll-landing maths exists once. Set the scroll state in the same render (same reason as the pinch).
+
+**Shared, and not undoable.** The `bookmarks` map lives in the version's markup doc beside `pageNames`, and `Y.UndoManager` doesn't track it. Because a delete can't be undone and hits everyone, the panel confirms it. Edits follow markup edit rights (`canMarkup`); anyone who can open the print can use them.
+
+**A rename ends exactly once.** The name box can end by Enter, Escape, blur, or the panel unmounting under it (Back on a phone gives no blur). `finishRename` goes through refs and runs from all four, including the unmount cleanup; don't split it back into per-event handlers, or Enter-then-blur renames twice and Back loses what was typed.
+
+**The PDF's own outline** (`pdfOutline.ts`) is read the first time the panel opens and kept for that file. It's capped at 500 entries and resolves named and explicit destinations; entries that go nowhere are dropped but their children are kept.
+
+## PDF Viewer: Drawing Pages
+
+`pdfPageRenderer.ts` gives each viewer one render queue and one keeper, shared by its pages. Pinned by `tests/pdf-page-renderer.test.js`.
+
+**Pages never call `page.render()` straight away.** They `schedule` a job, and the queue runs one at a time, most on screen first. A running render is paused, not cancelled, through pdf.js's `RenderTask.onContinue`: the queue holds on to the continue callback and calls it when the render's turn comes back. Every render task a job starts must go through `attach`, or the queue can't pause it. Only a better *tier* interrupts (on-screen page, then on-screen sharp redraw, then off screen) so two visible pages don't trade places every slice. The queue starts work in a microtask, because pages schedule one by one from their effects and starting the first would favour document order over the screen.
+
+**The queue is held while a zoom gesture moves** (`beginZoomGesture`) and released at the top of the zoom-commit layout effect, before any early return, whenever no gesture is active. If you add a new way to begin a gesture, it has to end in a commit.
+
+**Leaving the render window keeps the canvas** (`renderer.keep`) instead of releasing it, and the page's markup layers stay mounted while it does (`showContent`). The keeper lets go of the page left longest ago once over its pixel budget. A page coming back checks `drawnForRef` (document, width, redraw and context-lost tokens) and skips the render when nothing changed. `page.cleanup()` still runs on leaving the window: the kept picture doesn't need the parsed instructions, and on a heavy plan those are far bigger than the picture.
+
+**Budgets:** the per-canvas cap is pdf.js's own phone figure (5,242,880 px) on iPhones and 8 MP elsewhere. Kept pages may use 12 / 24 / 48 MP (iPhone / other touch / desktop). The iPhone numbers stay low because WebKit caps total canvas memory and a canvas it refuses comes out white.
+
+**The sharp redraw only redraws when the screen has left what it already covers** (`regionCovers`). It's drawn with a margin, so small pans shouldn't cost a full page of drawing.
+
+**Scroll state only changes when the visible pages or the page counter do** (`visiblePagesAt` in `handleScroll`), so a pan doesn't re-render the viewer every frame. If you add something that needs the exact scroll position on every frame, read the scroller directly rather than widening that state.
 
 ## Photos as Documents
 

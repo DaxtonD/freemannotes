@@ -2,6 +2,46 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.26.0 - 2026-12-03
+
+The release where the PDF viewer stops forgetting the page you looked at thirty seconds ago, and gets bookmarks, so comments can go back to being comments.
+
+### Added
+
+- **Bookmarks for PDFs.** Getting around a big plan set quickly used to mean dropping a comment on every place you kept going back to and opening it from the comments list. That works, in the way a screwdriver works as a chisel. Now there's a bookmark button: in the top bar on desktop, where it drops a list down over the pages, and on the page pill at the bottom of the screen on a phone, where it opens as a sheet that Back closes.
+
+  **A bookmark is a view, not a page.** It remembers where on the page you were looking and how far you were zoomed in: "the panel schedule in the bottom corner of E-601", not "E-601". On a 36" sheet the difference is the whole point. It's stored as a slice of the page rather than a zoom level, because 400% on a 27" monitor and 400% on a phone are wildly different things -- so a bookmark made on your desktop opens on your phone showing the same area, at whatever zoom this screen needs to fit it.
+
+  Bookmarks are named after the page if the page has a name, otherwise "Page 12", and the name box opens straight away so you can type something better or just press Enter. They're **shared**, and they live in the print's markup like page names do: everyone on the document sees them, they sync live, they work offline, and each revision keeps its own, since page 12 of revision B is rarely page 12 of revision A. Anyone who can mark up can add, rename and delete them; anyone who can open the print can use them.
+
+  They're deliberately **not on the markup undo stack** -- Ctrl+Z after a pen stroke should not quietly take away a bookmark you made five minutes ago. Since that also means a deleted bookmark can't be undone, and deleting it deletes it for everyone, the bin asks first.
+
+- **The PDF's own bookmarks show up too.** Plan sets exported from CAD usually carry a sheet index in the file itself, "E-101 Lighting Plan - Level 1" and so on, which somebody already typed up for free. If the PDF has one it's listed underneath yours, read-only, and goes to the top of that sheet.
+
+### Fixed
+
+- **Scroll away from a page and back, and it was blank again.** Open a heavy plan set, wait for page 3 to draw, jump to page 23, come back: page 3 was gone and drew again from nothing. Every page threw its picture away the moment it left the handful of pages around the screen. Pages you scroll past are now kept, up to a memory budget that depends on the device, so coming back is instant. Go far enough and the oldest ones are let go, and they draw again like before.
+
+- **The page you were actually looking at drew last.** Every page near the screen started drawing at the same moment and they all shared the CPU, so on a heavy plan the one on screen came in behind four or five neighbours nobody was looking at. Pages now draw one at a time, whatever is most on screen first. A page off screen that's halfway through drawing steps aside for the one you just scrolled to: it's paused rather than binned, so it carries on from where it was afterwards instead of starting over.
+
+- **iPhones: pages going white while pinching and panning, and generally being slow about it.** Our best explanation, and it is an explanation rather than a measurement because nobody here owns an iPhone: after a zoom, every page near the screen held its old picture and its new one at the same time, plus pdf.js's own scratch canvases for each. iPhones cap how much canvas memory a page may hold, and a canvas they won't give memory to comes out white. Drawing one page at a time takes that spike away, nothing draws at all while your fingers are still moving, and on iPhones each page's picture is now capped at the size pdf.js's own viewer uses on phones. If you have an iPhone, we would genuinely love to hear whether this fixed it.
+
+- **Opening the comments or layers panel on desktop blanked the whole PDF.** Also the page panel on the left. Opening a side panel narrows the pages, and for exactly one render the viewer worked out which pages were on screen from the old scroll position read against the new, narrower layout -- which pointed several pages further on. The pages you were reading counted as off screen, threw their pictures away, and drew again from scratch. Ironically we'd already fixed the identical bug for pinch zoom; it just never occurred to anyone that a panel is also a way to change the width.
+
+- **The Layers tab ran under the panel's close button.** Turns out three tabs don't fit in a header built for two, and the last release was mostly tested on a phone, where the panel is full width. The panel is a bit wider now, the tabs a bit tighter, and a label that still doesn't fit (Spanish, mostly) shrinks to "..." with the full name on hover instead of sliding under the X.
+
+- **Panning around a zoomed-in plan kept redrawing it.** Zoomed past what one canvas can hold sharply, the part of the page on screen gets redrawn sharp on top whenever you stop moving. It did that every single time you stopped, even when you'd only nudged it a little and the sharp version, which is drawn with a margin around the screen for exactly that reason, still covered everything. On a heavy plan that's a full page's worth of drawing for nothing. Now it only redraws once you've actually moved off it.
+
+- **Scrolling re-rendered the entire viewer on every frame** to conclude, sixty times a second, that the same pages were still on screen. It now only bothers when the pages on screen or the page counter actually change.
+
+### Under the hood
+
+- **`pdfPageRenderer.ts`** holds the render queue and the keeper, one of each per viewer. Pausing a render rides on pdf.js's own `onContinue` hook, the same one its built-in viewer uses: pdf.js asks permission between slices of drawing, and the queue answers later instead of now. Only a more urgent *kind* of render interrupts (on screen beats off screen; a whole page beats the sharp redraw of one), so two pages that are both on screen don't swap back and forth as you scroll. The keeper's budget is in pixels -- 12 MP on an iPhone, 24 on other phones, 48 on desktop -- and lets go of the page left longest ago first.
+- **Bookmarks** live in a new `bookmarks` map in the version's markup doc, which the undo manager doesn't track. Landing on one doesn't get its own zoom code; it's queued up as a zoom with no pinch in front of it and goes through the exact same commit as a real pinch does.
+- 26 new unit tests: `tests/pdf-page-renderer.test.js` for the queue and the keeper, `tests/markup-bookmarks.test.js` for what counts as a bookmark and the zoom maths, including that a bookmark made on a monitor shows at least the same area on a phone.
+
+Nothing for Docker or Unraid to do: no new settings, no migration, no server change.
+
 ## 1.25.0 - 2026-12-03
 
 The release where a PDF gets layers, because an electrical print with lighting, power, controls, data and emergency lighting all drawn on top of each other stops being a plan and starts being modern art.
