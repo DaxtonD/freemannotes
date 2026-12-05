@@ -283,8 +283,11 @@ import {
 	hasWorkspaceRenderSnapshot,
 	readWorkspaceRenderSnapshot,
 	readWorkspaceRenderSnapshotScroll,
+	writeWorkspaceRenderSnapshot,
 	writeWorkspaceRenderSnapshotScroll,
 } from './core/workspaceRenderSnapshot';
+import { buildPreloadedWorkspaceSnapshot } from './core/preloadedWorkspaceSnapshot';
+import { orderWorkspacesByRecency, readWorkspaceRecency, recordWorkspaceVisit } from './core/workspaceRecency';
 
 const DOCUMENT_VIEWER_STATE_EVENT = 'freemannotes:document-viewer-state';
 import { getWorkspaceDisplayName, isPersonalWorkspace } from './core/workspaceDisplay';
@@ -3464,7 +3467,9 @@ export function App(): React.JSX.Element {
 		if (!isFabOpen || !showMobileFab || !isMobileViewport || typeof document === 'undefined') return;
 		const allowTouchTarget = (target: EventTarget | null): boolean => {
 			if (!(target instanceof Element)) return false;
-			return Boolean(target.closest('.mobile-fab-backdrop, .mobile-fab-stack, .mobile-fab, .mobile-fab-anchor'));
+			// .mobile-fab-workspaces is the workspace row beside the button, which scrolls sideways;
+			// cancelling its touchmove would freeze it with only the first few pills reachable.
+			return Boolean(target.closest('.mobile-fab-backdrop, .mobile-fab-stack, .mobile-fab, .mobile-fab-anchor, .mobile-fab-workspaces'));
 		};
 		const onTouchMove = (event: TouchEvent): void => {
 			if (allowTouchTarget(event.target)) return;
@@ -4794,6 +4799,27 @@ export function App(): React.JSX.Element {
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [authOfflineMode, authStatus, sidebarWorkspaces.length]);
 
+	// A workspace switch cancels any preload in flight (handleWorkspaceActivated), so pick it back
+	// up afterwards, skipping what this session already pulled down. Once every workspace is done
+	// this returns straight away and cycles no server sessions at all. Same 5 s settle as the
+	// start-up run above, for the same reason: the preload re-points the server session at each
+	// workspace in turn, and the one just switched to should have its rooms open first. Too short on
+	// a slow link and a room opened mid-cycle is refused and retries; too long and the snapshot for
+	// a not-yet-visited workspace just lands later. A rapid run of switches resets the timer.
+	const preloadResumeWorkspaceRef = React.useRef<string | null>(authWorkspaceId);
+	React.useEffect(() => {
+		const previous = preloadResumeWorkspaceRef.current;
+		preloadResumeWorkspaceRef.current = authWorkspaceId;
+		if (!previous || !authWorkspaceId || previous === authWorkspaceId) return;
+		if (authStatus !== 'authed' || authOfflineMode || sidebarWorkspaces.length <= 1) return;
+		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+		const timer = window.setTimeout(() => {
+			void backgroundPreloadAllWorkspacesRef.current({ resume: true });
+		}, 5_000);
+		return () => window.clearTimeout(timer);
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [authWorkspaceId]);
+
 	// refreshNoteShareState's own prefetch of every OTHER Shared-With-Me
 	// workspace's placements (inside it, keyed off sidebarWorkspacesRef) needs
 	// the exact same retry as backgroundPreloadAllWorkspaces above, and for the
@@ -5382,6 +5408,8 @@ export function App(): React.JSX.Element {
 	// the user's intentional switch).
 	const backgroundPreloadAbortRef = React.useRef(0);
 	const backgroundPreloadRunningRef = React.useRef(false);
+	// Workspaces a background preload finished pulling down this session; see its `resume` option.
+	const preloadedWorkspaceIdsThisSessionRef = React.useRef<Set<string>>(new Set());
 	const authWorkspaceIdRef = React.useRef(authWorkspaceId);
 	authWorkspaceIdRef.current = authWorkspaceId;
 	// refreshNoteShareState has 18+ call sites (workspace switch, WS reconnect,
@@ -5435,7 +5463,7 @@ export function App(): React.JSX.Element {
 	 * The loop is aborted immediately if the user manually switches workspace
 	 * (backgroundPreloadAbortRef is incremented by handleWorkspaceActivated).
 	 */
-	const backgroundPreloadAllWorkspaces = React.useCallback(async (): Promise<void> => {
+	const backgroundPreloadAllWorkspaces = React.useCallback(async (options?: { resume?: boolean }): Promise<void> => {
 		if (backgroundPreloadRunningRef.current) return;
 		if (authStatus !== 'authed' || !authUserId || authOfflineMode) return;
 		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -5444,11 +5472,17 @@ export function App(): React.JSX.Element {
 		const currentWorkspaceId = authWorkspaceIdRef.current;
 		if (!currentWorkspaceId || workspaces.length <= 1) return;
 
+		// `resume` picks up after a run that a workspace switch cancelled, skipping whatever this
+		// session already pulled down. Without it, switching early (one tap from the + button) left
+		// every workspace the first run hadn't reached yet with no render snapshot for the rest of
+		// the session. The start-up and back-online runs stay full, as they always were.
+		const otherWorkspaces = workspaces.filter((w) => w.id !== currentWorkspaceId
+			&& !(options?.resume && preloadedWorkspaceIdsThisSessionRef.current.has(w.id)));
+		if (otherWorkspaces.length === 0) return;
+
 		backgroundPreloadRunningRef.current = true;
 		const preloadId = ++backgroundPreloadAbortRef.current;
 		const aborted = (): boolean => backgroundPreloadAbortRef.current !== preloadId;
-
-		const otherWorkspaces = workspaces.filter((w) => w.id !== currentWorkspaceId);
 		let lastActivatedId = currentWorkspaceId;
 
 		try {
@@ -5471,7 +5505,37 @@ export function App(): React.JSX.Element {
 					break; // network gone
 				}
 				if (aborted()) break;
-				await manager.preloadWorkspaceFromServer(workspace.id, 8_000);
+				// Leave a render snapshot behind for a workspace this device has never drawn, so a
+				// later switch to it (one tap from the + button now) shows cards instead of the
+				// splash. Shared With Me is skipped: its notes are all placement aliases, which
+				// buildPreloadedWorkspaceSnapshot leaves out anyway, so it would only be an empty
+				// snapshot that promises "no notes" there.
+				const wantsSnapshot = (workspace.systemKind || '').toUpperCase() !== 'SHARED_WITH_ME'
+					&& !hasWorkspaceRenderSnapshot(workspace.id);
+				await manager.preloadWorkspaceFromServer(
+					workspace.id,
+					8_000,
+					wantsSnapshot
+						? (synced) => {
+							// The user may have switched INTO this workspace meanwhile, in which case
+							// NoteGrid is writing a fuller snapshot of it and must not be overwritten.
+							if (aborted() || authWorkspaceIdRef.current === workspace.id) return;
+							if (hasWorkspaceRenderSnapshot(workspace.id)) return;
+							const snapshot = buildPreloadedWorkspaceSnapshot({
+								workspaceId: workspace.id,
+								orderedNoteIds: synced.orderedNoteIds,
+								docsByNoteId: synced.docsByNoteId,
+								userId: authUserId,
+							});
+							writeWorkspaceRenderSnapshot({ workspaceId: workspace.id, ...snapshot });
+						}
+						: undefined
+				);
+				// Only counts as done once it left the snapshot it was meant to. A registry that timed
+				// out on a slow link wrote none, and gets another go on the next resume.
+				if (!aborted() && (!wantsSnapshot || hasWorkspaceRenderSnapshot(workspace.id))) {
+					preloadedWorkspaceIdsThisSessionRef.current.add(workspace.id);
+				}
 			}
 		} finally {
 			backgroundPreloadRunningRef.current = false;
@@ -8055,7 +8119,7 @@ export function App(): React.JSX.Element {
 	}, [authWorkspaceId, sidebarWorkspaces]);
 
 	const activateWorkspaceFromSidebar = React.useCallback(
-		async (workspaceId: string, options?: { activeSharedFolder?: string | null }): Promise<void> => {
+		async (workspaceId: string, options?: { activeSharedFolder?: string | null; keepOverlays?: boolean }): Promise<void> => {
 			if (authStatus !== 'authed') return;
 			if (workspaceId === authWorkspaceId) return;
 			const nextSharedFolder = options?.activeSharedFolder ?? null;
@@ -8067,7 +8131,12 @@ export function App(): React.JSX.Element {
 			manager.setWebsocketEnabled(false, 'activateWorkspaceFromSidebar');
 			handleWorkspaceActivated(workspaceId);
 			void persistSharedWorkspaceSelection(workspaceId, nextSharedFolder);
-			if (isMobileViewport) {
+			// keepOverlays: the + button's workspace row switches with its menu still open, and the
+			// point is that it STAYS open for the note type. closeMobileSidebar steps back through
+			// history whether or not the sidebar is actually open, so it would pop the menu's own
+			// history entry and shut it. The sidebar isn't open in that case, so there is nothing
+			// here to close anyway.
+			if (isMobileViewport && !options?.keepOverlays) {
 				closeWorkspaceSidebarGroup();
 				closeMobileSidebar();
 			}
@@ -8889,6 +8958,50 @@ export function App(): React.JSX.Element {
 			style: toWorkspaceBubbleColorStyle(getWorkspaceBubbleColorSchemeOverridden(themeId, workspace.id, bubbleWorkspaceColorOverrides)),
 		}));
 	}, [authWorkspaceId, bubbleWorkspaceColorOverrides, bubbleWorkspaceSelectionId, sidebarWorkspacesSorted, t, themeId, viewMode]);
+
+	// Recently used workspaces on this device, for the + button's workspace row and the recent rows
+	// at the bottom of the phone sidebar. Recorded whenever the active workspace changes, which
+	// catches every way of switching, not just the quick ones. See core/workspaceRecency.ts.
+	const [workspaceRecency, setWorkspaceRecency] = React.useState<string[]>(() => readWorkspaceRecency(authUserId, deviceId));
+	React.useEffect(() => {
+		if (authStatus !== 'authed' || !authUserId || !authWorkspaceId) return;
+		setWorkspaceRecency(recordWorkspaceVisit(authUserId, deviceId, authWorkspaceId));
+	}, [authStatus, authUserId, authWorkspaceId, deviceId]);
+	// Built from the Bubble view legend because it already carries each workspace's display name
+	// and colour; only its order changes. Current first, then most recent.
+	const quickSwitchWorkspaces = React.useMemo(
+		() => orderWorkspacesByRecency(bubbleWorkspaceLegend, workspaceRecency, authWorkspaceId),
+		[authWorkspaceId, bubbleWorkspaceLegend, workspaceRecency]
+	);
+	// The + button's row only offers workspaces you can make a note in. Shared With Me holds other
+	// people's notes and a viewer can't create anything, and the + button itself disappears in both
+	// (showMobileFab), so switching there from it would just make the menu vanish under your thumb.
+	const quickCreateWorkspaces = React.useMemo(() => {
+		const canCreateIn = new Set(
+			sidebarWorkspaces
+				.filter((workspace) => (workspace.systemKind || '').toUpperCase() !== 'SHARED_WITH_ME'
+					&& canEditWorkspaceContent(normalizeWorkspaceRole(workspace.role)))
+				.map((workspace) => workspace.id)
+		);
+		return quickSwitchWorkspaces.filter((workspace) => canCreateIn.has(workspace.id));
+	}, [quickSwitchWorkspaces, sidebarWorkspaces]);
+
+	// A pill in the + button's workspace row: switch right away and keep the menu open, so the next
+	// tap picks the note type and the note lands in the workspace you just chose.
+	//
+	// The exception is a workspace this device has no render snapshot for yet (the background
+	// preload hasn't reached it). That switch puts up the splash, which sits above everything,
+	// the menu included, so the menu would vanish under it and reappear once it lifted. Close it
+	// instead and let that look like an ordinary switch.
+	const handleQuickSwitchWorkspace = React.useCallback((workspaceId: string) => {
+		if (!workspaceId || workspaceId === authWorkspaceId) return;
+		const hasSnapshot = hasWorkspaceRenderSnapshot(workspaceId);
+		void activateWorkspaceFromSidebar(workspaceId, { activeSharedFolder: null, keepOverlays: true });
+		if (!hasSnapshot) {
+			if (goBackIfOverlayHistory()) return;
+			setIsFabOpen(false);
+		}
+	}, [activateWorkspaceFromSidebar, authWorkspaceId, goBackIfOverlayHistory]);
 
 	const clearReminderSidebarFilter = React.useCallback(() => {
 		setActiveReminderFilter('all');
@@ -10920,6 +11033,32 @@ export function App(): React.JSX.Element {
 		pointerEvents: isMobileSidebarOpen && !isMobileSidebarDragging ? 'auto' : 'none',
 	} as React.CSSProperties;
 
+	// The row above the grid used to always show the workspace name, which took a whole row of a
+	// phone screen to say something the sidebar already says. It's gone, so the row now only exists
+	// when the view is NOT the plain one: a filter or sort, Trash/Archive/Images/Documents with their
+	// way out, held-back changes from other people, or Bubble view's zoom. With none of those it
+	// takes no space at all, and the cards start right under the header.
+	const isSpecialScopeView = sidebarView === 'trash' || sidebarView === 'archive' || sidebarView === 'images' || sidebarView === 'documents';
+	const showsPendingChangesChip = pendingNoteChangeSummary.structural > 0 && !isEditorOverlayOpen && isNoteGridSurfaceActive;
+	const showsBubbleZoomChip = viewMode === 'bubble' && sidebarView !== 'images' && sidebarView !== 'documents';
+	const showsFilterChips = (viewMode !== 'bubble' || sidebarView === 'images' || sidebarView === 'documents') && activeFilterChips.length > 0;
+	const showsSpecialViewChip = !showsBubbleZoomChip && activeFilterChips.length === 0 && isSpecialScopeView;
+	const showsEmptyTrashAction = sidebarView === 'trash' && canEditActiveWorkspace;
+	// The phone sidebar runs bottom-up, so what you reach for most sits under your thumb: the
+	// workspace you're in at the very bottom, the last few you used just above it, then the filters,
+	// with Images/Documents/Trash as a row of tiles at the top. Groups open upward. The layout itself
+	// is CSS on .is-bottom-up (order + column-reverse), so the rows' own logic is untouched. Bubble
+	// view keeps the old layout: its sidebar is three rows, with nothing to reorder.
+	const sidebarBottomUp = isMobileViewport && viewMode !== 'bubble';
+	// Most recent nearest the bottom, so listed oldest first.
+	const sidebarRecentWorkspaces = sidebarBottomUp
+		? quickSwitchWorkspaces.filter((workspace) => workspace.id !== authWorkspaceId).slice(0, 3).reverse()
+		: [];
+	const noteGridScopeRowEmpty = !showsPendingChangesChip
+		&& !showsBubbleZoomChip
+		&& !showsFilterChips
+		&& !showsSpecialViewChip
+		&& !showsEmptyTrashAction;
 
 	return (
 		<>
@@ -11222,7 +11361,7 @@ export function App(): React.JSX.Element {
 			<div className={`app-shell${sidebarIsCollapsed ? ' sidebar-collapsed' : ''}`}>
 				<aside
 					ref={mobileSidebarRef}
-					className={`app-sidebar${sidebarIsCollapsed ? ' is-collapsed' : ''}${isMobileSidebarOpen ? ' is-mobile-open' : ''}${isMobileSidebarDragging ? ' is-mobile-dragging' : ''}`}
+					className={`app-sidebar${sidebarIsCollapsed ? ' is-collapsed' : ''}${isMobileSidebarOpen ? ' is-mobile-open' : ''}${isMobileSidebarDragging ? ' is-mobile-dragging' : ''}${sidebarBottomUp ? ' is-bottom-up' : ''}`}
 					onClickCapture={() => {
 						if (viewMode === 'inbox') {
 							const target = lastContentViewModeRef.current;
@@ -11239,9 +11378,14 @@ export function App(): React.JSX.Element {
 							const ariaLabel = entry.id === 'workspaces'
 								? (sidebarUsesBubbleSummaryMenus
 									? 'Workspaces'
-									: `${t('workspace.sidebarTitle')}: ${activeWorkspaceName || t('workspace.unnamed')}`)
+									: sidebarBottomUp
+										? t('app.sidebarAllWorkspaces')
+										: `${t('workspace.sidebarTitle')}: ${activeWorkspaceName || t('workspace.unnamed')}`)
 								: entry.label;
-							const label = entry.label;
+							// Bottom-up, the row that opens the full workspace list sits under its own
+							// "Workspaces" heading, between the filters and the recent rows, so it says
+							// what it opens rather than repeating the heading.
+							const label = sidebarBottomUp && entry.id === 'workspaces' ? t('app.sidebarAllWorkspaces') : entry.label;
 							const isEntryActive =
 								(entry.id === 'trash' && sidebarView === 'trash') ||
 								(entry.id === 'images' && sidebarView === 'images') ||
@@ -11632,6 +11776,29 @@ export function App(): React.JSX.Element {
 								</div>
 							);
 						})}
+						{sidebarBottomUp ? (
+							<>
+								<div className="sidebar-section-label" data-sidebar-slot="workspaces-label">
+									{t('app.sidebarWorkspacesSection')}
+								</div>
+								{sidebarRecentWorkspaces.map((workspace) => (
+									<div key={workspace.id} data-sidebar-slot="recent-workspace">
+										<button
+											type="button"
+											className="app-sidebar-link sidebar-recent-workspace"
+											style={workspace.style}
+											onClick={() => void activateWorkspaceFromSidebar(workspace.id, { activeSharedFolder: null })}
+										>
+											<span className="sidebar-disclosure" aria-hidden="true" />
+											<span className="sidebar-icon" aria-hidden="true">
+												<span className="sidebar-recent-workspace-dot" />
+											</span>
+											<span className="sidebar-label">{workspace.name}</span>
+										</button>
+									</div>
+								))}
+							</>
+						) : null}
 					</nav>
 				</aside>
 
@@ -11695,13 +11862,12 @@ export function App(): React.JSX.Element {
 								</div>
 							) : null}
 
-							<div className="note-grid-scope" aria-live="polite">
+							<div className={`note-grid-scope${noteGridScopeRowEmpty ? ' is-empty' : ''}`} aria-live="polite">
 								{/* Changes other people made, held back until the user asks for them.
-								    A sibling of the workspace/filter chips rather than part of the
-								    workspace chip, because that chip is not rendered at all once any
-								    filter is active - there would be nothing to attach to. Hidden
-								    while an editor is open so it never interrupts writing. */}
-								{pendingNoteChangeSummary.structural > 0 && !isEditorOverlayOpen && isNoteGridSurfaceActive ? (
+								    A sibling of the filter chips rather than part of any of them, because
+								    it has to show with or without a filter on. Hidden while an editor is
+								    open so it never interrupts writing. */}
+								{showsPendingChangesChip ? (
 									<div className="note-grid-pending-wrap" ref={pendingChipWrapRef}>
 										<div
 											ref={pendingChipRef}
@@ -11766,9 +11932,8 @@ export function App(): React.JSX.Element {
 										) : null}
 									</div>
 								) : null}
-								{viewMode === 'bubble' && sidebarView !== 'images' && sidebarView !== 'documents' ? (
+								{showsBubbleZoomChip ? (
 									<div className="note-grid-scope-chip">
-										<ScrollingScopeChipLabel value="All Workspaces" />
 										<BubbleZoomSlider
 											min={BUBBLE_ZOOM_MIN}
 											max={BUBBLE_ZOOM_MAX}
@@ -11777,26 +11942,20 @@ export function App(): React.JSX.Element {
 											ariaLabel="Bubble zoom"
 										/>
 									</div>
-								) : activeFilterChips.length === 0 ? (
-									(sidebarView === 'trash' || sidebarView === 'archive' || sidebarView === 'images' || sidebarView === 'documents') ? (
-										<div className="note-grid-scope-chip is-clearable">
-											<ScrollingScopeChipLabel value={noteGridScopeLabel} />
-											<button
-												type="button"
-												className="note-grid-scope-clear"
-												onClick={exitSpecialSidebarView}
-												aria-label={t('common.close')}
-											>
-												<FontAwesomeIcon icon={faXmark} />
-											</button>
-										</div>
-									) : (
-										<div className="note-grid-scope-chip">
-											<ScrollingScopeChipLabel value={noteGridScopeLabel} />
-										</div>
-									)
+								) : showsSpecialViewChip ? (
+									<div className="note-grid-scope-chip is-clearable">
+										<ScrollingScopeChipLabel value={noteGridScopeLabel} />
+										<button
+											type="button"
+											className="note-grid-scope-clear"
+											onClick={exitSpecialSidebarView}
+											aria-label={t('common.close')}
+										>
+											<FontAwesomeIcon icon={faXmark} />
+										</button>
+									</div>
 								) : null}
-								{viewMode !== 'bubble' || sidebarView === 'images' || sidebarView === 'documents' ? activeFilterChips.map((chip) => (
+								{showsFilterChips ? activeFilterChips.map((chip) => (
 									<div
 										key={chip.key}
 										className={`note-grid-scope-chip is-clearable${chip.onPrimaryAction ? ' is-interactive' : ''}`}
@@ -11826,7 +11985,7 @@ export function App(): React.JSX.Element {
 										</button>
 									</div>
 								)) : null}
-								{sidebarView === 'trash' && canEditActiveWorkspace ? (
+								{showsEmptyTrashAction ? (
 									<div className="note-grid-scope-actions">
 										<button
 											type="button"
@@ -12452,6 +12611,9 @@ export function App(): React.JSX.Element {
 					userId={authUserId}
 					deviceId={deviceId}
 					t={t}
+					workspaces={quickCreateWorkspaces}
+					currentWorkspaceId={authWorkspaceId}
+					onSelectWorkspace={handleQuickSwitchWorkspace}
 				/>
 			) : null}
 

@@ -92,6 +92,7 @@ import {
 	type WorkspaceRenderSnapshotNote,
 	writeWorkspaceRenderSnapshot,
 } from '../../core/workspaceRenderSnapshot';
+import { hasRenderableNoteContent } from '../../core/noteRenderable';
 import { digestShellCanRender } from '../../core/noteDigestProjection';
 import { readNoteCreatedBy, readNoteTrashedBy, readTrashState } from '../../core/noteModel';
 import {
@@ -400,28 +401,6 @@ type TouchSelectionLockSnapshot = {
 	bodyWebkitUserSelect: string;
 };
 
-function hasCanonicalNoteMetadata(metadata: Y.Map<unknown>): boolean {
-	return metadata.has('type')
-		&& metadata.has('createdAt')
-		&& metadata.has('updatedAt')
-		&& metadata.has('trashed')
-		&& metadata.has('archived')
-		&& metadata.has('collectionId')
-		&& metadata.has('labelIds')
-		&& metadata.has('reminderAt')
-		&& metadata.has('isPinned')
-		&& metadata.has('lastAccessedAt');
-}
-
-function hasRenderableNoteContent(doc: Y.Doc): boolean {
-	const metadata = doc.getMap<unknown>('metadata');
-	if (hasCanonicalNoteMetadata(metadata)) return true;
-	if (doc.getText('title').length > 0) return true;
-	if (doc.getText('content').length > 0) return true;
-	if (doc.getXmlFragment('contentRich').length > 0) return true;
-	if (doc.getArray<Y.Map<unknown>>('checklist').length > 0) return true;
-	return false;
-}
 
 function ChipOverlayDismissSurface(props: { children: React.ReactNode }): React.JSX.Element {
 	return (

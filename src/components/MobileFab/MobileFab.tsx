@@ -57,6 +57,13 @@ function buildDirectionClasses(leftPct: number, topPct: number): string {
 	return classes.join(' ');
 }
 
+export interface MobileFabWorkspace {
+	id: string;
+	name: string;
+	/** Carries the workspace's Bubble view colour as `--bv-bubble-accent`, for the dot. */
+	style?: React.CSSProperties;
+}
+
 export interface MobileFabProps {
 	isOpen: boolean;
 	onToggle: () => void;
@@ -68,7 +75,17 @@ export interface MobileFabProps {
 	userId: string | null;
 	deviceId: string;
 	t: (key: string) => string;
+	/** Workspaces you can create notes in, current first, then most recently used. */
+	workspaces?: readonly MobileFabWorkspace[];
+	currentWorkspaceId?: string | null;
+	onSelectWorkspace?: (workspaceId: string) => void;
 }
+
+// Where the workspace row sits: level with the button, running from beside it to the far edge.
+type WorkspaceRowPlacement = { bottom: number; left: number; right: number; towardRight: boolean };
+
+// The same "was that a tap or the start of a sideways scroll" threshold the media sheet uses.
+const ROW_TAP_SLOP_PX = 10;
 
 export function MobileFab({
 	isOpen,
@@ -81,6 +98,9 @@ export function MobileFab({
 	userId,
 	deviceId,
 	t,
+	workspaces,
+	currentWorkspaceId,
+	onSelectWorkspace,
 }: MobileFabProps): React.ReactElement {
 	const [savedPosition, setSavedPosition] = React.useState<FabPosition | null>(() =>
 		loadFabPosition(userId, deviceId)
@@ -280,6 +300,84 @@ export function MobileFab({
 		setIsDragging(false);
 	}, [savedPosition, applyAnchorPosition]);
 
+	// ── Workspace row ─────────────────────────────────────────────────────────
+	// Tapping a pill switches workspace right away and leaves the menu open, so the next tap picks
+	// the note type. The row's ORDER is frozen while the menu is open: the pill you tapped becomes
+	// current where it stands instead of jumping to the front under your finger. The new order shows
+	// the next time the menu opens.
+	const showWorkspaceRow = isOpen && Boolean(onSelectWorkspace) && (workspaces?.length ?? 0) > 1;
+	const frozenWorkspaceOrderRef = React.useRef<string[] | null>(null);
+	if (!showWorkspaceRow) {
+		frozenWorkspaceOrderRef.current = null;
+	} else if (frozenWorkspaceOrderRef.current === null) {
+		frozenWorkspaceOrderRef.current = (workspaces ?? []).map((workspace) => workspace.id);
+	}
+	const workspaceRow = React.useMemo(() => {
+		if (!showWorkspaceRow) return [];
+		const byId = new Map((workspaces ?? []).map((workspace) => [workspace.id, workspace] as const));
+		const order = frozenWorkspaceOrderRef.current ?? [];
+		// Anything that turned up while open goes on the end; anything that vanished drops out.
+		const ordered = order.map((id) => byId.get(id)).filter((workspace): workspace is MobileFabWorkspace => Boolean(workspace));
+		for (const workspace of workspaces ?? []) {
+			if (!order.includes(workspace.id)) ordered.push(workspace);
+		}
+		return ordered;
+	}, [showWorkspaceRow, workspaces]);
+
+	// The button can be dragged anywhere, so the row is placed from where it actually is: level
+	// with it, running from beside it to the far edge of the screen.
+	const [rowPlacement, setRowPlacement] = React.useState<WorkspaceRowPlacement | null>(null);
+	const workspaceRowScrollRef = React.useRef<HTMLDivElement | null>(null);
+	React.useLayoutEffect(() => {
+		if (!showWorkspaceRow) {
+			setRowPlacement(null);
+			return;
+		}
+		const place = (): void => {
+			const rect = fabButtonRef.current?.getBoundingClientRect();
+			if (!rect) return;
+			const gap = 10;
+			const edge = 12;
+			const towardRight = rect.left + rect.width / 2 < window.innerWidth / 2;
+			setRowPlacement({
+				bottom: Math.max(0, window.innerHeight - rect.bottom),
+				left: towardRight ? rect.right + gap : edge,
+				right: towardRight ? edge : Math.max(edge, window.innerWidth - rect.left + gap),
+				towardRight,
+			});
+		};
+		place();
+		window.addEventListener('resize', place);
+		return () => window.removeEventListener('resize', place);
+	}, [showWorkspaceRow]);
+	// Start each opening scrolled to the pills nearest the button.
+	React.useLayoutEffect(() => {
+		if (rowPlacement && workspaceRowScrollRef.current) workspaceRowScrollRef.current.scrollLeft = 0;
+	}, [rowPlacement]);
+
+	// The row scrolls sideways, and Chrome on Android withholds the click for a tap that lands in a
+	// sideways scroller: the media sheet's "first tap does nothing" bug (see CLAUDE.md, "Media Sheet:
+	// Controls Must Not Depend on click"). Same fix as there: act on touchend when the finger barely
+	// moved, and preventDefault so a late click from the browser cannot run it a second time. Mouse
+	// and keyboard still come through onClick.
+	const rowTouchStartRef = React.useRef<{ x: number; y: number } | null>(null);
+	const handleRowTouchStart = React.useCallback((event: React.TouchEvent<HTMLDivElement>): void => {
+		const touch = event.touches[0];
+		rowTouchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+	}, []);
+	const handleRowTouchEnd = React.useCallback((event: React.TouchEvent<HTMLDivElement>): void => {
+		const start = rowTouchStartRef.current;
+		rowTouchStartRef.current = null;
+		const touch = event.changedTouches[0];
+		if (!start || !touch) return;
+		if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > ROW_TAP_SLOP_PX) return;
+		const pill = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-workspace-id]');
+		const workspaceId = pill?.dataset.workspaceId;
+		if (!workspaceId) return;
+		if (event.cancelable) event.preventDefault();
+		onSelectWorkspace?.(workspaceId);
+	}, [onSelectWorkspace]);
+
 	const anchorClass = [
 		'mobile-fab-anchor',
 		savedPosition ? 'has-custom-position' : '',
@@ -310,6 +408,40 @@ export function MobileFab({
 					}}
 					aria-label={t('app.closeQuickCreate')}
 				/>
+			) : null}
+			{showWorkspaceRow && rowPlacement ? (
+				<div
+					className={`mobile-fab-workspaces${rowPlacement.towardRight ? ' runs-right' : ''}`}
+					style={{ bottom: rowPlacement.bottom, left: rowPlacement.left, right: rowPlacement.right }}
+				>
+					<span className="mobile-fab-workspaces-caption" aria-hidden="true">{t('app.quickSwitchLabel')}</span>
+					<div
+						ref={workspaceRowScrollRef}
+						className="mobile-fab-workspaces-row"
+						role="group"
+						aria-label={t('app.quickSwitchLabel')}
+						onTouchStart={handleRowTouchStart}
+						onTouchEnd={handleRowTouchEnd}
+					>
+						{workspaceRow.map((workspace, index) => {
+							const isCurrent = workspace.id === currentWorkspaceId;
+							return (
+								<button
+									key={workspace.id}
+									type="button"
+									data-workspace-id={workspace.id}
+									className={`mobile-fab-workspace${isCurrent ? ' is-current' : ''}`}
+									style={{ ...workspace.style, ['--mobile-fab-workspace-index' as string]: index } as React.CSSProperties}
+									aria-pressed={isCurrent}
+									onClick={() => onSelectWorkspace?.(workspace.id)}
+								>
+									<span className="mobile-fab-workspace-dot" aria-hidden="true" />
+									<span className="mobile-fab-workspace-name">{workspace.name}</span>
+								</button>
+							);
+						})}
+					</div>
+				</div>
 			) : null}
 			<div ref={anchorRef} className={anchorClass}>
 				{/* Long-press ring indicator — drawn behind the stack and button */}

@@ -3076,8 +3076,19 @@ export class DocumentManager {
 	 *
 	 * @param workspaceId — workspace to pull.
 	 * @param timeoutMs   — max time to wait per-sync phase before moving on (default 8 s).
+	 * @param onSynced    — optional: handed the synced docs just before they are destroyed, so the
+	 *                      caller can draw something from them (a render snapshot, so a later switch
+	 *                      to this workspace has cards to show instead of a splash). Called ONLY when
+	 *                      the registry itself reported synced: a registry that timed out reads as an
+	 *                      empty workspace, and a snapshot built from that would promise "no notes"
+	 *                      for a workspace that has plenty. Note docs that timed out are simply blank
+	 *                      in the map and it is the caller's job to skip them.
 	 */
-	public async preloadWorkspaceFromServer(workspaceId: string, timeoutMs = 8_000): Promise<void> {
+	public async preloadWorkspaceFromServer(
+		workspaceId: string,
+		timeoutMs = 8_000,
+		onSynced?: (synced: { orderedNoteIds: string[]; docsByNoteId: ReadonlyMap<string, Y.Doc> }) => void
+	): Promise<void> {
 		if (!workspaceId || !this.websocketUrl) return;
 		if (workspaceId === this.activeWorkspaceId) return;
 
@@ -3100,16 +3111,17 @@ export class DocumentManager {
 				new Promise<void>((resolve) => { window.setTimeout(resolve, ms); }),
 			]);
 
-		const waitWs = (ws: WebsocketProvider, ms: number): Promise<void> =>
+		// Resolves true when the room really synced, false when it gave up waiting.
+		const waitWs = (ws: WebsocketProvider, ms: number): Promise<boolean> =>
 			Promise.race([
-				new Promise<void>((resolve) => {
-					if ((ws as any).synced === true) { resolve(); return; }
+				new Promise<boolean>((resolve) => {
+					if ((ws as any).synced === true) { resolve(true); return; }
 					const onSync = (ok: boolean): void => {
-						if (ok) { (ws as any).off?.('sync', onSync); resolve(); }
+						if (ok) { (ws as any).off?.('sync', onSync); resolve(true); }
 					};
 					(ws as any).on?.('sync', onSync);
 				}),
-				new Promise<void>((resolve) => { window.setTimeout(resolve, ms); }),
+				new Promise<boolean>((resolve) => { window.setTimeout(() => resolve(false), ms); }),
 			]);
 
 		try {
@@ -3126,7 +3138,7 @@ export class DocumentManager {
 				connect: true, resyncInterval: 0, maxBackoffTime: 2_000,
 			});
 			tempWsProviders.push(registryWs);
-			await waitWs(registryWs, timeoutMs);
+			const registrySynced = await waitWs(registryWs, timeoutMs);
 
 			// Read note IDs from the synced registry. notesList (NOTES_LIST_KEY) is only
 			// ever populated by createNote/upsertRegistryNoteEntry — shared-placement
@@ -3140,15 +3152,28 @@ export class DocumentManager {
 			// works for every workspace kind.
 			const notesList = registryDoc.getArray<Y.Map<any>>(NOTES_LIST_KEY);
 			const noteOrderArray = registryDoc.getArray<string>(NOTE_ORDER_KEY);
+			// noteOrder first, so the union keeps the grid's order for anything that has one.
 			const noteIds = [...new Set([
-				...notesList.toArray().map((item) => String(item.get?.('id') ?? '').trim()).filter(Boolean),
 				...noteOrderArray.toArray().map((id) => String(id ?? '').trim()).filter(Boolean),
+				...notesList.toArray().map((item) => String(item.get?.('id') ?? '').trim()).filter(Boolean),
 			])];
+			const docsByNoteId = new Map<string, Y.Doc>();
+			const reportSynced = (): void => {
+				if (!onSynced || !registrySynced) return;
+				try {
+					onSynced({ orderedNoteIds: noteIds, docsByNoteId });
+				} catch (err) {
+					console.warn('[DocumentManager] preload onSynced handler failed', err);
+				}
+			};
 
-			if (noteIds.length === 0) return;
+			if (noteIds.length === 0) {
+				reportSynced();
+				return;
+			}
 
 			// ── Phase 2: sync every note doc in parallel ──────────────────────────────
-			const noteWaitPromises: Promise<void>[] = [];
+			const noteWaitPromises: Promise<boolean>[] = [];
 			for (const noteId of noteIds) {
 				// A shared-placement alias needs to resolve to its real underlying room
 				// (the owner's actual workspaceId:noteId), never workspaceId:aliasId —
@@ -3161,6 +3186,7 @@ export class DocumentManager {
 				const noteRoom = this.externalRoomAliases.get(noteId) || `${workspaceId}:${noteId}`;
 				const noteDoc = new Y.Doc();
 				tempDocs.push(noteDoc);
+				docsByNoteId.set(noteId, noteDoc);
 
 				const noteIdb = new IndexeddbPersistence(noteRoom, noteDoc);
 				tempIdbProviders.push(noteIdb);
@@ -3179,6 +3205,7 @@ export class DocumentManager {
 				Promise.all(noteWaitPromises),
 				new Promise<void>((resolve) => { window.setTimeout(resolve, timeoutMs + 2_000); }),
 			]);
+			reportSynced();
 		} finally {
 			cleanup();
 		}

@@ -74,7 +74,10 @@ function isScrollableElement(element: HTMLElement): boolean {
 function getMinDragTop(sectionRef: React.RefObject<HTMLElement | null>): number {
 	if (typeof window === 'undefined') return 0;
 	const scope = document.querySelector<HTMLElement>('.note-grid-scope');
-	if (scope) {
+	// The row is display:none in the plain view (nothing to show since the workspace chip went),
+	// and a hidden element's rect is all zeros: a top of 0 would let a drag reach the header. Fall
+	// through to the grid section's own top in that case.
+	if (scope && scope.getClientRects().length > 0) {
 		const rect = scope.getBoundingClientRect();
 		// Keep the dragged card anchored below the scope row (All notes / workspace)
 		// so touch drags cannot carry cards into the header area.
