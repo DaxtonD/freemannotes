@@ -2,9 +2,9 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
-## Unreleased
+## 1.27.0 - 2026-12-05
 
-Landed on `dev`, not yet in a release. A day spent mostly on scaffolding -- a staging channel, a browser test suite, the first piece carved off the 15,000-line file -- which then immediately paid for itself by finding two bugs we had been shipping for months without noticing.
+The release where you can finally switch workspaces with one thumb, and the 15,000-line file starts getting smaller. It's two very different weeks in one box: a run of scaffolding first (a staging channel, a browser test suite, the first pieces carved off `App.tsx`), which immediately paid for itself by turning up two bugs we'd been shipping for months; then the one-handed workspace work, which went through four rounds of "nice, one last change" on an actual phone before it was allowed out.
 
 ### Fixed
 
@@ -40,7 +40,7 @@ Landed on `dev`, not yet in a release. A day spent mostly on scaffolding -- a st
 
 - **`xlsx` 0.18.5 -> 0.20.3, from SheetJS's own CDN.** `npm audit` has been reporting this one as "no fix available" for ages, which was true in the narrowest possible sense: SheetJS stopped publishing to npm years ago, so the registry's newest version is the vulnerable one forever, and the fix lives at a URL npm has never heard of. It matters more than the average advisory because the server runs it on spreadsheets people upload -- prototype pollution from a crafted file, or a ReDoS that stalls Node's one thread and with it every other user. `.xls`, `.xlsx` and `.ods` all still extract, which there is now a test for, because before today nothing anywhere checked that a spreadsheet came out as text at all. The same test fails if anyone ever runs a plain `npm install xlsx` and quietly gets the bad copy back.
 
-- **`sharp` 0.34 -> 0.35.** This is the one with teeth, because an uploaded photo goes straight into native image decoders and the CVEs are in there -- four in libvips, two in libheif, one in librsvg. Fine while it is family; a different proposition the moment strangers can upload. **Not yet verified on the container**, only on a developer machine, which is not where it runs.
+- **`sharp` 0.34 -> 0.35.** This is the one with teeth, because an uploaded photo goes straight into native image decoders and the CVEs are in there -- four in libvips, two in libheif, one in librsvg. Fine while it is family; a different proposition the moment strangers can upload. It has been built into the container image but this release is the first time it actually runs on a server, so if photo uploads misbehave after updating, this is the first suspect.
 
 ### Infrastructure
 
