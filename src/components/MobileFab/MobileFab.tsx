@@ -81,12 +81,30 @@ export interface MobileFabProps {
 	onSelectWorkspace?: (workspaceId: string) => void;
 }
 
-// Where the workspace row sits: level with the button, edge to edge. `near` is how far in from the
-// button's side the first pill starts, i.e. just clear of the button.
-type WorkspaceRowPlacement = { bottom: number; near: number; towardRight: boolean };
+// Where the workspace row sits. Always edge to edge; `near` is how far in from the button's side the
+// first pill starts.
+// - 'beside': level with the button, first pill just clear of it. Used when there's room.
+// - 'line': its own full-width line just above the button (below it when the menu opens downward),
+//   for when the button has been dragged toward the middle and the space beside it would only fit a
+//   pill or two.
+type WorkspaceRowPlacement = {
+	mode: 'beside' | 'line';
+	bottom: number | null;
+	top: number | null;
+	near: number;
+	towardRight: boolean;
+};
 
 // The same "was that a tap or the start of a sideways scroll" threshold the media sheet uses.
 const ROW_TAP_SLOP_PX = 10;
+const ROW_GAP_PX = 10;
+const ROW_EDGE_PX = 12;
+// Room beside the button the row needs before it sits there: about two pills and the start of a
+// third. Below that it moves onto a line of its own, where it gets the whole width.
+const ROW_BESIDE_MIN_ROOM_PX = 240;
+// Breathing room between the button and a row on its own line, and between the row and the menu.
+const LINE_GAP_PX = 8;
+const STACK_CLEARANCE_PX = 8;
 
 export function MobileFab({
 	isOpen,
@@ -340,11 +358,27 @@ export function MobileFab({
 		const place = (): void => {
 			const rect = fabButtonRef.current?.getBoundingClientRect();
 			if (!rect) return;
-			const gap = 10;
 			const towardRight = rect.left + rect.width / 2 < window.innerWidth / 2;
+			const room = towardRight
+				? window.innerWidth - rect.right - ROW_GAP_PX - ROW_EDGE_PX
+				: rect.left - ROW_GAP_PX - ROW_EDGE_PX;
+			if (room >= ROW_BESIDE_MIN_ROOM_PX) {
+				setRowPlacement({
+					mode: 'beside',
+					bottom: Math.max(0, window.innerHeight - rect.bottom),
+					top: null,
+					near: Math.max(0, towardRight ? rect.right + ROW_GAP_PX : window.innerWidth - rect.left + ROW_GAP_PX),
+					towardRight,
+				});
+				return;
+			}
+			// Same "which way does the menu open" the stack itself uses (buildDirectionClasses).
+			const opensDown = anchorRef.current?.classList.contains('opens-down') ?? false;
 			setRowPlacement({
-				bottom: Math.max(0, window.innerHeight - rect.bottom),
-				near: Math.max(0, towardRight ? rect.right + gap : window.innerWidth - rect.left + gap),
+				mode: 'line',
+				bottom: opensDown ? null : Math.max(0, window.innerHeight - rect.top + LINE_GAP_PX),
+				top: opensDown ? rect.bottom + LINE_GAP_PX : null,
+				near: ROW_EDGE_PX,
 				towardRight,
 			});
 		};
@@ -356,6 +390,39 @@ export function MobileFab({
 	React.useLayoutEffect(() => {
 		if (rowPlacement && workspaceRowScrollRef.current) workspaceRowScrollRef.current.scrollLeft = 0;
 	}, [rowPlacement]);
+
+	// Keep the note types clear of the workspace row and its caption. Measured rather than worked
+	// out, because what collides depends on where the button was dragged, how wide the menu is in
+	// this language, and how long the caption is: "WORKSPACE" fits where "ESPACIO DE TRABAJO" may
+	// not. A row on its own line always needs the menu moved; a row beside the button usually
+	// doesn't, but its caption can clip the bottom note type when the menu opens toward the same side.
+	// The menu moves only as far as it has to. Left alone while the menu closes, so it fades out
+	// where it was instead of jumping back first.
+	const workspaceCaptionRef = React.useRef<HTMLSpanElement | null>(null);
+	React.useLayoutEffect(() => {
+		const anchor = anchorRef.current;
+		if (!anchor || !isOpen) return;
+		anchor.style.removeProperty('--mobile-fab-stack-offset');
+		if (!rowPlacement) return;
+		const stack = anchor.querySelector<HTMLElement>('.mobile-fab-stack');
+		if (!stack) return;
+		const opensDown = anchor.classList.contains('opens-down');
+		const stackRect = stack.getBoundingClientRect();
+		let push = 0;
+		for (const element of [workspaceCaptionRef.current, workspaceRowScrollRef.current]) {
+			if (!element) continue;
+			const rect = element.getBoundingClientRect();
+			const overlapsHorizontally = Math.min(rect.right, stackRect.right) - Math.max(rect.left, stackRect.left) > 0;
+			if (!overlapsHorizontally) continue;
+			push = Math.max(push, opensDown
+				? rect.bottom + STACK_CLEARANCE_PX - stackRect.top
+				: stackRect.bottom - (rect.top - STACK_CLEARANCE_PX));
+		}
+		if (push <= 0) return;
+		const computed = window.getComputedStyle(stack);
+		const baseOffset = parseFloat(opensDown ? computed.top : computed.bottom) || 0;
+		anchor.style.setProperty('--mobile-fab-stack-offset', `${Math.ceil(baseOffset + push)}px`);
+	}, [isOpen, rowPlacement, workspaceRow.length]);
 
 	// The row scrolls sideways, and Chrome on Android withholds the click for a tap that lands in a
 	// sideways scroller: the media sheet's "first tap does nothing" bug (see CLAUDE.md, "Media Sheet:
@@ -421,13 +488,14 @@ export function MobileFab({
 			) : null}
 			{showWorkspaceRow && rowPlacement ? (
 				<div
-					className={`mobile-fab-workspaces${rowPlacement.towardRight ? ' runs-right' : ''}`}
+					className={`mobile-fab-workspaces${rowPlacement.towardRight ? ' runs-right' : ''}${rowPlacement.mode === 'line' ? ' is-line' : ''}`}
 					style={{
-						bottom: rowPlacement.bottom,
+						bottom: rowPlacement.bottom ?? undefined,
+						top: rowPlacement.top ?? undefined,
 						['--mobile-fab-row-near' as string]: `${rowPlacement.near}px`,
 					} as React.CSSProperties}
 				>
-					<span className="mobile-fab-workspaces-caption" aria-hidden="true">{t('app.quickSwitchLabel')}</span>
+					<span ref={workspaceCaptionRef} className="mobile-fab-workspaces-caption" aria-hidden="true">{t('app.quickSwitchLabel')}</span>
 					<div
 						ref={workspaceRowScrollRef}
 						className="mobile-fab-workspaces-row"

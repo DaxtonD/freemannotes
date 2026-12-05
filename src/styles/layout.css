@@ -3564,8 +3564,10 @@
 	bottom: 0;
 }
 
+/* --mobile-fab-stack-offset: MobileFab raises it while the workspace row needs
+   the space the note types would otherwise sit in (see its stack-clearance effect). */
 .mobile-fab-stack-anchored {
-	bottom: 72px;
+	bottom: var(--mobile-fab-stack-offset, 72px);
 	z-index: 2;
 }
 
@@ -3607,7 +3609,7 @@
 .mobile-fab-anchor .mobile-fab-stack {
 	position: absolute;
 	right: 0;
-	bottom: 72px;
+	bottom: var(--mobile-fab-stack-offset, 72px);
 }
 
 /* Visual feedback while dragging */
@@ -3625,7 +3627,7 @@
 /* Stack opens downward when FAB is in the top half of the viewport */
 .mobile-fab-anchor.opens-down .mobile-fab-stack {
 	bottom: auto;
-	top: 72px;
+	top: var(--mobile-fab-stack-offset, 72px);
 }
 
 /* Correct slide-in direction for the downward-opening stack */
@@ -3826,6 +3828,22 @@
 
 .mobile-fab-workspaces.runs-right {
 	align-items: flex-end;
+}
+
+/* Its own line, because the + was dragged too near the middle for a row beside
+   it: the whole width, starting from the screen edge on the button's side. The
+   caption sits over the first pill instead of at the far end. MobileFab moves
+   the note types up (or down) to clear it. */
+.mobile-fab-workspaces.is-line {
+	align-items: flex-end;
+}
+
+.mobile-fab-workspaces.is-line.runs-right {
+	align-items: flex-start;
+}
+
+.mobile-fab-workspaces.is-line .mobile-fab-workspaces-row {
+	height: 48px;
 }
 
 .mobile-fab-workspaces-caption {

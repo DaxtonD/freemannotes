@@ -1116,6 +1116,14 @@ for the note type.
 - **The row runs edge to edge, underneath the button,** and a mask fades pills out as they're
   scrolled toward it. With the row starting beside the button instead, pills were clipped in a
   straight line there, which looked like a square box around a round button.
+- **Beside the button, or a line of its own.** The button can be dragged anywhere. With less than
+  `ROW_BESIDE_MIN_ROOM_PX` (about two and a half pills) beside it, the row moves onto a full-width
+  line just above the button, or below it when the menu opens downward.
+- **The note types are moved by measurement, not arithmetic.** The stack sits at
+  `--mobile-fab-stack-offset` (default 72px), and MobileFab measures the row and its caption
+  against the stack and raises the offset only as far as needed. What collides depends on the
+  button's position, the language and the caption's length, so a fixed number would be wrong
+  somewhere.
 - **It calls `activateWorkspaceFromSidebar(id, { keepOverlays: true })`.** Without that flag the
   switch calls `closeMobileSidebar`, which steps back through history whether or not the sidebar is
   open. That pops the menu's own history entry and shuts the menu.
