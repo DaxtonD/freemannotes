@@ -8959,9 +8959,9 @@ export function App(): React.JSX.Element {
 		}));
 	}, [authWorkspaceId, bubbleWorkspaceColorOverrides, bubbleWorkspaceSelectionId, sidebarWorkspacesSorted, t, themeId, viewMode]);
 
-	// Recently used workspaces on this device, for the + button's workspace row and the recent rows
-	// at the bottom of the phone sidebar. Recorded whenever the active workspace changes, which
-	// catches every way of switching, not just the quick ones. See core/workspaceRecency.ts.
+	// Recently used workspaces on this device, which order the + button's workspace row. Recorded
+	// whenever the active workspace changes, which catches every way of switching, not just the
+	// quick ones. See core/workspaceRecency.ts.
 	const [workspaceRecency, setWorkspaceRecency] = React.useState<string[]>(() => readWorkspaceRecency(authUserId, deviceId));
 	React.useEffect(() => {
 		if (authStatus !== 'authed' || !authUserId || !authWorkspaceId) return;
@@ -11045,15 +11045,13 @@ export function App(): React.JSX.Element {
 	const showsSpecialViewChip = !showsBubbleZoomChip && activeFilterChips.length === 0 && isSpecialScopeView;
 	const showsEmptyTrashAction = sidebarView === 'trash' && canEditActiveWorkspace;
 	// The phone sidebar runs bottom-up, so what you reach for most sits under your thumb: the
-	// workspace you're in at the very bottom, the last few you used just above it, then the filters,
-	// with Images/Documents/Trash as a row of tiles at the top. Groups open upward. The layout itself
-	// is CSS on .is-bottom-up (order + column-reverse), so the rows' own logic is untouched. Bubble
-	// view keeps the old layout: its sidebar is three rows, with nothing to reorder.
+	// workspace you're in at the very bottom, the full workspace list just above it, then the
+	// filters, with Images/Documents/Trash as a row of shortcuts at the top. Groups open upward. The
+	// layout itself is CSS on .is-bottom-up (order + column-reverse), so the rows' own logic is
+	// untouched. Bubble view keeps the old layout: its sidebar is three rows, with nothing to reorder.
+	// (Recent-workspace rows were tried here and taken out again: the + button's row already does
+	// that job, one tap from the same thumb.)
 	const sidebarBottomUp = isMobileViewport && viewMode !== 'bubble';
-	// Most recent nearest the bottom, so listed oldest first.
-	const sidebarRecentWorkspaces = sidebarBottomUp
-		? quickSwitchWorkspaces.filter((workspace) => workspace.id !== authWorkspaceId).slice(0, 3).reverse()
-		: [];
 	const noteGridScopeRowEmpty = !showsPendingChangesChip
 		&& !showsBubbleZoomChip
 		&& !showsFilterChips
@@ -11379,13 +11377,13 @@ export function App(): React.JSX.Element {
 								? (sidebarUsesBubbleSummaryMenus
 									? 'Workspaces'
 									: sidebarBottomUp
-										? t('app.sidebarAllWorkspaces')
+										? t('app.sidebarWorkspaces')
 										: `${t('workspace.sidebarTitle')}: ${activeWorkspaceName || t('workspace.unnamed')}`)
 								: entry.label;
-							// Bottom-up, the row that opens the full workspace list sits under its own
-							// "Workspaces" heading, between the filters and the recent rows, so it says
-							// what it opens rather than repeating the heading.
-							const label = sidebarBottomUp && entry.id === 'workspaces' ? t('app.sidebarAllWorkspaces') : entry.label;
+							// Bottom-up, the row that opens the workspace list sits right above the
+							// current workspace, which already says "Workspace", so this one names what
+							// it opens: the list of them.
+							const label = sidebarBottomUp && entry.id === 'workspaces' ? t('app.sidebarWorkspaces') : entry.label;
 							const isEntryActive =
 								(entry.id === 'trash' && sidebarView === 'trash') ||
 								(entry.id === 'images' && sidebarView === 'images') ||
@@ -11777,27 +11775,7 @@ export function App(): React.JSX.Element {
 							);
 						})}
 						{sidebarBottomUp ? (
-							<>
-								<div className="sidebar-section-label" data-sidebar-slot="workspaces-label">
-									{t('app.sidebarWorkspacesSection')}
-								</div>
-								{sidebarRecentWorkspaces.map((workspace) => (
-									<div key={workspace.id} data-sidebar-slot="recent-workspace">
-										<button
-											type="button"
-											className="app-sidebar-link sidebar-recent-workspace"
-											style={workspace.style}
-											onClick={() => void activateWorkspaceFromSidebar(workspace.id, { activeSharedFolder: null })}
-										>
-											<span className="sidebar-disclosure" aria-hidden="true" />
-											<span className="sidebar-icon" aria-hidden="true">
-												<span className="sidebar-recent-workspace-dot" />
-											</span>
-											<span className="sidebar-label">{workspace.name}</span>
-										</button>
-									</div>
-								))}
-							</>
+							<div className="sidebar-section-divider" data-sidebar-slot="workspaces-divider" aria-hidden="true" />
 						) : null}
 					</nav>
 				</aside>

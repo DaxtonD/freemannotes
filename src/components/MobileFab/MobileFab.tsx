@@ -81,8 +81,9 @@ export interface MobileFabProps {
 	onSelectWorkspace?: (workspaceId: string) => void;
 }
 
-// Where the workspace row sits: level with the button, running from beside it to the far edge.
-type WorkspaceRowPlacement = { bottom: number; left: number; right: number; towardRight: boolean };
+// Where the workspace row sits: level with the button, edge to edge. `near` is how far in from the
+// button's side the first pill starts, i.e. just clear of the button.
+type WorkspaceRowPlacement = { bottom: number; near: number; towardRight: boolean };
 
 // The same "was that a tap or the start of a sideways scroll" threshold the media sheet uses.
 const ROW_TAP_SLOP_PX = 10;
@@ -325,7 +326,10 @@ export function MobileFab({
 	}, [showWorkspaceRow, workspaces]);
 
 	// The button can be dragged anywhere, so the row is placed from where it actually is: level
-	// with it, running from beside it to the far edge of the screen.
+	// with it, first pill just clear of it. The row itself runs edge to edge, UNDER the button, so a
+	// pill scrolled back toward the button slides beneath it and fades out (the mask in layout.css)
+	// instead of being chopped off in a straight line beside it, which read as a square box around
+	// a round button.
 	const [rowPlacement, setRowPlacement] = React.useState<WorkspaceRowPlacement | null>(null);
 	const workspaceRowScrollRef = React.useRef<HTMLDivElement | null>(null);
 	React.useLayoutEffect(() => {
@@ -337,12 +341,10 @@ export function MobileFab({
 			const rect = fabButtonRef.current?.getBoundingClientRect();
 			if (!rect) return;
 			const gap = 10;
-			const edge = 12;
 			const towardRight = rect.left + rect.width / 2 < window.innerWidth / 2;
 			setRowPlacement({
 				bottom: Math.max(0, window.innerHeight - rect.bottom),
-				left: towardRight ? rect.right + gap : edge,
-				right: towardRight ? edge : Math.max(edge, window.innerWidth - rect.left + gap),
+				near: Math.max(0, towardRight ? rect.right + gap : window.innerWidth - rect.left + gap),
 				towardRight,
 			});
 		};
@@ -373,10 +375,18 @@ export function MobileFab({
 		if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > ROW_TAP_SLOP_PX) return;
 		const pill = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-workspace-id]');
 		const workspaceId = pill?.dataset.workspaceId;
-		if (!workspaceId) return;
 		if (event.cancelable) event.preventDefault();
+		// A tap on the row's empty stretch is a tap outside the menu, same as the backdrop.
+		if (!workspaceId) {
+			onToggle();
+			return;
+		}
 		onSelectWorkspace?.(workspaceId);
-	}, [onSelectWorkspace]);
+	}, [onSelectWorkspace, onToggle]);
+	const handleRowClick = React.useCallback((event: React.MouseEvent<HTMLDivElement>): void => {
+		if ((event.target as HTMLElement | null)?.closest('button[data-workspace-id]')) return;
+		onToggle();
+	}, [onToggle]);
 
 	const anchorClass = [
 		'mobile-fab-anchor',
@@ -412,7 +422,10 @@ export function MobileFab({
 			{showWorkspaceRow && rowPlacement ? (
 				<div
 					className={`mobile-fab-workspaces${rowPlacement.towardRight ? ' runs-right' : ''}`}
-					style={{ bottom: rowPlacement.bottom, left: rowPlacement.left, right: rowPlacement.right }}
+					style={{
+						bottom: rowPlacement.bottom,
+						['--mobile-fab-row-near' as string]: `${rowPlacement.near}px`,
+					} as React.CSSProperties}
 				>
 					<span className="mobile-fab-workspaces-caption" aria-hidden="true">{t('app.quickSwitchLabel')}</span>
 					<div
@@ -422,6 +435,7 @@ export function MobileFab({
 						aria-label={t('app.quickSwitchLabel')}
 						onTouchStart={handleRowTouchStart}
 						onTouchEnd={handleRowTouchEnd}
+						onClick={handleRowClick}
 					>
 						{workspaceRow.map((workspace, index) => {
 							const isCurrent = workspace.id === currentWorkspaceId;

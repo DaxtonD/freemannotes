@@ -1196,38 +1196,77 @@
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="reminders"] { order: 12; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="labels"] { order: 13; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="collections"] { order: 14; }
-.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-slot="workspaces-label"] { order: 20; }
+.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-slot="workspaces-divider"] { order: 20; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="workspaces"] { order: 21; }
-.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-slot="recent-workspace"] { order: 22; }
-.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="notes"] { order: 23; }
+.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="notes"] { order: 22; }
 
-/* Images, Documents and Trash: rarely needed, so one row of tiles at the top. */
+/* Images, Documents and Trash: rarely needed, so a row of shortcuts at the top.
+   Each is a round tinted icon with its name under it, the way a phone's own
+   quick actions look, rather than three boxes of text. These are the only
+   sidebar rows that show their icon on a phone (the rest hide it). */
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="images"],
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="documents"],
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="trash"] {
 	grid-column: auto;
-	margin-bottom: var(--space-2);
+	margin-bottom: var(--space-3);
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] > .app-sidebar-link,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] > .app-sidebar-link {
-	min-height: 64px;
-	padding: 8px 4px;
+	padding: 6px 2px;
 	flex-direction: column;
 	justify-content: center;
-	gap: 6px;
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
+	gap: 7px;
+	border-radius: var(--radius-lg);
+	background: transparent;
 	font-size: var(--font-size-sm);
+	font-weight: 500;
+	color: var(--color-text);
 	text-align: center;
+}
+
+.app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link:hover,
+.app-sidebar.is-bottom-up [data-sidebar-entry="documents"] > .app-sidebar-link:hover,
+.app-sidebar.is-bottom-up [data-sidebar-entry="trash"] > .app-sidebar-link:hover {
+	background: transparent;
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] .sidebar-disclosure,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] .sidebar-disclosure,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] .sidebar-disclosure {
 	display: none;
+}
+
+.app-sidebar.is-bottom-up [data-sidebar-entry="images"] .sidebar-icon,
+.app-sidebar.is-bottom-up [data-sidebar-entry="documents"] .sidebar-icon,
+.app-sidebar.is-bottom-up [data-sidebar-entry="trash"] .sidebar-icon {
+	display: inline-flex;
+	width: 46px;
+	height: 46px;
+	border-radius: 50%;
+	font-size: 1.15rem;
+	color: var(--color-accent);
+	background: color-mix(in srgb, var(--color-accent) 13%, var(--color-surface));
+	transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+}
+
+.app-sidebar.is-bottom-up [data-sidebar-entry] > .app-sidebar-link:active .sidebar-icon {
+	transform: scale(0.94);
+}
+
+/* The view you're in: filled, so it reads as "here" at a glance. */
+.app-sidebar.is-bottom-up [data-sidebar-entry] > .app-sidebar-link.is-active .sidebar-icon {
+	color: var(--color-app-bg);
+	background: var(--color-accent);
+}
+
+.app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link.is-active,
+.app-sidebar.is-bottom-up [data-sidebar-entry="documents"] > .app-sidebar-link.is-active,
+.app-sidebar.is-bottom-up [data-sidebar-entry="trash"] > .app-sidebar-link.is-active {
+	background: transparent;
+	color: var(--color-accent);
+	font-weight: 650;
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] .sidebar-label,
@@ -1239,24 +1278,11 @@
 	white-space: nowrap;
 }
 
-.sidebar-section-label {
-	margin-top: var(--space-2);
-	padding: 14px 12px 4px;
-	border-top: 1px solid var(--color-border);
-	font-size: var(--font-size-xs);
-	font-weight: 650;
-	letter-spacing: 0.07em;
-	text-transform: uppercase;
-	color: var(--color-text-muted);
-}
-
-/* The workspace's Bubble view colour, carried in as --bv-bubble-accent. */
-.sidebar-recent-workspace-dot {
-	display: inline-block;
-	width: 10px;
-	height: 10px;
-	border-radius: 50%;
-	background: var(--bv-bubble-accent, var(--color-accent));
+/* Between the filters and the workspace rows. */
+.sidebar-section-divider {
+	height: 1px;
+	margin: var(--space-2) 12px;
+	background: var(--color-border);
 }
 
 .sidebar-workspace-menu {
@@ -3787,11 +3813,14 @@
    so it animates in with keyframes rather than the stack's transitions. */
 .mobile-fab-workspaces {
 	position: fixed;
+	/* Edge to edge, and under the button (z 982): see the mask on the row. */
+	left: 0;
+	right: 0;
 	z-index: 981;
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
-	gap: 6px;
+	gap: 4px;
 	pointer-events: none;
 }
 
@@ -3800,7 +3829,7 @@
 }
 
 .mobile-fab-workspaces-caption {
-	padding: 0 6px;
+	margin: 0 calc(var(--space-4) + max(var(--app-safe-left), var(--app-safe-right)));
 	font-size: var(--font-size-xs);
 	font-weight: 650;
 	letter-spacing: 0.07em;
@@ -3809,12 +3838,18 @@
 	animation: mobile-fab-workspace-in 200ms ease both;
 }
 
+/* The row runs edge to edge, with the first pill starting just clear of the
+   button (--mobile-fab-row-near, measured by MobileFab). The mask fades a pill
+   out as it is scrolled back toward the button, so it disappears behind the
+   circle instead of being clipped in a straight line beside it, and fades the
+   far end so a row that runs off it reads as "there's more". */
 .mobile-fab-workspaces-row {
 	pointer-events: auto;
 	box-sizing: border-box;
 	width: 100%;
 	height: 56px;
-	padding: 0 2px;
+	padding-right: var(--mobile-fab-row-near, var(--space-3));
+	padding-left: max(var(--space-3), var(--app-safe-left));
 	display: flex;
 	flex-direction: row-reverse;
 	align-items: center;
@@ -3825,15 +3860,36 @@
 	overscroll-behavior: contain;
 	touch-action: pan-x;
 	scrollbar-width: none;
-	/* Fade the far end so a row that runs off it reads as "there's more". */
-	-webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px);
-	mask-image: linear-gradient(to right, transparent 0, #000 24px);
+	-webkit-mask-image: linear-gradient(to left,
+		transparent 0,
+		transparent calc(var(--mobile-fab-row-near, 0px) - 30px),
+		#000 calc(var(--mobile-fab-row-near, 0px) - 4px),
+		#000 calc(100% - 28px),
+		transparent 100%);
+	mask-image: linear-gradient(to left,
+		transparent 0,
+		transparent calc(var(--mobile-fab-row-near, 0px) - 30px),
+		#000 calc(var(--mobile-fab-row-near, 0px) - 4px),
+		#000 calc(100% - 28px),
+		transparent 100%);
 }
 
 .mobile-fab-workspaces.runs-right .mobile-fab-workspaces-row {
 	flex-direction: row;
-	-webkit-mask-image: linear-gradient(to left, transparent 0, #000 24px);
-	mask-image: linear-gradient(to left, transparent 0, #000 24px);
+	padding-left: var(--mobile-fab-row-near, var(--space-3));
+	padding-right: max(var(--space-3), var(--app-safe-right));
+	-webkit-mask-image: linear-gradient(to right,
+		transparent 0,
+		transparent calc(var(--mobile-fab-row-near, 0px) - 30px),
+		#000 calc(var(--mobile-fab-row-near, 0px) - 4px),
+		#000 calc(100% - 28px),
+		transparent 100%);
+	mask-image: linear-gradient(to right,
+		transparent 0,
+		transparent calc(var(--mobile-fab-row-near, 0px) - 30px),
+		#000 calc(var(--mobile-fab-row-near, 0px) - 4px),
+		#000 calc(100% - 28px),
+		transparent 100%);
 }
 
 .mobile-fab-workspaces-row::-webkit-scrollbar {
@@ -3841,18 +3897,19 @@
 }
 
 .mobile-fab-workspace {
+	position: relative;
 	flex: 0 0 auto;
-	height: 44px;
-	padding: 0 15px 0 13px;
+	height: 36px;
+	padding: 0 13px 0 11px;
 	border: 1px solid var(--color-border);
 	border-radius: 999px;
 	background: var(--color-surface);
 	color: var(--color-text);
-	font-size: 15px;
+	font-size: var(--font-size-sm);
 	font-weight: 600;
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
+	gap: 7px;
 	white-space: nowrap;
 	-webkit-tap-highlight-color: transparent;
 	animation: mobile-fab-workspace-in 220ms ease both;
@@ -3867,9 +3924,16 @@
 	background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface));
 }
 
+/* Smaller to look at, not to hit: the tap area stays 48px tall. */
+.mobile-fab-workspace::before {
+	content: '';
+	position: absolute;
+	inset: -6px 0;
+}
+
 .mobile-fab-workspace-dot {
-	width: 10px;
-	height: 10px;
+	width: 8px;
+	height: 8px;
 	flex: 0 0 auto;
 	border-radius: 50%;
 	background: var(--bv-bubble-accent, var(--color-accent));

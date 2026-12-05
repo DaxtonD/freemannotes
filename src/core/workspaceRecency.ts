@@ -1,7 +1,7 @@
 // Which workspaces this person used most recently, on this device.
 //
-// Feeds the + button's workspace row and the recent rows at the bottom of the phone sidebar, which
-// put the workspace you were just in one tap away so flipping between two works like alt-tab.
+// Orders the + button's workspace row, which puts the workspace you were just in one tap away so
+// flipping between two works like alt-tab.
 //
 // Per device, not per account, on purpose: what you reach for on your phone and what you have open
 // on a desktop are different habits, and a list that jumps around because of something you did on

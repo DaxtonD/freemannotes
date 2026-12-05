@@ -1113,6 +1113,9 @@ Three pieces make switching a one-thumb job on a phone. Each has a trap.
 
 **The + button's workspace row** (`MobileFab.tsx`). A pill switches workspace and leaves the menu open
 for the note type.
+- **The row runs edge to edge, underneath the button,** and a mask fades pills out as they're
+  scrolled toward it. With the row starting beside the button instead, pills were clipped in a
+  straight line there, which looked like a square box around a round button.
 - **It calls `activateWorkspaceFromSidebar(id, { keepOverlays: true })`.** Without that flag the
   switch calls `closeMobileSidebar`, which steps back through history whether or not the sidebar is
   open. That pops the menu's own history entry and shuts the menu.
@@ -1135,8 +1138,11 @@ Bubble view, and the whole layout is CSS in `layout.css`:
 - **`order` on `[data-sidebar-entry]` sets the reach order.** The row markup and its logic are shared
   with desktop.
 - **A new sidebar entry needs an `order` value there,** or it sorts to the very top.
-- **The recent-workspace rows and the "Workspaces" heading** are the only markup that exists just for
-  this layout (`data-sidebar-slot`).
+- **The divider above the workspace rows** is the only markup that exists just for this layout
+  (`data-sidebar-slot`). Recent-workspace rows were tried there and removed again, since the + row
+  already does that job.
+- **Images, Documents and Trash are icon shortcuts.** They are the only sidebar rows that show their
+  `.sidebar-icon` on a phone; every other row hides it.
 
 **Recency** (`src/core/workspaceRecency.ts`) is per device:
 `freemannotes.workspaceRecency.v1:<userId>::<deviceId>`. App records it in an effect on
