@@ -11780,7 +11780,7 @@ export function App(): React.JSX.Element {
 					</nav>
 				</aside>
 
-				<main className="app-main">
+				<main className={`app-main${noteGridScopeRowEmpty ? ' is-plain-view' : ''}`}>
 					{/* Inbox now supports quick-create via the same sticky bar; bubble view keeps its scope/zoom chip but hides create buttons via the inner condition. */}
 					{(sidebarView === 'notes' || sidebarView === 'trash' || sidebarView === 'images' || sidebarView === 'documents') ? (
 						<div ref={topControlsRef} className="app-main-sticky">

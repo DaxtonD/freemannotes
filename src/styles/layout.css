@@ -4101,6 +4101,25 @@
 		left: 0;
 		right: 0;
 		padding-bottom: var(--space-2);
+		background: transparent;
+	}
+
+	/* The notes scroll up behind the header, so it's frosted glass rather than a
+	   wall: mostly the app background, blurred, so a card sliding under it is
+	   still there to see. The tint and blur sit on this pseudo-element, NOT on the
+	   header itself: backdrop-filter on an element makes it the containing block
+	   for every position:fixed thing inside it, and the header holds the mobile
+	   search and other overlays that position themselves against the screen.
+	   The header is fixed with a z-index, so this z-index:-1 stays inside it. */
+	.app-header::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		background: color-mix(in srgb, var(--color-app-bg) 76%, transparent);
+		-webkit-backdrop-filter: blur(12px) saturate(140%);
+		backdrop-filter: blur(12px) saturate(140%);
 	}
 
 	.app-shell {
@@ -4460,8 +4479,28 @@
 		margin-right: calc((var(--space-2) + var(--app-safe-right)) * -1);
 		padding-left: 0;
 		padding-right: 0;
-		background: var(--color-app-bg);
+		/* Same frosted glass as the header above it, so a filter's chip strip
+		   doesn't read as a solid band under a see-through header. contain:paint
+		   already makes this the containing block for fixed descendants, so the
+		   backdrop-filter changes nothing there. */
+		background: color-mix(in srgb, var(--color-app-bg) 76%, transparent);
+		-webkit-backdrop-filter: blur(12px) saturate(140%);
+		backdrop-filter: blur(12px) saturate(140%);
 		contain: paint;
+	}
+
+	/* The plain view (no filter, sort or special view): the strip has nothing in
+	   it on a phone (the quick-create buttons are desktop-only and the chip row is
+	   empty), so it goes, along with the empty editor slot and the top padding,
+	   and the first cards start right under the header instead of under an empty
+	   band that hid them on the way past. */
+	.app-main.is-plain-view {
+		padding-top: 0;
+	}
+
+	.app-main.is-plain-view > .app-main-sticky,
+	.app-main.is-plain-view > .editor-panel:empty {
+		display: none;
 	}
 
 	.top-actions {
