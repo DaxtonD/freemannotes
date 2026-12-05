@@ -29,12 +29,20 @@ type MarkupLookup = { versionId: string; checking: boolean; content: DocumentMar
 
 type FloatingPosition = { right: number; top?: number; bottom?: number; maxHeight: number };
 
+/**
+ * Layers the viewer has hidden. An export from the viewer follows what's on screen, so their markup
+ * is left out unless "Include hidden layers" is ticked. The document list has none of this: nobody
+ * is looking at the print there, so an export from it always has everything, rather than silently
+ * missing a layer someone hid weeks ago.
+ */
+export type HiddenLayersForExport = { count: number; isHidden: (item: Markup) => boolean };
+
 type DocumentShareMenuProps = {
 	document: NoteDocumentRecord;
 	t: Translate;
 	onDownloadOriginal: (document: NoteDocumentRecord) => void;
-	/** The viewer's open PDF and live markup (null until the PDF has loaded). */
-	live?: (DocumentMarkupContent & { pdf: PageViewportSource }) | null;
+	/** The viewer's open PDF and live markup (null until the PDF has loaded). Items in drawing order. */
+	live?: (DocumentMarkupContent & { pdf: PageViewportSource; hiddenLayers: HiddenLayersForExport | null }) | null;
 	/** Document list: the version whose markup to look up when the menu opens (null: it can't have any). */
 	markupVersionId?: string | null;
 	/** Server address for that lookup, so markup drawn on another device counts. Null: this device's copy only. */
@@ -72,6 +80,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 	const { document: noteDocument, t, live = null, markupVersionId = null, websocketUrl = null, floating = false } = props;
 	const [open, setOpen] = React.useState(false);
 	const [includeResolved, setIncludeResolved] = React.useState(true);
+	const [includeHiddenLayers, setIncludeHiddenLayers] = React.useState(false);
 	// Which action is working (only one at a time).
 	const [busy, setBusy] = React.useState<ExportAction | null>(null);
 	// A file ready to share whose tap wore off while it was being built: one more tap shares it.
@@ -98,6 +107,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 	const markup: DocumentMarkupContent | null = live ?? lookedUp?.content ?? null;
 	const hasMarkup = Boolean(markup && markup.items.length > 0);
 	const hasResolvedComments = Boolean(markup && markup.items.some((item) => item.kind === 'comment' && item.status === 'resolved'));
+	const hiddenLayers = live?.hiddenLayers && live.hiddenLayers.count > 0 ? live.hiddenLayers : null;
 	// Only until the first answer; after that the last answer stays up while it checks again.
 	const checkingMarkup = !live && Boolean(markupVersionId) && (!lookedUp || lookedUp.content === null);
 
@@ -121,8 +131,10 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 		void (async () => {
 			let content: DocumentMarkupContent;
 			try {
-				const { readMarkupSnapshot } = await import('./markup/markupStore');
-				content = await readMarkupSnapshot(versionId, { websocketUrl });
+				const [{ readMarkupSnapshot }, { sortByLayer }] = await Promise.all([import('./markup/markupStore'), import('./markup/markupLayers')]);
+				const snapshot = await readMarkupSnapshot(versionId, { websocketUrl });
+				// Drawing order, so a top layer stays on top in the PDF. Every layer is included here.
+				content = { items: sortByLayer(snapshot.items, snapshot.layers), replies: snapshot.replies, pageScales: snapshot.pageScales };
 			} catch (lookupError) {
 				console.error('[document-share] markup lookup failed', lookupError);
 				content = EMPTY_MARKUP;
@@ -211,7 +223,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 			const bytes = await buildMarkedUpPdf({
 				pdfBytes,
 				pages,
-				items: markup.items,
+				items: hiddenLayers && !includeHiddenLayers ? markup.items.filter((item) => !hiddenLayers.isHidden(item)) : markup.items,
 				replies: markup.replies,
 				includeResolved,
 				fileName: noteDocument.fileName,
@@ -349,6 +361,12 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 				<label className={styles.menuCheck}>
 					<input type="checkbox" checked={includeResolved} onChange={(event) => setIncludeResolved(event.target.checked)} />
 					<span>{t('documents.downloadIncludeResolved')}</span>
+				</label>
+			) : null}
+			{hasMarkup && hiddenLayers ? (
+				<label className={styles.menuCheck}>
+					<input type="checkbox" checked={includeHiddenLayers} onChange={(event) => setIncludeHiddenLayers(event.target.checked)} />
+					<span>{t('documents.downloadIncludeHiddenLayers').replace('{n}', String(hiddenLayers.count))}</span>
 				</label>
 			) : null}
 			{checkingMarkup ? (

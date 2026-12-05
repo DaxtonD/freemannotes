@@ -7,10 +7,11 @@
 	color: var(--color-text);
 }
 
-/* Desktop: beside the pages, on the right (the page panel has the left). */
+/* Desktop: beside the pages, on the right (the page panel has the left). Wide enough for all
+   three header tabs in English with the comment count showing (see .tabs). */
 .side {
-	width: 300px;
-	flex: 0 0 300px;
+	width: 320px;
+	flex: 0 0 320px;
 	border-left: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
 }
 
@@ -460,17 +461,25 @@
 	cursor: default;
 }
 
-/* Comments / All markup tabs in the panel header. */
+/*
+ * Comments / All markup / Layers tabs in the panel header.
+ *
+ * The third tab (Layers) made the row wider than the 300px desktop panel, and the tabs ran
+ * straight under the close button. Now the panel is a little wider, the tabs a little tighter,
+ * and if a translation still doesn't fit, the labels shrink to an ellipsis instead of overlapping.
+ */
 .tabs {
 	min-width: 0;
 	margin-right: auto;
 	display: flex;
-	gap: 4px;
+	gap: 2px;
 }
 
 .tab {
+	flex: 0 1 auto;
+	min-width: 0;
 	height: 30px;
-	padding: 0 12px;
+	padding: 0 8px;
 	border: 0;
 	border-radius: 999px;
 	background: transparent;
@@ -490,7 +499,14 @@
 	color: var(--color-text);
 }
 
+.tabLabel {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .tabBadge {
+	flex: 0 0 auto;
 	box-sizing: border-box;
 	min-width: 18px;
 	height: 18px;

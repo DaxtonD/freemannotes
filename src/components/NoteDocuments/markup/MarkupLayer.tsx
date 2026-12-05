@@ -250,17 +250,21 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 	}
 }
 
-function textBoxStyle(markup: TextMarkup, pageWidth: number, pageHeight: number): React.CSSProperties {
+/** A faded layer's opacity as a style, or nothing at full strength (so unlayered pages are unchanged). */
+const fade = (opacity: number | undefined): number | undefined => (opacity !== undefined && opacity < 1 ? opacity : undefined);
+
+function textBoxStyle(markup: TextMarkup, pageWidth: number, pageHeight: number, opacity?: number): React.CSSProperties {
 	return {
 		left: percent(markup.x / pageWidth),
 		top: percent(markup.y / pageHeight),
 		width: percent(markup.w / pageWidth),
 		color: markup.color,
 		fontSize: scaledPx(markup.fontSize),
+		opacity: fade(opacity),
 	};
 }
 
-function calloutBoxStyle(markup: CalloutMarkup, pageWidth: number, pageHeight: number): React.CSSProperties {
+function calloutBoxStyle(markup: CalloutMarkup, pageWidth: number, pageHeight: number, opacity?: number): React.CSSProperties {
 	return {
 		left: percent(markup.x / pageWidth),
 		top: percent(markup.y / pageHeight),
@@ -269,16 +273,17 @@ function calloutBoxStyle(markup: CalloutMarkup, pageWidth: number, pageHeight: n
 		borderColor: markup.color,
 		borderWidth: scaledPx(markup.width),
 		fontSize: scaledPx(markup.fontSize),
+		opacity: fade(opacity),
 	};
 }
 
 /** Text is HTML rather than SVG so it wraps inside its box; positioned in page percentages like everything else. */
-export function MarkupTextBox(props: { markup: TextMarkup; pageWidth: number; pageHeight: number }): React.JSX.Element {
+export function MarkupTextBox(props: { markup: TextMarkup; pageWidth: number; pageHeight: number; opacity?: number }): React.JSX.Element {
 	const { markup } = props;
 	return (
 		<div
 			className={`${styles.textItem}${markup.background !== false ? ` ${styles.textItemBackground}` : ''}`}
-			style={textBoxStyle(markup, props.pageWidth, props.pageHeight)}
+			style={textBoxStyle(markup, props.pageWidth, props.pageHeight, props.opacity)}
 			aria-hidden="true"
 		>
 			{markup.text}
@@ -286,14 +291,51 @@ export function MarkupTextBox(props: { markup: TextMarkup; pageWidth: number; pa
 	);
 }
 
-export function MarkupCalloutBox(props: { markup: CalloutMarkup; pageWidth: number; pageHeight: number }): React.JSX.Element {
+export function MarkupCalloutBox(props: { markup: CalloutMarkup; pageWidth: number; pageHeight: number; opacity?: number }): React.JSX.Element {
 	const { markup } = props;
 	return (
-		<div className={`${styles.textItem} ${styles.calloutBox}`} style={calloutBoxStyle(markup, props.pageWidth, props.pageHeight)} aria-hidden="true">
+		<div className={`${styles.textItem} ${styles.calloutBox}`} style={calloutBoxStyle(markup, props.pageWidth, props.pageHeight, props.opacity)} aria-hidden="true">
 			<div className={styles.calloutText}>{markup.text}</div>
 			<div className={styles.markupFooter}>{markupFooterText(markup.author, markup.createdAt)}</div>
 		</div>
 	);
+}
+
+/**
+ * How a page's layers are painted (markupLayers.ts): which layer each markup is on, the layers
+ * bottom first, and how faded each one is. Absent means no layers: everything in one group at full
+ * strength, exactly as before layers existed.
+ */
+export type LayerPaint = {
+	layerOf: (markup: Markup) => string;
+	/** Layer ids, bottom first. Always includes the base layer. */
+	order: readonly string[];
+	opacity: ReadonlyMap<string, number>;
+};
+
+type PaintGroup = { key: string; opacity: number | undefined; items: Markup[] };
+
+/**
+ * Splits a page's markup into one group per layer, bottom first, keeping each layer's own drawing
+ * order. A markup naming a layer this paint doesn't know goes with the bottom one rather than
+ * vanishing (layerOf already maps unknown layers to base, so this is belt and braces).
+ */
+function paintGroups(items: readonly Markup[], paint: LayerPaint | undefined): PaintGroup[] {
+	if (!paint) return [{ key: 'all', opacity: undefined, items: items.slice() }];
+	if (paint.order.length <= 1) {
+		const only = paint.order[0];
+		return [{ key: 'all', opacity: only === undefined ? undefined : fade(paint.opacity.get(only)), items: items.slice() }];
+	}
+	const byLayer = new Map<string, Markup[]>();
+	const known = new Set(paint.order);
+	for (const item of items) {
+		const resolved = paint.layerOf(item);
+		const id = known.has(resolved) ? resolved : paint.order[0];
+		const list = byLayer.get(id);
+		if (list) list.push(item);
+		else byLayer.set(id, [item]);
+	}
+	return paint.order.filter((id) => byLayer.has(id)).map((id) => ({ key: id, opacity: fade(paint.opacity.get(id)), items: byLayer.get(id) ?? [] }));
 }
 
 type PageLayerProps = {
@@ -303,29 +345,46 @@ type PageLayerProps = {
 	pageHeight: number;
 	/** The page's scale, for measurement labels. */
 	measure?: MeasureContext;
+	paint?: LayerPaint;
 };
+
+const isHighlight = (item: Markup): boolean => item.kind === 'ink' && Boolean(item.highlighter);
 
 /**
  * A page's saved drawn markup. Highlighter strokes get their own layer that multiplies with the
  * page (so the drawing underneath stays readable); everything else sits on top of them.
+ *
+ * Each markup layer is one <g> with its opacity, inside those two SVGs. NOT a wrapping element with
+ * CSS opacity: that makes an isolated group, and the highlighter's multiply would then blend with
+ * nothing inside the wrapper instead of with the drawing. As a group the layer also fades as one
+ * piece, so where two of its strokes cross they don't show darker than the rest.
  */
 export const MarkupLayer = React.memo(function MarkupLayer(props: PageLayerProps): React.JSX.Element | null {
 	const { items, pageWidth, pageHeight } = props;
 	const drawn = items.filter((item) => item.kind !== 'text' && item.kind !== 'comment');
 	if (drawn.length === 0) return null;
-	const highlights = drawn.filter((item) => item.kind === 'ink' && item.highlighter);
-	const others = highlights.length === 0 ? drawn : drawn.filter((item) => !(item.kind === 'ink' && item.highlighter));
+	const groups = paintGroups(drawn, props.paint);
+	const highlightGroups = groups.map((group) => ({ ...group, items: group.items.filter(isHighlight) })).filter((group) => group.items.length > 0);
+	const otherGroups = groups.map((group) => ({ ...group, items: group.items.filter((item) => !isHighlight(item)) })).filter((group) => group.items.length > 0);
 	const viewBox = `0 0 ${pageWidth} ${pageHeight}`;
 	return (
 		<>
-			{highlights.length > 0 ? (
+			{highlightGroups.length > 0 ? (
 				<svg className={`${styles.layer} ${styles.layerHighlight}`} viewBox={viewBox} preserveAspectRatio="none" aria-hidden="true">
-					{highlights.map((item) => <MarkupShape key={item.id} markup={item} />)}
+					{highlightGroups.map((group) => (
+						<g key={group.key} opacity={group.opacity}>
+							{group.items.map((item) => <MarkupShape key={item.id} markup={item} />)}
+						</g>
+					))}
 				</svg>
 			) : null}
-			{others.length > 0 ? (
+			{otherGroups.length > 0 ? (
 				<svg className={styles.layer} viewBox={viewBox} preserveAspectRatio="none" aria-hidden="true">
-					{others.map((item) => <MarkupShape key={item.id} markup={item} measure={props.measure} />)}
+					{otherGroups.map((group) => (
+						<g key={group.key} opacity={group.opacity}>
+							{group.items.map((item) => <MarkupShape key={item.id} markup={item} measure={props.measure} />)}
+						</g>
+					))}
 				</svg>
 			) : null}
 		</>
@@ -336,11 +395,13 @@ export const MarkupLayer = React.memo(function MarkupLayer(props: PageLayerProps
 export const MarkupTextLayer = React.memo(function MarkupTextLayer(props: PageLayerProps): React.JSX.Element | null {
 	const boxes = props.items.filter((item): item is TextMarkup | CalloutMarkup => item.kind === 'text' || item.kind === 'callout');
 	if (boxes.length === 0) return null;
+	// Bottom layer first, so a box on a higher layer covers one below it.
+	const groups = paintGroups(boxes, props.paint);
 	return (
 		<>
-			{boxes.map((item) => (item.kind === 'text'
-				? <MarkupTextBox key={item.id} markup={item} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
-				: <MarkupCalloutBox key={item.id} markup={item} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />))}
+			{groups.flatMap((group) => group.items.map((item) => (item.kind === 'text'
+				? <MarkupTextBox key={item.id} markup={item} pageWidth={props.pageWidth} pageHeight={props.pageHeight} opacity={group.opacity} />
+				: <MarkupCalloutBox key={item.id} markup={item as CalloutMarkup} pageWidth={props.pageWidth} pageHeight={props.pageHeight} opacity={group.opacity} />)))}
 		</>
 	);
 });
@@ -372,23 +433,30 @@ export const MarkupPinLayer = React.memo(function MarkupPinLayer(props: PageLaye
 	);
 });
 
-/** The shape being drawn, moved or resized on this page. Only this re-renders while a pointer drags. */
-export function MarkupDraftLayer(props: { store: MarkupDraftStore; page: number; pageWidth: number; pageHeight: number; measure?: MeasureContext }): React.JSX.Element | null {
+/**
+ * The shape being drawn, moved or resized on this page. Only this re-renders while a pointer drags.
+ * Drawn at the active layer's opacity (only the active layer's markup can be drawn or dragged), so
+ * a stroke doesn't jump from solid to faded the moment you let go.
+ */
+export function MarkupDraftLayer(props: { store: MarkupDraftStore; page: number; pageWidth: number; pageHeight: number; measure?: MeasureContext; opacity?: number }): React.JSX.Element | null {
 	const draft = React.useSyncExternalStore(props.store.subscribe, props.store.get, props.store.get);
 	if (!draft || draft.page !== props.page) return null;
 	const viewBox = `0 0 ${props.pageWidth} ${props.pageHeight}`;
+	const opacity = fade(props.opacity);
 	if (draft.kind === 'text' || draft.kind === 'callout') {
 		return (
 			<>
 				{draft.kind === 'callout' ? (
 					<svg className={`${styles.layer} ${styles.layerDraft}`} viewBox={viewBox} preserveAspectRatio="none" aria-hidden="true">
-						<MarkupShape markup={draft} />
+						<g opacity={opacity}>
+							<MarkupShape markup={draft} />
+						</g>
 					</svg>
 				) : null}
 				<div className={styles.layerDraftText}>
 					{draft.kind === 'text'
-						? <MarkupTextBox markup={draft} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
-						: <MarkupCalloutBox markup={draft} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />}
+						? <MarkupTextBox markup={draft} pageWidth={props.pageWidth} pageHeight={props.pageHeight} opacity={opacity} />
+						: <MarkupCalloutBox markup={draft} pageWidth={props.pageWidth} pageHeight={props.pageHeight} opacity={opacity} />}
 				</div>
 			</>
 		);
@@ -401,7 +469,9 @@ export function MarkupDraftLayer(props: { store: MarkupDraftStore; page: number;
 			preserveAspectRatio="none"
 			aria-hidden="true"
 		>
-			<MarkupShape markup={draft} measure={props.measure} />
+			<g opacity={opacity}>
+				<MarkupShape markup={draft} measure={props.measure} />
+			</g>
 		</svg>
 	);
 }
@@ -704,13 +774,15 @@ export function MarkupGroupSelectionLayer(props: { items: readonly Markup[]; pag
  * markups repaints this one SVG instead of re-rendering the whole page component every frame —
  * the same reason MarkupDraftLayer works this way.
  */
-export function MarkupGroupPreviewLayer(props: { store: MarkupGroupDraftStore; page: number; pageWidth: number; pageHeight: number; measure?: MeasureContext }): React.JSX.Element | null {
+export function MarkupGroupPreviewLayer(props: { store: MarkupGroupDraftStore; page: number; pageWidth: number; pageHeight: number; measure?: MeasureContext; opacity?: number }): React.JSX.Element | null {
 	const items = React.useSyncExternalStore(props.store.subscribe, props.store.get, props.store.get);
 	const onThisPage = items.length > 0 && items[0].page === props.page;
 	if (!onThisPage) return null;
 	return (
 		<svg className={`${styles.layer} ${styles.layerDraft}`} viewBox={`0 0 ${props.pageWidth} ${props.pageHeight}`} preserveAspectRatio="none" aria-hidden="true">
-			{items.map((item) => <MarkupShape key={item.id} markup={item} measure={props.measure} />)}
+			<g opacity={fade(props.opacity)}>
+				{items.map((item) => <MarkupShape key={item.id} markup={item} measure={props.measure} />)}
+			</g>
 		</svg>
 	);
 }

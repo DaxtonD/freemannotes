@@ -1,9 +1,9 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowLeft, faArrowsRotate, faChevronDown, faChevronUp, faCloud, faCloudArrowUp, faCommentDots, faTriangleExclamation, faMagnifyingGlass, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faPen, faTableColumns, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faArrowLeft, faArrowsRotate, faBookmark, faChevronDown, faChevronUp, faCloud, faCloudArrowUp, faCommentDots, faLayerGroup, faTriangleExclamation, faMagnifyingGlass, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faPen, faTableColumns, faXmark } from '@fortawesome/free-solid-svg-icons';
 import * as pdfjsLib from 'pdfjs-dist';
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { resolveNoteDocumentViewBlob } from '../../core/noteDocumentStore';
@@ -12,6 +12,10 @@ import { readPdfViewerPosition, writePdfViewerPosition } from '../../core/pdfVie
 import { useI18n } from '../../core/i18n';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { PdfPageNavigator, type PdfThumbnailCache } from './PdfPageNavigator';
+import { createPdfPageRenderer, pdfRenderBudget, type PdfPageRenderer, type PdfRenderTask } from './pdfPageRenderer';
+import { PdfBookmarksPanel } from './PdfBookmarksPanel';
+import { readPdfOutline, type PdfOutlineEntry } from './pdfOutline';
+import { defaultBookmarkName, viewFromRects, zoomForView, type BookmarkView, type PdfBookmark } from './markup/markupBookmarks';
 import {
 	EMPTY_PDF_PAGE_TEXT,
 	buildOcrPageText,
@@ -34,8 +38,12 @@ import {
 	MarkupSelectionLayer,
 	MarkupTextEditor,
 	MarkupTextLayer,
+	type LayerPaint,
 	type MarkupTextEditorHandlers,
 } from './markup/MarkupLayer';
+import { BASE_LAYER_ID, layerOf, sortByLayer, withLayer } from './markup/markupLayers';
+import { useMarkupLayers } from './markup/useMarkupLayers';
+import { MarkupLayersTab } from './markup/MarkupLayersTab';
 import { scaleLabel, type MeasureContext } from './markup/markupMeasure';
 import { MarkupScalePanel } from './markup/MarkupScalePanel';
 import { MarkupToolbar, type MarkupStyleControls } from './markup/MarkupToolbar';
@@ -100,9 +108,8 @@ const ZOOM_ANIMATION_MS = 180;
 const WHEEL_ZOOM_COMMIT_DELAY_MS = 160;
 const ARROW_KEY_SCROLL_PX = 60;
 const POSITION_SAVE_DELAY_MS = 500;
-// Canvas memory is 4 bytes a pixel, and mobile browsers kill the tab well before desktop
-// ones would. Cap each page's backing canvas; past this a page just gets slightly softer.
-const MAX_CANVAS_PIXELS = 8_000_000;
+// Each page's backing canvas is capped (renderer.maxCanvasPixels, pdfPageRenderer.ts): canvas
+// memory is 4 bytes a pixel, and mobile browsers kill the tab well before desktop ones would.
 // Zoomed in past that cap, the on-screen part of a page is redrawn sharp once scrolling has been
 // still this long, with this share of the view added on each side so small pans stay sharp.
 const DETAIL_SETTLE_MS = 150;
@@ -165,6 +172,43 @@ function clampZoom(value: number, maxZoom: number): number {
 	return Math.min(maxZoom, Math.max(MIN_ZOOM, value));
 }
 
+/** A piece of a page, in fractions of its width and height, so it means the same at any zoom. */
+type PageRegion = { left: number; top: number; right: number; bottom: number };
+
+/** The part of a page inside the scroller's view, grown by `margin` (a share of the view) each side. Null when none of it is. */
+function regionOnScreen(host: HTMLElement, scroller: HTMLElement, margin: number): PageRegion | null {
+	const pageRect = host.getBoundingClientRect();
+	const viewRect = scroller.getBoundingClientRect();
+	if (pageRect.width <= 0 || pageRect.height <= 0) return null;
+	const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
+	const marginX = viewRect.width * margin;
+	const marginY = viewRect.height * margin;
+	const region = {
+		left: clamp01((viewRect.left - marginX - pageRect.left) / pageRect.width),
+		right: clamp01((viewRect.right + marginX - pageRect.left) / pageRect.width),
+		top: clamp01((viewRect.top - marginY - pageRect.top) / pageRect.height),
+		bottom: clamp01((viewRect.bottom + marginY - pageRect.top) / pageRect.height),
+	};
+	return region.right > region.left && region.bottom > region.top ? region : null;
+}
+
+function regionCovers(outer: PageRegion, inner: PageRegion): boolean {
+	return outer.left <= inner.left && outer.right >= inner.right && outer.top <= inner.top && outer.bottom >= inner.bottom;
+}
+
+type VisiblePages = { first: number; last: number; current: number };
+
+/** Which pages a scroll position shows (0-based first and last), and the page counter's page (1-based). */
+function visiblePagesAt(layout: PageLayout, top: number, height: number): VisiblePages {
+	if (layout.offsets.length === 0) return { first: 0, last: 0, current: 0 };
+	return {
+		first: findLastAtOrBefore(layout.offsets, top),
+		last: findLastAtOrBefore(layout.offsets, top + height),
+		// The page counter follows whichever page covers the upper part of the screen.
+		current: findLastAtOrBefore(layout.offsets, top + height * 0.35) + 1,
+	};
+}
+
 type PdfPageProps = {
 	pdf: PDFDocumentProxy;
 	pageNumber: number;
@@ -187,6 +231,10 @@ type PdfPageProps = {
 	pageWidth: number;
 	pageHeight: number;
 	markups: readonly Markup[];
+	/** Which layer each markup is on, the layers' order and how faded each one is (markupLayers.ts). */
+	layerPaint: LayerPaint;
+	/** The layer being drawn on: the shape under the pointer is drawn at its opacity. */
+	activeLayerOpacity: number;
 	draftStore: MarkupDraftStore;
 	/** The selected markup, when it's on this page and it's the only one selected. */
 	selectedMarkup: Markup | null;
@@ -210,19 +258,29 @@ type PdfPageProps = {
 	calibrationStore: MarkupDraftStore;
 	/** The viewer's scroll box, for working out which part of a zoomed-in page is on screen. */
 	scrollerRef: React.RefObject<HTMLDivElement | null>;
+	/** The viewer's render queue and memory budget (pdfPageRenderer.ts). The same object for the viewer's life. */
+	renderer: PdfPageRenderer;
 };
 
+/** What the canvas on a page was drawn for. Any of these changing means it needs drawing again. */
+type DrawnFor = { pdf: PDFDocumentProxy; cssWidth: number; redrawToken: number; contextLostToken: number };
+
 const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Element {
-	const { pdf, pageNumber, cssWidth, shouldRender, redrawToken } = props;
+	const { pdf, pageNumber, cssWidth, shouldRender, redrawToken, renderer } = props;
 	const hostRef = React.useRef<HTMLDivElement | null>(null);
 	const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+	const drawnForRef = React.useRef<DrawnFor | null>(null);
 	const [drawn, setDrawn] = React.useState(false);
 	const measure = React.useMemo<MeasureContext>(() => ({ scale: props.pageScale, noScale: props.noScaleLabel }), [props.noScaleLabel, props.pageScale]);
+	// A page just out of the drawing window can still have its picture (the renderer keeps a few),
+	// and then it keeps its markup too, so a fast fling or a pinch out never shows a bare page.
+	const showContent = shouldRender || drawn;
 
 	// Chrome fires contextlost on a 2D canvas when it reclaims the backing store, which is the
 	// precise signal where it exists. The resume token above is the portable fallback.
 	const [contextLostToken, setContextLostToken] = React.useState(0);
 	const releaseCanvas = React.useCallback((): void => {
+		drawnForRef.current = null;
 		const canvas = canvasRef.current;
 		if (!canvas) return;
 		canvas.remove();
@@ -234,53 +292,81 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 
 	React.useEffect(() => {
 		if (!shouldRender) {
-			releaseCanvas();
-			setDrawn(false);
-			// Scrolled out of range: now pdf.js can drop this page's parsed drawing instructions.
+			// Out of the drawing window. This used to throw the picture away on the spot, so scrolling
+			// from page 3 to page 23 and back drew page 3 again from nothing. Now the renderer keeps
+			// it until its memory budget says otherwise, and coming back is instant.
+			const forget = (): void => {
+				releaseCanvas();
+				setDrawn(false);
+			};
+			const canvas = canvasRef.current;
+			if (canvas) renderer.keep(pageNumber, canvas.width * canvas.height, forget);
+			else forget();
+			// pdf.js's parsed drawing instructions for the page go now either way: on a busy plan
+			// they're far bigger than the picture, and the kept picture doesn't need them.
 			void pdf.getPage(pageNumber).then((page) => page.cleanup()).catch(() => undefined);
 			return;
 		}
+		renderer.unkeep(pageNumber);
 		const host = hostRef.current;
 		if (!host || cssWidth <= 0) return;
+		const drawnFor = drawnForRef.current;
+		if (
+			canvasRef.current
+			&& drawnFor
+			&& drawnFor.pdf === pdf
+			&& drawnFor.cssWidth === cssWidth
+			&& drawnFor.redrawToken === redrawToken
+			&& drawnFor.contextLostToken === contextLostToken
+		) {
+			// Kept from last time and still right for this size: nothing to draw.
+			return;
+		}
 		let cancelled = false;
-		let task: ReturnType<PDFPageProxy['render']> | null = null;
-		let page: PDFPageProxy | null = null;
+		let task: PdfRenderTask | null = null;
 		let nextCanvas: HTMLCanvasElement | null = null;
-		void (async () => {
-			try {
-				page = await pdf.getPage(pageNumber);
-				if (cancelled) return;
-				const base = page.getViewport({ scale: 1 });
-				const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
-				let scale = (cssWidth / base.width) * pixelRatio;
-				const pixels = base.width * scale * base.height * scale;
-				if (pixels > MAX_CANVAS_PIXELS) scale *= Math.sqrt(MAX_CANVAS_PIXELS / pixels);
-				const viewport = page.getViewport({ scale });
-				// Draw the new size into a fresh canvas and only swap it in once it's finished.
-				// Until then the old canvas stays up, stretched to the new size by CSS: briefly
-				// soft after a zoom instead of a blank white page while it redraws.
-				nextCanvas = document.createElement('canvas');
-				nextCanvas.className = styles.canvas;
-				nextCanvas.setAttribute('aria-hidden', 'true');
-				nextCanvas.addEventListener('contextlost', () => setContextLostToken((value) => value + 1));
-				nextCanvas.width = Math.floor(viewport.width);
-				nextCanvas.height = Math.floor(viewport.height);
-				task = page.render({ canvas: nextCanvas, viewport });
-				await task.promise;
-				if (cancelled) return;
-				releaseCanvas();
-				host.appendChild(nextCanvas);
-				canvasRef.current = nextCanvas;
-				nextCanvas = null;
-				setDrawn(true);
-			} catch (error) {
-				// Scrolling a page out of range (or zooming again) cancels its render; that's not a failure.
-				if ((error as { name?: string } | null)?.name === 'RenderingCancelledException') return;
-				console.error(`[pdf-viewer] failed to draw page ${pageNumber}`, error);
-			}
-		})();
+		const unschedule = renderer.schedule({
+			host,
+			kind: 'page',
+			run: async (attach) => {
+				try {
+					const page = await pdf.getPage(pageNumber);
+					if (cancelled) return;
+					const base = page.getViewport({ scale: 1 });
+					const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
+					let scale = (cssWidth / base.width) * pixelRatio;
+					const pixels = base.width * scale * base.height * scale;
+					if (pixels > renderer.maxCanvasPixels) scale *= Math.sqrt(renderer.maxCanvasPixels / pixels);
+					const viewport = page.getViewport({ scale });
+					// Draw the new size into a fresh canvas and only swap it in once it's finished.
+					// Until then the old canvas stays up, stretched to the new size by CSS: briefly
+					// soft after a zoom instead of a blank white page while it redraws.
+					nextCanvas = document.createElement('canvas');
+					nextCanvas.className = styles.canvas;
+					nextCanvas.setAttribute('aria-hidden', 'true');
+					nextCanvas.addEventListener('contextlost', () => setContextLostToken((value) => value + 1));
+					nextCanvas.width = Math.floor(viewport.width);
+					nextCanvas.height = Math.floor(viewport.height);
+					task = page.render({ canvas: nextCanvas, viewport });
+					attach(task);
+					await task.promise;
+					if (cancelled) return;
+					releaseCanvas();
+					host.appendChild(nextCanvas);
+					canvasRef.current = nextCanvas;
+					nextCanvas = null;
+					drawnForRef.current = { pdf, cssWidth, redrawToken, contextLostToken };
+					setDrawn(true);
+				} catch (error) {
+					// Scrolling a page out of range (or zooming again) cancels its render; that's not a failure.
+					if ((error as { name?: string } | null)?.name === 'RenderingCancelledException') return;
+					console.error(`[pdf-viewer] failed to draw page ${pageNumber}`, error);
+				}
+			},
+		});
 		return () => {
 			cancelled = true;
+			unschedule();
 			task?.cancel();
 			// No page.cleanup() here. This runs on every zoom change too, and cleaning up threw away
 			// the parsed page, so each redraw after a pinch re-read every line of a busy plan first.
@@ -290,11 +376,14 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 				nextCanvas.height = 0;
 			}
 		};
-	}, [contextLostToken, cssWidth, pageNumber, pdf, redrawToken, releaseCanvas, shouldRender]);
+	}, [contextLostToken, cssWidth, pageNumber, pdf, redrawToken, releaseCanvas, renderer, shouldRender]);
 
-	React.useEffect(() => releaseCanvas, [releaseCanvas]);
+	React.useEffect(() => () => {
+		renderer.unkeep(pageNumber);
+		releaseCanvas();
+	}, [pageNumber, releaseCanvas, renderer]);
 
-	// Past MAX_CANVAS_PIXELS the page's own canvas is softer than the screen: fine for reading,
+	// Past the canvas cap the page's own canvas is softer than the screen: fine for reading,
 	// useless for picking out a 1" scale bar at 3000%. So when the cap is in play, the part of the
 	// page on screen is drawn again at full sharpness on top, whenever scrolling or zooming settles.
 	const detailRef = React.useRef<HTMLCanvasElement | null>(null);
@@ -312,59 +401,70 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 		const scroller = scrollerRef.current;
 		const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
 		const fullWidthPx = cssWidth * pixelRatio;
-		const capped = pageWidth > 0 && fullWidthPx * fullWidthPx * (pageHeight / pageWidth) > MAX_CANVAS_PIXELS * 1.1;
+		const capped = pageWidth > 0 && fullWidthPx * fullWidthPx * (pageHeight / pageWidth) > renderer.maxCanvasPixels * 1.1;
 		if (!shouldRender || !capped || !host || !scroller) {
 			releaseDetail();
 			return;
 		}
 		let cancelled = false;
 		let timer = 0;
-		let task: ReturnType<PDFPageProxy['render']> | null = null;
-		let pending: HTMLCanvasElement | null = null;
-		const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
+		let generation = 0;
+		let unschedule: (() => void) | null = null;
+		let task: PdfRenderTask | null = null;
+		// The piece of the page (in page fractions) the sharp canvas on screen covers, and the piece
+		// being drawn right now. Both start empty on every run of this effect: a new size, document or
+		// redraw means whatever is up is the wrong resolution, even if it's in the right place.
+		let drawnRegion: PageRegion | null = null;
+		let drawingRegion: PageRegion | null = null;
 
-		const draw = async (): Promise<void> => {
-			timer = 0;
+		const stopDrawing = (): void => {
+			// A draw still fetching its page sees the new generation and gives up before it starts
+			// rendering outside the queue's turn.
+			generation += 1;
+			unschedule?.();
+			unschedule = null;
+			task?.cancel();
+			task = null;
+			drawingRegion = null;
+		};
+
+		const drawRegion = async (attach: (task: PdfRenderTask) => void, mine: number): Promise<void> => {
 			// A pinch in progress moves the whole page stack with a transform; wait until it lands.
 			if (host.parentElement?.style.transform) {
-				timer = window.setTimeout(() => void draw(), DETAIL_SETTLE_MS);
+				settle();
 				return;
 			}
-			const pageRect = host.getBoundingClientRect();
-			const viewRect = scroller.getBoundingClientRect();
-			if (pageRect.width <= 0 || pageRect.height <= 0) return;
-			const marginX = viewRect.width * DETAIL_MARGIN;
-			const marginY = viewRect.height * DETAIL_MARGIN;
-			const left = clamp01((viewRect.left - marginX - pageRect.left) / pageRect.width);
-			const right = clamp01((viewRect.right + marginX - pageRect.left) / pageRect.width);
-			const top = clamp01((viewRect.top - marginY - pageRect.top) / pageRect.height);
-			const bottom = clamp01((viewRect.bottom + marginY - pageRect.top) / pageRect.height);
-			if (right <= left || bottom <= top) {
+			const region = regionOnScreen(host, scroller, DETAIL_MARGIN);
+			if (!region) {
 				releaseDetail();
+				drawnRegion = null;
 				return;
 			}
-			task?.cancel();
+			drawingRegion = region;
+			let pending: HTMLCanvasElement | null = null;
 			try {
 				const page = await pdf.getPage(pageNumber);
-				if (cancelled) return;
+				if (cancelled || mine !== generation) return;
 				const base = page.getViewport({ scale: 1 });
 				let scale = (cssWidth / base.width) * pixelRatio;
-				const regionPixels = (right - left) * base.width * scale * (bottom - top) * base.height * scale;
-				if (regionPixels > MAX_CANVAS_PIXELS) scale *= Math.sqrt(MAX_CANVAS_PIXELS / regionPixels);
+				const regionPixels = (region.right - region.left) * base.width * scale * (region.bottom - region.top) * base.height * scale;
+				if (regionPixels > renderer.maxCanvasPixels) scale *= Math.sqrt(renderer.maxCanvasPixels / regionPixels);
 				const viewport = page.getViewport({ scale });
-				const x = Math.floor(left * viewport.width);
-				const y = Math.floor(top * viewport.height);
+				const x = Math.floor(region.left * viewport.width);
+				const y = Math.floor(region.top * viewport.height);
 				const canvas = document.createElement('canvas');
 				pending = canvas;
 				canvas.className = `${styles.canvas} ${styles.canvasDetail}`;
 				canvas.setAttribute('aria-hidden', 'true');
-				canvas.width = Math.max(1, Math.ceil(right * viewport.width) - x);
-				canvas.height = Math.max(1, Math.ceil(bottom * viewport.height) - y);
+				canvas.width = Math.max(1, Math.ceil(region.right * viewport.width) - x);
+				canvas.height = Math.max(1, Math.ceil(region.bottom * viewport.height) - y);
 				// Shift the drawing so the canvas holds just this piece of the page.
-				task = page.render({ canvas, viewport, transform: [1, 0, 0, 1, -x, -y] });
-				await task.promise;
-				task = null;
-				if (cancelled) return;
+				const renderTask = page.render({ canvas, viewport, transform: [1, 0, 0, 1, -x, -y] });
+				task = renderTask;
+				attach(renderTask);
+				await renderTask.promise;
+				if (task === renderTask) task = null;
+				if (cancelled || mine !== generation) return;
 				canvas.style.left = `${(x / viewport.width) * 100}%`;
 				canvas.style.top = `${(y / viewport.height) * 100}%`;
 				canvas.style.width = `${(canvas.width / viewport.width) * 100}%`;
@@ -372,31 +472,56 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 				releaseDetail();
 				host.appendChild(canvas);
 				detailRef.current = canvas;
+				drawnRegion = region;
 				pending = null;
 			} catch (error) {
 				if ((error as { name?: string } | null)?.name === 'RenderingCancelledException') return;
 				console.error(`[pdf-viewer] failed to sharpen page ${pageNumber}`, error);
 			} finally {
+				if (mine === generation) drawingRegion = null;
 				if (pending && pending !== detailRef.current) {
 					pending.width = 0;
 					pending.height = 0;
-					pending = null;
 				}
 			}
 		};
-		const schedule = (): void => {
-			if (timer) window.clearTimeout(timer);
-			timer = window.setTimeout(() => void draw(), DETAIL_SETTLE_MS);
+
+		const queueDraw = (): void => {
+			timer = 0;
+			// The sharp canvas is drawn with a margin all round, so a small pan stays inside it. This
+			// used to redraw anyway every time scrolling stopped, and on a heavy plan that's a whole
+			// page's worth of drawing work (pdf.js runs every instruction, then clips) for a picture
+			// that was already sharp. Only draw when the screen has actually moved off it.
+			const visible = regionOnScreen(host, scroller, 0);
+			if (!visible) {
+				// Still in the drawing window but off screen: not worth up to a whole canvas of memory.
+				stopDrawing();
+				releaseDetail();
+				drawnRegion = null;
+				return;
+			}
+			if (drawnRegion && regionCovers(drawnRegion, visible)) {
+				stopDrawing();
+				return;
+			}
+			if (drawingRegion && regionCovers(drawingRegion, visible)) return;
+			stopDrawing();
+			const mine = generation;
+			unschedule = renderer.schedule({ host, kind: 'detail', run: (attach) => drawRegion(attach, mine) });
 		};
-		schedule();
-		scroller.addEventListener('scroll', schedule, { passive: true });
+		const settle = (): void => {
+			if (timer) window.clearTimeout(timer);
+			timer = window.setTimeout(queueDraw, DETAIL_SETTLE_MS);
+		};
+		settle();
+		scroller.addEventListener('scroll', settle, { passive: true });
 		return () => {
 			cancelled = true;
 			if (timer) window.clearTimeout(timer);
-			task?.cancel();
-			scroller.removeEventListener('scroll', schedule);
+			stopDrawing();
+			scroller.removeEventListener('scroll', settle);
 		};
-	}, [contextLostToken, cssWidth, pageHeight, pageNumber, pageWidth, pdf, redrawToken, releaseDetail, scrollerRef, shouldRender]);
+	}, [contextLostToken, cssWidth, pageHeight, pageNumber, pageWidth, pdf, redrawToken, releaseDetail, renderer, scrollerRef, shouldRender]);
 
 	React.useEffect(() => releaseDetail, [releaseDetail]);
 
@@ -409,7 +534,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			data-pdf-page={pageNumber}
 		>
 			{!drawn ? <span className={styles.pagePlaceholder}>{pageNumber}</span> : null}
-			{shouldRender && props.highlights ? props.highlights.map((highlight) => highlight.rects.map((rect, rectIndex) => (
+			{showContent && props.highlights ? props.highlights.map((highlight) => highlight.rects.map((rect, rectIndex) => (
 				<span
 					key={`${highlight.index}:${rectIndex}`}
 					className={highlight.index === props.activeHighlight ? `${styles.highlight} ${styles.highlightActive}` : styles.highlight}
@@ -417,17 +542,19 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 					aria-hidden="true"
 				/>
 			))) : null}
-			{shouldRender ? <MarkupLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} /> : null}
-			{shouldRender ? <MarkupTextLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} /> : null}
-			{shouldRender ? (
+			{showContent ? <MarkupLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} paint={props.layerPaint} /> : null}
+			{showContent ? <MarkupTextLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} paint={props.layerPaint} /> : null}
+			{showContent ? (
 				<MarkupPinLayer items={props.markups} pending={props.pendingComment} activeId={props.activeCommentId} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
 			) : null}
-			{shouldRender ? <MarkupDraftLayer store={props.draftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} /> : null}
+			{shouldRender ? (
+				<MarkupDraftLayer store={props.draftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
+			) : null}
 			{shouldRender ? (
 				<MarkupCalibrationLayer store={props.calibrationStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
 			) : null}
 			{shouldRender ? (
-				<MarkupGroupPreviewLayer store={props.groupDraftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} />
+				<MarkupGroupPreviewLayer store={props.groupDraftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
 			) : null}
 			{shouldRender && props.selectedMarkup ? (
 				<MarkupSelectionLayer markup={props.selectedMarkup} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
@@ -526,6 +653,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const [navigatorOpen, setNavigatorOpen] = React.useState(false);
 	const navigatorOpenRef = React.useRef(navigatorOpen);
 	navigatorOpenRef.current = navigatorOpen;
+	// Bookmarks (markup/markupBookmarks.ts): a dropdown under the header button on desktop, a sheet
+	// from the page pill on phones.
+	const [bookmarksOpen, setBookmarksOpen] = React.useState(false);
 	const [searchOpen, setSearchOpen] = React.useState(Boolean(props.initialSearch));
 	const searchOpenRef = React.useRef(searchOpen);
 	searchOpenRef.current = searchOpen;
@@ -546,7 +676,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const canMarkup = props.canEdit === true && Boolean(markupVersionId);
 	// Markup syncs through the same server address as notes (the server checks access per room).
 	const documentManager = useDocumentManager();
-	const markup = usePdfMarkup(markupVersionId, { websocketUrl: documentManager.getWebsocketUrl(), canEdit: canMarkup });
+	// The layer new markup lands on. Set by useMarkupLayers below, once the layers have been read.
+	const activeLayerRef = React.useRef<string>(BASE_LAYER_ID);
+	const markup = usePdfMarkup(markupVersionId, { websocketUrl: documentManager.getWebsocketUrl(), canEdit: canMarkup, activeLayerRef });
 	const [markupPrefs, updateMarkupPrefs] = useMarkupPrefs();
 	const [markupTool, setMarkupTool] = React.useState<MarkupTool | null>(null);
 	const markupToolRef = React.useRef(markupTool);
@@ -631,6 +763,19 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	React.useEffect(() => () => {
 		if (markupNoticeTimerRef.current !== null) window.clearTimeout(markupNoticeTimerRef.current);
 	}, []);
+	// Layers (markup/useMarkupLayers.ts): which are shown and how faded, which one new markup goes on,
+	// and which markup the pointer tools may touch. With no layers made, all of it is a no-op.
+	const markupLayers = useMarkupLayers({
+		versionId: markupVersionId,
+		userId: props.authUserId ?? null,
+		canEdit: canMarkup,
+		markup,
+		activeLayerRef,
+		t,
+		onPenColor: (color) => updateMarkupPrefs({ penColor: color, textColor: color }),
+	});
+	const editableMarkupItemsRef = React.useRef(markupLayers.editableItems);
+	editableMarkupItemsRef.current = markupLayers.editableItems;
 	// The markup being dragged: hidden on its page while its preview follows the pointer.
 	const [previewMarkupId, setPreviewMarkupId] = React.useState<string | null>(null);
 	const [textEdit, setTextEdit] = React.useState<{ markup: TypedMarkup; isNew: boolean } | null>(null);
@@ -699,6 +844,11 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	// Closing the whole viewer: the layer effect leaves history alone while it happens.
 	const viewerClosingRef = React.useRef(false);
 	const [isCoarsePointer] = React.useState(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
+	// One render queue and one memory budget for every page in this viewer (pdfPageRenderer.ts).
+	const [pageRenderer] = React.useState(() => createPdfPageRenderer({
+		getView: () => scrollerRef.current?.getBoundingClientRect() ?? null,
+		budget: pdfRenderBudget(isCoarsePointer),
+	}));
 	// One remembered position per version: a new version starts back at page 1.
 	const positionKey = `${noteDocument.id}:${noteDocument.latestVersionId ?? noteDocument.originalUrl}`;
 
@@ -764,6 +914,25 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		};
 	}, [noteDocument.id, noteDocument.originalUrl, noteDocument.viewPdfUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
+	// Pages kept from the file that was open before are pictures of the wrong document.
+	const loadedPdf = load.status === 'ready' ? load.pdf : null;
+	React.useEffect(() => () => pageRenderer.releaseKept(), [loadedPdf, pageRenderer]);
+
+	// The PDF's own bookmarks, read the first time the bookmarks panel opens (most documents are
+	// never asked), and kept for as long as the same file is open.
+	const [outlineState, setOutlineState] = React.useState<{ pdf: PDFDocumentProxy; entries: PdfOutlineEntry[] } | null>(null);
+	React.useEffect(() => {
+		if (!bookmarksOpen || !loadedPdf || outlineState?.pdf === loadedPdf) return undefined;
+		let cancelled = false;
+		void readPdfOutline(loadedPdf).then((entries) => {
+			if (!cancelled) setOutlineState({ pdf: loadedPdf, entries });
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [bookmarksOpen, loadedPdf, outlineState]);
+	const pdfOutline = outlineState && outlineState.pdf === loadedPdf ? outlineState.entries : null;
+
 	React.useEffect(() => {
 		const scroller = scrollerRef.current;
 		if (!scroller) return;
@@ -820,6 +989,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			} else if (name === 'navigator') {
 				navigatorOpenRef.current = false;
 				setNavigatorOpen(false);
+			} else if (name === 'bookmarks') {
+				setBookmarksOpen(false);
 			}
 		};
 		const onPopState = (event: PopStateEvent): void => {
@@ -878,7 +1049,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	// closes the sheet and turns on the comment tool) the entry is reused instead of racing a
 	// history.go() against a pushState().
 	const openLayerKey = isCoarsePointer
-		? [markupTool ? 'markup' : '', searchOpen ? 'search' : '', navigatorOpen ? 'navigator' : '', markupPanelOpen ? 'panel' : '']
+		? [markupTool ? 'markup' : '', searchOpen ? 'search' : '', navigatorOpen ? 'navigator' : '', markupPanelOpen ? 'panel' : '', bookmarksOpen ? 'bookmarks' : '']
 			.filter(Boolean)
 			.join(',')
 		: '';
@@ -930,6 +1101,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (state?.__notePdfViewer === historyTokenRef.current) {
 			navigatorOpenRef.current = false;
 			setNavigatorOpen(false);
+			setBookmarksOpen(false);
 			searchOpenRef.current = false;
 			setSearchOpen(false);
 			markupToolRef.current = null;
@@ -1116,10 +1288,11 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	}, [canMarkup, collectSelectedForClipboard, copySelectedMarkup, removeMarkups, selectOnlyMarkup]);
 
 	/** Ctrl+A picks up everything on the page you're looking at, not the whole document — a plan set
-	 *  can carry thousands of markups, and "select all" across 200 sheets is never what anyone meant. */
+	 *  can carry thousands of markups, and "select all" across 200 sheets is never what anyone meant.
+	 *  Only on the layer being drawn on, like every other pointer and keyboard tool. */
 	const selectAllOnCurrentPage = React.useCallback((): void => {
 		const page = currentPageRef.current;
-		const ids = markupItemsRef.current
+		const ids = editableMarkupItemsRef.current
 			.filter((item) => item.page === page && item.kind !== 'comment')
 			.map((item) => item.id);
 		selectManyMarkups(ids);
@@ -1139,7 +1312,10 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			targetSize: pageSizesRef.current[targetPage - 1] ?? null,
 		});
 		if (markups.length > 0) {
-			putMarkups(markups);
+			// Onto the layer being drawn on, wherever they were copied from: copied markup still names
+			// its old layer, which may not even exist on this print.
+			const active = activeLayerRef.current;
+			putMarkups(markups.map((item) => withLayer(item, active)));
 			selectManyMarkups(markups.map((item) => item.id));
 		}
 		if (skippedMeasurements > 0) {
@@ -1171,6 +1347,30 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (target?.kind !== 'symbol') return;
 		putMarkup({ ...rotateSymbol(target), updatedAt: Date.now() });
 	}, [putMarkup]);
+
+	// "Move to layer": the selection goes, and with it the selection itself — it's no longer on the
+	// layer being drawn on, so the pointer can't touch it. The notice says where it went.
+	const { moveMarkups, nameOf: layerNameOf } = markupLayers;
+	const moveSelectionToLayer = React.useCallback((layerId: string): void => {
+		const ids = Array.from(selectedMarkupIdsRef.current);
+		if (ids.length === 0) return;
+		moveMarkups(ids, layerId);
+		selectOnlyMarkup(null);
+		showMarkupNotice(t('documents.markupMovedToLayer').replace('{name}', layerNameOf(layerId)));
+	}, [layerNameOf, moveMarkups, selectOnlyMarkup, showMarkupNotice, t]);
+
+	// Switching layer (or a layer vanishing under you) leaves selected markup the pointer can no
+	// longer touch; let go of it. Only once there are layers: without them nothing changes here.
+	const { editableItems: editableMarkupItems } = markupLayers;
+	const hasLayers = markupLayers.layers.length > 1;
+	// The exported PDF draws in list order: bottom layer first keeps a top layer on top there too.
+	const exportMarkupItems = React.useMemo(() => sortByLayer(markup.items, markup.layers), [markup.items, markup.layers]);
+	React.useEffect(() => {
+		if (!hasLayers || selectedMarkupIds.size === 0) return;
+		const editable = new Set(editableMarkupItems.map((item) => item.id));
+		const kept = Array.from(selectedMarkupIds).filter((id) => editable.has(id));
+		if (kept.length !== selectedMarkupIds.size) selectManyMarkups(kept);
+	}, [editableMarkupItems, hasLayers, selectManyMarkups, selectedMarkupIds]);
 
 	// ── Comments and the markup panel ───────────────────────────────────────
 
@@ -1257,6 +1457,14 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (isCoarsePointer) closeNavigator();
 		setMarkupPanelOpen(true);
 	}, [closeMarkupPanel, closeNavigator, isCoarsePointer]);
+
+	/** The tool bar's layer chip: straight to the Layers tab. */
+	const openLayersPanel = React.useCallback((): void => {
+		showMarkupList();
+		setMarkupPanelTab('layers');
+		if (isCoarsePointer) closeNavigator();
+		setMarkupPanelOpen(true);
+	}, [closeNavigator, isCoarsePointer, showMarkupList]);
 
 	const placeComment = React.useCallback((point: { page: number; x: number; y: number }): void => {
 		commitTextEditRef.current();
@@ -1376,19 +1584,23 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	}, [openComment]);
 
 	/** Tapping a row in the list: go to it, and select it if marking up. */
+	const { focusLayerOf } = markupLayers;
 	const handleRevealFromList = React.useCallback((target: Markup): void => {
 		revealMarkup(target);
 		if (target.kind === 'comment') {
 			openComment(target);
 			return;
 		}
+		// Something on a hidden or faded layer: switch to its layer, or there'd be nothing to see and
+		// the selection below would land on markup the pointer can't touch.
+		focusLayerOf(target);
 		if (markupToolRef.current) {
 			setMarkupTool('select');
 			selectOnlyMarkup(target.id);
 		}
 		// On a phone the sheet would cover it.
 		if (isCoarsePointer) closeMarkupPanel();
-	}, [closeMarkupPanel, isCoarsePointer, openComment, revealMarkup]);
+	}, [closeMarkupPanel, focusLayerOf, isCoarsePointer, openComment, revealMarkup]);
 
 	// Phones have room for one sheet at a time.
 	React.useEffect(() => {
@@ -1467,7 +1679,16 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		scrollFrameRef.current = window.requestAnimationFrame(() => {
 			const scroller = scrollerRef.current;
 			if (!scroller) return;
-			setScroll({ top: scroller.scrollTop, height: scroller.clientHeight });
+			const next = { top: scroller.scrollTop, height: scroller.clientHeight };
+			// Every frame of a pan used to re-render the whole viewer (and compare every page's props)
+			// just to work out that the same pages were still on screen. Only the pages on screen and
+			// the page counter come out of this, so leave the state alone until one of those changes:
+			// handing React back the same object skips the render entirely.
+			setScroll((current) => {
+				const was = visiblePagesAt(layoutRef.current, current.top, current.height);
+				const now = visiblePagesAt(layoutRef.current, next.top, next.height);
+				return was.first === now.first && was.last === now.last && was.current === now.current ? current : next;
+			});
 			anchorRef.current = anchorForScrollTop(layoutRef.current, scroller.scrollTop);
 			window.clearTimeout(positionSaveTimerRef.current);
 			positionSaveTimerRef.current = window.setTimeout(saveReadingPosition, POSITION_SAVE_DELAY_MS);
@@ -1487,6 +1708,102 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		// On a phone the panel covers half the page you just jumped to.
 		if (isCoarsePointer) closeNavigator();
 	}, [closeNavigator, goToPage, isCoarsePointer]);
+
+	// ── Bookmarks ───────────────────────────────────────────────────────────
+
+	/** What's on screen now, as a bookmark would remember it: the page under the middle of the view. */
+	const captureBookmarkView = React.useCallback((): BookmarkView | null => {
+		const scroller = scrollerRef.current;
+		const pages = pagesRef.current;
+		const layout = layoutRef.current;
+		if (!scroller || !pages || layout.offsets.length === 0 || gestureRef.current) return null;
+		const index = findLastAtOrBefore(layout.offsets, scroller.scrollTop + scroller.clientHeight / 2 - pages.offsetTop);
+		const host = pages.querySelector<HTMLElement>(`[data-pdf-page="${index + 1}"]`);
+		if (!host) return null;
+		const scrollerRect = scroller.getBoundingClientRect();
+		// clientWidth/Height, not the box: a desktop scrollbar isn't part of what you can see.
+		return viewFromRects(index + 1, host.getBoundingClientRect(), {
+			left: scrollerRect.left,
+			top: scrollerRect.top,
+			width: scroller.clientWidth,
+			height: scroller.clientHeight,
+		});
+	}, []);
+
+	/**
+	 * Lands on a bookmarked view: the zoom that shows its area on this screen, with its middle in the
+	 * middle of the view. Done as a zoom commit with no gesture in front of it, so it goes through the
+	 * same layout effect as a pinch (pendingCommitRef) instead of a second copy of that maths.
+	 */
+	const goToView = React.useCallback((view: BookmarkView): void => {
+		const scroller = scrollerRef.current;
+		const pages = pagesRef.current;
+		const layout = layoutRef.current;
+		if (!scroller || !pages || layout.offsets.length === 0 || layout.pageWidth <= 0 || gestureRef.current) return;
+		const index = Math.min(layout.offsets.length - 1, Math.max(0, view.page - 1));
+		const height = layout.heights[index] || 0;
+		if (height <= 0) return;
+		const currentZoom = zoomRef.current;
+		const targetZoom = zoomForView(view, {
+			viewWidth: scroller.clientWidth,
+			viewHeight: scroller.clientHeight,
+			fitPageWidth: layout.pageWidth / currentZoom,
+			pageAspect: height / layout.pageWidth,
+			minZoom: MIN_ZOOM,
+			maxZoom: maxZoomRef.current,
+		});
+		// The bookmarked spot in page-stack pixels at today's zoom. Padding and gaps scale with the zoom
+		// too (PAGE_GAP_PX), so at the new zoom it's exactly these times the ratio.
+		const localX = layout.padding + view.x * layout.pageWidth;
+		const localY = layout.offsets[index] + view.y * height;
+		const scale = targetZoom / currentZoom;
+		const focusX = scroller.clientWidth / 2;
+		const focusY = scroller.clientHeight / 2;
+		pendingCommitRef.current = { localX, localY, scale, focusX, focusY };
+		setZoom(targetZoom);
+		// Same render as the zoom, or that render works out which pages to draw from the old scroll
+		// position (see commitZoomGesture).
+		setScroll({ top: Math.max(0, pages.offsetTop + localY * scale - focusY), height: scroller.clientHeight });
+		// Commits even when the zoom doesn't change, so the scroll still lands.
+		setZoomCommitTick((tick) => tick + 1);
+	}, []);
+
+	const { putBookmark, removeBookmark, pageNames: markupPageNames } = markup;
+	const addBookmark = React.useCallback((): PdfBookmark | null => {
+		const view = captureBookmarkView();
+		if (!view) return null;
+		const now = Date.now();
+		const bookmark: PdfBookmark = {
+			id: createMarkupId(),
+			name: defaultBookmarkName(view.page, markupPageNames.get(view.page), t('documents.pageLabel')),
+			...view,
+			createdAt: now,
+			updatedAt: now,
+			...(markupAuthor ? { author: markupAuthor } : {}),
+		};
+		putBookmark(bookmark);
+		return bookmark;
+	}, [captureBookmarkView, markupAuthor, markupPageNames, putBookmark, t]);
+
+	const renameBookmark = React.useCallback((bookmark: PdfBookmark, name: string): void => {
+		putBookmark({ ...bookmark, name, updatedAt: Date.now() });
+	}, [putBookmark]);
+
+	const deleteBookmark = React.useCallback((bookmark: PdfBookmark): void => {
+		removeBookmark(bookmark.id);
+	}, [removeBookmark]);
+
+	const closeBookmarks = React.useCallback((): void => setBookmarksOpen(false), []);
+
+	const openBookmark = React.useCallback((bookmark: PdfBookmark): void => {
+		goToView(bookmark);
+		setBookmarksOpen(false);
+	}, [goToView]);
+
+	const openOutlinePage = React.useCallback((pageNumber: number): void => {
+		goToPage(pageNumber);
+		setBookmarksOpen(false);
+	}, [goToPage]);
 
 	// ── Zoom ────────────────────────────────────────────────────────────────
 
@@ -1508,8 +1825,11 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		pages.style.transformOrigin = '0 0';
 		pages.style.willChange = 'transform';
 		gestureRef.current = gesture;
+		// Nothing draws while the stack is moving: the pinch gets the whole main thread, and nothing
+		// is drawn at a size about to be thrown away. Picked back up when the zoom lands (below).
+		pageRenderer.hold(true);
 		return gesture;
-	}, []);
+	}, [pageRenderer]);
 
 	/** Move the live gesture: `scale` is relative to where the gesture started. */
 	const updateZoomGesture = React.useCallback((scale: number, focusX: number, focusY: number): void => {
@@ -1560,6 +1880,10 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	// off and scroll so the focus spot is exactly where the transform was showing it. The stack
 	// scales uniformly (see PAGE_GAP_PX), so the spot's new position is simply localX * scale.
 	React.useLayoutEffect(() => {
+		// Drawing was held for the gesture (beginZoomGesture). Let it go first thing, before any early
+		// return, so no path through here can leave every page waiting forever. A second pinch that
+		// started before this one landed holds it again itself.
+		if (!gestureRef.current) pageRenderer.hold(false);
 		const pending = pendingCommitRef.current;
 		const scroller = scrollerRef.current;
 		const pages = pagesRef.current;
@@ -1571,7 +1895,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		scroller.scrollLeft = pages.offsetLeft + pending.localX * pending.scale - pending.focusX;
 		scroller.scrollTop = pages.offsetTop + pending.localY * pending.scale - pending.focusY;
 		setScroll({ top: scroller.scrollTop, height: scroller.clientHeight });
-	}, [zoom, zoomCommitTick]);
+	}, [pageRenderer, zoom, zoomCommitTick]);
 
 	/** Animated zoom to an absolute level around a focus point (double-tap, buttons). */
 	const animateZoomTo = React.useCallback((targetZoom: number, focusX: number, focusY: number): void => {
@@ -1785,7 +2109,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		onOpenComment: openCommentFromPin,
 		author: markupAuthor,
 		pageSizes: load.status === 'ready' ? load.pageSizes : NO_PAGE_SIZES,
-		items: markup.items,
+		// Only the layer being drawn on (plus comment pins): a faded layer is there to look at, so a
+		// tap near a faint lighting run while drawing power must not pick it up.
+		items: markupLayers.editableItems,
 		selectedId: selectedMarkupId,
 		selectedIds: selectedMarkupIds,
 		marqueeEnabled,
@@ -1824,12 +2150,15 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	}, [editingMarkupId, erasingMarkupIds, groupPreviewIds, previewMarkupId]);
 
 	// Per-page markup lists. A page whose markup didn't change keeps the same array, so drawing on
-	// page 3 doesn't re-render every other page.
+	// page 3 doesn't re-render every other page. Hidden layers are left out here; comment pins are
+	// on no layer and always stay.
 	const markupsByPageRef = React.useRef(new Map<number, readonly Markup[]>());
+	const { knownLayerIds, visibleLayerIds } = markupLayers;
 	const markupsByPage = React.useMemo(() => {
 		const grouped = new Map<number, Markup[]>();
 		for (const item of markup.items) {
 			if (hiddenMarkupIds.has(item.id)) continue;
+			if (item.kind !== 'comment' && !visibleLayerIds.has(layerOf(item, knownLayerIds))) continue;
 			const list = grouped.get(item.page);
 			if (list) list.push(item);
 			else grouped.set(item.page, [item]);
@@ -1842,7 +2171,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		}
 		markupsByPageRef.current = stable;
 		return stable;
-	}, [hiddenMarkupIds, markup.items]);
+	}, [hiddenMarkupIds, knownLayerIds, markup.items, visibleLayerIds]);
 
 	// A multi-selection and a group mid-move are both page-local, so they're grouped the same way.
 	// Pages not involved get NO_MARKUPS at the call site — the same array every time, so they don't
@@ -1929,12 +2258,22 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const pageCount = pageSizes.length;
 	// Zoomed in, a page fills the screen on its own; drawing fewer neighbours keeps memory in check.
 	const extraRenderedPages = zoom > 1.5 ? 1 : 2;
-	const firstVisible = pageCount > 0 ? findLastAtOrBefore(layout.offsets, scroll.top) : 0;
-	const lastVisible = pageCount > 0 ? findLastAtOrBefore(layout.offsets, scroll.top + scroll.height) : 0;
-	const renderFrom = Math.max(0, firstVisible - extraRenderedPages);
-	const renderTo = Math.min(pageCount - 1, lastVisible + extraRenderedPages);
-	// The page counter follows whichever page covers the upper part of the screen.
-	const currentPage = pageCount > 0 ? findLastAtOrBefore(layout.offsets, scroll.top + scroll.height * 0.35) + 1 : 0;
+	// The render where the fit width has just changed (the desktop comments/layers panel or page
+	// panel opening or closing, a phone rotating) still has `scroll` in the OLD layout's pixels:
+	// the effect above only puts the reader back on their page after it. Read against the new,
+	// narrower layout those pixels point several pages further on, so for that one render the pages
+	// actually on screen counted as off screen, threw their canvases away and drew again from
+	// nothing. That was the blank PDF every time the side panel opened. Same fix the zoom commit
+	// already has: work that render out from the reading position, which doesn't depend on width.
+	const fitWidthJustChanged = previousFitWidthRef.current !== null
+		&& previousFitWidthRef.current !== fitPageWidth
+		&& anchorRef.current !== null
+		&& !gestureRef.current;
+	const visibleTop = fitWidthJustChanged && anchorRef.current ? scrollTopForAnchor(layout, anchorRef.current) : scroll.top;
+	const visiblePages = visiblePagesAt(layout, visibleTop, scroll.height);
+	const renderFrom = Math.max(0, visiblePages.first - extraRenderedPages);
+	const renderTo = Math.min(pageCount - 1, visiblePages.last + extraRenderedPages);
+	const currentPage = visiblePages.current;
 
 	// ── Search ──────────────────────────────────────────────────────────────
 
@@ -2339,6 +2678,28 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		/>
 	) : null;
 
+	// A function of the variant because the desktop dropdown is rendered inside its header button's
+	// anchor and the phone sheet at the bottom of the viewer: same panel, two places.
+	const bookmarksPanel = load.status === 'ready' && bookmarksOpen
+		? (variant: 'popover' | 'sheet'): React.JSX.Element => (
+			<PdfBookmarksPanel
+				variant={variant}
+				t={t}
+				bookmarks={markup.bookmarks}
+				pageNames={markup.pageNames}
+				currentPage={currentPage}
+				canEdit={canMarkup}
+				outline={pdfOutline}
+				onAdd={addBookmark}
+				onOpen={openBookmark}
+				onRename={renameBookmark}
+				onRemove={deleteBookmark}
+				onOpenPage={openOutlinePage}
+				onClose={closeBookmarks}
+			/>
+		)
+		: null;
+
 	const selectedMarkup = selectedMarkupId ? markup.items.find((item) => item.id === selectedMarkupId) ?? null : null;
 	// What the colour and size controls act on: the selected markup when using Select, the note or
 	// callout being typed when using Text or Callout, otherwise the current tool's defaults.
@@ -2469,6 +2830,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			onClose={closeMarkupPanel}
 			pageScales={markup.pageScales}
 			noScaleLabel={noScaleLabel}
+			layersTab={<MarkupLayersTab t={t} canEdit={canMarkup} layers={markupLayers} />}
 		/>
 	) : null;
 	const showMarkupListButton = load.status === 'ready' && (canMarkup || markup.items.length > 0);
@@ -2557,6 +2919,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			onUndo={markupUndo}
 			onRedo={markupRedo}
 			onDone={() => setMarkupTool(null)}
+			// Always there while marking up, even with only Base: the chip is the quickest way to Layers.
+			layers={{
+				entries: markupLayers.entries,
+				activeId: markupLayers.view.active,
+				onOpen: openLayersPanel,
+				onMoveSelection: moveSelectionToLayer,
+			}}
 		/>
 	) : null;
 
@@ -2614,15 +2983,37 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								{showMarkupListButton ? (
 									<button
 										type="button"
-										className={`${styles.iconButton}${markupPanelOpen ? ` ${styles.iconButtonActive}` : ''}`}
-										onClick={toggleMarkupPanel}
+										className={`${styles.iconButton}${markupPanelOpen && markupPanelTab !== 'layers' ? ` ${styles.iconButtonActive}` : ''}`}
+										onClick={() => {
+											// Left on the Layers tab by the button beside this one: comments are what this
+											// button promises, so it goes back to them rather than reopening Layers.
+											if (markupPanelTab === 'layers') {
+												setMarkupPanelTab('comments');
+												if (!markupPanelOpen) toggleMarkupPanel();
+												return;
+											}
+											toggleMarkupPanel();
+										}}
 										aria-label={openCommentCount > 0 ? `${t('documents.markupComments')}: ${openCommentCount} ${t('documents.markupCommentOpen')}` : t('documents.markupComments')}
-										aria-pressed={markupPanelOpen}
+										aria-pressed={markupPanelOpen && markupPanelTab !== 'layers'}
 										title={t('documents.markupComments')}
 									>
 										<FontAwesomeIcon icon={faCommentDots} />
 										{/* Open comments at a glance, without scrolling the set looking for pins. */}
 										{openCommentCount > 0 ? <span className={styles.iconBadge} aria-hidden="true">{openCommentCount > 99 ? '99+' : openCommentCount}</span> : null}
+									</button>
+								) : null}
+								{showMarkupListButton ? (
+									// Its own button: found only as a third tab behind Comments, nobody found it at all.
+									<button
+										type="button"
+										className={`${styles.iconButton}${markupPanelOpen && markupPanelTab === 'layers' ? ` ${styles.iconButtonActive}` : ''}`}
+										onClick={() => (markupPanelOpen && markupPanelTab === 'layers' ? closeMarkupPanel() : openLayersPanel())}
+										aria-label={t('documents.markupTabLayers')}
+										aria-pressed={markupPanelOpen && markupPanelTab === 'layers'}
+										title={t('documents.markupTabLayers')}
+									>
+										<FontAwesomeIcon icon={faLayerGroup} />
 									</button>
 								) : null}
 								<button
@@ -2635,6 +3026,22 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								>
 									<FontAwesomeIcon icon={faMagnifyingGlass} />
 								</button>
+								{/* Phones reach bookmarks from the page pill instead (desktopOnly hides this on touch). */}
+								<div className={`${styles.bookmarksAnchor} ${styles.desktopOnly}`}>
+									<button
+										type="button"
+										// Lets the dropdown tell a second press of this button from a press outside it.
+										data-bookmarks-toggle=""
+										className={`${styles.iconButton}${bookmarksOpen ? ` ${styles.iconButtonActive}` : ''}`}
+										onClick={() => setBookmarksOpen((open) => !open)}
+										aria-label={t('documents.bookmarks')}
+										aria-pressed={bookmarksOpen}
+										title={t('documents.bookmarks')}
+									>
+										<FontAwesomeIcon icon={faBookmark} />
+									</button>
+									{!isCoarsePointer && bookmarksPanel ? bookmarksPanel('popover') : null}
+								</div>
 								<button
 									type="button"
 									className={`${styles.iconButton} ${styles.desktopOnly}${navigatorOpen ? ` ${styles.iconButtonActive}` : ''}`}
@@ -2681,7 +3088,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 						<DocumentShareMenu
 							document={noteDocument}
 							t={t}
-							live={load.status === 'ready' ? { pdf: load.pdf, items: markup.items, replies: markup.replies, pageScales: markup.pageScales } : null}
+							live={load.status === 'ready' ? {
+								pdf: load.pdf,
+								items: exportMarkupItems,
+								replies: markup.replies,
+								pageScales: markup.pageScales,
+								hiddenLayers: markupLayers.hiddenWithMarkup > 0 ? { count: markupLayers.hiddenWithMarkup, isHidden: markupLayers.isHiddenMarkup } : null,
+							} : null}
 							onDownloadOriginal={props.onDownload}
 							buttonClassName={styles.iconButton}
 							buttonActiveClassName={styles.iconButtonActive}
@@ -2777,6 +3190,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 										pageWidth={pageSizes[index].width}
 										pageHeight={pageSizes[index].height}
 										markups={markupsByPage.get(index + 1) ?? NO_MARKUPS}
+										layerPaint={markupLayers.paint}
+										activeLayerOpacity={markupLayers.activeOpacity}
 										draftStore={markupDraftStore}
 										selectedMarkup={selectedMarkup && selectedMarkup.page === index + 1 && previewMarkupId !== selectedMarkup.id ? selectedMarkup : null}
 										groupSelection={groupSelectionByPage.get(index + 1) ?? NO_MARKUPS}
@@ -2790,6 +3205,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 										noScaleLabel={noScaleLabel}
 										calibrationStore={calibrationStore}
 										scrollerRef={scrollerRef}
+										renderer={pageRenderer}
 									/>
 								))}
 							</div>
@@ -2801,7 +3217,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 					{/* Phones: page number and zoom live in a small pill over the page instead of squeezing the
 					    title out of the header. Tap the page count for the page panel; the zoom part only shows
 					    once zoomed, and tapping it goes back to fit-width. */}
-					{isCoarsePointer && load.status === 'ready' && !navigatorOpen && !markupPanelOpen ? (
+					{isCoarsePointer && load.status === 'ready' && !navigatorOpen && !markupPanelOpen && !bookmarksOpen ? (
 						<div className={styles.pagePill}>
 							<button
 								type="button"
@@ -2811,6 +3227,15 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 							>
 								<FontAwesomeIcon icon={faTableColumns} />
 								<span>{currentPage} / {pageCount}</span>
+							</button>
+							<span className={styles.pagePillDivider} aria-hidden="true" />
+							<button
+								type="button"
+								className={styles.pagePillButton}
+								onClick={() => setBookmarksOpen(true)}
+								aria-label={t('documents.bookmarks')}
+							>
+								<FontAwesomeIcon icon={faBookmark} />
 							</button>
 							{zoom > MIN_ZOOM + 0.001 ? (
 								<>
@@ -2845,6 +3270,16 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 							}}
 						>
 							{markupPanel}
+						</div>
+					) : null}
+					{isCoarsePointer && bookmarksPanel ? (
+						<div
+							className={styles.sheetBackdrop}
+							onClick={(event) => {
+								if (event.target === event.currentTarget) closeBookmarks();
+							}}
+						>
+							{bookmarksPanel('sheet')}
 						</div>
 					) : null}
 				</div>
