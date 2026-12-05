@@ -31,6 +31,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [13. Grid Scroll Recorder](#13-grid-scroll-recorder)
   - [14. Sync Timing Probe](#14-sync-timing-probe)
 - [Documents and Uploaded Files](#documents-and-uploaded-files)
+- [Switching Workspaces One-Handed](#switching-workspaces-one-handed)
 - [Notifications, the Inbox and the Bell](#notifications-the-inbox-and-the-bell)
 - [Custom Drawing Libraries](#custom-drawing-libraries)
 - [Reporting a Layout Bug](#reporting-a-layout-bug)
@@ -1105,6 +1106,60 @@ immediately, because membership has nothing to choose between.
 short-circuits to `already-has-access` when the recipient is a member of the note's workspace,
 which is correct and silently makes any placement assertion meaningless. Assert
 `status === 'accepted'`, not just a 200 — "already has access" is also a 200.
+
+## Switching Workspaces One-Handed
+
+Three pieces make switching a one-thumb job on a phone. Each has a trap.
+
+**The + button's workspace row** (`MobileFab.tsx`). A pill switches workspace and leaves the menu open
+for the note type.
+- **It calls `activateWorkspaceFromSidebar(id, { keepOverlays: true })`.** Without that flag the
+  switch calls `closeMobileSidebar`, which steps back through history whether or not the sidebar is
+  open. That pops the menu's own history entry and shuts the menu.
+- **The row only offers workspaces you can create in.** The + button hides in Shared With Me and for
+  viewers (`showMobileFab`), so switching there from it would make the menu vanish.
+- **A workspace with no render snapshot yet closes the menu on purpose.** That switch shows the
+  splash, which sits above everything.
+- **The row scrolls sideways, so taps go through `onTouchEnd` with `preventDefault`.** This is the
+  same fix as the media sheet ("Media Sheet: Controls Must Not Depend on click" in CLAUDE.md): Chrome
+  holds back the click for a tap in a sideways scroller.
+- **App's touchmove blocker for the open menu allows `.mobile-fab-workspaces`.** Without it the row
+  can't scroll.
+- **Its order is frozen while it's open,** so nothing moves under your finger.
+
+**The bottom-up phone sidebar.** App adds `.is-bottom-up` to `.app-sidebar` on a phone, except in
+Bubble view, and the whole layout is CSS in `layout.css`:
+- **The drawer is `column-reverse`,** so the list sits at the bottom when it fits and starts scrolled
+  to the bottom when it doesn't.
+- **Each row's wrapper is `column-reverse`,** so a group's contents open above it.
+- **`order` on `[data-sidebar-entry]` sets the reach order.** The row markup and its logic are shared
+  with desktop.
+- **A new sidebar entry needs an `order` value there,** or it sorts to the very top.
+- **The recent-workspace rows and the "Workspaces" heading** are the only markup that exists just for
+  this layout (`data-sidebar-slot`).
+
+**Recency** (`src/core/workspaceRecency.ts`) is per device:
+`freemannotes.workspaceRecency.v1:<userId>::<deviceId>`. App records it in an effect on
+`authWorkspaceId`, so every way of switching counts, not just the quick ones.
+
+**Why switching is instant: the background preload writes render snapshots.**
+- **The splash test.** A workspace switch skips the splash when, and only when,
+  `hasWorkspaceRenderSnapshot(target)` is true.
+- **What used to happen.** Only NoteGrid wrote snapshots, for the workspace on screen. So a workspace
+  this device had never drawn showed the splash even though `backgroundPreloadAllWorkspaces` had
+  long since put its notes in IndexedDB.
+- **What happens now.** `preloadWorkspaceFromServer` hands its synced docs to an `onSynced` callback
+  before destroying them, and App builds a snapshot with `buildPreloadedWorkspaceSnapshot` for any
+  workspace that has none.
+- **When the callback runs.** Only when the registry itself synced. A timed-out registry reads as
+  empty, and an empty snapshot would promise "no notes" for a workspace that has plenty.
+- **What the snapshot leaves out.** Notes shared with you, whose labels live on the server placement
+  and would be cached as empty, and docs that never synced. `selectPreloadSnapshotNoteIds` in
+  `noteRenderable.ts` decides this; that module also holds `hasRenderableNoteContent`, which NoteGrid
+  now imports, so both sides agree on what a real note is.
+- **A switch no longer ends the preload for the session.** It cancels it, and the preload resumes 5 s
+  later with `{ resume: true }`, skipping workspaces it already finished this session. A workspace
+  only counts as finished once it has its snapshot.
 
 ## Notifications, the Inbox and the Bell
 
