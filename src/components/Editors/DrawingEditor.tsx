@@ -26,6 +26,7 @@ import { NoteCardMoreMenu } from '../NoteCard/NoteCardMoreMenu';
 import { NoteColorPickerModal } from '../NoteCard/NoteColorPickerModal';
 import { NoteBannerPickerModal } from '../NoteCard/NoteBannerPickerModal';
 import styles from './Editors.module.css';
+import { useDismissNoteMorph } from '../Motion/noteEditorMorph';
 
 type DrawingEditorProps = {
 	noteId: string;
@@ -234,6 +235,9 @@ function selectedElementIdsKey(ids: Record<string, boolean | undefined> | null |
 }
 
 export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
+	// Drawings don't take part in the card-to-editor grow (yet), but App starts one the moment a
+	// note is selected, before it knows the note is a drawing. Put it away once this is up.
+	useDismissNoteMorph(props.noteId);
 	const { locale, t } = useI18n();
 	const isCoarsePointer = useIsCoarsePointer();
 	const readOnly = props.readOnly === true;

@@ -2667,6 +2667,19 @@
 	box-sizing: border-box;
 }
 
+/* App's "Loading editor..." words while a note-open morph plays behind them
+   (Motion/noteEditorMorph.ts): hidden unless loading is genuinely slow. 450ms is
+   a human threshold, about where a wait starts to feel like one, not a guess at
+   any network. The animation beats the element's inline opacity, both ways. */
+.editor-loading-text-delayed {
+	animation: editor-loading-text-in 200ms ease 450ms both;
+}
+
+@keyframes editor-loading-text-in {
+	from { opacity: 0; }
+	to { opacity: 0.35; }
+}
+
 /* Nothing to show in the plain view since the workspace chip went, so the row
    takes no space and the cards start right under the header. App decides. */
 .note-grid-scope.is-empty {

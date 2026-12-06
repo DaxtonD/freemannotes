@@ -288,7 +288,7 @@ import {
 } from './core/workspaceRenderSnapshot';
 import { buildPreloadedWorkspaceSnapshot } from './core/preloadedWorkspaceSnapshot';
 import { orderWorkspacesByRecency, readWorkspaceRecency, recordWorkspaceVisit } from './core/workspaceRecency';
-import { captureNoteMorphOrigin } from './components/Motion/noteEditorMorph';
+import { captureNoteMorphOrigin, isNoteOpenMorphing, noteMorphSelectionChanged, prefersReducedMotion } from './components/Motion/noteEditorMorph';
 
 const DOCUMENT_VIEWER_STATE_EVENT = 'freemannotes:document-viewer-state';
 import { getWorkspaceDisplayName, isPersonalWorkspace } from './core/workspaceDisplay';
@@ -10546,6 +10546,17 @@ export function App(): React.JSX.Element {
 		};
 	}, [ensureManualRoomAlias, manager, selectedNoteId, selectedNoteRoomId]);
 
+	// Tell the card-to-editor morph about every change of the selected note. A layout effect, so
+	// the surface it starts is on screen in the same frame as the selection, and covers the
+	// loading gap the effect above leaves before the editor can mount (Motion/noteEditorMorph.ts).
+	// The ref also tells the loading placeholder below whether an open is animating behind it.
+	const committedSelectedNoteIdForMorphRef = React.useRef<string | null>(null);
+	React.useLayoutEffect(() => {
+		const previous = committedSelectedNoteIdForMorphRef.current;
+		committedSelectedNoteIdForMorphRef.current = selectedNoteId;
+		if (previous !== selectedNoteId) noteMorphSelectionChanged(previous, selectedNoteId);
+	}, [selectedNoteId]);
+
 	const sidebarIsCollapsed = !isMobileViewport && isSidebarCollapsed;
 	const collapseAllSidebarGroups = React.useCallback(() => {
 		restoreFocusFromHiddenRegion(workspaceMenuRef.current, sidebarEntryButtonRefs.current.workspaces);
@@ -12601,13 +12612,26 @@ export function App(): React.JSX.Element {
 			{/* Branch: selection exists but doc not yet loaded.
 			   Mutual exclusion: suppress when a create editor is active to prevent
 			   stacked overlays (both at z-index 220). */}
-			{editorMode === 'none' && selectedNoteId && (!openDoc || openDocId !== selectedNoteId) ? (
-				<div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 220, background: 'var(--color-surface)' }}>
-					<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', opacity: 0.35 }}>
-						{t('app.loadingEditor')}
+			{editorMode === 'none' && selectedNoteId && (!openDoc || openDocId !== selectedNoteId) ? (() => {
+				// While an open is animating (from nothing selected to this note) the morph's surface
+				// IS the loading state, so this goes see-through over it, and the words only turn up
+				// if loading is genuinely slow. Opaque as before otherwise: reduced motion, or the
+				// editor reloading for another note after a link, where nothing animates. On the
+				// render that changes the selection the morph hasn't started yet, which is what the
+				// committed-selection check covers.
+				const isMorphing = !prefersReducedMotion()
+					&& (committedSelectedNoteIdForMorphRef.current === null || isNoteOpenMorphing(selectedNoteId));
+				return (
+					<div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 220, background: isMorphing ? 'transparent' : 'var(--color-surface)' }}>
+						<div
+							className={isMorphing ? 'editor-loading-text-delayed' : undefined}
+							style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', opacity: 0.35 }}
+						>
+							{t('app.loadingEditor')}
+						</div>
 					</div>
-				</div>
-			) : null}
+				);
+			})() : null}
 			{/* Branch: single active editor for the selected note.
 			   Same mutual exclusion guard as above. */}
 			{editorMode === 'none' && selectedNoteId && openDoc && openDocId === selectedNoteId ? (
