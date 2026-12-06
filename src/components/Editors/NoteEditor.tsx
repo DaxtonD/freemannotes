@@ -91,6 +91,7 @@ import { DrawingsPanel } from './DrawingsPanel';
 import { RichTextEditor, RichTextToolbar, ensureEditorSelectionVisible, focusRichTextEditable } from './RichTextEditor';
 import { ChecklistProgressBar } from './ChecklistProgressBar';
 import styles from './Editors.module.css';
+import { useNoteEditorMorph } from '../Motion/noteEditorMorph';
 import { readEffectiveNoteBannerFile } from '../../core/noteBanners';
 import { writeNoteBannerWarmCacheFile } from '../../core/noteBannerWarmCache';
 import { closeReferenceSuggestion } from '../../core/extensions/ReferenceExtension';
@@ -1249,6 +1250,9 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 	// cause transient Visual Viewport shrinks that look like a keyboard to
 	// useKeyboardHeight — this ref lets us ignore those false positives.
 	const editorOverlayRefCb = React.useRef<HTMLDivElement | null>(null);
+	// The card-to-editor grow on open and the shrink back on close. Nothing in this editor waits
+	// on it or changes for it: see Motion/noteEditorMorph.ts.
+	useNoteEditorMorph(props.noteId, editorOverlayRefCb);
 	// Mobile-only keyboard branch:
 	// - `useKeyboardHeight()` is driven by the Visual Viewport API, so `keyboard.isOpen`
 	//   reflects whether the on-screen keyboard has reduced the visible viewport.

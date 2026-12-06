@@ -288,6 +288,7 @@ import {
 } from './core/workspaceRenderSnapshot';
 import { buildPreloadedWorkspaceSnapshot } from './core/preloadedWorkspaceSnapshot';
 import { orderWorkspacesByRecency, readWorkspaceRecency, recordWorkspaceVisit } from './core/workspaceRecency';
+import { captureNoteMorphOrigin } from './components/Motion/noteEditorMorph';
 
 const DOCUMENT_VIEWER_STATE_EVENT = 'freemannotes:document-viewer-state';
 import { getWorkspaceDisplayName, isPersonalWorkspace } from './core/workspaceDisplay';
@@ -12066,6 +12067,8 @@ export function App(): React.JSX.Element {
 										}
 								}}
 						onSelectNote={(id) => {
+							// The card that was tapped is where the editor grows from (Motion/noteEditorMorph.ts).
+							captureNoteMorphOrigin(id);
 							// Branch: selecting a note should close the create editor.
 							openNoteEditor(id, { replaceTop: editorMode !== 'none' });
 						}}
