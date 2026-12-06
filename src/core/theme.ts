@@ -1,3 +1,5 @@
+import { resolveHighlightPresetVariables } from './highlightColors';
+
 export type ThemeDefinition = {
 	id: string;
 	labelKey: string;
@@ -1428,6 +1430,12 @@ export function applyTheme(themeId: ThemeId): void {
 	const prefersLightChrome = isLightTheme(themeId);
 	root.setAttribute('data-theme', theme.id);
 	for (const [key, value] of Object.entries(theme.variables)) {
+		root.style.setProperty(key, value);
+	}
+	// Highlight presets, made solid against this theme's surface with an ink measured against them.
+	// See highlightColors.ts for why a highlight can no longer borrow the note's text colour.
+	const themeText = theme.variables['--color-text'] || (prefersLightChrome ? '#111827' : '#e5e7eb');
+	for (const [key, value] of Object.entries(resolveHighlightPresetVariables(surfaceColor, themeText))) {
 		root.style.setProperty(key, value);
 	}
 	root.style.setProperty('color-scheme', prefersLightChrome ? 'light' : 'dark');

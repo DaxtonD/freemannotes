@@ -31,6 +31,27 @@ import { getDeviceId } from './deviceId';
 import { getExternalLinkRel, getExternalLinkTarget } from './externalLinks';
 import { ReferenceExtension } from './extensions/ReferenceExtension';
 import { MarkdownShortcuts } from './extensions/MarkdownShortcuts';
+import { highlightStyleAttribute } from './highlightColors';
+
+// Highlight, with every mark carrying its own measured text colour (highlightColors.ts says why).
+// Same extension name, same `color` attribute and the same stored values as stock multicolour
+// Highlight, so the Yjs schema and every existing note are untouched: only drawing a mark changed.
+// It also stops a doc's colour string from being pasted raw into a style attribute.
+const ReadableHighlight = Highlight.extend({
+	addAttributes() {
+		return {
+			color: {
+				default: null,
+				parseHTML: (element: HTMLElement) => element.getAttribute('data-color') || element.style.backgroundColor || null,
+				renderHTML: (attributes: { color?: string | null }) => {
+					if (!attributes.color) return {};
+					const style = highlightStyleAttribute(attributes.color);
+					return style ? { 'data-color': attributes.color, style } : { 'data-color': attributes.color };
+				},
+			},
+		};
+	},
+});
 
 export const TEXT_NOTE_RICH_FIELD = 'contentRich';
 export const CHECKLIST_ITEM_RICH_FIELD = 'contentRich';
@@ -1674,7 +1695,7 @@ export function createRichTextExtensions(args: {
 		buildStarterKit(args.variant, enableUndoRedo),
 		...(args.variant === 'full' ? [CollapsibleHeading.configure({ noteId: args.collapsibleHeadingNoteId ?? null })] : []),
 		Underline,
-		Highlight.configure({ multicolor: true }),
+		ReadableHighlight.configure({ multicolor: true }),
 		Link.configure({
 			autolink: true,
 			openOnClick: true,

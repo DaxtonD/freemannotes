@@ -26,6 +26,7 @@ import {
 	faArrowDown,
 } from '@fortawesome/free-solid-svg-icons';
 import { byPrefixAndName } from '../../core/byPrefixAndName';
+import { highlightReactStyle } from '../../core/highlightColors';
 import { useLiveAvatarUrlLookup } from '../../core/liveUserAvatarCache';
 import type { ChecklistItem } from '../../core/bindings';
 import { getChecklistCountPrefix, getChecklistCountValue, isChecklistCountItem } from '../../core/checklistCounts';
@@ -130,7 +131,7 @@ function renderRichPreview(json: JSONContent | null | undefined, liveAvatarLooku
 			if (mark.type === 'strike') element = <s key={`${key}-strike`}>{element}</s>;
 			if (mark.type === 'highlight') {
 				const color = typeof mark.attrs?.color === 'string' ? mark.attrs.color : undefined;
-				element = <mark key={`${key}-highlight`} className={styles.richPreviewHighlight} style={color ? { backgroundColor: color } : undefined}>{element}</mark>;
+				element = <mark key={`${key}-highlight`} className={styles.richPreviewHighlight} style={highlightReactStyle(color)}>{element}</mark>;
 			}
 			if (mark.type === 'link') {
 				const href = typeof mark.attrs?.href === 'string' ? mark.attrs.href : '';

@@ -335,6 +335,13 @@
   "attachments": {
     "chipLabel": "Attachments"
   },
+  "colorPicker": {
+    "custom": "Custom color",
+    "apply": "Apply",
+    "hue": "Hue",
+    "saturationBrightness": "Saturation and brightness",
+    "hex": "Hex color"
+  },
   "editors": {
     "decrementCountItem": "Decrease count item",
     "incrementCountItem": "Increase count item",

@@ -47,21 +47,32 @@
 	--grid-row-unit: 25px;
 
 	/* ── TipTap multi-color highlight tokens ──────────────────────────────────
-	   Semi-transparent values chosen to be readable on both light and dark
-	   note surfaces without requiring per-theme overrides.  Each theme that
-	   has a very light or very dark background can override individual tokens
-	   via its own variable override block if needed. */
+	   Solid, each with its own text colour, so highlighted text never depends on
+	   the note colour underneath it. applyTheme() recomputes every pair for the
+	   active theme (src/core/highlightColors.ts); these are the light theme's
+	   values, for the moment before it runs. */
 	--hl-default-bg: #f6d452;
 	--hl-default-text: #1f1600;
-	--hl-yellow:  rgba(245, 190,   0, 0.42);
-	--hl-green:   rgba( 40, 200,  80, 0.35);
-	--hl-blue:    rgba( 50, 130, 240, 0.35);
-	--hl-pink:    rgba(230,  60, 150, 0.30);
-	--hl-purple:  rgba(150,  60, 230, 0.28);
-	--hl-orange:  rgba(240, 120,  20, 0.40);
-	--hl-teal:    rgba( 20, 175, 165, 0.35);
-	--hl-red:     rgba(220,  50,  50, 0.32);
-	--hl-lime:    rgba(150, 210,  35, 0.34);
-	--hl-cyan:    rgba( 35, 190, 220, 0.33);
-	--hl-rose:    rgba(235,  90, 115, 0.30);
+	--hl-yellow: #fbe494;
+	--hl-yellow-text: #111827;
+	--hl-green: #b4ecc2;
+	--hl-green-text: #111827;
+	--hl-blue: #b7d3fa;
+	--hl-blue-text: #111827;
+	--hl-pink: #f8c5e0;
+	--hl-pink-text: #111827;
+	--hl-purple: #e2c8f8;
+	--hl-purple-text: #111827;
+	--hl-orange: #f9c9a1;
+	--hl-orange-text: #111827;
+	--hl-teal: #ade3e0;
+	--hl-teal-text: #111827;
+	--hl-red: #f4bdbd;
+	--hl-red-text: #111827;
+	--hl-lime: #dbf0b4;
+	--hl-lime-text: #111827;
+	--hl-cyan: #b6eaf3;
+	--hl-cyan-text: #111827;
+	--hl-rose: #f9ced5;
+	--hl-rose-text: #111827;
 }

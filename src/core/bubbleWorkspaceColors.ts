@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { getTheme, isLightTheme, type ThemeId } from './theme';
 import type { ResolvedNoteColorScheme } from './noteColors';
+import { parseColor, readableTextColor } from './colorContrast';
 
 type WorkspaceBubbleColorTone = 'light' | 'medium' | 'dark';
 
@@ -133,7 +134,34 @@ function resolveReadableTextColor(background: string, preferred: string): string
 	return whiteContrast >= blackContrast ? '#ffffff' : '#111111';
 }
 
+/**
+ * A colour picked in the custom picker, stored as `#rrggbb` beside the named tokens. The server
+ * accepts the same shape (preferencesRouter.js).
+ */
+export function isCustomWorkspaceColor(token: string | null | undefined): token is string {
+	return typeof token === 'string' && /^#[0-9a-f]{6}$/.test(token);
+}
+
+// A custom colour is the colour that was picked, on every theme: unlike a named token there is
+// no family to adapt, and a picked colour that changes when you switch theme isn't the one you
+// picked. The text on it is near-black or white, whichever reads, at 4.5:1 or better.
+function resolveCustomBubbleScheme(themeId: ThemeId, token: string): WorkspaceBubbleColorScheme {
+	const light = isLightTheme(themeId);
+	const cardBackground = token;
+	const textColor = readableTextColor(parseColor(token)!);
+	return {
+		token,
+		cardBackground,
+		headerBackground: mixHex(cardBackground, light ? '#111111' : '#ffffff', light ? 0.05 : 0.06),
+		borderColor: mixHex(cardBackground, light ? '#111111' : '#ffffff', light ? 0.14 : 0.12),
+		textColor,
+		mutedTextColor: mixHex(textColor, cardBackground, 0.32),
+		accentColor: token,
+	};
+}
+
 function resolveWorkspaceBubbleScheme(themeId: ThemeId, token: string): WorkspaceBubbleColorScheme {
+	if (isCustomWorkspaceColor(token)) return resolveCustomBubbleScheme(themeId, token);
 	const theme = getTheme(themeId);
 	const surface = theme.variables['--color-surface'] || '#ffffff';
 	const themeText = theme.variables['--color-text'] || (isLightTheme(themeId) ? '#111111' : '#f3f4f6');
@@ -172,7 +200,7 @@ function resolveWorkspaceBubbleScheme(themeId: ThemeId, token: string): Workspac
 
 function resolveWorkspaceToken(workspaceId: string, colorOverrides?: Readonly<Record<string, string>>): string {
 	const override = colorOverrides?.[workspaceId];
-	if (override && WORKSPACE_COLOR_TOKEN_CONFIGS.has(override)) {
+	if (override && (WORKSPACE_COLOR_TOKEN_CONFIGS.has(override) || isCustomWorkspaceColor(override))) {
 		return override;
 	}
 	// Stable fallback so a workspace keeps the same default family until the user

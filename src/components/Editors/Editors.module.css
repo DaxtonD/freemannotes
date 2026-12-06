@@ -1368,6 +1368,64 @@
 	outline: none;
 }
 
+/* "+": opens the full picker. A colour wheel says "any colour" without a word. */
+.highlightCustomSwatch {
+	display: grid;
+	place-items: center;
+	padding: 0;
+	background: conic-gradient(#f44, #fd4, #4d6, #4ce, #46f, #c4f, #f44);
+	color: #fff;
+	font-size: 18px;
+	font-weight: 700;
+	line-height: 1;
+	text-shadow: 0 0 3px rgba(0, 0, 0, 0.7);
+}
+
+/* The picker in place of the swatches: a fixed width, since the picker has none of its own. */
+.highlightMenuCustom {
+	width: 218px;
+	max-width: calc(100vw - 16px);
+	flex-direction: column;
+	flex-wrap: nowrap;
+	gap: 8px;
+}
+
+.highlightMenuHeader {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.highlightMenuBack {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	font-size: 20px;
+	line-height: 1;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.highlightMenuBack:hover,
+.highlightMenuBack:focus-visible {
+	background: color-mix(in srgb, var(--color-surface-2) 86%, transparent);
+	outline: none;
+}
+
+.highlightMenuTitle {
+	color: var(--color-text);
+	font-size: var(--font-size-xs);
+	font-weight: 600;
+}
+
 .highlightClearButton {
 	width: 100%;
 	margin-top: 2px;
@@ -2607,6 +2665,15 @@
 	background: var(--hl-default-bg);
 	color: var(--hl-default-text);
 	-webkit-text-fill-color: var(--hl-default-text);
+}
+
+/* A link inside a highlight takes the highlight's own measured ink. Otherwise a theme's light-blue
+   link on the yellow default highlight, or any link on a dark custom one, is the one unreadable
+   thing left. The underline still says it's a link. (In card previews the link wraps the mark
+   instead, so the mark's ink already wins there.) */
+.richEditorContent:global(.ProseMirror) mark a {
+	color: inherit;
+	-webkit-text-fill-color: inherit;
 }
 
 .richPreviewHighlight,

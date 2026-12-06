@@ -1,0 +1,138 @@
+/* The colour picker: square, hue strip, then preview / hex / Apply on one row. Fills the width of
+   whatever popover it sits in. */
+
+.picker {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	width: 100%;
+	min-width: 0;
+}
+
+/* Saturation runs left to right, brightness bottom to top, over the pure hue as the base colour. */
+.square {
+	position: relative;
+	height: 120px;
+	border-radius: 8px;
+	background-image:
+		linear-gradient(to top, #000, rgba(0, 0, 0, 0)),
+		linear-gradient(to right, #fff, rgba(255, 255, 255, 0));
+	cursor: crosshair;
+	/* A drag here is the picker's, never a page scroll or a pinch. */
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.squareThumb {
+	position: absolute;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	border: 2px solid #fff;
+	box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.35);
+	transform: translate(-50%, -50%);
+	pointer-events: none;
+}
+
+.hue {
+	position: relative;
+	height: 14px;
+	/* Half a thumb either side, so the thumb at either end isn't cut off. */
+	margin: 2px 9px;
+	border-radius: 7px;
+	background: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
+	cursor: ew-resize;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.hueThumb {
+	position: absolute;
+	top: 50%;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	border: 2px solid #fff;
+	box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.35);
+	transform: translate(-50%, -50%);
+	pointer-events: none;
+}
+
+.square:focus-visible,
+.hue:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+
+.footer {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.preview {
+	flex: 0 0 auto;
+	display: grid;
+	place-items: center;
+	width: 36px;
+	height: 30px;
+	border-radius: 6px;
+	border: 1px solid var(--color-border);
+	font-size: 14px;
+	font-weight: 600;
+	-webkit-text-fill-color: currentColor;
+}
+
+.hexInput,
+.hexText {
+	flex: 1 1 auto;
+	min-width: 0;
+	box-sizing: border-box;
+	height: 30px;
+	padding: 0 8px;
+	border-radius: 6px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 13px;
+	line-height: 30px;
+	color: var(--color-input-text, var(--color-text));
+}
+
+.hexInput {
+	border: 1px solid var(--color-border);
+	background: var(--color-input-bg, var(--color-surface));
+}
+
+.hexInput:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 0;
+}
+
+.hexText {
+	color: var(--color-text-muted, var(--color-text));
+}
+
+.apply {
+	flex: 0 0 auto;
+	height: 30px;
+	padding: 0 12px;
+	border-radius: 6px;
+	border: 1px solid color-mix(in srgb, var(--color-accent) 60%, transparent);
+	background: color-mix(in srgb, var(--color-accent) 20%, var(--color-surface));
+	color: var(--color-text);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.apply:hover,
+.apply:focus-visible {
+	background: color-mix(in srgb, var(--color-accent) 32%, var(--color-surface));
+	outline: none;
+}

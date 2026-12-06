@@ -52,6 +52,9 @@ import { convertToMarkdown, prepareEditorCopyPayload } from '../../core/clipboar
 import { looksLikeWordProcessorHtml, sanitizePastedHtml } from '../../core/pastedHtml';
 import { useI18n } from '../../core/i18n';
 import { useBubbleMenuEnabled } from '../../core/useBubbleMenuPreference';
+import { normalizeHexColor } from '../../core/colorContrast';
+import { highlightReactStyle, readRecentHighlightColors, rememberRecentHighlightColor } from '../../core/highlightColors';
+import { ColorPicker } from '../ColorPicker/ColorPicker';
 import styles from './Editors.module.css';
 
 type RichTextEditorProps = {
@@ -512,8 +515,8 @@ function getTaskItemElementFromTarget(target: EventTarget | null): HTMLElement |
 }
 
 // ── Highlight color palette ────────────────────────────────────────────────
-// Colors are CSS variable references so they automatically respect theme
-// overrides declared in variables.css or per-theme override blocks.
+// Stored as CSS variable references, which applyTheme resolves per theme into a solid colour and
+// a text colour measured against it (core/highlightColors.ts). Custom colours are stored as hex.
 type HighlightColor = { id: string; labelKey: string; previewColor: string; cssVar: string | null };
 const HIGHLIGHT_COLORS: readonly HighlightColor[] = [
 	{ id: 'default', labelKey: 'editors.highlightDefault', previewColor: 'var(--hl-default-bg)', cssVar: null },
@@ -712,6 +715,10 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 	const [tableMenuPosition, setTableMenuPosition] = React.useState<{ top: number; left: number } | null>(null);
 	const [highlightMenuOpen, setHighlightMenuOpen] = React.useState(false);
 	const [highlightMenuPosition, setHighlightMenuPosition] = React.useState<{ top: number; left: number } | null>(null);
+	// The swatches, or the full picker in their place: one at a time, so the menu still fits above
+	// a phone keyboard.
+	const [highlightMenuView, setHighlightMenuView] = React.useState<'swatches' | 'custom'>('swatches');
+	const [recentHighlightColors, setRecentHighlightColors] = React.useState<string[]>(() => readRecentHighlightColors());
 	const [emojiMenuOpen, setEmojiMenuOpen] = React.useState(false);
 	const [emojiMenuPosition, setEmojiMenuPosition] = React.useState<{ top: number; left: number } | null>(null);
 	const [linkMenuOpen, setLinkMenuOpen] = React.useState(false);
@@ -1011,12 +1018,15 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 		openLinkMenu(e.currentTarget);
 	}, [props.applyInlineFormattingToWholeEditor, props.editor, openLinkMenu]);
 
-	const applyHighlightColor = React.useCallback((cssVar: string | null): void => {
+	// A swatch toggles: pressing the colour that's already there takes it off. Apply in the custom
+	// picker passes `toggle: false`, because "apply this colour" never means "remove it".
+	const applyHighlightColor = React.useCallback((cssVar: string | null, options?: { toggle?: boolean }): void => {
+		const toggle = options?.toggle !== false;
 		applyWholeRowInlineCommand(props.editor, props.applyInlineFormattingToWholeEditor === true, (editor) => {
 			const isActive = cssVar === null
 				? Boolean(editor.isActive('highlight')) && !editor.getAttributes('highlight').color
 				: editor.isActive('highlight', { color: cssVar });
-			if (isActive) {
+			if (isActive && toggle) {
 				editor.chain().focus().unsetHighlight().run();
 				return;
 			}
@@ -1125,8 +1135,9 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 		const viewportRight = viewportLeft + viewportWidth;
 		const viewportBottom = viewportTop + viewportHeight;
 		const rect = button.getBoundingClientRect();
-		const menuWidth = 218;
-		const menuHeight = 88;
+		// Measured once it's on screen: the custom picker makes it much taller than the swatches.
+		const menuWidth = Math.max(218, highlightMenuRef.current?.offsetWidth ?? 0);
+		const menuHeight = Math.max(88, highlightMenuRef.current?.offsetHeight ?? 0);
 		const viewportPadding = 8;
 		const left = Math.min(
 			Math.max(viewportLeft + viewportPadding, rect.left),
@@ -1137,7 +1148,7 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 		const top = fitsBelow
 			? preferredTop
 			: Math.max(viewportTop + viewportPadding, rect.top - menuHeight - 8);
-		setHighlightMenuPosition({ top, left });
+		setHighlightMenuPosition((previous) => (previous && previous.top === top && previous.left === left ? previous : { top, left }));
 	}, []);
 	const updateEmojiMenuPosition = React.useCallback((): void => {
 		const button = emojiMenuButtonRef.current;
@@ -1264,6 +1275,20 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 			window.removeEventListener('scroll', handleViewportChange, true);
 		};
 	}, [highlightMenuOpen, updateHighlightMenuPosition]);
+	// Place it again once it's drawn at its real size, and whenever that size changes (swatches to
+	// picker and back), so a menu that opens upward grows upward instead of over its own button.
+	const highlightMenuDrawn = highlightMenuOpen && highlightMenuPosition !== null;
+	React.useLayoutEffect(() => {
+		if (highlightMenuDrawn) updateHighlightMenuPosition();
+	}, [highlightMenuDrawn, highlightMenuView, recentHighlightColors.length, updateHighlightMenuPosition]);
+	// Every way of closing it (a swatch, outside press, Escape, the toolbar folding) lands here, so
+	// it always reopens on the swatches with this device's latest custom colours.
+	React.useEffect(() => {
+		if (highlightMenuOpen) return;
+		setHighlightMenuView('swatches');
+		const latest = readRecentHighlightColors();
+		setRecentHighlightColors((previous) => (previous.join() === latest.join() ? previous : latest));
+	}, [highlightMenuOpen]);
 	React.useEffect(() => {
 		if (!emojiMenuOpen) return;
 		updateEmojiMenuPosition();
@@ -2077,16 +2102,49 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 				? createPortal(
 					<div
 						ref={highlightMenuRef}
-						className={styles.highlightMenu}
-						role="menu"
-						aria-label={t('editors.highlight')}
+						className={`${styles.highlightMenu}${highlightMenuView === 'custom' ? ` ${styles.highlightMenuCustom}` : ''}`}
+						role={highlightMenuView === 'custom' ? 'dialog' : 'menu'}
+						aria-label={highlightMenuView === 'custom' ? t('colorPicker.custom') : t('editors.highlight')}
 						data-freemannotes-editor-toolbar-overlay="true"
 						style={{ position: 'fixed', top: `${highlightMenuPosition.top}px`, left: `${highlightMenuPosition.left}px` }}
 						onPointerDown={stopToolbarPropagation}
 						onMouseDown={stopToolbarPropagation}
 						onClick={stopToolbarPropagation}
 					>
-						{HIGHLIGHT_COLORS.map((color) => (
+						{highlightMenuView === 'custom' ? (
+							<>
+								<div className={styles.highlightMenuHeader}>
+									<button
+										type="button"
+										className={styles.highlightMenuBack}
+										aria-label={t('common.back')}
+										onMouseDown={preventToolbarFocusSteal}
+										onPointerDown={preventToolbarFocusSteal}
+										onClick={() => setHighlightMenuView('swatches')}
+									>
+										<span aria-hidden="true">‹</span>
+									</button>
+									<span className={styles.highlightMenuTitle}>{t('colorPicker.custom')}</span>
+								</div>
+								<ColorPicker
+									initialColor={(() => {
+										const active = props.editor?.getAttributes('highlight').color;
+										return normalizeHexColor(typeof active === 'string' ? active : null) ?? recentHighlightColors[0] ?? null;
+									})()}
+									// A phone's toolbar only exists while the note has focus, and typing
+									// in a text field would take it.
+									allowHexInput={typeof window === 'undefined' || !window.matchMedia?.('(pointer: coarse)').matches}
+									keepFocus
+									applyLabel={t('colorPicker.apply')}
+									onApply={(hex) => {
+										applyHighlightColor(hex, { toggle: false });
+										setRecentHighlightColors(rememberRecentHighlightColor(hex));
+										setHighlightMenuOpen(false);
+									}}
+								/>
+							</>
+						) : null}
+						{highlightMenuView === 'swatches' ? HIGHLIGHT_COLORS.map((color) => (
 							<button
 								key={color.id}
 								type="button"
@@ -2101,21 +2159,55 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 									setHighlightMenuOpen(false);
 								}}
 							/>
-						))}
-						<button
-							type="button"
-							className={styles.highlightClearButton}
-							aria-label={t('editors.highlightClear')}
-							title={t('editors.highlightClear')}
-							onMouseDown={preventToolbarFocusSteal}
-							onPointerDown={preventToolbarFocusSteal}
-							onClick={() => {
-								clearHighlight();
-								setHighlightMenuOpen(false);
-							}}
-						>
-							{t('editors.highlightClear')}
-						</button>
+						)) : null}
+						{highlightMenuView === 'swatches' ? (
+							<>
+								{/* This device's recent custom colours, newest first. A hex code is data, not copy. */}
+								{recentHighlightColors.map((hex) => (
+									<button
+										key={hex}
+										type="button"
+										className={styles.highlightSwatch}
+										aria-label={hex}
+										title={hex}
+										data-highlight-recent={hex}
+										style={{ background: highlightReactStyle(hex)?.backgroundColor }}
+										onMouseDown={preventToolbarFocusSteal}
+										onPointerDown={preventToolbarFocusSteal}
+										onClick={() => {
+											applyHighlightColor(hex);
+											setRecentHighlightColors(rememberRecentHighlightColor(hex));
+											setHighlightMenuOpen(false);
+										}}
+									/>
+								))}
+								<button
+									type="button"
+									className={`${styles.highlightSwatch} ${styles.highlightCustomSwatch}`}
+									aria-label={t('colorPicker.custom')}
+									title={t('colorPicker.custom')}
+									onMouseDown={preventToolbarFocusSteal}
+									onPointerDown={preventToolbarFocusSteal}
+									onClick={() => setHighlightMenuView('custom')}
+								>
+									<span aria-hidden="true">+</span>
+								</button>
+								<button
+									type="button"
+									className={styles.highlightClearButton}
+									aria-label={t('editors.highlightClear')}
+									title={t('editors.highlightClear')}
+									onMouseDown={preventToolbarFocusSteal}
+									onPointerDown={preventToolbarFocusSteal}
+									onClick={() => {
+										clearHighlight();
+										setHighlightMenuOpen(false);
+									}}
+								>
+									{t('editors.highlightClear')}
+								</button>
+							</>
+						) : null}
 					</div>,
 					document.body,
 				)

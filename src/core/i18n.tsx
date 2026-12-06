@@ -372,6 +372,13 @@ const FALLBACK_MESSAGES: Dictionary = {
 		today: 'Today',
 		tomorrow: 'Tomorrow',
 	},
+	colorPicker: {
+		custom: 'Custom color',
+		apply: 'Apply',
+		hue: 'Hue',
+		saturationBrightness: 'Saturation and brightness',
+		hex: 'Hex color',
+	},
 	editors: {
 		// Fallback branch for newly introduced editor dock/formatting labels.
 		// These keys ensure old or failed locale payloads still render readable UI

@@ -27,6 +27,7 @@ import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import * as Y from 'yjs';
 import { byPrefixAndName } from '../../core/byPrefixAndName';
 import type { ChecklistItem } from '../../core/bindings';
+import { highlightReactStyle } from '../../core/highlightColors';
 import { getChecklistCountPrefix, getChecklistCountValue, isChecklistCountItem, normalizeChecklistCountValue } from '../../core/checklistCounts';
 import { applyChecklistDragToItems, buildChecklistCompletedRows, moveChecklistItemToEdge, normalizeChecklistHierarchy, sortCompletedChecklistItemsByRecency, toggleChecklistItemCompleted } from '../../core/checklistHierarchy';
 import { getChecklistDragAxis, getChecklistHorizontalDirection, registerHorizontalSnapHandler, resetChecklistDragAxis } from '../../core/checklistDragState';
@@ -229,7 +230,7 @@ function renderRichPreview(
 			if (mark.type === 'strike') element = <s key={`${key}-strike`}>{element}</s>;
 			if (mark.type === 'highlight') {
 				const color = typeof mark.attrs?.color === 'string' ? mark.attrs.color : undefined;
-				element = <mark key={`${key}-highlight`} className={styles.richPreviewHighlight} style={color ? { backgroundColor: color } : undefined}>{element}</mark>;
+				element = <mark key={`${key}-highlight`} className={styles.richPreviewHighlight} style={highlightReactStyle(color)}>{element}</mark>;
 			}
 			if (mark.type === 'link') {
 				const href = typeof mark.attrs?.href === 'string' ? mark.attrs.href : '';

@@ -2459,17 +2459,95 @@
 
 /* Color-picker popover — rendered via React portal so it escapes sidebar
    overflow clipping. Position is injected as an inline top/left style. */
+/* Fixed width (8 swatches + gaps + padding + border = 213px, PICKER_WIDTH in
+   BubbleWorkspaceColorPicker.tsx), so the custom picker that replaces the swatches
+   has something to fill. */
 .sidebar-bubble-color-picker {
 	position: fixed;
 	z-index: 9999;
-	display: grid;
-	grid-template-columns: repeat(8, 20px);
-	gap: 5px;
+	box-sizing: border-box;
+	width: 213px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
 	padding: 8px;
 	background: var(--color-surface);
 	border: 1px solid var(--color-border);
 	border-radius: 10px;
 	box-shadow: 0 6px 24px rgba(0 0 0 / 0.22), 0 1px 4px rgba(0 0 0 / 0.10);
+	/* Dragging in the custom picker must not scroll the sidebar behind it. */
+	overscroll-behavior: contain;
+}
+
+.sidebar-bubble-color-picker-grid {
+	display: grid;
+	grid-template-columns: repeat(8, 20px);
+	gap: 5px;
+}
+
+.sidebar-bubble-color-picker-custom {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 5px 8px;
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	font-size: 12px;
+	text-align: left;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.sidebar-bubble-color-picker-custom:hover,
+.sidebar-bubble-color-picker-custom:focus-visible {
+	background: color-mix(in srgb, var(--color-surface-2) 86%, transparent);
+	outline: none;
+}
+
+.sidebar-bubble-color-picker-custom.is-selected {
+	border-color: color-mix(in srgb, var(--color-accent) 60%, transparent);
+}
+
+/* A colour wheel until a custom colour is chosen, then that colour. */
+.sidebar-bubble-color-picker-custom-dot {
+	flex: 0 0 auto;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: conic-gradient(#f44, #fd4, #4d6, #4ce, #46f, #c4f, #f44);
+	box-shadow: inset 0 0 0 1px rgba(0 0 0 / 0.15);
+}
+
+.sidebar-bubble-color-picker-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.sidebar-bubble-color-picker-back {
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	font-size: 18px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.sidebar-bubble-color-picker-title {
+	color: var(--color-text);
+	font-size: 12px;
+	font-weight: 600;
 }
 
 .sidebar-bubble-color-picker-swatch {

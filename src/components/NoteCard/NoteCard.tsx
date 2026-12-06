@@ -18,6 +18,7 @@ import {
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import type { ChecklistItem } from '../../core/bindings';
 import { getChecklistCountPrefix, normalizeChecklistCountValue } from '../../core/checklistCounts';
+import { highlightReactStyle } from '../../core/highlightColors';
 import { normalizeChecklistHierarchy, sortCompletedChecklistItemsByRecency, toggleChecklistItemCompleted } from '../../core/checklistHierarchy';
 import { buildCollapsibleHeadingLayout } from '../../core/collapsibleRichHeadings';
 import { getCollapsedRichHeadingPrefsForNoteVersion, getRichHeadingCollapsed, subscribeCollapsedRichHeadingPrefsForNote } from '../../core/collapsibleHeadingPreferences';
@@ -506,7 +507,7 @@ function applyMarks(node: JSONContent, content: React.ReactNode, key: string, al
 		if (mark.type === 'code') result = <code key={`${key}:code:${index}`} className={styles.richInlineCode}>{result}</code>;
 		if (mark.type === 'highlight') {
 			const color = (mark.attrs as { color?: string } | undefined)?.color;
-			result = <mark key={`${key}:highlight:${index}`} className={styles.richHighlight} style={color ? { backgroundColor: color } : undefined}>{result}</mark>;
+			result = <mark key={`${key}:highlight:${index}`} className={styles.richHighlight} style={highlightReactStyle(color)}>{result}</mark>;
 		}
 		if (mark.type === 'link') {
 			const href = getSafeHref((mark.attrs as { href?: unknown } | undefined)?.href);

@@ -425,7 +425,9 @@ function createPreferencesRouter({ prisma, timezone = null, onUserPreferencesCha
 							const normalized = {};
 							for (const [k, v] of Object.entries(colors)) {
 								if (typeof k === 'string' && k.length > 0 && k.length <= 40
-									&& typeof v === 'string' && VALID_BUBBLE_COLOR_TOKENS.has(v)) {
+									// A named token, or a custom colour from the picker as lowercase
+								// #rrggbb (isCustomWorkspaceColor in src/core/bubbleWorkspaceColors.ts).
+								&& typeof v === 'string' && (VALID_BUBBLE_COLOR_TOKENS.has(v) || /^#[0-9a-f]{6}$/.test(v))) {
 									normalized[k] = v;
 								}
 							}
