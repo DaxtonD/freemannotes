@@ -2,13 +2,32 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
-## Unreleased
+## 1.29.0 - 2026-12-05
 
-Landed on `dev`, not yet in a release. Back to taking `App.tsx` apart, one piece at a time.
+The birthday batch: eight things on a list, written on a birthday by somebody who wanted to watch them land. Six of them are here; the last two follow.
+
+### Added
+
+- **A real colour picker, for highlights and for Bubble view's workspace colours.** A "+" after the highlight swatches opens a proper picker: a saturation and brightness square, a hue strip, a hex field on desktop, and a preview of text on the colour in the ink it'll actually get. Colours you mix are kept as one-press swatches on this device. Bubble view's workspace popover has the same picker under its swatches, and a custom bubble colour is exactly the colour you picked, on every theme. Dragging around the square changes nothing until you press Apply, so it's one edit to the note, not four hundred.
+- **More markdown, typed and pasted.** `- [ ] ` and `- [x] ` (and `* [ ] `) now make tasks, where before they made a task list nested inside a bullet, which is a sentence nobody wants to read and a list nobody wants to look at. `[text](https://...)` makes a link as you type the closing bracket (web and email addresses only, never `javascript:`). Pasted markdown now recognises single `*italic*` and `_italic_`, task lines without a dash in front, and `1)` numbering. Everything else (headings, lists, quotes, code, bold, strikethrough, `==highlight==`, dividers) already worked, which we know because there's now a test that types every one of them into the real editor.
+
+### Changed
+
+- **Adding to Documents is one button with three plainly different choices:** Attach a document (PDF, Word, Excel and more, as they are), Take a photo, or Choose a photo (both become a PDF you can mark up). There used to be two near-identical photo buttons leading to two near-identical screens with different step counts, and you had to guess which one was the scanner. Now both photo choices go straight to the camera or gallery and then through the same steps. The page edges are found for you: if there's a page in the photo it gets straightened, if there isn't you keep the whole photo, and "Use the whole photo" / "Straighten the page" switches between the two either way.
+
+### Fixed
+
+- **Highlighted text could be unreadable, depending on your theme and the note's colour.** The highlight colours were see-through tints that borrowed the note's text colour, so what you read was that text over the tint over whatever the note colour happened to be. Measured across all 235 themes and 30 note colours: under the 4.5:1 contrast that counts as readable in 39% of combinations, under 3:1 in 2,753 of them, and as low as 2.28 (yellow, on a red note, in Everforest dark). Every highlight now carries its own text colour, measured against the highlight itself, so the note underneath can't matter any more. The preset colours look exactly as they did on a plain note; they're just solid now. A test checks every preset on every theme, and custom colours across the whole colour space.
+- **Accepting a checklist autocomplete put the cursor at the start of the item.** Type "Eg", accept "Eggs", press Enter, and you got an empty item *above* Eggs. With the cursor at the end of "Eg" it was worse: two items, "Eg" and "gs". The cursor now lands at the end of the accepted text.
+- **The drawing editor's name field was slightly see-through on desktop,** so the app logo showed through it. It's solid now.
+- **The Drawings header in the attachments sheet was spaced differently from Images, Links and Documents.** It isn't any more.
+- **Bubble view thinned out into a trail of lonely bubbles at the bottom.** Bubbles have a floor they can't be placed above (so the important notes sit higher), and for the least important ones that floor was measured against the bottom of the cloud *as it grew*, which put it past the bottom every time, so each one went in entirely below everything else. The floors are now measured against how deep the finished cloud will be. Measured on the same clouds before and after: the bottom bubbles went from 45-155px apart to 9-14px, and the cloud from 30% bubble to 53%, with the important ones still mostly on top.
 
 ### Infrastructure
 
 - The sidebar's Sort menu is out of `App.tsx` and into `src/components/Sidebar/SidebarSortingMenu.tsx`: the three sort orders and their direction flip, Clear sort, and the quick-filter and group-by groups under them. Markup only; every bit of sort and filter state stays in App, which needs it to sort the grid and draw the chips over it. Twenty-one values cross into the component, most of them setters and "which one's active" flags of overlapping types, so each keeps App's exact name on both sides. Three new journeys press every button and check the menu's highlight against the chip that appears over the grid, since a menu wired to the wrong piece of state still highlights *something*. They ran ten times clean against the old code and ten times against the moved one. The first ten-times run against the old code actually lost two of thirty, both at sign-in, both straight after the dev server's file watcher restarted itself, which is the known Windows quirk rather than anything in the menu, so the run was redone instead of the test being trusted. Two long-standing type errors moved with the code, untouched, because a move that also fixes things is a diff nobody can check; they get their own commit. `App.tsx` is at 13,119 lines.
+
+Nothing for Docker or Unraid to do: no new settings, no migration. The one server change lets the preferences endpoint store a custom `#rrggbb` bubble colour alongside the named ones.
 
 ## 1.28.0 - 2026-12-05
 
