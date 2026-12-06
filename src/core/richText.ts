@@ -30,6 +30,7 @@ import {
 import { getDeviceId } from './deviceId';
 import { getExternalLinkRel, getExternalLinkTarget } from './externalLinks';
 import { ReferenceExtension } from './extensions/ReferenceExtension';
+import { MarkdownShortcuts } from './extensions/MarkdownShortcuts';
 
 export const TEXT_NOTE_RICH_FIELD = 'contentRich';
 export const CHECKLIST_ITEM_RICH_FIELD = 'contentRich';
@@ -48,8 +49,14 @@ const markdownParser = new MarkdownIt({
 });
 
 const MEANINGFUL_CLIPBOARD_HTML_PATTERN = /<(p|div|ul|ol|li|strong|b|em|i|a|h1|h2|h3|blockquote|pre|code|table|thead|tbody|tr|th|td|hr)\b/i;
-const MARKDOWN_BLOCK_PATTERN = /(^|\n)(#{1,6}\s|>\s|[-+*]\s|\d+\.\s|```|~~~|\|.+\||\s*[-+*]\s\[[ xX]\]\s)|(^|\n)\s*([-*_])(?:\s*\3){2,}\s*($|\n)/m;
-const MARKDOWN_INLINE_PATTERN = /(\*\*[^*\n][\s\S]*?\*\*|__[^_\n][\s\S]*?__|~~[^~\n][\s\S]*?~~|==[^=\n][\s\S]*?==|`[^`\n]+`|\[[^\]]+\]\([^\)]+\)|!\[[^\]]*\]\([^\)]+\))/;
+// What makes pasted text count as markdown. Block: headings, quotes, bullets, numbered lists with
+// "1." or "1)", code fences, tables, task lines (with or without a leading bullet), and a rule of
+// three or more -, * or _. The rule's backreference used to point at the line-start group instead
+// of the character, so it never actually checked for a real "---" line.
+const MARKDOWN_BLOCK_PATTERN = /(^|\n)(#{1,6}\s|>\s|[-+*]\s|\d+[.)]\s|```|~~~|\|.+\||\s*[-+*]\s\[[ xX]\]\s|\s*\[[ xX]\]\s)|(^|\n)\s*([-*_])(?:\s*\4){2,}\s*($|\n)/m;
+// Inline: bold, strike, highlight, code, links, images, and single * or _ italics with a word
+// boundary on both sides (so "5 * 3 * 2" and snake_case_names don't count).
+const MARKDOWN_INLINE_PATTERN = /(\*\*[^*\n][\s\S]*?\*\*|__[^_\n][\s\S]*?__|~~[^~\n][\s\S]*?~~|==[^=\n][\s\S]*?==|`[^`\n]+`|\[[^\]]+\]\([^\)]+\)|!\[[^\]]*\]\([^\)]+\)|(?:^|[\s(])\*(?=\S)[^*\n]*?\S\*(?=$|[\s).,;:!?])|(?:^|[\s(])_(?=\S)[^_\n]*?\S_(?=$|[\s).,;:!?]))/;
 const CLIPBOARD_BLOCK_SELECTOR = 'p,div,section,article,header,footer,aside,blockquote,pre,ul,ol,li,table,thead,tbody,tfoot,tr,hr,h1,h2,h3,h4,h5,h6';
 const CLIPBOARD_CELL_SELECTOR = 'th,td';
 const MARKDOWN_MARK_PATTERN = /==(?=\S)([\s\S]*?\S)==/g;
@@ -1679,6 +1686,10 @@ export function createRichTextExtensions(args: {
 		}),
 	];
 
+	// Markdown typed as you go that the stock extensions miss: "- [ ] " tasks (full notes only,
+	// checklist rows have no task lists) and [text](url) links (both).
+	extensions.push(MarkdownShortcuts.configure({ taskLists: args.variant === 'full' }));
+
 	if (args.variant === 'full') {
 		extensions.push(
 			TaskList,
@@ -2113,8 +2124,17 @@ export function isMeaningfulClipboardHtml(html: string | null | undefined): bool
 	return MEANINGFUL_CLIPBOARD_HTML_PATTERN.test(String(html ?? '').trim());
 }
 
+/**
+ * Task lines written without a bullet ("[ ] milk", "[x] bread") are common in notes copied from
+ * other apps, but markdown-it-task-lists only recognises them inside a list item. Give them the
+ * "- " it expects.
+ */
+export function normalizeBareMarkdownTaskLines(text: string): string {
+	return text.replace(/^(\s*)\[([ xX])\](?=\s)/gm, '$1- [$2]');
+}
+
 export function renderMarkdownToRichHtml(text: string): string | null {
-	const normalized = String(text ?? '').replace(/\r\n?/g, '\n').trim();
+	const normalized = normalizeBareMarkdownTaskLines(String(text ?? '').replace(/\r\n?/g, '\n').trim());
 	if (!looksLikeMarkdown(normalized)) return null;
 	const rendered = markdownParser.render(normalized).trim();
 	if (rendered.length === 0) return null;
