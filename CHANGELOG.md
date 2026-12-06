@@ -2,6 +2,14 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased
+
+Landed on `dev`, not yet in a release. Back to taking `App.tsx` apart, one piece at a time.
+
+### Infrastructure
+
+- The sidebar's Sort menu is out of `App.tsx` and into `src/components/Sidebar/SidebarSortingMenu.tsx`: the three sort orders and their direction flip, Clear sort, and the quick-filter and group-by groups under them. Markup only; every bit of sort and filter state stays in App, which needs it to sort the grid and draw the chips over it. Twenty-one values cross into the component, most of them setters and "which one's active" flags of overlapping types, so each keeps App's exact name on both sides. Three new journeys press every button and check the menu's highlight against the chip that appears over the grid, since a menu wired to the wrong piece of state still highlights *something*. They ran ten times clean against the old code and ten times against the moved one. The first ten-times run against the old code actually lost two of thirty, both at sign-in, both straight after the dev server's file watcher restarted itself, which is the known Windows quirk rather than anything in the menu, so the run was redone instead of the test being trusted. Two long-standing type errors moved with the code, untouched, because a move that also fixes things is a diff nobody can check; they get their own commit. `App.tsx` is at 13,119 lines.
+
 ## 1.28.0 - 2026-12-05
 
 The release where opening a note stops being a jump cut.

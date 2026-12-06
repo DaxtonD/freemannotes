@@ -5,8 +5,6 @@ src/App.tsx: error TS2345: Argument of type 'Record<string, string | null>' is n
 src/App.tsx: error TS2345: Argument of type 'Record<string, string | null>' is not assignable to parameter of type 'Record<string, NoteColorToken | null>'.
 src/App.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
 src/App.tsx: error TS2352: Conversion of type 'readonly CachedWorkspaceListItem[]' to type 'BubbleWorkspaceInfo[]' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
-src/App.tsx: error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Record<ToggleableSortMode, SortDirection>'.
-src/App.tsx: error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Record<ToggleableSortMode, SortDirection>'.
 src/components/Admin/UserManagementModal.tsx: error TS2339: Property 'title' does not exist on type '{ readonly key: "db"; readonly icon: IconDefinition; readonly label: "Database"; readonly value: string; } | { readonly key: "files"; readonly icon: IconDefinition; readonly label: "Files"; readonly value: string; } | { ...; } | { ...; }'.
 src/components/Editors/DrawingEditor.tsx: error TS2322: Type '{ id: string; version: number; pos: string | null; }[]' is not assignable to type 'LastKnownOrderedElement[] & { id: string; version: number; pos: string | null; }[]'.
 src/components/Editors/DrawingEditor.tsx: error TS2322: Type '{ id: string; version: number; pos: string | null; }[]' is not assignable to type 'LastKnownOrderedElement[] & { id: string; version: number; pos: string | null; }[]'.
@@ -27,6 +25,8 @@ src/components/NoteMedia/WorkspaceImagesGallery.tsx: error TS2339: Property 'thu
 src/components/Share/NoteShareModal.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
 src/components/Share/NoteShareModal.tsx: error TS2345: Argument of type 'string' is not assignable to parameter of type '{ docId: string; permission: NoteShareRole; expiresInDays: ShareExpiryDays; }'.
 src/components/Share/NoteShareModal.tsx: error TS7006: Parameter 'next' implicitly has an 'any' type.
+src/components/Sidebar/SidebarSortingMenu.tsx: error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Record<ToggleableSortMode, SortDirection>'.
+src/components/Sidebar/SidebarSortingMenu.tsx: error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Record<ToggleableSortMode, SortDirection>'.
 src/components/Workspaces/NoteLabelsModal.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
 src/components/Workspaces/NoteLabelsModal.tsx: error TS2722: Cannot invoke an object which is possibly 'undefined'.
 src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2322: Type 'WorkspaceRole | null' is not assignable to type 'WorkspaceRole | undefined'.

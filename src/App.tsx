@@ -325,6 +325,7 @@ import { detectStandaloneDisplayMode, detectIosStandaloneDisplayMode, detectIosS
 import { readSharedWorkspacesPrefetchInformedCache, writeSharedWorkspacesPrefetchInformedCache, readSharedPlacementsCache, writeSharedPlacementsCache, clearSharedPlacementsCache, readActiveWorkspaceSharedPlacementsCache, writeActiveWorkspaceSharedPlacementsCache, clearActiveWorkspaceSharedPlacementsCache } from './core/sharedPlacementsSeedCache';
 import { resolveFlushableWorkspaceIds } from './core/flushableWorkspaces';
 import { SidebarWorkspacesMenu } from './components/Sidebar/SidebarWorkspacesMenu';
+import { SidebarSortingMenu, type SidebarSubmenuNode, type SidebarSubmenuToggle } from './components/Sidebar/SidebarSortingMenu';
 
 type NoteImageModalState = {
 	noteId: string;
@@ -8906,20 +8907,6 @@ export function App(): React.JSX.Element {
 		kind: 'link' | 'group';
 	};
 
-	type SidebarSubmenuNode = {
-		id: string;
-		label: string;
-		kind: 'item' | 'heading' | 'muted' | 'action';
-		color?: string | null;
-		avatar?: string | null;
-	};
-
-	type SidebarSubmenuToggle = {
-		id: string;
-		label: string;
-		items: SidebarSubmenuNode[];
-	};
-
 	// Sidebar structure is intentionally data-driven so desktop + mobile share
 	// the same ordering, labels, and nested disclosure behavior.
 
@@ -11678,110 +11665,29 @@ export function App(): React.JSX.Element {
 									) : null}
 
 									{entry.id === 'sorting' && !sidebarIsCollapsed ? (
-										<div className={`sidebar-submenu-shell${isOpen ? ' is-open' : ''}`}>
-											<div className="sidebar-submenu" aria-hidden={!isOpen}>
-												{sortingPrimaryItems.map((item, index) => {
-													const isActive = activeSortMode === item.id;
-													const isToggleable = isToggleableSortMode(item.id);
-													const displayLabel = isToggleable
-														? `${item.label}`
-														: item.label;
-													return (
-														<button
-															key={item.id}
-															type="button"
-															className={`sidebar-submenu-item${isActive ? ' is-active' : ''}`}
-															onClick={() => {
-																setSidebarView(filterSidebarView);
-																if (isToggleable && isActive) {
-																	// Second tap on an active sortable field flips direction.
-																	setSortDirectionByMode((current) => ({
-																		...current,
-																		[item.id]: current[item.id] === 'asc' ? 'desc' : 'asc',
-																	}));
-																} else {
-																	setActiveSortMode(item.id as NoteSortMode);
-																}
-																if (isMobileViewport) closeMobileSidebar();
-															}}
-															style={{ ['--sidebar-item-index' as const]: index }}
-														>
-															<span className="sidebar-submenu-item-label">{displayLabel}</span>
-															{isToggleable ? <span className="sidebar-sort-direction">{getSortDirectionMarker(sortDirectionByMode[item.id])}</span> : null}
-														</button>
-													);
-												})}
-														<button
-															type="button"
-															className="sidebar-submenu-action"
-															onClick={() => {
-																setSidebarView(filterSidebarView);
-																clearSidebarSortMode();
-																if (isMobileViewport) closeMobileSidebar();
-															}}
-															style={{ ['--sidebar-item-index' as const]: sortingPrimaryItems.length }}
-														>
-															{t('app.sidebarClearSort')}
-														</button>
-												{sortingNestedGroups.map((group, groupIndex) => {
-													const nestedOpen = Boolean(sidebarGroupsOpen[group.id]);
-															const baseIndex = sortingPrimaryItems.length + 1 + groupIndex;
-													return (
-														<div key={group.id} className="sidebar-nested-group">
-															<button
-																type="button"
-																className={`sidebar-submenu-toggle${nestedOpen ? ' is-open' : ''}`}
-																onClick={() => setSidebarGroupsOpen((prev) => ({ ...prev, [group.id]: !Boolean(prev[group.id]) }))}
-																aria-expanded={nestedOpen}
-																style={{ ['--sidebar-item-index' as const]: baseIndex }}
-															>
-																<span className="sidebar-submenu-toggle-icon" aria-hidden="true" />
-																<span className="sidebar-submenu-toggle-label">{group.label}</span>
-															</button>
-															<div className={`sidebar-nested-submenu-shell${nestedOpen ? ' is-open' : ''}`}>
-																<div className="sidebar-nested-submenu" aria-hidden={!nestedOpen}>
-																	{group.items.map((item, itemIndex) => {
-																		const isActive = item.id === 'past-due' || item.id === 'due-soon' || item.id === 'least-accessed' || item.id === 'most-edited'
-																			? activeSidebarFilterItem === item.id
-																				: item.id === 'by-week'
-																					? activeSortGrouping === 'week'
-																					: item.id === 'by-month'
-																						? activeSortGrouping === 'month'
-																				: false;
-																		const className = `${item.kind === 'action' ? 'sidebar-submenu-action' : 'sidebar-submenu-item'}${isActive ? ' is-active' : ''}`;
-																		return (
-																			<button
-																				key={item.id}
-																				type="button"
-																				className={className}
-																				onClick={() => {
-																					setSidebarView(filterSidebarView);
-																					if (item.id === 'clear-filters') {
-																						clearSidebarFilters();
-																					} else if (item.id === 'past-due' || item.id === 'due-soon') {
-																						applySidebarFilterSelection(item.id as SidebarFilterReminderMode);
-																					} else if (item.id === 'least-accessed' || item.id === 'most-edited') {
-																						applySidebarFilterSelection(item.id as SidebarFilterSortMode);
-																					} else if (item.id === 'by-week' || item.id === 'by-month') {
-																						setActiveSortGrouping(item.id === 'by-week' ? 'week' : 'month');
-																					} else if (item.id === 'clear-grouping') {
-																						clearSidebarGrouping();
-																					}
-																					if (isMobileViewport) closeMobileSidebar();
-																				}}
-																				style={{ ['--sidebar-item-index' as const]: itemIndex }}
-																			>
-																				{item.label}
-																			</button>
-																		);
-																	})}
-																</div>
-															</div>
-														</div>
-													);
-												})}
-											</div>
-										</div>
+										<SidebarSortingMenu
+											t={t}
+											isOpen={isOpen}
+											sortingPrimaryItems={sortingPrimaryItems}
+											sortingNestedGroups={sortingNestedGroups}
+											activeSortMode={activeSortMode}
+											setActiveSortMode={setActiveSortMode}
+											sortDirectionByMode={sortDirectionByMode}
+											setSortDirectionByMode={setSortDirectionByMode}
+											activeSidebarFilterItem={activeSidebarFilterItem}
+											activeSortGrouping={activeSortGrouping}
+											setActiveSortGrouping={setActiveSortGrouping}
+											sidebarGroupsOpen={sidebarGroupsOpen}
+											setSidebarGroupsOpen={setSidebarGroupsOpen}
+											setSidebarView={setSidebarView}
+											filterSidebarView={filterSidebarView}
+											isMobileViewport={isMobileViewport}
+											closeMobileSidebar={closeMobileSidebar}
+											clearSidebarSortMode={clearSidebarSortMode}
+											clearSidebarFilters={clearSidebarFilters}
+											clearSidebarGrouping={clearSidebarGrouping}
+											applySidebarFilterSelection={applySidebarFilterSelection}
+										/>
 									) : null}
 								</div>
 							);
