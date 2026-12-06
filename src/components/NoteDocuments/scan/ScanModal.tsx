@@ -1,7 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowsRotate, faBolt, faCamera, faCheck, faChevronLeft, faChevronRight, faPlus, faRotateRight, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faArrowsRotate, faBolt, faCheck, faChevronLeft, faChevronRight, faPlus, faRotateRight, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { useI18n } from '../../../core/i18n';
 import {
 	applyScanFilter,
@@ -64,6 +64,8 @@ type ScanStep = 'capture' | 'crop' | 'clean' | 'pages';
 type ScanPage = ScanPageImage & {
 	id: string;
 	previewUrl: string;
+	/** A straightened page rather than a whole photo, for the thumbnail and the default file name. */
+	straightened: boolean;
 };
 
 type Draft = {
@@ -72,6 +74,8 @@ type Draft = {
 	previewUrl: string;
 	quad: Quad;
 	detected: boolean;
+	/** The page the edge finder found, kept so "Straighten the page" can go back to it. */
+	pageQuad: Quad | null;
 	adjustments: ScanAdjustments;
 };
 
@@ -80,13 +84,24 @@ type ScanModalProps = {
 	onSave: (file: File) => Promise<void> | void;
 	defaultTitle?: string;
 	/**
-	 * 'document' straightens and cleans up a photographed page. 'photo' keeps the picture as it
-	 * was taken — a snap of a wall or a bit of plant has no edges to find and no page to flatten,
-	 * and running it through the document pipeline would wreck it. Everything after that is shared:
-	 * several photos go into one PDF, which then gets the full markup toolset.
+	 * Where the photos come from, which is the only thing that differs between the two ways in.
+	 * 'camera' is this scanner's own camera; 'library' is a photo picked before the scanner even
+	 * opened (`initialFile`), and "add another page" picks another. What happens to the photo is
+	 * the same either way: if the edge finder sees a page it gets straightened and cleaned up, and
+	 * if it doesn't, the whole photo is kept in colour, with a button to switch either way.
+	 *
+	 * This used to be split by what the photo WAS instead ('document' vs 'photo'), as two flows
+	 * that each offered both the camera and the gallery, with three steps in one and four in the
+	 * other. Two near-identical screens with different step counts is exactly what read as
+	 * confusing.
 	 */
-	mode?: 'document' | 'photo';
+	source: 'camera' | 'library';
+	initialFile?: File | null;
 };
+
+function isFullFrame(quad: Quad, width: number, height: number): boolean {
+	return fullFrameQuad(width, height).every((corner, index) => corner.x === quad[index].x && corner.y === quad[index].y);
+}
 
 function canvasFor(width: number, height: number): HTMLCanvasElement {
 	const canvas = document.createElement('canvas');
@@ -174,7 +189,7 @@ const stopEvent = (event: React.SyntheticEvent): void => event.stopPropagation()
 
 export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 	const { t } = useI18n();
-	const isPhotoMode = props.mode === 'photo';
+	const isCameraSource = props.source === 'camera';
 	const [pages, setPages] = React.useState<readonly ScanPage[]>([]);
 	const [draft, setDraft] = React.useState<Draft | null>(null);
 	const [step, setStep] = React.useState<ScanStep>('capture');
@@ -198,7 +213,6 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 	const previewTokenRef = React.useRef(0);
 	const pagesRef = React.useRef<readonly ScanPage[]>([]);
 	pagesRef.current = pages;
-	const isCoarsePointer = React.useMemo(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches, []);
 
 	React.useEffect(() => () => {
 		// Object URLs outlive the component unless they're let go of.
@@ -252,25 +266,25 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 		try {
 			const bitmap = await decodePhoto(file, maxWorkingSide());
 			const image = drawToImageData(bitmap, bitmap.width, bitmap.height);
-			if (isPhotoMode) {
-				// Whole frame, in colour, no detection pass at all. Brightness and contrast are still
-				// on the next step, which is the one adjustment a dark site photo genuinely wants.
-				bitmap.close?.();
-				const fullFrame = fullFrameQuad(image.width, image.height);
-				const photoBlob = await imageDataToBlob(image, 0.9);
-				setDraft({ image, previewUrl: URL.createObjectURL(photoBlob), quad: fullFrame, detected: false, adjustments: PHOTO_ADJUSTMENTS });
-				setStep('clean');
-				return;
-			}
 			// Edges are found on a small copy, drawn from the same decoded photo rather than by
 			// copying the working image again: faster, and one fewer picture in memory at once.
 			const detectScale = Math.min(1, DETECTION_SIDE / Math.max(bitmap.width, bitmap.height));
 			const small = drawToImageData(bitmap, Math.max(8, Math.round(bitmap.width * detectScale)), Math.max(8, Math.round(bitmap.height * detectScale)));
 			bitmap.close?.();
 			const found = detectDocumentQuad(toGrayscale(small));
-			const quad = scaleQuad(found.quad, image.width / small.width, image.height / small.height);
+			const pageQuad = found.detected ? scaleQuad(found.quad, image.width / small.width, image.height / small.height) : null;
 			const photoBlob = await imageDataToBlob(image, 0.9);
-			setDraft({ image, previewUrl: URL.createObjectURL(photoBlob), quad, detected: found.detected, adjustments: DEFAULT_SCAN_ADJUSTMENTS });
+			// A page it can see: straighten it and clean it up in black and white. Nothing it can see
+			// (a wall, a site photo, a bit of plant): keep the whole picture in colour, which the
+			// document treatment would wreck. Either is one button away on the next step.
+			setDraft({
+				image,
+				previewUrl: URL.createObjectURL(photoBlob),
+				quad: pageQuad ?? fullFrameQuad(image.width, image.height),
+				detected: found.detected,
+				pageQuad,
+				adjustments: pageQuad ? DEFAULT_SCAN_ADJUSTMENTS : PHOTO_ADJUSTMENTS,
+			});
 			setStep('crop');
 		} catch (readError) {
 			console.error('[scan] could not read that photo', readError);
@@ -286,6 +300,19 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 		if (file) await ingestPhoto(file);
 	};
 
+	// The photo picked from the gallery before this opened. Picked by the chooser rather than by a
+	// button in here, because only a tap can open the picker and the chooser's tap is the one the
+	// person just made; asking for a second tap inside the scanner is the duplicated step this
+	// replaced. Read once: React StrictMode runs effects twice in development, and two reads would
+	// decode the photo twice and leak the first preview.
+	const initialFileReadRef = React.useRef(false);
+	React.useEffect(() => {
+		if (initialFileReadRef.current || !props.initialFile) return;
+		initialFileReadRef.current = true;
+		void ingestPhoto(props.initialFile);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
 	// The camera runs only while the capture step is on screen: a live stream is expensive, and
 	// leaving one running behind the crop and clean-up steps is what makes phones feel hot.
 	const stopCamera = React.useCallback((): void => {
@@ -298,7 +325,8 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 	}, []);
 
 	React.useEffect(() => {
-		if (step !== 'capture' || cameraBlocked) {
+		// The gallery way in never runs the camera, not even for a moment.
+		if (step !== 'capture' || cameraBlocked || !isCameraSource) {
 			stopCamera();
 			return undefined;
 		}
@@ -328,7 +356,7 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 			cancelled = true;
 			stopCamera();
 		};
-	}, [cameraBlocked, step, stopCamera, t]);
+	}, [cameraBlocked, isCameraSource, step, stopCamera, t]);
 
 	React.useEffect(() => {
 		const video = videoRef.current;
@@ -371,12 +399,21 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 		setBusy('working');
 		try {
 			const rotated = rotateImage(draft.image);
-			const turned = draft.quad.map((corner) => ({ x: draft.image.height - 1 - corner.y, y: corner.x }));
+			// The found page turns with the photo, or "Straighten the page" would put the corners
+			// back where the page was before the turn.
+			const turnQuad = (quad: Quad): Quad => {
+				const turned = quad.map((corner) => ({ x: draft.image.height - 1 - corner.y, y: corner.x }));
+				return [turned[3], turned[0], turned[1], turned[2]] as Quad;
+			};
 			const photoBlob = await imageDataToBlob(rotated, 0.9);
 			URL.revokeObjectURL(draft.previewUrl);
+			// A whole photo stays a whole photo after the turn (the formula above lands a pixel
+			// short of the new edges, which would read as "cropped").
+			const wasWhole = isFullFrame(draft.quad, draft.image.width, draft.image.height);
 			updateDraft({
 				image: rotated,
-				quad: [turned[3], turned[0], turned[1], turned[2]] as Quad,
+				quad: wasWhole ? fullFrameQuad(rotated.width, rotated.height) : turnQuad(draft.quad),
+				pageQuad: draft.pageQuad ? turnQuad(draft.pageQuad) : null,
 				previewUrl: URL.createObjectURL(photoBlob),
 			});
 		} catch (rotateError) {
@@ -396,12 +433,14 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 			const warped = warpQuadToRectangle(draft.image, draft.quad, size.width, size.height);
 			const cleaned = applyScanFilter(warped, draft.adjustments);
 			const blob = await imageDataToBlob(cleaned);
+			const straightened = !isFullFrame(draft.quad, draft.image.width, draft.image.height);
 			setPages((current) => [...current, {
 				id: `${Date.now()}-${current.length}`,
 				blob,
 				width: cleaned.width,
 				height: cleaned.height,
 				previewUrl: URL.createObjectURL(blob),
+				straightened,
 			}]);
 			discardDraft();
 			setStep('pages');
@@ -433,12 +472,19 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 		});
 	};
 
+	// "Scan" when any page was straightened, "Photo" when they were all kept whole.
+	const defaultTitle = t(pages.some((page) => page.straightened) ? 'scan.defaultTitle' : 'scan.photoDefaultTitle');
+
+	// The gallery has no shutter, so wherever the camera way in would go back to the camera, this
+	// way in opens the picker instead.
+	const pickFromLibrary = (): void => inputRef.current?.click();
+
 	const save = async (): Promise<void> => {
 		if (pages.length === 0) return;
 		setBusy('saving');
 		setError(null);
 		try {
-			const file = await buildScanPdf(pages, title || t(isPhotoMode ? 'scan.photoDefaultTitle' : 'scan.defaultTitle'));
+			const file = await buildScanPdf(pages, title || defaultTitle);
 			await props.onSave(file);
 			props.onClose();
 		} catch (saveError) {
@@ -458,17 +504,18 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 		</button>
 	);
 
-	const stepNumber = isPhotoMode
-		? (step === 'capture' ? 1 : step === 'clean' ? 2 : 3)
-		: (step === 'capture' ? 1 : step === 'crop' ? 2 : step === 'clean' ? 3 : 4);
-	const stepTotal = isPhotoMode ? '3' : '4';
+	// The same steps either way in; the gallery just has no shutter step in front of them.
+	const stepOrder: readonly ScanStep[] = isCameraSource ? ['capture', 'crop', 'clean', 'pages'] : ['crop', 'clean', 'pages'];
+	const stepNumber = Math.max(1, stepOrder.indexOf(step) + 1);
+	const stepTotal = String(stepOrder.length);
 	const stepTitle = step === 'capture'
-		? t(isPhotoMode ? 'scan.photoStepCapture' : 'scan.stepCapture')
+		? t(isCameraSource ? 'scan.stepCapture' : 'scan.libraryTitle')
 		: step === 'crop'
 			? t('scan.stepCrop')
 			: step === 'clean'
-				? t(isPhotoMode ? 'scan.photoStepClean' : 'scan.stepClean')
+				? t('scan.stepClean')
 				: t('scan.stepPages');
+	const draftIsWholePhoto = draft ? isFullFrame(draft.quad, draft.image.width, draft.image.height) : false;
 
 	const body = ((): React.ReactNode => {
 		if (step === 'crop' && draft) {
@@ -516,7 +563,11 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 							/>
 						))}
 					</div>
-					<p className={styles.hint}>{draft.detected ? t('scan.detectedHint') : t('scan.notDetectedHint')}</p>
+					<p className={styles.hint}>
+						{draftIsWholePhoto
+							? t(draft.pageQuad ? 'scan.wholePhotoChosenHint' : 'scan.wholePhotoHint')
+							: draft.detected ? t('scan.detectedHint') : t('scan.notDetectedHint')}
+					</p>
 				</>
 			);
 		}
@@ -563,7 +614,7 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 				<ul className={styles.pages}>
 					{pages.map((page, index) => (
 						<li key={page.id} className={styles.pageCard}>
-							<img className={`${styles.pageThumb}${isPhotoMode ? ` ${styles.pageThumbPhoto}` : ''}`} src={page.previewUrl} alt="" />
+							<img className={`${styles.pageThumb}${page.straightened ? '' : ` ${styles.pageThumbPhoto}`}`} src={page.previewUrl} alt="" />
 							<span className={styles.pageNumber}>{index + 1}</span>
 							<div className={styles.pageActions}>
 								<button type="button" className={styles.iconButton} onClick={() => movePage(index, -1)} disabled={index === 0} aria-label={t('scan.movePageBack')}>
@@ -582,7 +633,7 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 			);
 		}
 
-		if (!cameraBlocked) {
+		if (isCameraSource && !cameraBlocked) {
 			return (
 				<div className={styles.cameraViewport}>
 					<video ref={videoRef} className={styles.cameraVideo} autoPlay muted playsInline onCanPlay={() => setCameraReady(true)} />
@@ -636,10 +687,14 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 				</div>
 			);
 		}
+		// The gallery way in (or a camera that wouldn't start): nothing to show but a prompt, or
+		// "reading" while the photo picked in the chooser is decoded.
 		return (
 			<div className={styles.empty}>
-				<p className={styles.emptyTitle}>{pages.length > 0 ? t('scan.captureAnother') : t('scan.emptyTitle')}</p>
-				<p className={styles.emptyBody}>{isCoarsePointer ? t('scan.emptyBodyMobile') : t('scan.emptyBodyDesktop')}</p>
+				<p className={styles.emptyTitle}>
+					{busy === 'reading' ? t('scan.reading') : pages.length > 0 ? t('scan.captureAnother') : t('scan.libraryTitle')}
+				</p>
+				<p className={styles.emptyBody}>{t('scan.emptyBodyDesktop')}</p>
 			</div>
 		);
 	})();
@@ -653,14 +708,13 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 							{t('scan.backToPages').replace('{n}', String(pages.length))}
 						</button>
 					) : null}
-					<button type="button" className={styles.secondaryButton} onClick={() => inputRef.current?.click()} disabled={busy !== null}>
-						<FontAwesomeIcon icon={faPlus} />
-						<span>{t('scan.useFile')}</span>
-					</button>
-					{cameraBlocked ? (
-						<button type="button" className={styles.primaryButton} onClick={() => inputRef.current?.click()} disabled={busy !== null}>
-							<FontAwesomeIcon icon={busy === 'reading' ? faArrowsRotate : faCamera} spin={busy === 'reading'} />
-							<span>{busy === 'reading' ? t('scan.reading') : t('scan.capture')}</span>
+					{/* The camera way in has its shutter in the viewport and nothing else here; the
+					    gallery was a separate choice on the way in. Only a camera that won't start
+					    (no permission, no camera) falls back to picking a photo. */}
+					{!isCameraSource || cameraBlocked ? (
+						<button type="button" className={styles.primaryButton} onClick={pickFromLibrary} disabled={busy !== null}>
+							<FontAwesomeIcon icon={busy === 'reading' ? faArrowsRotate : faPlus} spin={busy === 'reading'} />
+							<span>{busy === 'reading' ? t('scan.reading') : t(isCameraSource ? 'scan.chooseInstead' : 'scan.libraryTitle')}</span>
 						</button>
 					) : null}
 				</>
@@ -669,9 +723,46 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 		if (step === 'crop') {
 			return (
 				<>
-					<button type="button" className={styles.secondaryButton} onClick={() => { discardDraft(); setStep(pages.length > 0 ? 'pages' : 'capture'); }} disabled={busy !== null}>
-						{t('scan.retake')}
+					<button
+						type="button"
+						className={styles.secondaryButton}
+						onClick={() => {
+							discardDraft();
+							if (isCameraSource) {
+								setStep(pages.length > 0 ? 'pages' : 'capture');
+								return;
+							}
+							setStep(pages.length > 0 ? 'pages' : 'capture');
+							pickFromLibrary();
+						}}
+						disabled={busy !== null}
+					>
+						{t(isCameraSource ? 'scan.retake' : 'scan.chooseAnother')}
 					</button>
+					{/* Page or photo, either way: back to the page the edge finder saw, or out to the
+					    whole picture (in colour, which is what a photo wants). Only offered as
+					    "straighten" when there was a page to go back to. */}
+					{draftIsWholePhoto ? (
+						draft?.pageQuad ? (
+							<button
+								type="button"
+								className={styles.secondaryButton}
+								onClick={() => updateDraft({ quad: draft.pageQuad as Quad, adjustments: DEFAULT_SCAN_ADJUSTMENTS })}
+								disabled={busy !== null}
+							>
+								{t('scan.straightenPage')}
+							</button>
+						) : null
+					) : draft ? (
+						<button
+							type="button"
+							className={styles.secondaryButton}
+							onClick={() => updateDraft({ quad: fullFrameQuad(draft.image.width, draft.image.height), adjustments: PHOTO_ADJUSTMENTS })}
+							disabled={busy !== null}
+						>
+							{t('scan.useWholePhoto')}
+						</button>
+					) : null}
 					<button type="button" className={styles.secondaryButton} onClick={() => void rotateDraft()} disabled={busy !== null}>
 						<FontAwesomeIcon icon={busy === 'working' ? faArrowsRotate : faRotateRight} spin={busy === 'working'} />
 						<span>{t('scan.rotate')}</span>
@@ -686,20 +777,11 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 		if (step === 'clean') {
 			return (
 				<>
-					{/* Document mode steps back to the crop, which still holds the draft. Photo mode has
-					    no step in between, so Back means "use a different photo" — and it has to drop
-					    the draft on the way out, or its preview blob URL is leaked. */}
+					{/* Back to the crop step, which still holds the draft. Every photo goes through it now. */}
 					<button
 						type="button"
 						className={styles.secondaryButton}
-						onClick={() => {
-							if (!isPhotoMode) {
-								setStep('crop');
-								return;
-							}
-							discardDraft();
-							setStep(pages.length > 0 ? 'pages' : 'capture');
-						}}
+						onClick={() => setStep('crop')}
 						disabled={busy !== null}
 					>
 						<FontAwesomeIcon icon={faChevronLeft} />
@@ -716,9 +798,20 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 			<>
 				<label className={styles.titleField}>
 					<span>{t('scan.titleLabel')}</span>
-					<input type="text" value={title} placeholder={t(isPhotoMode ? 'scan.photoDefaultTitle' : 'scan.defaultTitle')} onChange={(event) => setTitle(event.target.value)} />
+					<input type="text" value={title} placeholder={defaultTitle} onChange={(event) => setTitle(event.target.value)} />
 				</label>
-				<button type="button" className={styles.secondaryButton} onClick={() => setStep('capture')} disabled={busy !== null}>
+				<button
+					type="button"
+					className={styles.secondaryButton}
+					onClick={() => {
+						if (isCameraSource) {
+							setStep('capture');
+							return;
+						}
+						pickFromLibrary();
+					}}
+					disabled={busy !== null}
+				>
 					<FontAwesomeIcon icon={faPlus} />
 					<span>{t('scan.captureAnother')}</span>
 				</button>
@@ -745,12 +838,12 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 			onWheel={stopEvent}
 			onScroll={stopEvent}
 		>
-			<section className={styles.dialog} role="dialog" aria-modal="true" aria-label={t(isPhotoMode ? 'scan.photoTitle' : 'scan.title')}>
+			<section className={styles.dialog} role="dialog" aria-modal="true" aria-label={t(isCameraSource ? 'scan.cameraTitle' : 'scan.libraryTitle')}>
 				<header className={styles.header}>
 					<div className={styles.headerCopy}>
 						<p className={styles.stepLine}>{t('scan.stepOf').replace('{n}', String(stepNumber)).replace('{total}', stepTotal)}</p>
 						<h2 className={styles.title}>{stepTitle}</h2>
-						<p className={styles.subtitle}>{pages.length > 0 ? t('scan.pageCount').replace('{n}', String(pages.length)) : t(isPhotoMode ? 'scan.photoSubtitle' : 'scan.subtitle')}</p>
+						<p className={styles.subtitle}>{pages.length > 0 ? t('scan.pageCount').replace('{n}', String(pages.length)) : t('scan.subtitle')}</p>
 					</div>
 					<button type="button" className={styles.iconButton} onClick={props.onClose} aria-label={t('common.close')} title={t('common.close')}>
 						<FontAwesomeIcon icon={faXmark} />
@@ -767,7 +860,6 @@ export function ScanModal(props: ScanModalProps): React.JSX.Element | null {
 					ref={inputRef}
 					type="file"
 					accept="image/*"
-					{...(isCoarsePointer && !isPhotoMode ? { capture: 'environment' as const } : {})}
 					className={styles.hiddenInput}
 					onChange={(event) => void handlePhotoChosen(event)}
 					tabIndex={-1}

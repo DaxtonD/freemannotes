@@ -366,9 +366,12 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 	const [busyId, setBusyId] = React.useState<string | null>(null);
 	const [viewerDocument, setViewerDocument] = React.useState<NoteDocumentRecord | null>(null);
 	const [versionsDocument, setVersionsDocument] = React.useState<NoteDocumentRecord | null>(null);
-	const [scanOpen, setScanOpen] = React.useState<'document' | 'photo' | null>(null);
-	// The three ways to add a document (upload, scan, photo to mark up), shown under the header.
+	// The scanner, opened from the camera or with a photo already picked from the gallery.
+	const [scanOpen, setScanOpen] = React.useState<{ source: 'camera' | 'library'; initialFile: File | null } | null>(null);
+	// The three ways to add a document (upload a file, take a photo, choose a photo), shown under
+	// the header.
 	const [addChooserOpen, setAddChooserOpen] = React.useState(false);
+	const photoInputRef = React.useRef<HTMLInputElement | null>(null);
 	const [textViewerDocument, setTextViewerDocument] = React.useState<NoteDocumentRecord | null>(null);
 	// Documents open as a list by default: for files, name/type/size reads better than a preview.
 	const [viewMode, toggleViewMode] = usePanelViewMode(PANEL_VIEW_MODE_STORAGE_KEYS.documents, 'list');
@@ -637,16 +640,33 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 								tabIndex={-1}
 								aria-hidden="true"
 							/>
+							<input
+								ref={photoInputRef}
+								type="file"
+								accept="image/*"
+								className={styles.hiddenInput}
+								onChange={(event) => {
+									const file = (event.target.files || [])[0] ?? null;
+									event.target.value = '';
+									if (file) setScanOpen({ source: 'library', initialFile: file });
+								}}
+								tabIndex={-1}
+								aria-hidden="true"
+							/>
 						</>
 					) : null}
 				</div>
 			</div>
 			{canAdd && addChooserOpen ? (
 				<div className={styles.addChooser} role="group" aria-label={t('documents.addChooserLabel')}>
+					{/* Split by where the file comes from, not by what it is. A taken or chosen photo goes
+					    through the same scanner either way, which straightens a page it can see and
+					    keeps anything else whole. "Choose a photo" opens the gallery from this tap
+					    directly, so the scanner opens with the photo already in it. */}
 					{([
 						{ key: 'upload', icon: faFileArrowUp, title: t('documents.addUpload'), body: t('documents.addUploadBody'), run: () => inputRef.current?.click() },
-						{ key: 'scan', icon: faCamera, title: t('documents.addScan'), body: t('documents.addScanBody'), run: () => setScanOpen('document') },
-						{ key: 'photo', icon: faImage, title: t('documents.addPhoto'), body: t('documents.addPhotoBody'), run: () => setScanOpen('photo') },
+						{ key: 'take', icon: faCamera, title: t('documents.addTakePhoto'), body: t('documents.addTakePhotoBody'), run: () => setScanOpen({ source: 'camera', initialFile: null }) },
+						{ key: 'choose', icon: faImage, title: t('documents.addChoosePhoto'), body: t('documents.addChoosePhotoBody'), run: () => photoInputRef.current?.click() },
 					] as const).map((choice) => (
 						<button
 							key={choice.key}
@@ -696,7 +716,8 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 			{scanOpen ? (
 				<React.Suspense fallback={null}>
 					<ScanModal
-						mode={scanOpen}
+						source={scanOpen.source}
+						initialFile={scanOpen.initialFile}
 						onClose={() => setScanOpen(null)}
 						onSave={async (file) => {
 							if (!authUserId || !docId) return;
