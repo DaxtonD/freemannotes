@@ -859,7 +859,7 @@
     "addTakePhoto": "Take a photo",
     "addTakePhotoBody": "Becomes a PDF you can mark up.",
     "addChoosePhoto": "Choose a photo",
-    "addChoosePhotoBody": "From your gallery, the same way: pages straightened, anything else kept whole."
+    "addChoosePhotoBody": "From your gallery. Becomes a PDF you can mark up."
   },
   "scan": {
     "subtitle": "Pages get straightened and cleaned up, anything else is kept whole. Several photos make one PDF.",

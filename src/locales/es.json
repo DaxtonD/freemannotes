@@ -859,7 +859,7 @@
     "addTakePhoto": "Hacer una foto",
     "addTakePhotoBody": "Se convierte en un PDF para anotar.",
     "addChoosePhoto": "Elegir una foto",
-    "addChoosePhotoBody": "De tu galería, igual: las páginas se enderezan y lo demás se queda entero."
+    "addChoosePhotoBody": "De tu galería. Se convierte en un PDF para anotar."
   },
   "scan": {
     "subtitle": "Las páginas se enderezan y se limpian; lo demás se queda entero. Varias fotos forman un solo PDF.",
