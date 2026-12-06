@@ -92,7 +92,10 @@ export function SidebarSortingMenu({
 			<div className="sidebar-submenu" aria-hidden={!isOpen}>
 				{sortingPrimaryItems.map((item, index) => {
 					const isActive = activeSortMode === item.id;
-					const isToggleable = isToggleableSortMode(item.id);
+					// Kept as the narrowed id rather than a boolean, so the direction table can be
+					// indexed by it without TypeScript losing track of which modes have a direction.
+					const toggleableMode = isToggleableSortMode(item.id) ? item.id : null;
+					const isToggleable = toggleableMode !== null;
 					const displayLabel = isToggleable
 						? `${item.label}`
 						: item.label;
@@ -103,11 +106,11 @@ export function SidebarSortingMenu({
 							className={`sidebar-submenu-item${isActive ? ' is-active' : ''}`}
 							onClick={() => {
 								setSidebarView(filterSidebarView);
-								if (isToggleable && isActive) {
+								if (toggleableMode && isActive) {
 									// Second tap on an active sortable field flips direction.
 									setSortDirectionByMode((current) => ({
 										...current,
-										[item.id]: current[item.id] === 'asc' ? 'desc' : 'asc',
+										[toggleableMode]: current[toggleableMode] === 'asc' ? 'desc' : 'asc',
 									}));
 								} else {
 									setActiveSortMode(item.id as NoteSortMode);
@@ -117,7 +120,7 @@ export function SidebarSortingMenu({
 							style={{ ['--sidebar-item-index' as const]: index }}
 						>
 							<span className="sidebar-submenu-item-label">{displayLabel}</span>
-							{isToggleable ? <span className="sidebar-sort-direction">{getSortDirectionMarker(sortDirectionByMode[item.id])}</span> : null}
+							{toggleableMode ? <span className="sidebar-sort-direction">{getSortDirectionMarker(sortDirectionByMode[toggleableMode])}</span> : null}
 						</button>
 					);
 				})}

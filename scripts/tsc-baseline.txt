@@ -25,8 +25,6 @@ src/components/NoteMedia/WorkspaceImagesGallery.tsx: error TS2339: Property 'thu
 src/components/Share/NoteShareModal.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
 src/components/Share/NoteShareModal.tsx: error TS2345: Argument of type 'string' is not assignable to parameter of type '{ docId: string; permission: NoteShareRole; expiresInDays: ShareExpiryDays; }'.
 src/components/Share/NoteShareModal.tsx: error TS7006: Parameter 'next' implicitly has an 'any' type.
-src/components/Sidebar/SidebarSortingMenu.tsx: error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Record<ToggleableSortMode, SortDirection>'.
-src/components/Sidebar/SidebarSortingMenu.tsx: error TS7053: Element implicitly has an 'any' type because expression of type 'string' can't be used to index type 'Record<ToggleableSortMode, SortDirection>'.
 src/components/Workspaces/NoteLabelsModal.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
 src/components/Workspaces/NoteLabelsModal.tsx: error TS2722: Cannot invoke an object which is possibly 'undefined'.
 src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2322: Type 'WorkspaceRole | null' is not assignable to type 'WorkspaceRole | undefined'.
