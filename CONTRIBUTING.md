@@ -32,6 +32,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [14. Sync Timing Probe](#14-sync-timing-probe)
 - [Documents and Uploaded Files](#documents-and-uploaded-files)
 - [Switching Workspaces One-Handed](#switching-workspaces-one-handed)
+- [Opening a Note: the Card-to-Editor Grow](#opening-a-note-the-card-to-editor-grow)
 - [Notifications, the Inbox and the Bell](#notifications-the-inbox-and-the-bell)
 - [Custom Drawing Libraries](#custom-drawing-libraries)
 - [Reporting a Layout Bug](#reporting-a-layout-bug)
@@ -1174,6 +1175,26 @@ Bubble view, and the whole layout is CSS in `layout.css`:
 - **A switch no longer ends the preload for the session.** It cancels it, and the preload resumes 5 s
   later with `{ resume: true }`, skipping workspaces it already finished this session. A workspace
   only counts as finished once it has its snapshot.
+
+## Opening a Note: the Card-to-Editor Grow
+
+`src/components/Motion/noteEditorMorph.ts` grows a card into the editor and shrinks it back. Read
+its header before changing it. The rules that matter:
+
+- **The editor never animates.** A viewport-sized surface div, animated with `clip-path: inset()`
+  from the card's rect to the panel's, does the moving. The editor hides until the surface lands,
+  then fades in. Don't make the open wait on the editor, and don't keep an editor mounted after
+  close for an exit animation.
+- **The open starts at the selection,** from an App layout effect (`noteMorphSelectionChanged`),
+  because App loads the open note's document asynchronously and the editor mounts a frame or more
+  later. While the open plays, App's loading placeholder is see-through. When the editor mounts it
+  claims the open and the surface re-aims at the real panel.
+- **The close starts from the editor's unmount,** so every way of closing gets it, Back included.
+  The cleanup waits a microtask and checks whether the panel is still on the page. If it is, that
+  was React StrictMode's rehearsal or the same editor switching notes, not a close.
+- **Cards are found by `[data-note-id]` / `[data-note-card]`.** A note opened from anywhere else
+  grows from the centre. An editor that doesn't take part (drawings) must call `useDismissNoteMorph`,
+  or a surface could be left on screen.
 
 ## Notifications, the Inbox and the Bell
 

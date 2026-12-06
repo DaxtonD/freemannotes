@@ -2,6 +2,22 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.28.0 - 2026-12-05
+
+The release where opening a note stops being a jump cut.
+
+### Added
+
+- **Notes grow out of their card, and shrink back into it.** Tap a card and a sheet in the note's own colour grows from exactly where the card sits to where the editor goes, and the editor fades in on top. Close it, by the X, by Save, by tapping outside, by Android's Back button, by switching workspace, and it shrinks back into the card it came from. If the card has scrolled out of view behind the editor in the meantime, it shrinks away where it is instead of flying off to somewhere you can't see. Notes opened from somewhere with no card to grow from (search, the inbox, Bubble view, a brand-new note) grow out of the middle instead. Following a link from one note to another doesn't animate at all, because nothing is opening or closing. "Reduce motion" in your device's settings turns it all off.
+
+  The editor itself never moves. A plain sheet of colour does the moving and the real editor appears on top of it once it lands, so nothing about how a note loads, saves or syncs changed to make this happen.
+
+### Fixed
+
+- **A white "Loading editor..." flash on the way into a new note.** It had always been there for a frame or so on every open, it's just that a new note takes a few frames longer and the first cut of the animation above made it impossible to miss: white, then the grid, then the grow. Caught by slowing a screen recording down frame by frame, which is a better debugger than most debuggers. The animation now starts the moment you tap, so it covers that gap instead of revealing it, and the loading words only appear if loading is actually slow.
+
+Nothing for Docker or Unraid to do: no new settings, no migration, no server change.
+
 ## 1.27.0 - 2026-12-05
 
 The release where you can finally switch workspaces with one thumb, and the 15,000-line file starts getting smaller. It's two very different weeks in one box: a run of scaffolding first (a staging channel, a browser test suite, the first pieces carved off `App.tsx`), which immediately paid for itself by turning up two bugs we'd been shipping for months; then the one-handed workspace work, which went through four rounds of "nice, one last change" on an actual phone before it was allowed out.
