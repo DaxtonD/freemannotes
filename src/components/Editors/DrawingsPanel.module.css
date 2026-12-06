@@ -36,7 +36,15 @@
 	margin-top: 0;
 }
 
-.summary,
+/* Matches Images, Links and Documents exactly (NoteMediaPanel/NoteLinkPanel/DocumentsPanel
+   .summary). It used to share a margin:0 rule with .placeholderBody, so the line under
+   "DRAWINGS" sat tight against it while the other three tabs had a 4px gap. */
+.summary {
+	margin: 4px 0 0;
+	font-size: 12px;
+	color: var(--color-text-muted);
+}
+
 .placeholderBody {
 	margin: 0;
 	font-size: 12px;

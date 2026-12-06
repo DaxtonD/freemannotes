@@ -1304,7 +1304,11 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 						borderBottom: isCoarsePointer
 							? 'none'
 							: `1px solid ${resolvedNoteColor?.borderColor ?? 'color-mix(in srgb, var(--color-border, #444) 72%, transparent)'}`,
-						background: resolvedNoteColor?.cardBackground ?? 'color-mix(in srgb, var(--color-surface, #111) 92%, transparent)',
+						// Solid. This bar sits over the app header on desktop, and the 92% mix it used
+						// to be let the app logo show through the drawing's name. A note colour's
+						// cardBackground is always an opaque hex (noteColors.ts mixHex), so only the
+						// default needed fixing.
+						background: resolvedNoteColor?.cardBackground ?? 'var(--color-surface, #111)',
 						flex: '0 0 auto',
 					}}
 				>

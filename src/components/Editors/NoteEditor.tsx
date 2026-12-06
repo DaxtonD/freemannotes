@@ -3394,7 +3394,22 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		if (doc) doc.transact(apply);
 		else apply();
 		setActiveChecklistAutocompleteText(suggestion);
-	}, [checklistArray, type]);
+		// Put the caret at the END of what was just accepted, so Enter goes on to the next item.
+		// The text arrives through Yjs, and y-prosemirror puts the caret back wherever its relative
+		// position lands in the new content: at the START when the whole text was replaced
+		// ("| Eggs", then Enter pushed Eggs down under a new empty item), or between the typed
+		// prefix and the completion when only the rest was appended ("Eg|gs", then Enter split it
+		// into "Eg" and "gs"). The suggestion only ever shows on the active row, so that's the
+		// editor to move; it's moved again after the frame in case the binding's own caret restore
+		// runs after this.
+		const editor = activeChecklistRowEditor;
+		if (editor && !editor.isDestroyed && activeChecklistRowId === rowId) {
+			editor.commands.focus('end');
+			window.requestAnimationFrame(() => {
+				if (!editor.isDestroyed) editor.commands.focus('end');
+			});
+		}
+	}, [activeChecklistRowEditor, activeChecklistRowId, checklistArray, type]);
 
 	const incrementActiveChecklistCount = React.useCallback((): void => {
 		if (type !== 'checklist' || !activeChecklistCountItem || !isChecklistCountItem(activeChecklistCountItem)) return;
