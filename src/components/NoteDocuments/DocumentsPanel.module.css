@@ -71,6 +71,64 @@
 	overflow: hidden;
 }
 
+/* The three ways to add a document, opened from the Add button. In the flow of the
+   panel rather than floating over it, so the phone's attachment sheet can't clip it
+   and there is no extra layer for Back to close. */
+.addChooser {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+	gap: 8px;
+}
+
+.addChoice {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	padding: 12px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface-2);
+	color: var(--color-text);
+	text-align: left;
+	cursor: pointer;
+	min-width: 0;
+}
+
+.addChoice:hover,
+.addChoice:focus-visible {
+	border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+	background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-2));
+}
+
+.addChoiceIcon {
+	flex: 0 0 auto;
+	width: 36px;
+	height: 36px;
+	border-radius: 50%;
+	display: grid;
+	place-items: center;
+	color: var(--color-accent);
+	background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface));
+}
+
+.addChoiceText {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.addChoiceTitle {
+	font-size: 14px;
+	font-weight: 700;
+}
+
+.addChoiceBody {
+	font-size: 12px;
+	line-height: 1.35;
+	color: var(--color-text-muted);
+}
+
 .empty {
 	padding: 14px;
 	border: 1px dashed color-mix(in srgb, var(--color-border) 78%, transparent);

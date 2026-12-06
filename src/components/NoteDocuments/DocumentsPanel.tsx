@@ -1,7 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowLeft, faCamera, faClockRotateLeft, faImage, faListUl, faPlus, faRotateRight, faTableCellsLarge, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faArrowLeft, faCamera, faClockRotateLeft, faFileArrowUp, faImage, faListUl, faPlus, faRotateRight, faTableCellsLarge, faTrash } from '@fortawesome/free-solid-svg-icons';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { useDocumentManager } from '../../core/DocumentManagerContext';
 import { useI18n } from '../../core/i18n';
@@ -367,6 +367,8 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 	const [viewerDocument, setViewerDocument] = React.useState<NoteDocumentRecord | null>(null);
 	const [versionsDocument, setVersionsDocument] = React.useState<NoteDocumentRecord | null>(null);
 	const [scanOpen, setScanOpen] = React.useState<'document' | 'photo' | null>(null);
+	// The three ways to add a document (upload, scan, photo to mark up), shown under the header.
+	const [addChooserOpen, setAddChooserOpen] = React.useState(false);
 	const [textViewerDocument, setTextViewerDocument] = React.useState<NoteDocumentRecord | null>(null);
 	// Documents open as a list by default: for files, name/type/size reads better than a preview.
 	const [viewMode, toggleViewMode] = usePanelViewMode(PANEL_VIEW_MODE_STORAGE_KEYS.documents, 'list');
@@ -610,28 +612,16 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 					</button>
 					{canAdd ? (
 						<>
-							<button
-								type="button"
-								className={styles.iconButton}
-								onClick={() => setScanOpen('document')}
-								aria-label={t('scan.title')}
-								title={t('scan.title')}
-							>
-								<FontAwesomeIcon icon={faCamera} />
-							</button>
-							<button
-								type="button"
-								className={styles.iconButton}
-								onClick={() => setScanOpen('photo')}
-								aria-label={t('scan.photoTitle')}
-								title={t('scan.photoTitle')}
-							>
-								<FontAwesomeIcon icon={faImage} />
-							</button>
+							{/* One Add button, three labelled choices under the header. The scanner and
+							    the photo-to-PDF flow used to be two unlabelled icons beside Add, both
+							    opening what looked like the same dialog, so nobody could tell which was
+							    which. They really are different tools, so they stay; they just say what
+							    they are now. */}
 							<button
 								type="button"
 								className={styles.addButton}
-								onClick={() => inputRef.current?.click()}
+								onClick={() => setAddChooserOpen((open) => !open)}
+								aria-expanded={addChooserOpen}
 								title={t('documents.addTitle')}
 							>
 								<FontAwesomeIcon icon={faPlus} />
@@ -651,6 +641,33 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 					) : null}
 				</div>
 			</div>
+			{canAdd && addChooserOpen ? (
+				<div className={styles.addChooser} role="group" aria-label={t('documents.addChooserLabel')}>
+					{([
+						{ key: 'upload', icon: faFileArrowUp, title: t('documents.addUpload'), body: t('documents.addUploadBody'), run: () => inputRef.current?.click() },
+						{ key: 'scan', icon: faCamera, title: t('documents.addScan'), body: t('documents.addScanBody'), run: () => setScanOpen('document') },
+						{ key: 'photo', icon: faImage, title: t('documents.addPhoto'), body: t('documents.addPhotoBody'), run: () => setScanOpen('photo') },
+					] as const).map((choice) => (
+						<button
+							key={choice.key}
+							type="button"
+							className={styles.addChoice}
+							onClick={() => {
+								setAddChooserOpen(false);
+								choice.run();
+							}}
+						>
+							<span className={styles.addChoiceIcon} aria-hidden="true">
+								<FontAwesomeIcon icon={choice.icon} />
+							</span>
+							<span className={styles.addChoiceText}>
+								<span className={styles.addChoiceTitle}>{choice.title}</span>
+								<span className={styles.addChoiceBody}>{choice.body}</span>
+							</span>
+						</button>
+					))}
+				</div>
+			) : null}
 			{documents.length === 0 ? (
 				<div className={styles.empty}>
 					<p className={styles.emptyTitle}>{t('documents.emptyTitle')}</p>
