@@ -1,54 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="520" height="240" viewBox="0 0 520 240">
-  <defs>
-    <filter id="tex_coding_dark" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="linearRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.60" numOctaves="4" seed="12" stitchTiles="stitch" result="n"/>
-      <feColorMatrix in="n" type="saturate" values="0" result="gn"/>
-      <feBlend in="SourceGraphic" in2="gn" mode="overlay"/>
-    </filter>
-    <linearGradient id="hfade_coding_dark" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%"  stop-color="#0A1220" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#0A1220" stop-opacity="0"/>
-      <stop offset="82%" stop-color="#0A1220" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#0A1220" stop-opacity="1"/>
-    </linearGradient>
-    <linearGradient id="vign_coding_dark" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%"   stop-color="#5090C8" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#5090C8" stop-opacity="0.09"/>
-    </linearGradient>
-    <linearGradient id="diag_coding_dark" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#102038" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#102038" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#102038" stop-opacity="0.18"/>
-    </linearGradient>
-  </defs>
-
-  <!-- base -->
-  <rect width="520" height="240" fill="#0A1220"/>
-  <rect width="520" height="240" fill="url(#vign_coding_dark)"/>
-
-  <!-- diagonal sheen -->
-  <rect width="520" height="240" fill="url(#diag_coding_dark)"/>
-  <rect width="520" height="240" fill="url(#hfade_coding_dark)"/>
-
-  <!-- paper texture -->
-  <rect width="520" height="240" fill="#0A1220" filter="url(#tex_coding_dark)" opacity="0.06"/>
-
-  <!-- icon -->
-  <g transform="translate(420,120)">
-  <!-- editor window -->
-  <rect x="-46" y="-34" width="92" height="68" rx="8" fill="#102038" opacity="0.3"/>
-  <rect x="-46" y="-34" width="92" height="68" rx="8" fill="none" stroke="#5090C8" stroke-width="3.5"/>
-  <!-- title bar -->
-  <line x1="-46" y1="-18" x2="46" y2="-18" stroke="#5090C8" stroke-width="2.5" opacity="0.6"/>
-  <circle cx="-36" cy="-26" r="3" fill="#5090C8" opacity="0.7"/>
-  <circle cx="-26" cy="-26" r="3" fill="#5090C8" opacity="0.55"/>
-  <circle cx="-16" cy="-26" r="3" fill="#5090C8" opacity="0.4"/>
-  <!-- code glyphs -->
-  <path d="M-14,-4 L-27,8 L-14,20" fill="none" stroke="#5090C8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M14,-4 L27,8 L14,20" fill="none" stroke="#5090C8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="5" y1="-6" x2="-5" y2="22" stroke="#5090C8" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
-  </g>
-
-  <!-- border -->
-  <rect width="520" height="240" fill="none" stroke="#102038" stroke-width="1" opacity="0.3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="230" viewBox="0 0 800 230">
+	<defs>
+		<filter id="tint" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+			<feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0"/>
+			<feComponentTransfer><feFuncR type="table" tableValues="0.01 0.04 0.08 0.24 0.78"/><feFuncG type="table" tableValues="0.06 0.16 0.32 0.75 0.98"/><feFuncB type="table" tableValues="0.02 0.07 0.15 0.37 0.82"/></feComponentTransfer>
+		</filter>
+		
+		<filter id="grit" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="6" stitchTiles="stitch"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  1.2 0 0 0 -0.35"/>
+		</filter>
+		<filter id="grunge" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="4"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  2.2 0 0 0 -1"/>
+		</filter>
+		<filter id="woodGrain" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.0025 0.045" numOctaves="2" seed="2"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.4 0 0 0 0.8"/>
+		</filter>
+		<filter id="paperTex" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="9"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.6 0 0 0 0.95"/>
+		</filter>
+		<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+		<filter id="tight" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter>
+		<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+		<radialGradient id="vig" cx="0.62" cy="0.5" r="0.8" gradientTransform="translate(0.62,0.5) scale(1,1.74) translate(-0.62,-0.5)">
+			<stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.38"/>
+		</radialGradient>
+		
+	</defs>
+	<g filter="url(#tint)">
+		
+	<rect width="800" height="230" fill="#383838"/>
+	<rect width="800" height="230" filter="url(#grunge)" opacity="0.1"/>
+		
+		<g fill="#5c5c5c" opacity="0.6"><rect x="30" y="64" width="8" height="5" rx="2"/><rect x="30" y="82" width="8" height="5" rx="2"/><rect x="30" y="100" width="8" height="5" rx="2"/><rect x="30" y="118" width="8" height="5" rx="2"/><rect x="30" y="136" width="8" height="5" rx="2"/><rect x="30" y="154" width="8" height="5" rx="2"/><rect x="30" y="172" width="8" height="5" rx="2"/></g>
+		<path d="M54,56 V200" stroke="#5c5c5c" stroke-width="1.2" opacity="0.4"/>
+		<g opacity="0.85"><rect x="70" y="64" width="16.19" height="6" rx="3" fill="#a8a8a8"/><rect x="94.19" y="64" width="29.67" height="6" rx="3" fill="#6b6b6b"/><rect x="96" y="82" width="43.76" height="6" rx="3" fill="#a8a8a8"/><rect x="147.76" y="82" width="52.43" height="6" rx="3" fill="#6b6b6b"/><rect x="208.19" y="82" width="42.56" height="6" rx="3" fill="#858585"/><rect x="258.76" y="82" width="35.62" height="6" rx="3" fill="#858585"/><rect x="122" y="100" width="38.98" height="6" rx="3" fill="#a8a8a8"/><rect x="168.98" y="100" width="54.33" height="6" rx="3" fill="#858585"/><rect x="231.32" y="100" width="58.92" height="6" rx="3" fill="#6b6b6b"/><rect x="148" y="118" width="49.99" height="6" rx="3" fill="#a8a8a8"/><rect x="205.99" y="118" width="18.46" height="6" rx="3" fill="#858585"/><rect x="232.45" y="118" width="51.06" height="6" rx="3" fill="#6b6b6b"/><rect x="291.51" y="118" width="59.77" height="6" rx="3" fill="#6b6b6b"/><rect x="122" y="136" width="50.45" height="6" rx="3" fill="#a8a8a8"/><rect x="180.45" y="136" width="58.87" height="6" rx="3" fill="#858585"/><rect x="247.31" y="136" width="18.02" height="6" rx="3" fill="#858585"/><rect x="273.34" y="136" width="19.56" height="6" rx="3" fill="#858585"/><rect x="96" y="154" width="16.34" height="6" rx="3" fill="#a8a8a8"/><rect x="120.34" y="154" width="37.26" height="6" rx="3" fill="#6b6b6b"/><rect x="96" y="172" width="49.9" height="6" rx="3" fill="#a8a8a8"/><rect x="153.9" y="172" width="19.92" height="6" rx="3" fill="#858585"/></g>
+		<rect x="70" y="190" width="10" height="14" fill="#a8a8a8" opacity="0.9"/><g transform="translate(650,116) scale(1.15)"><g opacity="0.45" filter="url(#glow)">
+		<path d="M14,-60 C0,-60 -4,-52 -4,-40 V-14 C-4,-4 -8,0 -18,0 C-8,0 -4,4 -4,14 V40 C-4,52 0,60 14,60" transform="translate(-44,0)" fill="none" stroke="#9e9e9e" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+		<path d="M14,-60 C0,-60 -4,-52 -4,-40 V-14 C-4,-4 -8,0 -18,0 C-8,0 -4,4 -4,14 V40 C-4,52 0,60 14,60" transform="translate(44,0) scale(-1,1)" fill="none" stroke="#9e9e9e" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" /></g>
+		<path d="M14,-60 C0,-60 -4,-52 -4,-40 V-14 C-4,-4 -8,0 -18,0 C-8,0 -4,4 -4,14 V40 C-4,52 0,60 14,60" transform="translate(-44,0)" fill="none" stroke="#9e9e9e" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+		<path d="M14,-60 C0,-60 -4,-52 -4,-40 V-14 C-4,-4 -8,0 -18,0 C-8,0 -4,4 -4,14 V40 C-4,52 0,60 14,60" transform="translate(44,0) scale(-1,1)" fill="none" stroke="#9e9e9e" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" /></g>
+		<rect width="800" height="230" filter="url(#grit)" opacity="0.08"/>
+	</g>
+	<rect width="800" height="230" fill="url(#vig)"/>
 </svg>
