@@ -57,6 +57,13 @@ translated; labels belong in the UI).
 
 ## Status
 
-Tracked in `STATUS` at the bottom of `build.mjs` output; categories whose
-module exists in `categories/` are generated, the rest keep their legacy
-file in `public/CardBanners/`.
+All 20 categories are generated (`categories/*.mjs`). "industrial" is the
+intentionally blank steel plate from the mockup, so its list art is texture
+only.
+
+## After regenerating art
+
+- Bump `PERSISTENT_COLOR_CACHE_KEY` in `src/core/noteBannerReadability.ts`
+  so devices re-sample card colours instead of waiting out the 14-day TTL.
+- The service worker precache picks up new files via their content hashes;
+  clients see the new art after the SW update (one reload).
