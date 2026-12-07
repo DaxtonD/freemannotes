@@ -1,7 +1,10 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faImage, faListUl, faPlus, faTableCellsLarge, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faImage, faListUl, faPen, faPlus, faTableCellsLarge, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { attachmentBaseName, attachmentNameExtension, normalizeAttachmentName } from '../../core/attachmentNames';
+import { renameAttachment } from '../../core/attachmentRenameQueue';
 import { useI18n } from '../../core/i18n';
+import { RenameAttachmentDialog } from '../AttachmentRename/RenameAttachmentDialog';
 import { useIsInsideAttachmentBrowser } from '../NoteAttachments/attachmentBrowserContext';
 import { PANEL_VIEW_MODE_STORAGE_KEYS, usePanelViewMode } from '../../core/panelViewMode';
 import { getConnectionQuality, subscribeConnectionQualityChange } from '../../core/networkQuality';
@@ -120,6 +123,7 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 	const [loading, setLoading] = React.useState(false);
 	const [error, setError] = React.useState<string | null>(null);
 	const [deletingId, setDeletingId] = React.useState<string | null>(null);
+	const [renamingImage, setRenamingImage] = React.useState<NoteImageRecord | null>(null);
 	const [viewerState, setViewerState] = React.useState<ViewerState | null>(null);
 	const [localPreviewItems, setLocalPreviewItems] = React.useState<readonly LocalPreviewItem[]>([]);
 	const [storedPreviewRows, setStoredPreviewRows] = React.useState<readonly StoredNoteImagePreviewRecord[]>([]);
@@ -358,6 +362,23 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 		}
 	}, [props.authUserId, props.canEdit, props.docId, refresh, t]);
 
+	// Image names are unique within a note, as the upload dialog insists, or the next upload's
+	// "Image 4" hunt trips over a renamed one. Checked against everything on the note, queued
+	// uploads included, except the image being renamed.
+	const findImageNameClash = React.useCallback((imageId: string, name: string): string | null => {
+		const wanted = normalizeAttachmentName(name);
+		const taken = [
+			...remoteImages.filter((image) => image.id !== imageId).map((image) => image.fileName),
+			...queuedImages.map((row) => row.fileName),
+		].some((fileName) => normalizeAttachmentName(fileName) === wanted);
+		return taken ? t('attachments.renameDuplicate') : null;
+	}, [queuedImages, remoteImages, t]);
+
+	const openRenameImage = React.useCallback((image: NoteImageRecord, event: React.SyntheticEvent): void => {
+		event.stopPropagation();
+		setRenamingImage(image);
+	}, []);
+
 	const handleDeleteQueued = React.useCallback(async (row: LocalPreviewItem) => {
 		if (!props.canEdit) return;
 		if (typeof window !== 'undefined' && !window.confirm(t('media.removeQueuedConfirm'))) return;
@@ -563,6 +584,21 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 										<FontAwesomeIcon icon={faTrash} />
 									</button>
 								) : null}
+								{/* Outside the tile's own button, which can't hold another. On a phone the media
+								    sheet's delegated touchend clicks it (see CLAUDE.md), so it needs no touch
+								    handler of its own. */}
+								{props.canEdit && props.authUserId && !props.isPendingNew ? (
+									<button
+										type="button"
+										className={styles.renameButton}
+										onPointerDown={(event) => event.stopPropagation()}
+										onClick={(event) => openRenameImage(image, event)}
+										aria-label={t('attachments.renameImage')}
+										title={t('attachments.renameImage')}
+									>
+										<FontAwesomeIcon icon={faPen} />
+									</button>
+								) : null}
 								<button
 									type="button"
 									className={styles.tileActivator}
@@ -633,6 +669,22 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 					</div>
 				)}
 			</div>
+
+			{renamingImage && props.authUserId ? (
+				<RenameAttachmentDialog
+					title={t('attachments.renameImage')}
+					initialName={attachmentBaseName(renamingImage.fileName)}
+					extension={attachmentNameExtension(renamingImage.fileName)}
+					allowEmpty={false}
+					validate={(name) => findImageNameClash(renamingImage.id, name)}
+					onClose={() => setRenamingImage(null)}
+					onSave={(name) => {
+						renameAttachment({ userId: props.authUserId!, kind: 'image', id: renamingImage.id, docId: props.docId, name });
+						setRenamingImage(null);
+						void refresh({ silent: true });
+					}}
+				/>
+			) : null}
 
 			{viewerState ? (
 				<NoteImageViewer

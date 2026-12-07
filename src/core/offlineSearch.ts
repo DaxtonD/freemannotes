@@ -234,7 +234,8 @@ export async function searchOfflineNotes(args: SearchOfflineNotesArgs): Promise<
 		// OCR text (see server /api/search) so a filename match doesn't show a
 		// misleading "OCR" badge.
 		const imageNameText = imageRows.map((image) => image.fileName || '').join(' ');
-		const documentText = documentRows.map((document) => [document.fileName, document.ocrText].filter(Boolean).join(' ')).join(' ');
+		// Its name now and the name it was uploaded with, as the server search does.
+		const documentText = documentRows.map((document) => [document.fileName, document.originalFileName, document.ocrText].filter(Boolean).join(' ')).join(' ');
 
 		const matchKinds: NoteSearchMatchKind[] = [];
 		if (includesQuery(`${title} ${noteText}`, normalizedQuery)) matchKinds.push('note');

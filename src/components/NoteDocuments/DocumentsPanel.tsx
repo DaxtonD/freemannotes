@@ -1,7 +1,10 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowLeft, faCamera, faClockRotateLeft, faFileArrowUp, faImage, faListUl, faPlus, faRotateRight, faTableCellsLarge, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faArrowLeft, faCamera, faClockRotateLeft, faFileArrowUp, faImage, faListUl, faPen, faPlus, faRotateRight, faTableCellsLarge, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { attachmentBaseName, attachmentNameExtension } from '../../core/attachmentNames';
+import { renameAttachment } from '../../core/attachmentRenameQueue';
+import { RenameAttachmentDialog } from '../AttachmentRename/RenameAttachmentDialog';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { useDocumentManager } from '../../core/DocumentManagerContext';
 import { useI18n } from '../../core/i18n';
@@ -222,6 +225,8 @@ type DocumentItemProps = {
 	onDownload: (document: NoteDocumentRecord) => void;
 	onDelete: (document: NoteDocumentRecord) => void;
 	onRetry: (document: NoteDocumentRecord) => void;
+	/** Absent where renaming isn't possible (signed out, an unsaved note). */
+	onRename?: (document: NoteDocumentRecord) => void;
 };
 
 function openLabel(_document: NoteDocumentRecord, t: Translate): string {
@@ -269,6 +274,18 @@ function DocumentActions(props: DocumentItemProps): React.JSX.Element {
 				buttonActiveClassName={styles.iconButtonActive}
 				disabled={props.busy}
 			/>
+			{/* An upload still waiting to send can't be renamed yet: the server has no record to name. */}
+			{props.canEdit && props.onRename && !document.isLocal ? (
+				<button
+					type="button"
+					className={styles.iconButton}
+					onClick={() => props.onRename?.(document)}
+					aria-label={t('attachments.renameDocument')}
+					title={t('attachments.renameDocument')}
+				>
+					<FontAwesomeIcon icon={faPen} />
+				</button>
+			) : null}
 			{props.canEdit ? (
 				<button
 					type="button"
@@ -366,6 +383,7 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 	const [busyId, setBusyId] = React.useState<string | null>(null);
 	const [viewerDocument, setViewerDocument] = React.useState<NoteDocumentRecord | null>(null);
 	const [versionsDocument, setVersionsDocument] = React.useState<NoteDocumentRecord | null>(null);
+	const [renamingDocument, setRenamingDocument] = React.useState<NoteDocumentRecord | null>(null);
 	// The scanner, opened from the camera or with a photo already picked from the gallery.
 	const [scanOpen, setScanOpen] = React.useState<{ source: 'camera' | 'library'; initialFile: File | null } | null>(null);
 	// The three ways to add a document (upload a file, take a photo, choose a photo), shown under
@@ -442,7 +460,8 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 		// Picking the same file again would leave two identical documents on the note that then drift
 		// apart as people mark them up. The server refuses these too (409), for other devices.
 		const existing = getCachedNoteDocuments(docId);
-		const accepted = sized.filter((file) => !existing.some((document) => document.fileName === file.name && document.byteSize === file.size));
+		// By the name it was uploaded with, not the one it may have been renamed to since.
+		const accepted = sized.filter((file) => !existing.some((document) => (document.originalFileName ?? document.fileName) === file.name && document.byteSize === file.size));
 		if (supported.length < picked.length) {
 			onShowBriefDialog?.(t('documents.skippedUnsupported'));
 		} else if (sized.length < supported.length) {
@@ -594,6 +613,7 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 		onDownload: (target) => void handleDownload(target),
 		onDelete: (target) => void handleDelete(target),
 		onRetry: handleRetry,
+		onRename: authUserId && !isPendingNew ? setRenamingDocument : undefined,
 	});
 
 	return (
@@ -741,6 +761,21 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 					}}
 					onDownloadVersion={(record) => void handleDownload(record)}
 					onChanged={() => void refresh()}
+				/>
+			) : null}
+			{renamingDocument && authUserId ? (
+				<RenameAttachmentDialog
+					title={t('attachments.renameDocument')}
+					initialName={renamingDocument.displayName ?? attachmentBaseName(renamingDocument.fileName)}
+					extension={attachmentNameExtension(renamingDocument.originalFileName ?? renamingDocument.fileName)}
+					allowEmpty
+					emptyHint={t('attachments.renameDocumentEmptyHint')}
+					onClose={() => setRenamingDocument(null)}
+					onSave={(name) => {
+						renameAttachment({ userId: authUserId, kind: 'document', id: renamingDocument.id, docId: renamingDocument.docId, name });
+						setRenamingDocument(null);
+						if (docIdRef.current === docId) setDocuments(getCachedNoteDocuments(docId));
+					}}
 				/>
 			) : null}
 			{liveTextDocument && !liveTextDocumentHasPdf ? (

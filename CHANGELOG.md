@@ -2,6 +2,18 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased
+
+The last of the birthday batch.
+
+### Added
+
+- **Rename attached images and documents, and find them by the new name.** A pencil beside the bin on every image, and a Rename button on every document. Until now a photo you didn't name in the upload dialog was "Image 3" forever, and a scan was "Scan 2026-12-06.pdf" forever, which is a name nobody has ever searched for. Renaming only touches the part before the extension, so a PDF stays a PDF however you type it, and downloads come out with the new name. A document's name is its own now, separate from its versions: upload a new version and the name you gave it stays, while each version in the history keeps the file name it was really uploaded with (so attaching the same file twice is still caught as a duplicate). Clear a document's name to go back to the file's own. Image names stay unique within a note, same as in the upload dialog. Search, online and offline, finds a document by its new name and by its original one.
+
+  Works offline like everything else: the new name shows straight away and goes to the server when there is one. Only the latest name per attachment is kept, so renaming something three times on a plane is one request on landing.
+
+Nothing for Docker or Unraid to do beyond the usual: one new column (`note_document.display_name`), added by the migration that runs on start-up.
+
 ## 1.29.0 - 2026-12-05
 
 The birthday batch: eight things on a list, written on a birthday by somebody who wanted to watch them land. Six of them are here; the last two follow.

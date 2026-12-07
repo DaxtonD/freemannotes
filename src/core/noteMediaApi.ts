@@ -154,6 +154,18 @@ export async function deleteNoteImage(imageId: string): Promise<{ ok: true; imag
 	});
 }
 
+/** Rename an image. `name` is without an extension; the server keeps the image's own. */
+export async function renameNoteImage(imageId: string, name: string): Promise<{ image: NoteImageRecord }> {
+	return fetchJson(`/api/note-media/${encodeURIComponent(imageId)}`, {
+		method: 'PATCH',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ name }),
+	}, {
+		requestName: 'note-media-rename',
+		timeoutMs: 10000,
+	});
+}
+
 /**
  * Global search across every workspace. The caller owns cancellation and the deadline, because
  * search is the one call where neither has a sensible shared default: results arrive beside

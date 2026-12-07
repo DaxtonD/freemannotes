@@ -333,7 +333,13 @@
     "tomorrow": "Mañana"
   },
   "attachments": {
-    "chipLabel": "Adjuntos"
+    "chipLabel": "Adjuntos",
+    "renameImage": "Cambiar nombre de la imagen",
+    "renameDocument": "Cambiar nombre del documento",
+    "renameLabel": "Nombre",
+    "renameRequired": "Ponle un nombre.",
+    "renameDuplicate": "Otra imagen de esta nota ya tiene ese nombre.",
+    "renameDocumentEmptyHint": "Déjalo vacío para volver al nombre original del archivo."
   },
   "colorPicker": {
     "custom": "Color personalizado",

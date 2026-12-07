@@ -607,6 +607,10 @@ model NoteDocument {
   /// Highest version number ever handed out, so deleting a version never frees its
   /// number up for reuse ("v3" always means the same file).
   latestVersionNumber Int @default(0) @map("latest_version_number")
+  /// The name somebody gave the document, without its extension. Null means "call it by its
+  /// latest version's file name". Lives here, not on a version, so a rename survives uploading
+  /// a new version and every version keeps the file name it was really uploaded with.
+  displayName String? @map("display_name")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

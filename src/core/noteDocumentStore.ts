@@ -1,3 +1,4 @@
+import { getPendingAttachmentName, hasPendingAttachmentNames, withAttachmentExtension } from './attachmentNames';
 import {
 	deleteNoteDocument,
 	fetchNoteDocumentManifest,
@@ -321,11 +322,26 @@ function toQueuedDocumentRecord(row: QueuedNoteDocumentRow): NoteDocumentRecord 
 	};
 }
 
+/**
+ * A rename this device made that the server hasn't confirmed yet, laid over the record the server
+ * (or the offline cache) last gave us. '' means "back to the file's own name".
+ */
+function withPendingName(document: NoteDocumentRecord): NoteDocumentRecord {
+	const pendingName = getPendingAttachmentName('document', document.id);
+	if (pendingName === undefined) return document;
+	const originalFileName = document.originalFileName ?? document.fileName;
+	return {
+		...document,
+		displayName: pendingName || null,
+		fileName: pendingName ? withAttachmentExtension(pendingName, originalFileName) : originalFileName,
+	};
+}
+
 function mergeDocuments(docId: string): readonly NoteDocumentRecord[] {
 	const deleting = pendingDeleteIds.get(docId);
 	const remote = (remoteCache.get(docId) || []).filter((document) => !deleting || !deleting.has(document.id));
 	const queued = queuedCache.get(docId) || [];
-	return [...remote, ...queued];
+	return [...(hasPendingAttachmentNames() ? remote.map(withPendingName) : remote), ...queued];
 }
 
 async function writeStoredRemoteDocuments(
@@ -592,7 +608,8 @@ export async function readStoredRemoteNoteDocuments(docId: string): Promise<read
 		await transactionToPromise(tx);
 		const documents = Array.isArray(row?.documents) ? row.documents : [];
 		remoteCache.set(docId, documents);
-		return documents;
+		// Offline search reads this: it should find a document by the name it was just given.
+		return hasPendingAttachmentNames() ? documents.map(withPendingName) : documents;
 	} catch {
 		return remoteCache.get(docId) || [];
 	}

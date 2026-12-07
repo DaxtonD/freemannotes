@@ -209,6 +209,28 @@
 	cursor: default;
 }
 
+/* Rename, beside delete: same size and frosting, neutral rather than red. */
+.renameButton {
+	position: absolute;
+	z-index: 1;
+	top: 10px;
+	right: 46px;
+	width: 30px;
+	height: 30px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: 999px;
+	font-size: 11px;
+	color: #fff;
+	background: color-mix(in srgb, #111827 62%, transparent);
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
 .empty {
 	padding: 18px;
 	border-radius: 18px;
@@ -273,6 +295,11 @@
 	padding: 6px 44px 6px 6px; /* right padding clears the delete button */
 }
 
+/* ...and the rename button beside it, where there is one. */
+.tileListRow:has(.renameButton) .tileActivator {
+	padding-right: 78px;
+}
+
 .tileListRow .thumbWrap {
 	width: 52px;
 	height: 52px;
@@ -291,6 +318,14 @@
 
 .tileListRow .deleteButton {
 	top: 50%;
+	transform: translateY(-50%);
+	width: 28px;
+	height: 28px;
+}
+
+.tileListRow .renameButton {
+	top: 50%;
+	right: 44px;
 	transform: translateY(-50%);
 	width: 28px;
 	height: 28px;

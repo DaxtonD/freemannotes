@@ -995,6 +995,12 @@ const FALLBACK_MESSAGES: Dictionary = {
 	},
 	attachments: {
 		chipLabel: 'Attachments',
+		renameImage: 'Rename image',
+		renameDocument: 'Rename document',
+		renameLabel: 'Name',
+		renameRequired: 'Give it a name.',
+		renameDuplicate: 'Another image on this note already has that name.',
+		renameDocumentEmptyHint: "Leave it empty to go back to the file's own name.",
 	},
 	search: {
 		title: 'Global search',

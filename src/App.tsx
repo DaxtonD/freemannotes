@@ -228,6 +228,7 @@ import {
 	stopNoteDocumentBackgroundSync,
 	syncAllNoteDocuments,
 } from './core/noteDocumentStore';
+import { startAttachmentRenameSync } from './core/attachmentRenameQueue';
 import {
 	clearMarkupDeviceDataForLogout,
 	flushUnsyncedMarkup,
@@ -10596,6 +10597,13 @@ export function App(): React.JSX.Element {
 	// Keep every document the user can see on this device (plan D3). The store throttles and
 	// cancels itself; this just tells it who's signed in and nudges it when the network is back
 	// or the app comes to the front.
+	// Attachment renames made offline (or that failed to send) go out on start-up and when the
+	// connection comes back.
+	React.useEffect(() => {
+		if (authStatus !== 'authed' || !authUserId) return;
+		return startAttachmentRenameSync(authUserId);
+	}, [authStatus, authUserId]);
+
 	React.useEffect(() => {
 		if (authStatus !== 'authed' || !authUserId) return;
 		startNoteDocumentBackgroundSync(authUserId);

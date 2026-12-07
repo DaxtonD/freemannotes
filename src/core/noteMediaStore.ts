@@ -1,3 +1,4 @@
+import { clearPendingAttachmentNames, getPendingAttachmentName, withAttachmentExtension } from './attachmentNames';
 import { deleteNoteImage, importNoteImageUrl, listNoteImages, uploadNoteImages, type NoteImageRecord } from './noteMediaApi';
 import { shouldTreatConnectionAsOffline } from './networkQuality';
 import { requestPwaBackgroundSync } from './pwa';
@@ -120,6 +121,9 @@ function shouldPreserveMovedCache(docId: string): boolean {
 
 function applyRemoteFileNameOverrides(images: readonly NoteImageRecord[]): NoteImageRecord[] {
 	return images.map((image) => {
+		// A rename not yet confirmed by the server wins over whatever the server last said.
+		const pendingName = getPendingAttachmentName('image', image.id);
+		if (pendingName) return { ...image, fileName: withAttachmentExtension(pendingName, image.fileName) };
 		if (image.fileName) return image;
 		const override = remoteFileNameOverrides.get(image.id);
 		return override ? { ...image, fileName: override } : image;
@@ -301,6 +305,7 @@ export async function clearNoteMediaDeviceDataForLogout(): Promise<void> {
 	pendingRemoteRefreshes.clear();
 	remoteRefreshTimestamps.clear();
 	remoteFileNameOverrides.clear();
+	clearPendingAttachmentNames();
 	movedCacheGraceUntil.clear();
 	// Rebuilt per user by warmQueuedImageCounts on the next sign-in.
 	queuedCountByDocId.clear();
@@ -939,6 +944,16 @@ export async function refreshRemoteNoteImages(
 
 export function getCachedRemoteNoteImages(docId: string): readonly NoteImageRecord[] {
 	return remoteCache.get(docId) || [];
+}
+
+/**
+ * Lay this device's pending renames over the in-memory list for a note and tell the panels. The
+ * rename queue calls it right after a rename, so the new name shows without a round trip.
+ */
+export function applyPendingImageNames(docId: string): void {
+	const current = remoteCache.get(docId);
+	if (current) remoteCache.set(docId, applyRemoteFileNameOverrides(current));
+	emitNoteMediaChanged(docId);
 }
 
 export async function warmWorkspaceImageMetadata(

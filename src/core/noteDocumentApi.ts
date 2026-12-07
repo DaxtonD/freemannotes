@@ -47,7 +47,15 @@ export type NoteDocumentRecord = {
 	versionCreatedAt?: string;
 	conversionStatus?: NoteDocumentConversionStatus;
 	viewPdfUrl?: string | null;
+	/**
+	 * The document's name, with its extension: what somebody renamed it to, or else the latest
+	 * version's file name. Show and download this one.
+	 */
 	fileName: string;
+	/** The latest version's file name as uploaded. Absent from records cached before renaming existed. */
+	originalFileName?: string;
+	/** The name it was renamed to, without an extension; null when it hasn't been. */
+	displayName?: string | null;
 	fileExtension: string;
 	mimeType: string;
 	byteSize: number;
@@ -212,6 +220,18 @@ export async function deleteNoteDocumentVersion(documentId: string, versionId: s
 	return fetchJson(`/api/note-documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}`, {
 		method: 'DELETE',
 	}, { timeoutMs: 15000 });
+}
+
+/**
+ * Rename a document. `name` is without an extension (the latest version's is kept); an empty
+ * name goes back to the file's own name. Versions keep the names they were uploaded with.
+ */
+export async function renameNoteDocument(documentId: string, name: string): Promise<{ document: NoteDocumentRecord }> {
+	return fetchJson(`/api/note-documents/${encodeURIComponent(documentId)}`, {
+		method: 'PATCH',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ name }),
+	}, { timeoutMs: 10000 });
 }
 
 export async function deleteNoteDocument(documentId: string): Promise<{ ok: true; documentId: string }> {

@@ -28,6 +28,7 @@ const { MAX_AUTOMATIC_VERSIONS, describeVersionDeletion, isSameStoredFile, liveV
 const { buildSearchSnippet, decodeDocumentState, normalizeText } = require('./noteSnapshot');
 const { queueNoteImageOcr } = require('./ocr');
 const { normalizeMoveDebugTraceId, recordMoveDebugTrace } = require('./moveDebugTrace');
+const { attachmentNameExtension, cleanAttachmentBaseName, imageNameExtension, looksLikeUuid } = require('./attachmentNames');
 
 const MAX_FILES_PER_UPLOAD = 12;
 // Tracks docIds currently undergoing background URL hydration.
@@ -445,7 +446,13 @@ function mapNoteDocument(document) {
 		latestVersionId: latest.id,
 		latestVersionNumber: latest.versionNumber,
 		uploadedByUserId: latest.uploadedByUserId,
-		fileName: latest.fileName,
+		// The document's name: what somebody renamed it to, with the latest version's extension,
+		// or else the latest version's file name. Everything that shows or downloads a document
+		// reads this, so a rename reaches all of them at once. `originalFileName` is the file as
+		// uploaded, for duplicate checks; each version keeps its own in the version list.
+		fileName: document.displayName ? `${document.displayName}${attachmentNameExtension(latest.fileName)}` : latest.fileName,
+		originalFileName: latest.fileName,
+		displayName: document.displayName || null,
 		fileExtension: latest.fileExtension,
 		mimeType: latest.mimeType,
 		byteSize: latest.byteSize,
@@ -1658,6 +1665,46 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 			return true;
 		}
 
+		// Rename an image. Body: { name } without an extension; the image keeps its own. Names are
+		// unique within a note, but that's checked where the choice is made (the client knows the
+		// queued uploads this can't see), same as in the upload dialog.
+		if (deleteMatch && method === 'PATCH') {
+			(async () => {
+				try {
+					const session = requireAuth(req, res);
+					if (!session) return;
+					const imageId = decodeURIComponent(deleteMatch[1]);
+					const body = await readJsonBody(req);
+					const image = looksLikeUuid(imageId) ? await prisma.noteImage.findUnique({ where: { id: imageId } }) : null;
+					if (!image || image.deletedAt) {
+						jsonResponse(res, 404, { error: 'Image not found' });
+						return;
+					}
+					const accessResult = await ensureMediaAccess(prisma, session, image.docId, { requireEdit: true });
+					if (accessResult.error) {
+						jsonResponse(res, accessResult.error.status, accessResult.error.body);
+						return;
+					}
+					const extension = imageNameExtension(image.fileName, image.mimeType);
+					const baseName = cleanAttachmentBaseName(body && body.name, extension);
+					if (!baseName) {
+						jsonResponse(res, 400, { error: 'A name is required' });
+						return;
+					}
+					const updated = await prisma.noteImage.update({
+						where: { id: image.id },
+						data: { fileName: `${baseName}${extension}` },
+					});
+					await publishNoteMediaMetadataChangeWithRecipients(onWorkspaceMetadataChanged, accessResult.access, 'note-media-renamed', session.userId);
+					jsonResponse(res, 200, { image: mapNoteImage(updated) });
+				} catch (err) {
+					console.error('[note-media] rename error:', err.message);
+					jsonResponse(res, 500, { error: 'Internal server error' });
+				}
+			})();
+			return true;
+		}
+
 		// ── Versions (D6/D7): the history of one document, a new revision, and deleting an old one ──
 		const versionsMatch = pathname.match(/^\/api\/note-documents\/([^/]+)\/versions$/);
 		if (versionsMatch && method === 'GET') {
@@ -1848,6 +1895,45 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 			return true;
 		}
 
+		// Rename a document. Body: { name } without an extension; an empty name goes back to the
+		// latest version's own file name. Only the document's displayName changes: every version
+		// keeps the file name it was uploaded with (see mapNoteDocument).
+		if (deleteDocumentMatch && method === 'PATCH') {
+			(async () => {
+				try {
+					const session = requireAuth(req, res);
+					if (!session) return;
+					const documentId = decodeURIComponent(deleteDocumentMatch[1]);
+					const body = await readJsonBody(req);
+					const noteDocument = looksLikeUuid(documentId)
+						? await prisma.noteDocument.findUnique({ where: { id: documentId }, include: LATEST_DOCUMENT_VERSION_INCLUDE })
+						: null;
+					const latest = noteDocument && noteDocument.versions && noteDocument.versions[0];
+					if (!noteDocument || noteDocument.deletedAt || !latest) {
+						jsonResponse(res, 404, { error: 'Document not found' });
+						return;
+					}
+					const accessResult = await ensureMediaAccess(prisma, session, noteDocument.docId, { requireEdit: true });
+					if (accessResult.error) {
+						jsonResponse(res, accessResult.error.status, accessResult.error.body);
+						return;
+					}
+					const baseName = cleanAttachmentBaseName(body && body.name, attachmentNameExtension(latest.fileName));
+					const updated = await prisma.noteDocument.update({
+						where: { id: noteDocument.id },
+						data: { displayName: baseName || null },
+						include: LATEST_DOCUMENT_VERSION_INCLUDE,
+					});
+					await publishNoteMediaMetadataChangeWithRecipients(onWorkspaceMetadataChanged, accessResult.access, 'note-documents-renamed', session.userId);
+					jsonResponse(res, 200, { document: mapNoteDocument(updated) });
+				} catch (err) {
+					console.error('[note-documents] rename error:', err.message);
+					jsonResponse(res, 500, { error: 'Internal server error' });
+				}
+			})();
+			return true;
+		}
+
 		if (pathname === '/api/document-conversion/status' && method === 'GET') {
 			(async () => {
 				try {
@@ -2026,7 +2112,10 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 						const latest = noteDocument.versions && noteDocument.versions[0];
 						if (!latest) continue;
 						const next = documentsByDocId.get(noteDocument.docId) || [];
-						next.push({ docId: noteDocument.docId, ...latest, record: mapNoteDocument(noteDocument) });
+						const record = mapNoteDocument(noteDocument);
+						// Searched by the name it has now (a rename is how a "Scan 3" becomes findable)
+						// and by the name it was uploaded with, which people remember too.
+						next.push({ docId: noteDocument.docId, ...latest, fileName: record ? record.fileName : latest.fileName, originalFileName: latest.fileName, record });
 						documentsByDocId.set(noteDocument.docId, next);
 					}
 					const normalizedQuery = query.toLowerCase();
@@ -2073,7 +2162,7 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							link.description,
 							link.mainContent,
 						].filter(Boolean).join(' ')).join(' '));
-						const documentText = normalizeText(documentRows.map((document) => [document.fileName, document.fileExtension, document.ocrText].filter(Boolean).join(' ')).join(' '));
+						const documentText = normalizeText(documentRows.map((document) => [document.fileName, document.originalFileName, document.fileExtension, document.ocrText].filter(Boolean).join(' ')).join(' '));
 						const noteMatch = snapshot.plainText.toLowerCase().includes(normalizedQuery);
 						const ocrMatch = ocrText.toLowerCase().includes(normalizedQuery);
 						const imageNameMatch = imageNameText.toLowerCase().includes(normalizedQuery);
@@ -2152,13 +2241,13 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							// itself instead of only the note it hangs off.
 							documentMatches: documentMatch
 								? documentRows
-									.filter((document) => document.record && (matchesQuery(document.fileName) || matchesQuery(document.ocrText)))
+									.filter((document) => document.record && (matchesQuery(document.fileName) || matchesQuery(document.originalFileName) || matchesQuery(document.ocrText)))
 									.slice(0, 4)
 									.map((document) => ({
 										document: document.record,
 										snippet: buildSearchSnippet([document.fileName, document.ocrText].filter(Boolean).join(' '), query),
 										// A name match opens the file; a text match is worth jumping to inside it.
-										matchedText: !matchesQuery(document.fileName),
+										matchedText: !matchesQuery(document.fileName) && !matchesQuery(document.originalFileName),
 									}))
 								: [],
 							imageMatches: (ocrMatch || imageNameMatch)
