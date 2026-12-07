@@ -35,8 +35,8 @@ src/core/clipboardConversion.ts: error TS7006: Parameter 'content' implicitly ha
 src/core/clipboardConversion.ts: error TS7006: Parameter 'node' implicitly has an 'any' type.
 src/core/clipboardConversion.ts: error TS7006: Parameter 'node' implicitly has an 'any' type.
 src/core/clipboardConversion.ts: error TS7006: Parameter 'node' implicitly has an 'any' type.
-src/core/clipboardConversion.ts: error TS7016: Could not find a declaration file for module 'turndown'. 'C:/Users/Daxton/github/freemannotes/node_modules/turndown/lib/turndown.cjs.js' implicitly has an 'any' type.
-src/core/clipboardConversion.ts: error TS7016: Could not find a declaration file for module 'turndown-plugin-gfm'. 'C:/Users/Daxton/github/freemannotes/node_modules/turndown-plugin-gfm/lib/turndown-plugin-gfm.cjs.js' implicitly has an 'any' type.
+src/core/clipboardConversion.ts: error TS7016: Could not find a declaration file for module 'turndown'. 'c:/Users/Daxton/github/freemannotes/node_modules/turndown/lib/turndown.cjs.js' implicitly has an 'any' type.
+src/core/clipboardConversion.ts: error TS7016: Could not find a declaration file for module 'turndown-plugin-gfm'. 'c:/Users/Daxton/github/freemannotes/node_modules/turndown-plugin-gfm/lib/turndown-plugin-gfm.cjs.js' implicitly has an 'any' type.
 src/core/collapsibleRichHeadings.ts: error TS2352: Conversion of type 'Node' to type '{ content: HeadingLike[]; }' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
 src/core/collapsibleRichHeadings.ts: error TS2352: Conversion of type 'Node' to type '{ content: HeadingLike[]; }' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
 src/core/dndSensors.ts: error TS2367: This comparison appears to be unintentional because the types '"pending" | "dragging"' and '"idle"' have no overlap.
@@ -56,7 +56,7 @@ src/core/richText.ts: error TS2339: Property 'noteId' does not exist on type 'He
 src/core/richText.ts: error TS2339: Property 'noteId' does not exist on type 'HeadingOptions'.
 src/core/richText.ts: error TS2339: Property 'noteId' does not exist on type 'HeadingOptions'.
 src/core/richText.ts: error TS2353: Object literal may only specify known properties, and 'noteId' does not exist in type 'Partial<HeadingOptions>'.
-src/core/richText.ts: error TS7016: Could not find a declaration file for module 'markdown-it-task-lists'. 'C:/Users/Daxton/github/freemannotes/node_modules/markdown-it-task-lists/index.js' implicitly has an 'any' type.
+src/core/richText.ts: error TS7016: Could not find a declaration file for module 'markdown-it-task-lists'. 'c:/Users/Daxton/github/freemannotes/node_modules/markdown-it-task-lists/index.js' implicitly has an 'any' type.
 src/core/richText.ts: error TS7031: Binding element 'dispatch' implicitly has an 'any' type.
 src/core/richText.ts: error TS7031: Binding element 'state' implicitly has an 'any' type.
 src/core/syncOutbox.ts: error TS2322: Type '{ id: string; email: string; name: string | null; profileImage: string | null; role: string; inviteUrl: string | null; expiresAt: string | null; status: string; detail: string; error: string | null; isLocalOnly: boolean; }[]' is not assignable to type 'WorkspaceInviteItem[]'.
