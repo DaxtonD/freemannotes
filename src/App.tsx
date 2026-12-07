@@ -7899,9 +7899,13 @@ export function App(): React.JSX.Element {
 							// would never find a scan until someone happened to open its
 							// documents panel, while online search found it immediately.
 							const ocrFinished = payload.reason === 'note-documents-ocr';
+							// Renamed by someone: same need. A document open in the viewer from the
+							// sidebar's Documents view or from search has no panel behind it to fetch
+							// the list, and the viewer takes its title from that list.
+							const renamed = payload.reason === 'note-documents-renamed';
 							const timer = window.setTimeout(() => {
 								pendingNoteDocumentTimers.delete(payload.docId as string);
-								if (ocrFinished) {
+								if (ocrFinished || renamed) {
 									void refreshRemoteNoteDocuments(payload.docId as string, { userId: authUserId || undefined })
 										.then(() => emitNoteDocumentsChanged(payload.docId as string))
 										.catch(() => undefined);

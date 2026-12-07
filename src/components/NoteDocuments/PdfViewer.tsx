@@ -8,6 +8,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { resolveNoteDocumentViewBlob } from '../../core/noteDocumentStore';
 import { DocumentShareMenu } from './DocumentShareMenu';
+import { useLiveDocumentName } from './useLiveDocumentName';
 import { readPdfViewerPosition, writePdfViewerPosition } from '../../core/pdfViewerPositions';
 import { useI18n } from '../../core/i18n';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
@@ -642,6 +643,10 @@ function scrollTopForAnchor(layout: PageLayout, anchor: PageAnchor): number {
 export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const { t } = useI18n();
 	const { document: noteDocument, authUserId } = props;
+	// The same document with its name kept current, for the title and for downloads. Loading,
+	// versions and markup go on reading noteDocument, so a rename never reloads the PDF under
+	// someone part-way through marking it up.
+	const namedDocument = useLiveDocumentName(noteDocument);
 	// Read by the mount-only viewer-state effect below, which must not take noteDocument as a dep.
 	const documentIdRef = React.useRef(noteDocument.id);
 	documentIdRef.current = noteDocument.id;
@@ -2941,14 +2946,14 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			onTouchMove={stopPropagation}
 			onTouchEnd={stopPropagation}
 		>
-			<section className={styles.viewer} role="dialog" aria-modal="true" aria-label={noteDocument.fileName}>
+			<section className={styles.viewer} role="dialog" aria-modal="true" aria-label={namedDocument.fileName}>
 				<header className={styles.header}>
 					<button type="button" className={styles.button} onClick={requestClose}>
 						<FontAwesomeIcon icon={faArrowLeft} />
 						<span className={styles.buttonLabel}>{t('common.back')}</span>
 					</button>
 					<div className={styles.titleWrap}>
-						<h2 className={styles.title} title={noteDocument.fileName}>{noteDocument.fileName}</h2>
+						<h2 className={styles.title} title={namedDocument.fileName}>{namedDocument.fileName}</h2>
 						{subtitle ? <p className={`${styles.subtitle}${load.status === 'ready' ? ` ${styles.desktopOnly}` : ''}`}>{subtitle}</p> : null}
 					</div>
 					<div className={styles.toolbar}>
@@ -3086,7 +3091,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 							</>
 						) : null}
 						<DocumentShareMenu
-							document={noteDocument}
+							document={namedDocument}
 							t={t}
 							live={load.status === 'ready' ? {
 								pdf: load.pdf,

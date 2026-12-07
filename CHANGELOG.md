@@ -2,6 +2,22 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased
+
+Fixes for renaming, a day after renaming shipped, found within about ten minutes of real use. Ten minutes is about right.
+
+### Fixed
+
+- **A rename showed for a moment and then reverted, until the app was restarted.** Renaming shows the new name straight away and asks for the list again. If that request was still on its way back when the server confirmed the rename, the confirmation reused it, and it had been answered *before* the rename: it landed afterwards and put the old name back, and nothing asked again until a restart. On a dev machine the overlap almost never happens; over a real connection it was the usual case, which is why every test passed and the first real try didn't. The server's own answer to the rename is now written over whatever an earlier request brings back, so it always has the last word. Other people's devices fetch the list again when the server announces a rename, so their open notes and the sidebar's Documents view change too.
+- **Clicking in the rename box closed the attachments panel behind it** (desktop). That panel closes on any click outside itself, except on things it knows are its own, like the download menu. The rename box is now one of them.
+- **Drag-selecting the name and letting go past the edge of the box closed it.** A browser hands a click to whatever contains both where you pressed and where you let go, so a drag from the field out to the dimmed background arrived as a click on the background. It only closes now when the press started on the background too.
+- **A document open in the viewer kept its old name after someone renamed it.** The viewer was handed a copy of the document when it opened and never looked again. It now follows the current name for its title and for downloads, whether it was opened from a note, the sidebar or search, and *only* the name: the file, the version and its markup stay exactly as they were, so a rename can't reload a PDF under somebody halfway through marking it up. (There was never a conflict to worry about: a rename touches only the document's name, and markup belongs to the version.)
+- **Creating a label from the sidebar's Manage Labels threw halfway through.** The label was made, the name field wasn't cleared, and pressing Create again called the new label a duplicate of itself. TypeScript had been pointing at the line for months, as one of the errors we'd agreed to live with; we have one fewer of those now.
+
+### Infrastructure
+
+- The sidebar's Collections, Labels, Reminders and Collaborators menus are out of `App.tsx` and into `src/components/Sidebar/SidebarGroupMenu.tsx`: 131 lines, moved byte-for-byte apart from indentation (checked against the original, not eyeballed), 22 values crossing over, each under its own name. A new journey presses every item and checks the menu's highlight against the chip over the grid: 40 runs clean before the move and 40 after. It also found the label bug above, by creating the test account's first two labels. `App.tsx` is at 13,021 lines.
+
 ## 1.30.0 - 2026-12-06
 
 The last of the birthday batch.

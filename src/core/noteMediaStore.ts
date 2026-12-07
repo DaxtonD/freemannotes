@@ -956,6 +956,23 @@ export function applyPendingImageNames(docId: string): void {
 	emitNoteMediaChanged(docId);
 }
 
+/**
+ * The server's own record for an image it has just changed (a rename), written over this
+ * device's copy in memory and in the stored previews that offline reads and search use.
+ *
+ * Exists because "fetch the list again" isn't enough: a fetch already in flight when the change
+ * was confirmed was answered before it, and landing afterwards it put the old name back, where it
+ * stayed until the app restarted. The rename queue waits for any such fetch to settle and then
+ * calls this, so the server's answer is always the last word.
+ */
+export async function applyServerNoteImage(image: NoteImageRecord): Promise<void> {
+	const current = remoteCache.get(image.docId);
+	if (!current || !current.some((entry) => entry.id === image.id)) return;
+	const next = current.map((entry) => (entry.id === image.id ? image : entry));
+	remoteCache.set(image.docId, next);
+	await syncRemotePreviewRows(image.docId, next).catch(() => undefined);
+}
+
 export async function warmWorkspaceImageMetadata(
 	docIds: readonly string[],
 	options: { onlineRefreshLimit?: number; minIntervalMs?: number } = {}
