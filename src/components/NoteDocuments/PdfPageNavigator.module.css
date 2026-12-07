@@ -9,8 +9,9 @@
 
 /* Desktop: sits beside the pages and can stay open while you read. */
 .side {
-	width: 200px;
-	flex: 0 0 200px;
+	/* Set on PdfViewer's .body, which also uses it to keep the pages still when this opens. */
+	width: var(--pdf-pages-panel-width, 200px);
+	flex: 0 0 var(--pdf-pages-panel-width, 200px);
 	border-right: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
 }
 

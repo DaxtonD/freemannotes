@@ -651,7 +651,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const documentIdRef = React.useRef(noteDocument.id);
 	documentIdRef.current = noteDocument.id;
 	const [load, setLoad] = React.useState<LoadState>({ status: 'loading' });
-	const [containerWidth, setContainerWidth] = React.useState(0);
+	// The scroller's width as if neither desktop side panel were open: the fit width comes from this,
+	// so opening Comments or the page panel doesn't shrink every page (see the measuring effect).
+	const [stageWidth, setStageWidth] = React.useState(0);
 	const [scroll, setScroll] = React.useState({ top: 0, height: 0 });
 	const [zoom, setZoom] = React.useState(MIN_ZOOM);
 	const [zoomCommitTick, setZoomCommitTick] = React.useState(0);
@@ -823,6 +825,12 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const maxZoomRef = React.useRef(MIN_MAX_ZOOM);
 	const scrollerRef = React.useRef<HTMLDivElement | null>(null);
 	const pagesRef = React.useRef<HTMLDivElement | null>(null);
+	// The row holding the side panels and the scroller, and an empty block after the pages that the
+	// chrome effect grows when it needs more scroll room than the document has (see there).
+	const bodyRef = React.useRef<HTMLDivElement | null>(null);
+	const scrollRoomRef = React.useRef<HTMLDivElement | null>(null);
+	// Where the scroller was at its last scroll event, before any clamping by a resize.
+	const lastScrollRef = React.useRef({ top: 0, left: 0 });
 	const scrollFrameRef = React.useRef(0);
 	const gestureRef = React.useRef<ZoomGesture | null>(null);
 	const pendingCommitRef = React.useRef<PendingZoomCommit | null>(null);
@@ -942,7 +950,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		const scroller = scrollerRef.current;
 		if (!scroller) return;
 		const measure = (): void => {
-			setContainerWidth(scroller.clientWidth);
+			// Add back whatever the desktop side panels take from the scroller (their boxes sit either
+			// side of it in .body; phones show them as sheets over it, so nothing to add there). Opening
+			// one then measures the same as before, so nothing refits and nothing re-renders.
+			const body = scroller.parentElement;
+			const leftRoom = scroller.offsetLeft;
+			const rightRoom = body ? Math.max(0, body.clientWidth - scroller.offsetLeft - scroller.offsetWidth) : 0;
+			setStageWidth(scroller.clientWidth + leftRoom + rightRoom);
 			setScroll({ top: scroller.scrollTop, height: scroller.clientHeight });
 		};
 		measure();
@@ -1680,6 +1694,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	}, [saveReadingPosition]);
 
 	const handleScroll = React.useCallback((): void => {
+		const scrolled = scrollerRef.current;
+		if (scrolled) lastScrollRef.current = { top: scrolled.scrollTop, left: scrolled.scrollLeft };
 		window.cancelAnimationFrame(scrollFrameRef.current);
 		scrollFrameRef.current = window.requestAnimationFrame(() => {
 			const scroller = scrollerRef.current;
@@ -2208,7 +2224,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	// Every page is laid out at the same width, so the widest sheet (in points) sets both the fit
 	// width's ceiling and how much zoom it takes to reach MAX_ZOOM_PX_PER_POINT.
 	const widestPagePoints = pageSizes.reduce((widest, size) => Math.max(widest, size.width), 0);
-	const availablePageWidth = Math.max(0, containerWidth - PAGES_PADDING_PX * 2);
+	const availablePageWidth = Math.max(0, stageWidth - PAGES_PADDING_PX * 2);
 	const fitPageWidth = widestPagePoints > 0 ? Math.min(availablePageWidth, widestPagePoints * MAX_FIT_PX_PER_POINT) : availablePageWidth;
 	const maxZoom = widestPagePoints > 0 && fitPageWidth > 0
 		? Math.min(MAX_ZOOM_LIMIT, Math.max(MIN_MAX_ZOOM, (MAX_ZOOM_PX_PER_POINT * widestPagePoints) / fitPageWidth))
@@ -2245,9 +2261,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		setScroll({ top: scroller.scrollTop, height: scroller.clientHeight });
 	}, [authUserId, fitPageWidth, layout, load.status, positionKey]);
 
-	// The fit width changes when the desktop page panel opens or closes, or a phone rotates.
-	// Every page resizes, so a fixed scrollTop would land on a different page; put the reader
-	// back on the same page, the same distance down it.
+	// The fit width changes when the window is resized or a phone rotates (not when a side panel
+	// opens any more: stageWidth leaves them out). Every page resizes, so a fixed scrollTop would
+	// land on a different page; put the reader back on the same page, the same distance down it.
 	React.useLayoutEffect(() => {
 		if (!positionRestoredRef.current) return;
 		const previous = previousFitWidthRef.current;
@@ -2260,11 +2276,70 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		setScroll({ top: scroller.scrollTop, height: scroller.clientHeight });
 	}, [fitPageWidth]);
 
+	// Keep the document still while the viewer's own furniture comes and goes around it.
+	//
+	// Above the pages: the markup toolbar (plus its options row, which comes and goes with the tool),
+	// the find bar and the paste notice. Beside them on desktop: the page panel and the
+	// Comments/Layers panel. Each one used to shove the PDF: down a toolbar's height when you picked
+	// up the pencil, half a panel to the left when you opened Comments. So after every render, see
+	// how far the scroller (and the pages inside it) moved on screen and pay it back in scroll
+	// position, before the browser paints. What you were looking at stays where it was, and what a
+	// toolbar or panel now covers is one scroll away.
+	//
+	// Not for zooms or window resizes: those move the pages on purpose and their own effects (the
+	// zoom commit, the fit-width one above) put the reader back. Not mid-pinch either.
+	const chromeRef = React.useRef<{ top: number; left: number; zoom: number; fit: number } | null>(null);
+	React.useLayoutEffect(() => {
+		const body = bodyRef.current;
+		const scroller = scrollerRef.current;
+		const pages = pagesRef.current;
+		if (!body || !scroller || !pages) {
+			chromeRef.current = null;
+			return;
+		}
+		// offsetTop is against the viewer's backdrop, so a phone keyboard moving the whole viewer
+		// (visibleViewport) doesn't count: only what's stacked above the pages inside it.
+		const next = { top: body.offsetTop, left: scroller.offsetLeft + pages.offsetLeft, zoom, fit: fitPageWidth };
+		const previous = chromeRef.current;
+		chromeRef.current = next;
+		if (!previous || gestureRef.current) return;
+		// A document that fits on screen has nowhere to scroll to, so the toolbar would still push it
+		// down. The empty block under the pages gives the scroller just enough room to hold the
+		// position: never more scroll than holding it needs, and nothing once it isn't needed.
+		const holdRoomFor = (top: number): void => {
+			const room = scrollRoomRef.current;
+			if (!room) return;
+			const pagesBottom = pages.offsetTop + pages.offsetHeight;
+			room.style.height = `${Math.max(0, Math.ceil(top + scroller.clientHeight - pagesBottom))}px`;
+		};
+		if (previous.zoom !== zoom || previous.fit !== fitPageWidth) {
+			// Already scrolled where it belongs by then; just drop room the new size no longer needs.
+			holdRoomFor(scroller.scrollTop);
+			return;
+		}
+		const dy = next.top - previous.top;
+		const dx = next.left - previous.left;
+		if (dy === 0 && dx === 0) return;
+		// A scroller that just grew can already have had its position pulled in by the browser (near
+		// the bottom, or the right edge). Start from where it was at the last scroll event in that case.
+		const known = lastScrollRef.current;
+		const maxTop = scroller.scrollHeight - scroller.clientHeight;
+		const maxLeft = scroller.scrollWidth - scroller.clientWidth;
+		const fromTop = scroller.scrollTop >= maxTop - 1 ? Math.max(scroller.scrollTop, known.top) : scroller.scrollTop;
+		const fromLeft = scroller.scrollLeft >= maxLeft - 1 ? Math.max(scroller.scrollLeft, known.left) : scroller.scrollLeft;
+		const top = Math.max(0, fromTop + dy);
+		const left = Math.max(0, fromLeft + dx);
+		holdRoomFor(top);
+		if (dy !== 0) scroller.scrollTop = top;
+		if (dx !== 0) scroller.scrollLeft = left;
+		lastScrollRef.current = { top: scroller.scrollTop, left: scroller.scrollLeft };
+	});
+
 	const pageCount = pageSizes.length;
 	// Zoomed in, a page fills the screen on its own; drawing fewer neighbours keeps memory in check.
 	const extraRenderedPages = zoom > 1.5 ? 1 : 2;
-	// The render where the fit width has just changed (the desktop comments/layers panel or page
-	// panel opening or closing, a phone rotating) still has `scroll` in the OLD layout's pixels:
+	// The render where the fit width has just changed (a window resize or a phone rotating; the side
+	// panels used to do it too, before stageWidth) still has `scroll` in the OLD layout's pixels:
 	// the effect above only puts the reader back on their page after it. Read against the new,
 	// narrower layout those pixels point several pages further on, so for that one render the pages
 	// actually on screen counted as off screen, threw their canvases away and drew again from
@@ -3170,7 +3245,14 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 						</button>
 					</div>
 				) : null}
-				<div className={styles.body}>
+				<div
+					ref={bodyRef}
+					className={styles.body}
+					// Which desktop side panels are taking room from the scroller: the pages' margins read
+					// these to stay where they were (.pages in the CSS). Phones' panels are sheets over it.
+					data-pages-panel={!isCoarsePointer && pageNavigator ? '' : undefined}
+					data-markup-panel={!isCoarsePointer && markupPanel ? '' : undefined}
+				>
 					{!isCoarsePointer ? pageNavigator : null}
 					<div ref={scrollerRef} className={styles.scroller} onScroll={handleScroll}>
 						{load.status === 'ready' && fitPageWidth > 0 ? (
@@ -3179,7 +3261,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								className={styles.pages}
 								// Only the very bottom gets the extra room, after the last page, so pinch maths (which
 								// relies on padding and gaps scaling with the zoom) is untouched for every page.
-								style={{ width: pageCssWidth + padding * 2, padding: `${padding}px ${padding}px ${padding + (isCoarsePointer ? PAGE_PILL_CLEARANCE_PX : 0)}px`, gap }}
+								style={{
+									width: pageCssWidth + padding * 2,
+									padding: `${padding}px ${padding}px ${padding + (isCoarsePointer ? PAGE_PILL_CLEARANCE_PX : 0)}px`,
+									gap,
+									// The same width again, for the margins that keep the pages put beside the side panels.
+									'--pdf-pages-width': `${pageCssWidth + padding * 2}px`,
+								} as React.CSSProperties}
 							>
 								{pageSizes.map((_size, index) => (
 									<PdfPage
@@ -3215,6 +3303,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								))}
 							</div>
 						) : null}
+						{/* Scroll room for holding the pages still (the chrome effect sizes it). */}
+						<div ref={scrollRoomRef} aria-hidden="true" />
 						{load.status === 'loading' ? <p className={styles.status}>{t('documents.viewerLoading')}</p> : null}
 						{errorMessage ? <p className={styles.status}>{errorMessage}</p> : null}
 					</div>

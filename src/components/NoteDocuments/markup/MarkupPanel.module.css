@@ -10,8 +10,9 @@
 /* Desktop: beside the pages, on the right (the page panel has the left). Wide enough for all
    three header tabs in English with the comment count showing (see .tabs). */
 .side {
-	width: 320px;
-	flex: 0 0 320px;
+	/* Set on PdfViewer's .body, which also uses it to keep the pages still when this opens. */
+	width: var(--pdf-markup-panel-width, 320px);
+	flex: 0 0 var(--pdf-markup-panel-width, 320px);
 	border-left: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
 }
 
