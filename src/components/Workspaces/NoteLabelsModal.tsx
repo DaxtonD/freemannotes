@@ -491,7 +491,11 @@ export function NoteLabelsModal(props: NoteLabelsModalProps): React.JSX.Element 
 													setValidationMessage(t('labels.duplicateNameError'));
 													return;
 												}
-												props.onToggleLabel(nextId);
+												// Only when picking labels for a note. Manage Labels from the sidebar
+												// passes no onToggleLabel, and calling it unguarded threw here, after the
+												// label was made but before the field cleared, so pressing Create again
+												// reported the new label as a duplicate of itself.
+												props.onToggleLabel?.(nextId);
 												setNewLabelName('');
 												setNewLabelCustomPickerOpen(false);
 												setValidationMessage(null);
