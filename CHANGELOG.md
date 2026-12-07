@@ -2,6 +2,18 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.30.2 - 2026-12-07
+
+### Fixed
+
+- **The PDF jumped every time the viewer's furniture moved.** Picking up the markup pencil shoved the whole document down by the toolbar's height, and again every time a tool with an options row came or went. Opening Comments, Layers or the page panel slid it sideways, because it re-centred itself on whatever space the panel left (and, on a narrower window, shrank to fit). You'd line up a markup and the drawing would move out from under the pen. Now whatever appears above the pages is paid back in scroll position before the screen redraws, and the pages centre on the whole viewer whether a panel is open or not. What you were looking at stays exactly where it was. If a panel now covers the edge of a page, that bit is a sideways scroll away instead of the page shrinking to make room.
+
+### Infrastructure
+
+- `e2e/pdf-viewer-stability.spec.ts` measures where the page sits on screen around every toggle. On the old code: 102px down for the toolbar, 89px left for Comments, 111px right for Pages. On the new code: ten clean runs. It's also the first browser test here that actually renders a PDF, which took serving pdf.js's worker from the local dev server instead of letting it go looking for the public one.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.30.1 - 2026-12-06
 
 Fixes for renaming, a day after renaming shipped, found within about ten minutes of real use. Ten minutes is about right.
