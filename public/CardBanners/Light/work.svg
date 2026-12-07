@@ -1,52 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="520" height="240" viewBox="0 0 520 240">
-  <defs>
-    <filter id="tex_work_light" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="linearRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="4" seed="12" stitchTiles="stitch" result="n"/>
-      <feColorMatrix in="n" type="saturate" values="0" result="gn"/>
-      <feBlend in="SourceGraphic" in2="gn" mode="overlay"/>
-    </filter>
-    <linearGradient id="hfade_work_light" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%"  stop-color="#EAF0F2" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#EAF0F2" stop-opacity="0"/>
-      <stop offset="82%" stop-color="#EAF0F2" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#EAF0F2" stop-opacity="1"/>
-    </linearGradient>
-    <linearGradient id="vign_work_light" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%"   stop-color="#4A7A8A" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#4A7A8A" stop-opacity="0.09"/>
-    </linearGradient>
-    <linearGradient id="diag_work_light" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#78AABB" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#78AABB" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#78AABB" stop-opacity="0.12"/>
-    </linearGradient>
-  </defs>
-
-  <!-- base -->
-  <rect width="520" height="240" fill="#EAF0F2"/>
-  <rect width="520" height="240" fill="url(#vign_work_light)"/>
-
-  <!-- diagonal sheen -->
-  <rect width="520" height="240" fill="url(#diag_work_light)"/>
-  <rect width="520" height="240" fill="url(#hfade_work_light)"/>
-
-  <!-- paper texture -->
-  <rect width="520" height="240" fill="#EAF0F2" filter="url(#tex_work_light)" opacity="0.06"/>
-
-  <!-- icon -->
-  <g transform="translate(420,120)">
-  <!-- handle -->
-  <path d="M-13,-18 v-5 a7,7 0 0 1 7,-7 h12 a7,7 0 0 1 7,7 v5" fill="none" stroke="#4A7A8A" stroke-width="3.5"/>
-  <!-- briefcase body -->
-  <rect x="-44" y="-18" width="88" height="60" rx="9" fill="#78AABB" opacity="0.28"/>
-  <rect x="-44" y="-18" width="88" height="60" rx="9" fill="none" stroke="#4A7A8A" stroke-width="3.5"/>
-  <!-- lid seam -->
-  <line x1="-44" y1="3" x2="-8" y2="3" stroke="#4A7A8A" stroke-width="2.5" opacity="0.6"/>
-  <line x1="8" y1="3" x2="44" y2="3" stroke="#4A7A8A" stroke-width="2.5" opacity="0.6"/>
-  <!-- clasp -->
-  <rect x="-8" y="-3" width="16" height="13" rx="3" fill="#4A7A8A" opacity="0.9"/>
-  </g>
-
-  <!-- border -->
-  <rect width="520" height="240" fill="none" stroke="#78AABB" stroke-width="1" opacity="0.3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="230" viewBox="0 0 800 230">
+	<defs>
+		<filter id="tint" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+			<feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0"/>
+			<feComponentTransfer><feFuncR type="table" tableValues="0.09 0.26 0.54 0.87 0.96"/><feFuncG type="table" tableValues="0.14 0.35 0.62 0.89 0.97"/><feFuncB type="table" tableValues="0.24 0.54 0.78 0.95 0.99"/></feComponentTransfer>
+		</filter>
+		
+		<filter id="grit" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="6" stitchTiles="stitch"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  1.2 0 0 0 -0.35"/>
+		</filter>
+		<filter id="grunge" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="4"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  2.2 0 0 0 -1"/>
+		</filter>
+		<filter id="woodGrain" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.0025 0.045" numOctaves="2" seed="2"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.4 0 0 0 0.8"/>
+		</filter>
+		<filter id="paperTex" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="9"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.6 0 0 0 0.95"/>
+		</filter>
+		<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+		<filter id="tight" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter>
+		<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+		<radialGradient id="vig" cx="0.62" cy="0.5" r="0.8" gradientTransform="translate(0.62,0.5) scale(1,1.74) translate(-0.62,-0.5)">
+			<stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.1"/>
+		</radialGradient>
+		
+	</defs>
+	<g filter="url(#tint)">
+		
+	<rect width="800" height="230" fill="#e6e6e6"/>
+	<rect width="800" height="230" filter="url(#grunge)" opacity="0.1"/>
+		
+		
+	<g fill="none" stroke="#999999" stroke-width="2" opacity="0.8">
+		<path d="M18,250 V80 Q18,70 28,70 H780"/>
+		<path d="M18,92 H780" opacity="0.5"/>
+	</g>
+	<g fill="#999999" opacity="0.7"><circle cx="32" cy="81" r="3"/><circle cx="44" cy="81" r="3"/><circle cx="56" cy="81" r="3"/></g>
+	<g fill="none" stroke="#5c5c5c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+		<path d="M40,112 L58,124 L40,136"/><path d="M68,138 H96"/>
+	</g>
+	<g fill="#b8b8b8" opacity="0.7"><rect x="40" y="160" width="23.56" height="4" rx="2"/><rect x="69.56" y="160" width="13.07" height="4" rx="2"/><rect x="88.63" y="160" width="19.63" height="4" rx="2"/><rect x="114.26" y="160" width="26.7" height="4" rx="2"/><rect x="146.96" y="160" width="19.17" height="4" rx="2"/><rect x="172.13" y="160" width="29.76" height="4" rx="2"/><rect x="207.9" y="160" width="16.8" height="4" rx="2"/><rect x="230.7" y="160" width="27.52" height="4" rx="2"/><rect x="264.21" y="160" width="25.32" height="4" rx="2"/><rect x="40" y="173" width="25.31" height="4" rx="2"/><rect x="71.31" y="173" width="11.85" height="4" rx="2"/><rect x="89.16" y="173" width="26.31" height="4" rx="2"/><rect x="121.47" y="173" width="34.34" height="4" rx="2"/><rect x="161.81" y="173" width="41.36" height="4" rx="2"/><rect x="209.17" y="173" width="41.39" height="4" rx="2"/><rect x="40" y="186" width="16.84" height="4" rx="2"/><rect x="62.84" y="186" width="29.12" height="4" rx="2"/><rect x="97.95" y="186" width="37.18" height="4" rx="2"/><rect x="141.14" y="186" width="23.97" height="4" rx="2"/><rect x="171.1" y="186" width="30.12" height="4" rx="2"/><rect x="207.22" y="186" width="9.74" height="4" rx="2"/><rect x="222.96" y="186" width="13.2" height="4" rx="2"/><rect x="242.16" y="186" width="10.63" height="4" rx="2"/><rect x="258.78" y="186" width="12.11" height="4" rx="2"/><rect x="276.89" y="186" width="19.46" height="4" rx="2"/><rect x="40" y="199" width="19.71" height="4" rx="2"/><rect x="65.71" y="199" width="40.84" height="4" rx="2"/><rect x="112.55" y="199" width="8.39" height="4" rx="2"/><rect x="126.95" y="199" width="27.5" height="4" rx="2"/><rect x="160.45" y="199" width="12.83" height="4" rx="2"/><rect x="179.28" y="199" width="31.44" height="4" rx="2"/><rect x="216.72" y="199" width="32.87" height="4" rx="2"/><rect x="255.6" y="199" width="17.49" height="4" rx="2"/><rect x="279.09" y="199" width="26.76" height="4" rx="2"/><rect x="40" y="212" width="40.27" height="4" rx="2"/><rect x="86.27" y="212" width="17.57" height="4" rx="2"/><rect x="109.84" y="212" width="21.89" height="4" rx="2"/><rect x="137.73" y="212" width="31.21" height="4" rx="2"/><rect x="174.94" y="212" width="25.89" height="4" rx="2"/><rect x="206.83" y="212" width="28.39" height="4" rx="2"/><rect x="241.22" y="212" width="37.17" height="4" rx="2"/></g>
+		<g transform="translate(560,14) rotate(-14) translate(16,18)" opacity="0.4" filter="url(#soft)"><rect width="300" height="156" rx="14" fill="#737373"/></g>
+		<g transform="translate(560,14) rotate(-14)">
+		<rect x="0" y="6" width="300" height="150" rx="14" fill="#4d4d4d"/>
+		<rect x="0" y="0" width="300" height="150" rx="14" fill="#6b6b6b"/>
+		<rect x="6" y="6" width="288" height="138" rx="10" fill="none" stroke="#8f8f8f" stroke-width="1.5" opacity="0.6"/>
+		<rect x="16" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="16" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="42" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="42" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="68" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="68" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="94" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="94" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="120" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="120" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="146" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="146" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="172" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="172" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="198" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="198" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="224" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="224" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="250" y="20" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="250" y="18" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="22" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="22" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="48" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="48" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="74" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="74" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="100" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="100" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="126" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="126" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="152" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="152" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="178" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="178" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="204" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="204" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="230" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="230" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="256" y="46" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="256" y="44" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="28" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="28" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="54" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="54" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="80" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="80" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="106" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="106" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="132" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="132" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="158" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="158" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="184" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="184" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="210" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="210" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="236" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="236" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="262" y="72" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="262" y="70" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="18" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="18" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="44" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="44" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="70" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="70" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="96" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="96" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="122" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="122" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="148" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="148" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="174" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="174" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="200" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="200" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="226" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="226" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="252" y="98" width="22" height="20" rx="3" fill="#9e9e9e"/><rect x="252" y="96" width="22" height="18" rx="3" fill="#d6d6d6"/><rect x="80" y="124" width="130" height="18" rx="3" fill="#9e9e9e"/><rect x="80" y="122" width="130" height="16" rx="3" fill="#d6d6d6"/></g>
+		<rect width="800" height="230" filter="url(#grit)" opacity="0.08"/>
+	</g>
+	<rect width="800" height="230" fill="url(#vig)"/>
 </svg>
