@@ -2,7 +2,7 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
-## Unreleased
+## 1.30.0 - 2026-12-06
 
 The last of the birthday batch.
 
