@@ -2,7 +2,7 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
-## Unreleased
+## 1.30.1 - 2026-12-06
 
 Fixes for renaming, a day after renaming shipped, found within about ten minutes of real use. Ten minutes is about right.
 
@@ -17,6 +17,8 @@ Fixes for renaming, a day after renaming shipped, found within about ten minutes
 ### Infrastructure
 
 - The sidebar's Collections, Labels, Reminders and Collaborators menus are out of `App.tsx` and into `src/components/Sidebar/SidebarGroupMenu.tsx`: 131 lines, moved byte-for-byte apart from indentation (checked against the original, not eyeballed), 22 values crossing over, each under its own name. A new journey presses every item and checks the menu's highlight against the chip over the grid: 40 runs clean before the move and 40 after. It also found the label bug above, by creating the test account's first two labels. `App.tsx` is at 13,021 lines.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
 
 ## 1.30.0 - 2026-12-06
 
