@@ -1,62 +1,54 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="520" height="240" viewBox="0 0 520 240">
-  <defs>
-    <filter id="tex_journal_dark" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="linearRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.60" numOctaves="4" seed="12" stitchTiles="stitch" result="n"/>
-      <feColorMatrix in="n" type="saturate" values="0" result="gn"/>
-      <feBlend in="SourceGraphic" in2="gn" mode="overlay"/>
-    </filter>
-    <linearGradient id="hfade_journal_dark" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%"  stop-color="#0E180A" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#0E180A" stop-opacity="0"/>
-      <stop offset="82%" stop-color="#0E180A" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#0E180A" stop-opacity="1"/>
-    </linearGradient>
-    <linearGradient id="vign_journal_dark" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%"   stop-color="#80B860" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#80B860" stop-opacity="0.09"/>
-    </linearGradient>
-    <linearGradient id="diag_journal_dark" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#182C0E" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#182C0E" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#182C0E" stop-opacity="0.18"/>
-    </linearGradient>
-  </defs>
-
-  <!-- base -->
-  <rect width="520" height="240" fill="#0E180A"/>
-  <rect width="520" height="240" fill="url(#vign_journal_dark)"/>
-
-  <!-- diagonal sheen -->
-  <rect width="520" height="240" fill="url(#diag_journal_dark)"/>
-  <rect width="520" height="240" fill="url(#hfade_journal_dark)"/>
-
-  <!-- paper texture -->
-  <rect width="520" height="240" fill="#0E180A" filter="url(#tex_journal_dark)" opacity="0.06"/>
-
-  <!-- icon -->
-  <g transform="translate(420,120)">
-  <!-- notebook body -->
-  <rect x="-36" y="-42" width="62" height="86" rx="6" fill="#182C0E" opacity="0.3"/>
-  <rect x="-36" y="-42" width="62" height="86" rx="6" fill="none" stroke="#80B860" stroke-width="3.5"/>
-  <!-- spiral rings -->
-  <circle cx="-36" cy="-30" r="4" fill="none" stroke="#80B860" stroke-width="2.5"/>
-  <circle cx="-36" cy="-14" r="4" fill="none" stroke="#80B860" stroke-width="2.5"/>
-  <circle cx="-36" cy="2" r="4" fill="none" stroke="#80B860" stroke-width="2.5"/>
-  <circle cx="-36" cy="18" r="4" fill="none" stroke="#80B860" stroke-width="2.5"/>
-  <circle cx="-36" cy="34" r="4" fill="none" stroke="#80B860" stroke-width="2.5"/>
-  <!-- text lines -->
-  <line x1="-24" y1="-26" x2="14" y2="-26" stroke="#80B860" stroke-width="3" stroke-linecap="round" opacity="0.5"/>
-  <line x1="-24" y1="-13" x2="14" y2="-13" stroke="#80B860" stroke-width="3" stroke-linecap="round" opacity="0.5"/>
-  <line x1="-24" y1="0" x2="8" y2="0" stroke="#80B860" stroke-width="3" stroke-linecap="round" opacity="0.5"/>
-  <line x1="-24" y1="13" x2="2" y2="13" stroke="#80B860" stroke-width="3" stroke-linecap="round" opacity="0.5"/>
-  <!-- pen -->
-  <g transform="translate(34,2) rotate(20)">
-    <rect x="-4.5" y="-30" width="9" height="48" rx="4" fill="#80B860" opacity="0.9"/>
-    <path d="M-4.5,18 L0,30 L4.5,18 Z" fill="#80B860" opacity="0.9"/>
-    <line x1="-4.5" y1="10" x2="4.5" y2="10" stroke="#182C0E" stroke-width="2"/>
-  </g>
-  </g>
-
-  <!-- border -->
-  <rect width="520" height="240" fill="none" stroke="#182C0E" stroke-width="1" opacity="0.3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="230" viewBox="0 0 800 230">
+	<defs>
+		<filter id="tint" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+			<feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0"/>
+			<feComponentTransfer><feFuncR type="table" tableValues="0.07 0.2 0.4 0.76 0.97"/><feFuncG type="table" tableValues="0.05 0.14 0.28 0.6 0.91"/><feFuncB type="table" tableValues="0.02 0.05 0.14 0.4 0.8"/></feComponentTransfer>
+		</filter>
+		
+		<filter id="grit" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="6" stitchTiles="stitch"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  1.2 0 0 0 -0.35"/>
+		</filter>
+		<filter id="grunge" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="4"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  2.2 0 0 0 -1"/>
+		</filter>
+		<filter id="woodGrain" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.0025 0.045" numOctaves="2" seed="2"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.4 0 0 0 0.8"/>
+		</filter>
+		<filter id="paperTex" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="9"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.6 0 0 0 0.95"/>
+		</filter>
+		<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+		<filter id="tight" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter>
+		<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+		<radialGradient id="vig" cx="0.62" cy="0.5" r="0.8" gradientTransform="translate(0.62,0.5) scale(1,1.74) translate(-0.62,-0.5)">
+			<stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.38"/>
+		</radialGradient>
+		
+	</defs>
+	<g filter="url(#tint)">
+		
+	<rect width="800" height="230" fill="#3d3d3d"/>
+	<rect width="800" height="230" filter="url(#grunge)" opacity="0.1"/>
+		
+		<g transform="translate(610,22) rotate(-6)">
+		<path d="M-196,-4 H196 V268 H-196 Z" transform="translate(10,12)" fill="#080808" opacity="0.6" filter="url(#soft)"/>
+		<path d="M-194,-2 C-120,-10 -50,-6 0,4 C50,-6 120,-10 194,-2 L196,264 C120,256 50,260 0,268 C-50,260 -120,256 -196,264 Z" fill="#292929"/>
+		<path d="M0,10 C-50,-2 -120,-6 -180,4 L-184,250 C-120,242 -50,246 0,258 Z" fill="#7a7a7a"/><path d="M0,10 C50,-2 120,-6 180,4 L184,250 C120,242 50,246 0,258 Z" fill="#7a7a7a"/>
+		<path d="M0,10 C-50,-2 -120,-6 -180,4 L-184,250 C-120,242 -50,246 0,258 Z" filter="url(#paperTex)" opacity="0.1"/><path d="M0,10 C50,-2 120,-6 180,4 L184,250 C120,242 50,246 0,258 Z" filter="url(#paperTex)" opacity="0.1"/>
+		<path d="M-22,8 C-12,10 -4,12 0,10 V258 C-4,260 -12,258 -22,256 Z" fill="#4d4d4d" opacity="0.6"/>
+		<path d="M22,8 C12,10 4,12 0,10 V258 C4,260 12,258 22,256 Z" fill="#4d4d4d" opacity="0.6"/>
+		<g fill="none" stroke="#3d3d3d" stroke-width="1.8" stroke-linecap="round" opacity="0.65"><path d="M-168,32 q3,-3.27 6,0 t6,0 q3,-3.14 6,0 t6,0 q3,-5.45 6,0 t6,0 q3,-3.13 6,0 t6,0 q3,-5.4 6,0 t6,0 q3,-5.12 6,0 t6,0 q3,-3.12 6,0 t6,0 q3,-3.83 6,0 t6,0 q3,-4.09 6,0 t6,0 q3,-5.59 6,0 t6,0 q3,-5.9 6,0 t6,0"/><path d="M-168,48.67 q3,-4.17 6,0 t6,0 q3,-3.25 6,0 t6,0 q3,-5.89 6,0 t6,0 q3,-4.37 6,0 t6,0 q3,-5.35 6,0 t6,0 q3,-4.92 6,0 t6,0 q3,-3.4 6,0 t6,0 q3,-5.85 6,0 t6,0 q3,-5.97 6,0 t6,0 q3,-3.53 6,0 t6,0 q3,-4.41 6,0 t6,0 q3,-4.96 6,0 t6,0"/><path d="M-168,65.33 q3,-4.69 6,0 t6,0 q3,-4.17 6,0 t6,0 q3,-4.68 6,0 t6,0 q3,-3.81 6,0 t6,0 q3,-4.68 6,0 t6,0 q3,-5.49 6,0 t6,0 q3,-3.7 6,0 t6,0 q3,-3.53 6,0 t6,0 q3,-3.93 6,0 t6,0 q3,-3.69 6,0 t6,0 q3,-3.49 6,0 t6,0 q3,-4.96 6,0 t6,0 q3,-5.49 6,0 t6,0"/><path d="M-168,82 q3,-5.8 6,0 t6,0 q3,-4.99 6,0 t6,0 q3,-5.83 6,0 t6,0 q3,-3.21 6,0 t6,0 q3,-5.41 6,0 t6,0 q3,-3.41 6,0 t6,0 q3,-4.21 6,0 t6,0 q3,-4.3 6,0 t6,0 q3,-4.58 6,0 t6,0 q3,-4.48 6,0 t6,0 q3,-3.3 6,0 t6,0"/><path d="M-168,98.67 q3,-4.39 6,0 t6,0 q3,-5.04 6,0 t6,0 q3,-4.84 6,0 t6,0 q3,-4.08 6,0 t6,0 q3,-4.02 6,0 t6,0 q3,-5.95 6,0 t6,0 q3,-4.53 6,0 t6,0 q3,-4.46 6,0 t6,0 q3,-3.66 6,0 t6,0 q3,-3.51 6,0 t6,0 q3,-3.4 6,0 t6,0 q3,-3.81 6,0 t6,0"/><path d="M-168,115.33 q3,-5.04 6,0 t6,0 q3,-5.44 6,0 t6,0 q3,-5.73 6,0 t6,0 q3,-3.61 6,0 t6,0 q3,-5.78 6,0 t6,0 q3,-5.09 6,0 t6,0 q3,-5.53 6,0 t6,0 q3,-3.73 6,0 t6,0 q3,-5.77 6,0 t6,0 q3,-5.06 6,0 t6,0 q3,-4.41 6,0 t6,0 q3,-4.12 6,0 t6,0"/><path d="M-168,132 q3,-3.42 6,0 t6,0 q3,-4.76 6,0 t6,0 q3,-4.5 6,0 t6,0 q3,-5.84 6,0 t6,0 q3,-3.94 6,0 t6,0 q3,-5.76 6,0 t6,0 q3,-3.34 6,0 t6,0 q3,-5.4 6,0 t6,0 q3,-5.28 6,0 t6,0 q3,-4.31 6,0 t6,0 q3,-5.93 6,0 t6,0 q3,-4.66 6,0 t6,0"/><path d="M-168,148.67 q3,-3.79 6,0 t6,0 q3,-4.88 6,0 t6,0 q3,-3.89 6,0 t6,0 q3,-5.94 6,0 t6,0 q3,-4.24 6,0 t6,0 q3,-4.66 6,0 t6,0 q3,-4.04 6,0 t6,0 q3,-5.56 6,0 t6,0 q3,-5.06 6,0 t6,0 q3,-3.42 6,0 t6,0 q3,-5.4 6,0 t6,0"/><path d="M-168,165.33 q3,-4.04 6,0 t6,0 q3,-4.99 6,0 t6,0 q3,-4.64 6,0 t6,0 q3,-5.94 6,0 t6,0 q3,-4.7 6,0 t6,0 q3,-5.84 6,0 t6,0 q3,-3.87 6,0 t6,0 q3,-5.12 6,0 t6,0 q3,-4.96 6,0 t6,0 q3,-4.51 6,0 t6,0 q3,-3.98 6,0 t6,0"/><path d="M-168,182 q3,-4.63 6,0 t6,0 q3,-3.69 6,0 t6,0 q3,-3.29 6,0 t6,0 q3,-3.14 6,0 t6,0 q3,-3.54 6,0 t6,0 q3,-3.01 6,0 t6,0 q3,-5.3 6,0 t6,0 q3,-3.91 6,0 t6,0 q3,-4.88 6,0 t6,0 q3,-5.17 6,0 t6,0 q3,-4.12 6,0 t6,0"/><path d="M-168,198.67 q3,-3.36 6,0 t6,0 q3,-4.96 6,0 t6,0 q3,-3.91 6,0 t6,0 q3,-5.42 6,0 t6,0 q3,-4.2 6,0 t6,0 q3,-3.48 6,0 t6,0 q3,-3.27 6,0 t6,0 q3,-3.14 6,0 t6,0 q3,-5.95 6,0 t6,0 q3,-3.33 6,0 t6,0 q3,-5.45 6,0 t6,0"/><path d="M-168,215.33 q3,-3.82 6,0 t6,0 q3,-4.71 6,0 t6,0 q3,-4.92 6,0 t6,0 q3,-4.01 6,0 t6,0 q3,-4.87 6,0 t6,0 q3,-4.88 6,0 t6,0 q3,-3.63 6,0 t6,0 q3,-4.29 6,0 t6,0 q3,-5.36 6,0 t6,0 q3,-4.04 6,0 t6,0 q3,-5.89 6,0 t6,0"/><path d="M16,32 q3,-4.01 6,0 t6,0 q3,-3.92 6,0 t6,0 q3,-4.82 6,0 t6,0 q3,-4.7 6,0 t6,0 q3,-5.99 6,0 t6,0 q3,-3.47 6,0 t6,0 q3,-3.79 6,0 t6,0 q3,-4.8 6,0 t6,0 q3,-3.04 6,0 t6,0 q3,-3.46 6,0 t6,0 q3,-3.22 6,0 t6,0"/><path d="M16,48.67 q3,-5.76 6,0 t6,0 q3,-4.96 6,0 t6,0 q3,-3.78 6,0 t6,0 q3,-4.62 6,0 t6,0 q3,-4.14 6,0 t6,0 q3,-5.83 6,0 t6,0 q3,-5.75 6,0 t6,0 q3,-4.85 6,0 t6,0 q3,-3.04 6,0 t6,0 q3,-5.99 6,0 t6,0 q3,-3.11 6,0 t6,0"/><path d="M16,65.33 q3,-3.77 6,0 t6,0 q3,-5.73 6,0 t6,0 q3,-4.68 6,0 t6,0 q3,-5.24 6,0 t6,0 q3,-5.3 6,0 t6,0 q3,-3.61 6,0 t6,0 q3,-4.29 6,0 t6,0 q3,-4.12 6,0 t6,0 q3,-5.75 6,0 t6,0 q3,-3.67 6,0 t6,0 q3,-5.86 6,0 t6,0"/><path d="M16,82 q3,-3.94 6,0 t6,0 q3,-3.84 6,0 t6,0 q3,-5.9 6,0 t6,0 q3,-5.99 6,0 t6,0 q3,-4.46 6,0 t6,0 q3,-3.95 6,0 t6,0 q3,-4.69 6,0 t6,0 q3,-4.08 6,0 t6,0 q3,-3.35 6,0 t6,0 q3,-3.6 6,0 t6,0 q3,-4.22 6,0 t6,0 q3,-5.39 6,0 t6,0 q3,-4.3 6,0 t6,0"/><path d="M16,98.67 q3,-5.76 6,0 t6,0 q3,-4.85 6,0 t6,0 q3,-5.2 6,0 t6,0 q3,-5.03 6,0 t6,0 q3,-5.42 6,0 t6,0 q3,-5.59 6,0 t6,0 q3,-3.23 6,0 t6,0 q3,-4.05 6,0 t6,0 q3,-5.21 6,0 t6,0 q3,-4.91 6,0 t6,0 q3,-4.87 6,0 t6,0 q3,-5.21 6,0 t6,0 q3,-3.49 6,0 t6,0"/><path d="M16,115.33 q3,-3.59 6,0 t6,0 q3,-4.66 6,0 t6,0 q3,-4.72 6,0 t6,0 q3,-3.63 6,0 t6,0 q3,-3.06 6,0 t6,0 q3,-3.44 6,0 t6,0 q3,-4.9 6,0 t6,0 q3,-5.75 6,0 t6,0 q3,-5.08 6,0 t6,0 q3,-4.08 6,0 t6,0 q3,-3.23 6,0 t6,0 q3,-3.32 6,0 t6,0"/><path d="M16,132 q3,-4.81 6,0 t6,0 q3,-3.83 6,0 t6,0 q3,-3.42 6,0 t6,0 q3,-3.9 6,0 t6,0 q3,-4.53 6,0 t6,0 q3,-5.36 6,0 t6,0 q3,-4.42 6,0 t6,0 q3,-5.67 6,0 t6,0 q3,-5.29 6,0 t6,0 q3,-4.22 6,0 t6,0 q3,-4.12 6,0 t6,0 q3,-4.11 6,0 t6,0"/><path d="M16,148.67 q3,-4.45 6,0 t6,0 q3,-4.51 6,0 t6,0 q3,-4.5 6,0 t6,0 q3,-3.29 6,0 t6,0 q3,-4.44 6,0 t6,0 q3,-4.7 6,0 t6,0 q3,-5.18 6,0 t6,0 q3,-4.62 6,0 t6,0 q3,-3.36 6,0 t6,0 q3,-4.43 6,0 t6,0 q3,-3.27 6,0 t6,0 q3,-4.55 6,0 t6,0"/><path d="M16,165.33 q3,-5.24 6,0 t6,0 q3,-4.68 6,0 t6,0 q3,-4.39 6,0 t6,0 q3,-3.92 6,0 t6,0 q3,-3.18 6,0 t6,0 q3,-3.4 6,0 t6,0 q3,-5.55 6,0 t6,0 q3,-3.74 6,0 t6,0 q3,-3.68 6,0 t6,0 q3,-4.23 6,0 t6,0 q3,-3.7 6,0 t6,0 q3,-4.11 6,0 t6,0"/><path d="M16,182 q3,-4.39 6,0 t6,0 q3,-3.36 6,0 t6,0 q3,-4.34 6,0 t6,0 q3,-3.5 6,0 t6,0 q3,-3.59 6,0 t6,0 q3,-4.29 6,0 t6,0 q3,-5.81 6,0 t6,0 q3,-5.48 6,0 t6,0 q3,-4.71 6,0 t6,0 q3,-4.88 6,0 t6,0 q3,-3.99 6,0 t6,0 q3,-4.26 6,0 t6,0 q3,-3.92 6,0 t6,0"/><path d="M16,198.67 q3,-3.43 6,0 t6,0 q3,-4.8 6,0 t6,0 q3,-3.01 6,0 t6,0 q3,-5.54 6,0 t6,0 q3,-3.35 6,0 t6,0 q3,-5.08 6,0 t6,0 q3,-5.31 6,0 t6,0 q3,-5.25 6,0 t6,0 q3,-4.02 6,0 t6,0 q3,-5.96 6,0 t6,0 q3,-5.36 6,0 t6,0 q3,-3.43 6,0 t6,0"/><path d="M16,215.33 q3,-3.1 6,0 t6,0 q3,-4.36 6,0 t6,0 q3,-4.01 6,0 t6,0 q3,-4.24 6,0 t6,0 q3,-4.22 6,0 t6,0 q3,-5.81 6,0 t6,0 q3,-3.93 6,0 t6,0 q3,-5.01 6,0 t6,0 q3,-4.86 6,0 t6,0 q3,-4.11 6,0 t6,0 q3,-5.48 6,0 t6,0"/></g></g>
+		<g transform="translate(752,128) rotate(14)">
+		<g transform="translate(6,8)" opacity="0.6" filter="url(#tight)"><rect x="-8" y="-120" width="16" height="230" rx="8" fill="#080808"/></g>
+		<rect x="-8" y="-120" width="16" height="200" rx="8" fill="#242424"/>
+		<path d="M-8,78 L0,112 L8,78 Z" fill="#808080"/>
+		<rect x="-3" y="-112" width="5" height="70" rx="2.5" fill="#666666" opacity="0.5"/>
+		<rect x="6" y="-110" width="6" height="64" rx="3" fill="#8f8f8f"/></g>
+		<rect width="800" height="230" filter="url(#grit)" opacity="0.08"/>
+	</g>
+	<rect width="800" height="230" fill="url(#vig)"/>
 </svg>
