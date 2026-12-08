@@ -6,8 +6,10 @@ import styles from './OverlayAlign.module.css';
 // The walk-through card over the page while an overlay is lined up (useOverlayAlign.ts). It says
 // what the next tap is for, shows the four picks as A and B on the overlay then A and B on the
 // sheet (the same marks the page draws), and stays put until the job's done or cancelled. Once it
-// snaps into place it turns into a "Lined up" card instead of just vanishing, so there's a clear
-// end, a way to start over, and on a phone a way back to the Layers panel for the fine-tuning.
+// snaps into place it turns into a "Lined up" card instead of just vanishing: start over, go back
+// to the setup panel to fine-tune, or add it to the layers right there. That last one matters on a
+// phone, where the setup panel is closed by then: a card that only said "Done" left the overlay a
+// draft nobody else would ever see unless you knew to reopen Layers and press Add.
 //
 // It sits at the bottom, where a thumb reaches Undo and Cancel, and tells the page area how tall it
 // is (--pdf-guide-room on its parent): the viewer adds that much room under the last page, so
@@ -31,9 +33,11 @@ type OverlayAlignGuideProps = {
 	onUndo: () => void;
 	onCancel: () => void;
 	onStartOver: () => void;
-	onDone: () => void;
-	/** Back to the Layers panel; null when it's already open beside the page. */
-	onFineTune: (() => void) | null;
+	/** Back to the setup panel to adjust by hand (reopening it on a phone). */
+	onFineTune: () => void;
+	/** "Add to layers" for a new overlay, "Save" for one being adjusted. */
+	commitLabel: string;
+	onCommit: () => void;
 };
 
 export function OverlayAlignGuide(props: OverlayAlignGuideProps): React.JSX.Element {
@@ -69,13 +73,11 @@ export function OverlayAlignGuide(props: OverlayAlignGuideProps): React.JSX.Elem
 						<FontAwesomeIcon icon={faRotateLeft} /> {t('documents.overlayAlignStartOver')}
 					</button>
 					<span className={styles.spacer} />
-					{props.onFineTune ? (
-						<button type="button" className={styles.button} onClick={props.onFineTune}>
-							{t('documents.overlayAlignFineTune')}
-						</button>
-					) : null}
-					<button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={props.onDone}>
-						{t('documents.overlayAlignFinish')}
+					<button type="button" className={styles.button} onClick={props.onFineTune}>
+						{t('documents.overlayAlignFineTune')}
+					</button>
+					<button type="button" className={`${styles.button} ${styles.buttonPrimary}`} onClick={props.onCommit}>
+						{props.commitLabel}
 					</button>
 				</div>
 			</section>

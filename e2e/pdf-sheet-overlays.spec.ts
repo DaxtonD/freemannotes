@@ -40,9 +40,9 @@ test('a page laid over another lines up with two points and moves by hand', asyn
 	await viewer.getByRole('button', { name: /^Comments/ }).click();
 	await viewer.getByRole('button', { name: 'Layers', exact: true }).click();
 
-	await test.step('lay page 2 over page 1', async () => {
+	await test.step('lay page 2 over page 1: picking the page starts a draft in setup', async () => {
 		await viewer.getByLabel('Page to overlay').selectOption('2');
-		await viewer.getByRole('button', { name: 'Overlay', exact: true }).click();
+		await expect(viewer.locator('[data-overlay-setup="new"]')).toBeVisible();
 		await expect(sheet.locator('[data-overlay-id] canvas')).toHaveCount(1, { timeout: 30_000 });
 		const [a, b, c, d, e, f] = await overlayMatrix(sheet);
 		expect([a, b, c, d]).toEqual([1, 0, 0, 1]);
@@ -86,9 +86,11 @@ test('a page laid over another lines up with two points and moves by hand', asyn
 		await expect(guide).toHaveAttribute('data-overlay-align-guide', 'done');
 		await expect(guide).toContainText('Lined up');
 		await expect(marks).toHaveCount(0);
-		await guide.getByRole('button', { name: 'Done', exact: true }).click();
+		// The card's own button adds it to the layers, setup and all.
+		await guide.getByRole('button', { name: 'Add to layers' }).click();
 		await expect(guide).toHaveCount(0);
-		await expect(viewer.getByRole('button', { name: 'Line up with 2 points' })).toBeVisible();
+		await expect(viewer.locator('[data-overlay-setup]')).toHaveCount(0);
+		await expect(viewer.locator('[data-overlay-row]')).toHaveCount(1);
 		const [a, b, c, d, e, f] = await overlayMatrix(sheet);
 		// Taps land on whole screen pixels, so allow a pixel's worth of page units.
 		expect(a).toBeCloseTo(1, 2);
@@ -101,6 +103,9 @@ test('a page laid over another lines up with two points and moves by hand', asyn
 
 	await test.step('dragging the sheet pans instead of picking, and Esc cancels without closing the viewer', async () => {
 		const before = await overlayMatrix(sheet);
+		await viewer.getByRole('button', { name: /^Overlay options/ }).click();
+		await viewer.getByRole('button', { name: 'Line up and adjust' }).click();
+		await expect(viewer.locator('[data-overlay-setup="edit"]')).toBeVisible();
 		await viewer.getByRole('button', { name: 'Line up with 2 points' }).click();
 		await tapAt(page, sheet, 120, 140);
 		await expect(marks).toHaveCount(1);
@@ -121,15 +126,31 @@ test('a page laid over another lines up with two points and moves by hand', asyn
 		expect(await overlayMatrix(sheet)).toEqual(before);
 	});
 
-	await test.step('nudge, hide and remove', async () => {
+	await test.step('nudge fine and coarse; Cancel throws the draft away, Save keeps it', async () => {
 		const before = await overlayMatrix(sheet);
-		await viewer.getByRole('button', { name: 'Move (Shift: 10x) →' }).click();
-		const after = await overlayMatrix(sheet);
-		expect(after[4] - before[4]).toBeCloseTo(1, 1);
+		await viewer.getByRole('button', { name: 'Move right' }).click();
+		expect((await overlayMatrix(sheet))[4] - before[4]).toBeCloseTo(1, 1);
+		await viewer.getByRole('radio', { name: 'Coarse' }).click();
+		await viewer.getByRole('button', { name: 'Move right' }).click();
+		expect((await overlayMatrix(sheet))[4] - before[4]).toBeCloseTo(11, 1);
+		await viewer.getByRole('button', { name: 'Cancel', exact: true }).click();
+		await expect(viewer.locator('[data-overlay-setup]')).toHaveCount(0);
+		expect(await overlayMatrix(sheet)).toEqual(before);
+		await viewer.getByRole('button', { name: /^Overlay options/ }).click();
+		await viewer.getByRole('button', { name: 'Line up and adjust' }).click();
+		await viewer.getByRole('button', { name: 'Move down' }).click();
+		await viewer.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(viewer.locator('[data-overlay-row]')).toHaveCount(1);
+		// Coarse was still on: the setup remembers it between overlays.
+		expect((await overlayMatrix(sheet))[5] - before[5]).toBeCloseTo(10, 1);
+	});
+
+	await test.step('hide and remove from its row', async () => {
 		await viewer.getByRole('button', { name: 'Hide overlay' }).click();
 		await expect(sheet.locator('[data-overlay-id]')).toHaveCount(0);
 		await viewer.getByRole('button', { name: 'Show overlay' }).click();
 		await expect(sheet.locator('[data-overlay-id]')).toHaveCount(1);
+		await viewer.getByRole('button', { name: /^Overlay options/ }).click();
 		await viewer.getByRole('button', { name: 'Remove overlay' }).click();
 		await expect(sheet.locator('[data-overlay-id]')).toHaveCount(0);
 	});

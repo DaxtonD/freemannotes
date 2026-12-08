@@ -51,8 +51,10 @@ test('the PDF bookmark titles name the thumbnails and the overlay picker', async
 			viewer.getByRole('region', { name: 'Sheet overlays' }).boundingBox(),
 		]);
 		expect(pickerBox!.x + pickerBox!.width).toBeLessThanOrEqual(sectionBox!.x + sectionBox!.width + 0.5);
+		// Picking the page is enough: it goes straight to setup, and Add to layers puts it in the list.
 		await picker.selectOption('2');
-		await viewer.getByRole('button', { name: 'Overlay', exact: true }).click();
+		await expect(viewer.locator('[data-overlay-setup="new"]')).toContainText(`Page 2: ${TITLES[1]}`);
+		await viewer.getByRole('button', { name: 'Add to layers' }).click();
 		await expect(viewer.locator('[data-overlay-row]')).toContainText(`Page 2: ${TITLES[1]}`);
 	});
 });

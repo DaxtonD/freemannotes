@@ -25,12 +25,40 @@
 .controlRow {
 	display: flex;
 	flex-wrap: wrap;
+	align-items: center;
 	gap: 8px;
+}
+
+/* The sheet's overlays, under the layers (SheetOverlayRows.tsx). */
+.group {
+	margin-top: 6px;
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+.groupHead {
+	padding: 10px 12px 4px;
+	font-size: 11px;
+	font-weight: 800;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--color-text-muted);
+}
+
+.groupHint {
+	margin: 0;
+	padding: 0 12px 6px;
+	font-size: 12px;
+	color: var(--color-text-muted);
+}
+
+.pickRow {
+	display: flex;
+	padding: 8px 12px 4px;
 }
 
 /* The overlay page picker. A select is as wide as its longest option, and with the PDF's own sheet
    titles in it ("E-101 LIGHTING PLAN - LEVEL 1 - AREA A") that's wider than the panel. So it takes
-   the row's spare room beside the Overlay button and cuts the chosen title short instead. */
+   the row's width and cuts the chosen title short instead. */
 .sourcePick {
 	flex: 1 1 140px;
 	min-width: 0;

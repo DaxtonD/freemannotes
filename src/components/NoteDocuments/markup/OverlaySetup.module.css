@@ -1,0 +1,311 @@
+/* Setting one sheet overlay up, filling the Layers tab (OverlaySetupPanel.tsx). The body scrolls;
+   Cancel and Add to layers stay at the foot where they can always be reached. */
+
+.panel {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	/* A sheet's scroller keeps its scroll to itself, or a drag that runs out of panel scrolls the
+	   page behind it (CLAUDE.md "Scroll Lock"). */
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 12px 14px 14px;
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.dot {
+	flex: 0 0 auto;
+	width: 16px;
+	height: 16px;
+	border-radius: 5px;
+}
+
+.titles {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.title {
+	font-size: 15px;
+	font-weight: 800;
+}
+
+.name {
+	font-size: 13px;
+	color: var(--color-text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* A select is as wide as its longest option; a long sheet title would push it out of the panel. */
+.pagePick {
+	width: 100%;
+	min-width: 0;
+	height: 38px;
+	padding: 0 12px;
+	border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+	border-radius: 10px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: inherit;
+	font-size: 14px;
+	text-overflow: ellipsis;
+}
+
+.alignButton {
+	width: 100%;
+	min-height: 46px;
+	padding: 0 16px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-accent);
+	color: var(--color-on-accent, #fff);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	font: inherit;
+	font-size: 15px;
+	font-weight: 800;
+	cursor: pointer;
+}
+
+.aligning {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 46px;
+	padding: 0 6px 0 14px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface-2));
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.aligning span {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.sectionHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-top: 4px;
+	font-size: 11px;
+	font-weight: 800;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--color-text-muted);
+}
+
+.segmented {
+	display: inline-flex;
+	padding: 2px;
+	border-radius: 999px;
+	background: var(--color-surface-2);
+	text-transform: none;
+	letter-spacing: 0;
+}
+
+.segment {
+	min-height: 28px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--color-text-muted);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.segment[aria-checked='true'] {
+	background: var(--color-surface);
+	color: var(--color-text);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+/* The arrow pad beside the labelled rows; under it when the panel's too narrow for both. */
+.adjust {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 14px 18px;
+}
+
+.pad {
+	--pad-button: 38px;
+	flex: 0 0 auto;
+	display: grid;
+	grid-template-columns: repeat(3, var(--pad-button));
+	grid-template-rows: repeat(3, var(--pad-button));
+	grid-template-areas:
+		'. up .'
+		'left mid right'
+		'. down .';
+	gap: 4px;
+}
+
+.padButton,
+.stepButton {
+	border: 0;
+	border-radius: 10px;
+	background: var(--color-surface-2);
+	color: var(--color-text);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.padButton:hover,
+.stepButton:hover,
+.padButton:focus-visible,
+.stepButton:focus-visible {
+	background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-2));
+}
+
+.padLabel {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 10px;
+	font-weight: 700;
+	color: var(--color-text-muted);
+}
+
+.adjustRows {
+	flex: 1 1 170px;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+/* Label, then its two buttons, all on one centre line (they didn't used to be). */
+.adjustRow {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	align-items: center;
+	gap: 6px;
+}
+
+.adjustLabel {
+	min-width: 0;
+	font-size: 13px;
+	color: var(--color-text);
+}
+
+.stepButton {
+	width: 38px;
+	height: 34px;
+}
+
+.fadeRow {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 10px;
+}
+
+.slider {
+	width: 100%;
+	min-width: 0;
+	height: 28px;
+	margin: 0;
+	accent-color: var(--color-accent);
+	cursor: pointer;
+}
+
+.percent {
+	width: 38px;
+	text-align: right;
+	font-size: 12px;
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.note {
+	margin: 0;
+	font-size: 12px;
+	color: var(--color-text-muted);
+}
+
+.footer {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 14px;
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+.spacer {
+	flex: 1 1 auto;
+}
+
+.primary,
+.secondary {
+	min-height: 38px;
+	padding: 0 18px;
+	border: 0;
+	border-radius: 999px;
+	font: inherit;
+	font-size: 14px;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.primary {
+	background: var(--color-accent);
+	color: var(--color-on-accent, #fff);
+}
+
+.secondary {
+	background: var(--color-surface-2);
+	color: var(--color-text);
+}
+
+/* Thumbs, not mouse pointers: bigger targets. */
+@media (pointer: coarse) {
+	.pad {
+		--pad-button: 46px;
+	}
+
+	.stepButton {
+		width: 46px;
+		height: 42px;
+	}
+
+	.primary,
+	.secondary {
+		min-height: 44px;
+	}
+
+	/* 16px stops iOS zooming into the field. */
+	.pagePick {
+		font-size: 16px;
+	}
+}

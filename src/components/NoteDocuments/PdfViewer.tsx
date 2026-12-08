@@ -68,7 +68,9 @@ import { fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlay
 import { useOverlayAlign, type OverlayAlignMarks as OverlayAlignMarksData } from './markup/useOverlayAlign';
 import { OverlayAlignGuide } from './markup/OverlayAlignGuide';
 import { OverlayAlignMarks } from './markup/OverlayAlignMarks';
-import { overlaySourceLabel, SheetOverlaysSection } from './markup/SheetOverlaysSection';
+import { overlaySourceLabel, SheetOverlayRows } from './markup/SheetOverlayRows';
+import { OverlaySetupPanel } from './markup/OverlaySetupPanel';
+import { useOverlaySetup } from './markup/useOverlaySetup';
 import { SheetOverlayLayer, type VisibleOverlay } from './markup/SheetOverlayLayer';
 import { useOverlayView } from './markup/useOverlayView';
 import { createMarkupId, stampDefinition, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupTool, type TypedMarkup } from './markup/markupTypes';
@@ -2236,11 +2238,16 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	// Lining an overlay up by two points (markup/useOverlayAlign.ts): the picking, the marks on the
 	// page and the walk-through card's state.
 	const { putOverlay, removeOverlay } = markup;
+	// An overlay being set up is a draft on this device until Add to layers (markup/useOverlaySetup.ts),
+	// and lining up only ever works on that draft.
+	const overlaySetup = useOverlaySetup(markup.overlays, putOverlay);
+	const setupDraft = overlaySetup.setup?.overlay ?? null;
+	const alignableOverlays = React.useMemo(() => (setupDraft ? [setupDraft] : []), [setupDraft]);
 	const overlayAlign = useOverlayAlign({
 		scrollerRef,
-		overlays: markup.overlays,
+		overlays: alignableOverlays,
 		pageSizesRef,
-		putOverlay,
+		putOverlay: overlaySetup.change,
 		untintedColor: OVERLAY_TINTS[0],
 	});
 	const overlayAligning = overlayAlign.alignment !== null;
@@ -2310,8 +2317,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const visibleOverlaysByPage = React.useMemo(() => {
 		const grouped = new Map<number, VisibleOverlay[]>();
 		if (load.status !== 'ready') return grouped;
-		for (const overlay of markup.overlays) {
-			if (overlayView.view.hidden.has(overlay.id)) continue;
+		// The draft being set up stands in for its original, and is always shown: it's being worked on.
+		for (const overlay of overlaySetup.displayed) {
+			if (overlay.id !== setupDraft?.id && overlayView.view.hidden.has(overlay.id)) continue;
 			const sourceSize = load.pageSizes[overlay.sourcePage - 1];
 			if (!sourceSize) continue;
 			const list = grouped.get(overlay.page) ?? [];
@@ -2319,7 +2327,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			grouped.set(overlay.page, list);
 		}
 		return grouped;
-	}, [load, markup.overlays, overlayView.view]);
+	}, [load, overlaySetup.displayed, overlayView.view, setupDraft?.id]);
 
 	const markupsByPage = React.useMemo(() => {
 		const grouped = new Map<number, Markup[]>();
@@ -3041,21 +3049,42 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const overlaySources = load.status === 'ready'
 		? load.pageSizes.map((_size, index) => ({ pdfPage: index + 1, position: pageLabelByPage.get(index + 1) ?? index + 1, name: shownPageNames.get(index + 1) ?? '' }))
 		: [];
-	const startOverlayAlign = (id: string | null): void => {
-		if (!id) {
-			overlayAlign.cancel();
-			return;
-		}
-		// Points can't be picked on an overlay you can't see.
-		if (overlayView.view.hidden.has(id)) overlayView.setHidden(id, false);
-		overlayAlign.start(id);
+	const setup = overlaySetup.setup;
+	const setupSheet = setup ? sheets.find((sheet) => sheet.page === setup.overlay.page) ?? null : null;
+	const overlayChoicesFor = (sheetPdfPage: number | null) => overlaySources.filter((source) => source.pdfPage !== sheetPdfPage);
+	const startOverlayAlign = (): void => {
+		if (!setupDraft) return;
+		overlayAlign.start(setupDraft.id);
 		// Phones: the panel is a sheet over the page, and its backdrop took the first tap on the page
 		// to mean "close", along with the instructions that were in it. So it goes as soon as lining
 		// up starts and the guide on the page takes over. On desktop it sits beside the page and stays.
 		if (isCoarsePointer) closeMarkupPanel();
 	};
+	/** A page picked in the Layers tab: a draft of it over the sheet on screen, straight into setup. */
+	const startNewOverlay = (sourcePage: number): void => {
+		if (load.status !== 'ready' || !currentSheet) return;
+		const sourceSize = load.pageSizes[sourcePage - 1];
+		if (!sourceSize) return;
+		// Tinted from the start so it reads apart from the sheet's own linework, in a colour this
+		// sheet's other overlays aren't using.
+		const used = new Set(markup.overlays.filter((overlay) => overlay.page === currentSheet.page).map((overlay) => overlay.tint));
+		overlaySetup.startNew({
+			id: createMarkupId(),
+			page: currentSheet.page,
+			sourcePage,
+			matrix: fitMatrix(sourceSize, currentSheet),
+			tint: OVERLAY_TINTS.find((tint) => !used.has(tint)) ?? OVERLAY_TINTS[0],
+			createdAt: Date.now(),
+		});
+	};
+	const endOverlaySetup = (save: boolean): void => {
+		overlayAlign.cancel();
+		overlayAlign.dismiss();
+		if (save) overlaySetup.commit();
+		else overlaySetup.cancel();
+	};
 	const alignTarget = overlayAlign.alignment ?? overlayAlign.done;
-	const alignOverlay = alignTarget ? markup.overlays.find((overlay) => overlay.id === alignTarget.id) ?? null : null;
+	const alignOverlay = alignTarget && setupDraft?.id === alignTarget.id ? setupDraft : null;
 	const overlayAlignGuide = load.status === 'ready' && alignOverlay ? (
 		<OverlayAlignGuide
 			t={t}
@@ -3068,12 +3097,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			onUndo={overlayAlign.undoPoint}
 			onCancel={overlayAlign.cancel}
 			onStartOver={overlayAlign.startOver}
-			onDone={overlayAlign.dismiss}
-			// Back to Layers for the nudging, unless it's already open beside the page.
-			onFineTune={markupPanelOpen && !isCoarsePointer ? null : () => {
+			// Back to the setup panel for the nudging (reopened on a phone, where lining up closed it).
+			onFineTune={() => {
 				overlayAlign.dismiss();
 				openLayersPanel();
 			}}
+			commitLabel={t(setup?.isNew === false ? 'documents.overlaySave' : 'documents.overlayAddToLayers')}
+			onCommit={() => endOverlaySetup(true)}
 		/>
 	) : null;
 	const markupPanel = markupPanelOpen && load.status === 'ready' ? (
@@ -3105,40 +3135,58 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			pageScales={markup.pageScales}
 			noScaleLabel={noScaleLabel}
 			pageLabels={pageLabelByPage}
-			layersTab={(
-				<>
-					<MarkupLayersTab t={t} canEdit={canMarkup} layers={markupLayers} />
-					<SheetOverlaysSection
-						t={t}
-						canEdit={canMarkup}
-						sheet={currentSheet ? { page: currentSheet.page, position: currentPage, width: currentSheet.width, height: currentSheet.height, pdfPage: currentSheet.pdfPage } : null}
-						sources={overlaySources}
-						overlays={currentSheet ? markup.overlays.filter((overlay) => overlay.page === currentSheet.page) : []}
-						view={overlayView.view}
-						onSetHidden={overlayView.setHidden}
-						onSetOpacity={overlayView.setOpacity}
-						onAdd={(sourcePage) => {
-							const sourceSize = load.pageSizes[sourcePage - 1];
-							if (!currentSheet || !sourceSize) return;
-							putOverlay({
-								id: createMarkupId(),
-								page: currentSheet.page,
-								sourcePage,
-								matrix: fitMatrix(sourceSize, currentSheet),
-								// Tinted from the start, so it reads apart from the sheet's own linework.
-								tint: OVERLAY_TINTS[0],
-								createdAt: Date.now(),
-							});
-						}}
-						onChange={putOverlay}
-						onRemove={(id) => {
-							if (overlayAlign.alignment?.id === id) overlayAlign.cancel();
-							removeOverlay(id);
-						}}
-						aligningId={overlayAlign.alignment?.id ?? null}
-						onAlign={startOverlayAlign}
-					/>
-				</>
+			layersTab={setup ? (
+				// Setting one overlay up takes the whole tab (markup/OverlaySetupPanel.tsx).
+				<OverlaySetupPanel
+					t={t}
+					setup={setup}
+					sheetSize={sheetSizeByPage.get(setup.overlay.page) ?? null}
+					sources={overlaySources}
+					choices={overlayChoicesFor(setupSheet?.pdfPage ?? null)}
+					opacity={overlayOpacity(overlayView.view, setup.overlay.id)}
+					onSetOpacity={(opacity) => overlayView.setOpacity(setup.overlay.id, opacity)}
+					aligning={overlayAligning}
+					onAlign={startOverlayAlign}
+					onCancelAlign={overlayAlign.cancel}
+					onChange={overlaySetup.change}
+					onPickSource={(sourcePage) => {
+						const sourceSize = load.pageSizes[sourcePage - 1];
+						const sheetSize = sheetSizeByPage.get(setup.overlay.page);
+						if (!sourceSize || !sheetSize) return;
+						overlayAlign.cancel();
+						overlayAlign.dismiss();
+						overlaySetup.change({ ...setup.overlay, sourcePage, matrix: fitMatrix(sourceSize, sheetSize) });
+					}}
+					onCoarse={overlaySetup.setCoarse}
+					onCommit={() => endOverlaySetup(true)}
+					onCancel={() => endOverlaySetup(false)}
+				/>
+			) : (
+				<MarkupLayersTab
+					t={t}
+					canEdit={canMarkup}
+					layers={markupLayers}
+					after={currentSheet ? (
+						<SheetOverlayRows
+							t={t}
+							canEdit={canMarkup}
+							sheetPdfPage={currentSheet.pdfPage}
+							sources={overlaySources}
+							overlays={markup.overlays.filter((overlay) => overlay.page === currentSheet.page)}
+							view={overlayView.view}
+							onSetHidden={overlayView.setHidden}
+							onSetOpacity={overlayView.setOpacity}
+							onPick={startNewOverlay}
+							onEdit={(id) => {
+								// Adjusting one you've hidden: you'll want to see it.
+								if (overlayView.view.hidden.has(id)) overlayView.setHidden(id, false);
+								overlaySetup.startEdit(id);
+							}}
+							onChange={putOverlay}
+							onRemove={removeOverlay}
+						/>
+					) : null}
+				/>
 			)}
 		/>
 	) : null;

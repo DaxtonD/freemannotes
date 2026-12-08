@@ -228,7 +228,13 @@ function LayerRow(props: RowProps): React.JSX.Element {
 	);
 }
 
-export function MarkupLayersTab(props: { t: Translate; canEdit: boolean; layers: MarkupLayersController }): React.JSX.Element {
+export function MarkupLayersTab(props: {
+	t: Translate;
+	canEdit: boolean;
+	layers: MarkupLayersController;
+	/** Under the layers, scrolling with them: the sheet's overlays (SheetOverlayRows), drawn beneath all of it. */
+	after?: React.ReactNode;
+}): React.JSX.Element {
 	const { t, canEdit, layers: controller } = props;
 	const { view } = controller;
 	const [openId, setOpenId] = React.useState<string | null>(null);
@@ -295,27 +301,30 @@ export function MarkupLayersTab(props: { t: Translate; canEdit: boolean; layers:
 					) : null}
 				</div>
 			) : null}
-			<div className={styles.list} role="list" aria-label={t('documents.markupTabLayers')}>
-				{topFirst.map((layer, index) => (
-					<LayerRow
-						key={layer.id}
-						t={t}
-						layer={layer}
-						controller={controller}
-						canEdit={canEdit}
-						active={view.active === layer.id}
-						visible={view.visible.has(layer.id)}
-						soloed={view.solo === layer.id}
-						opacity={view.opacity.get(layer.id) ?? 1}
-						count={controller.counts.get(layer.id) ?? 0}
-						isTop={index === 0}
-						isBottom={index === topFirst.length - 1}
-						open={openId === layer.id}
-						focusName={focusNameId === layer.id}
-						onToggleOpen={() => setOpenId((current) => (current === layer.id ? null : layer.id))}
-						onNameFocused={clearFocusName}
-					/>
-				))}
+			<div className={styles.list}>
+				<div role="list" aria-label={t('documents.markupTabLayers')}>
+					{topFirst.map((layer, index) => (
+						<LayerRow
+							key={layer.id}
+							t={t}
+							layer={layer}
+							controller={controller}
+							canEdit={canEdit}
+							active={view.active === layer.id}
+							visible={view.visible.has(layer.id)}
+							soloed={view.solo === layer.id}
+							opacity={view.opacity.get(layer.id) ?? 1}
+							count={controller.counts.get(layer.id) ?? 0}
+							isTop={index === 0}
+							isBottom={index === topFirst.length - 1}
+							open={openId === layer.id}
+							focusName={focusNameId === layer.id}
+							onToggleOpen={() => setOpenId((current) => (current === layer.id ? null : layer.id))}
+							onNameFocused={clearFocusName}
+						/>
+					))}
+				</div>
+				{props.after}
 			</div>
 			<p className={styles.footer}>{t('documents.markupLayerPersonalHint')}</p>
 		</div>
