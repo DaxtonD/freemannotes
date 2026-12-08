@@ -1,55 +1,61 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="240" viewBox="0 0 1000 240">
-  <defs>
-    <filter id="tex_school_light_w" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="linearRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="4" seed="12" stitchTiles="stitch" result="n"/>
-      <feColorMatrix in="n" type="saturate" values="0" result="gn"/>
-      <feBlend in="SourceGraphic" in2="gn" mode="overlay"/>
-    </filter>
-    <linearGradient id="hfade_school_light_w" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%"  stop-color="#E8F2EA" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#E8F2EA" stop-opacity="0"/>
-      <stop offset="82%" stop-color="#E8F2EA" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#E8F2EA" stop-opacity="1"/>
-    </linearGradient>
-    <linearGradient id="vign_school_light_w" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%"   stop-color="#4A8A5A" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#4A8A5A" stop-opacity="0.09"/>
-    </linearGradient>
-    <linearGradient id="diag_school_light_w" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#72B082" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#72B082" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#72B082" stop-opacity="0.12"/>
-    </linearGradient>
-  </defs>
-
-  <!-- base -->
-  <rect width="1000" height="240" fill="#E8F2EA"/>
-  <rect width="1000" height="240" fill="url(#vign_school_light_w)"/>
-
-  <!-- diagonal sheen -->
-  <rect width="1000" height="240" fill="url(#diag_school_light_w)"/>
-  <rect width="1000" height="240" fill="url(#hfade_school_light_w)"/>
-
-  <!-- paper texture -->
-  <rect width="1000" height="240" fill="#E8F2EA" filter="url(#tex_school_light_w)" opacity="0.06"/>
-
-  <!-- icon -->
-  <g transform="translate(880,120) scale(0.6)">
-  <!-- cap base -->
-  <path d="M-22,-8 L-22,10 C-22,17 -11,21 0,21 C11,21 22,17 22,10 L22,-8" fill="#72B082" opacity="0.28"/>
-  <path d="M-22,-8 L-22,10 C-22,17 -11,21 0,21 C11,21 22,17 22,10 L22,-8" fill="none" stroke="#4A8A5A" stroke-width="3.5"/>
-  <!-- mortarboard -->
-  <path d="M0,-34 L46,-14 L0,6 L-46,-14 Z" fill="#72B082" opacity="0.28"/>
-  <path d="M0,-34 L46,-14 L0,6 L-46,-14 Z" fill="none" stroke="#4A8A5A" stroke-width="3.5" stroke-linejoin="round"/>
-  <circle cx="0" cy="-14" r="3" fill="#4A8A5A"/>
-  <!-- tassel -->
-  <path d="M0,-14 L34,-6 L34,18" fill="none" stroke="#4A8A5A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="34" cy="23" r="4.5" fill="#4A8A5A" opacity="0.9"/>
-  <line x1="31" y1="28" x2="31" y2="33" stroke="#4A8A5A" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
-  <line x1="34" y1="29" x2="34" y2="34" stroke="#4A8A5A" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
-  <line x1="37" y1="28" x2="37" y2="33" stroke="#4A8A5A" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
-  </g>
-
-  <!-- border -->
-  <rect width="1000" height="240" fill="none" stroke="#72B082" stroke-width="1" opacity="0.3"/>
+	<defs>
+		<filter id="tint" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+			<feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0"/>
+			<feComponentTransfer><feFuncR type="table" tableValues="0.07 0.24 0.5 0.86 0.96"/><feFuncG type="table" tableValues="0.19 0.42 0.68 0.93 0.98"/><feFuncB type="table" tableValues="0.14 0.33 0.6 0.89 0.97"/></feComponentTransfer>
+		</filter>
+		
+		<filter id="grit" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="6" stitchTiles="stitch"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  1.2 0 0 0 -0.35"/>
+		</filter>
+		<filter id="grunge" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="4"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  2.2 0 0 0 -1"/>
+		</filter>
+		<filter id="woodGrain" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.0025 0.045" numOctaves="2" seed="2"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.4 0 0 0 0.8"/>
+		</filter>
+		<filter id="paperTex" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="9"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.6 0 0 0 0.95"/>
+		</filter>
+		<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+		<filter id="tight" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter>
+		<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+		<radialGradient id="vig" cx="0.62" cy="0.5" r="0.8" gradientTransform="translate(0.62,0.5) scale(1,2.08) translate(-0.62,-0.5)">
+			<stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.1"/>
+		</radialGradient>
+		
+	</defs>
+	<g filter="url(#tint)">
+		
+	<rect width="1000" height="240" fill="#e6e6e6"/>
+	<rect width="1000" height="240" filter="url(#grunge)" opacity="0.08"/>
+	<g opacity="0.6">
+		<pattern id="gridMinor" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#c7c7c7" stroke-width="0.8"/></pattern>
+		<pattern id="gridMajor" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0H0V100" fill="none" stroke="#c7c7c7" stroke-width="1.4"/></pattern>
+		<rect width="1000" height="240" fill="url(#gridMinor)" opacity="0.5"/>
+		<rect width="1000" height="240" fill="url(#gridMajor)"/>
+	</g>
+		<g transform="translate(880,120)">
+		<circle cx="-6" cy="4" r="30" fill="none" stroke="#808080" stroke-width="2.4" opacity="0.8"/>
+		<path d="M-44,4 H32 M-6,-34 V42" stroke="#808080" stroke-width="1.8" opacity="0.55"/>
+		<g transform="translate(-22,36) rotate(-52) scale(0.27)">
+			<g transform="translate(8,12)" opacity="0.4" filter="url(#tight)"><path d="M0,0 L46,-11 L338,-11 L338,11 L46,11 Z" fill="#737373"/></g>
+			
+		<path d="M0,0 L46,-11 L46,11 Z" fill="#c7c7c7"/>
+		<path d="M0,0 L14,-3.4 L14,3.4 Z" fill="#333333"/>
+		<path d="M46,-11 L290,-11 L290,11 L46,11 Z" fill="#5c5c5c"/>
+		<path d="M46,-11 L290,-11 L290,-3.5 L46,-3.5 Z" fill="#7a7a7a" opacity="0.8"/>
+		<path d="M46,4 L290,4 L290,11 L46,11 Z" fill="#424242"/>
+		<path d="M46,-11 Q52,-6 46,0 Q52,6 46,11" fill="none" stroke="#424242" stroke-width="2"/>
+		<rect x="290" y="-12" width="26" height="24" fill="#b8b8b8"/>
+		<path d="M296,-12 V12 M304,-12 V12" stroke="#424242" stroke-width="1.5"/>
+		<path d="M316,-12 H330 Q338,-12 338,0 Q338,12 330,12 H316 Z" fill="#999999"/>
+		</g></g>
+		<rect width="1000" height="240" filter="url(#grit)" opacity="0.08"/>
+	</g>
+	<rect width="1000" height="240" fill="url(#vig)"/>
 </svg>

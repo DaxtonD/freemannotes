@@ -35,7 +35,9 @@ const readableColorCache = new Map<string, NoteBannerReadableColors>();
 // pixels) self-heals within a couple of weeks instead of serving stale
 // sampled colors indefinitely — this is exactly the class of staleness the
 // banner images themselves just got bitten by.
-const PERSISTENT_COLOR_CACHE_KEY = 'fn_banner_readable_colors_v1';
+// Bump the version whenever the banner art is regenerated so every device
+// re-samples immediately instead of waiting out the TTL (v2: generator art).
+const PERSISTENT_COLOR_CACHE_KEY = 'fn_banner_readable_colors_v2';
 const PERSISTENT_COLOR_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const PERSISTENT_COLOR_CACHE_MAX_ENTRIES = 200;
 

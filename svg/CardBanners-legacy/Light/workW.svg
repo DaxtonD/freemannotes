@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="240" viewBox="0 0 1000 240">
+  <defs>
+    <filter id="tex_work_light_w" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="linearRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="4" seed="12" stitchTiles="stitch" result="n"/>
+      <feColorMatrix in="n" type="saturate" values="0" result="gn"/>
+      <feBlend in="SourceGraphic" in2="gn" mode="overlay"/>
+    </filter>
+    <linearGradient id="hfade_work_light_w" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%"  stop-color="#EAF0F2" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#EAF0F2" stop-opacity="0"/>
+      <stop offset="82%" stop-color="#EAF0F2" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#EAF0F2" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="vign_work_light_w" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%"   stop-color="#4A7A8A" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#4A7A8A" stop-opacity="0.09"/>
+    </linearGradient>
+    <linearGradient id="diag_work_light_w" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#78AABB" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#78AABB" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#78AABB" stop-opacity="0.12"/>
+    </linearGradient>
+  </defs>
+
+  <!-- base -->
+  <rect width="1000" height="240" fill="#EAF0F2"/>
+  <rect width="1000" height="240" fill="url(#vign_work_light_w)"/>
+
+  <!-- diagonal sheen -->
+  <rect width="1000" height="240" fill="url(#diag_work_light_w)"/>
+  <rect width="1000" height="240" fill="url(#hfade_work_light_w)"/>
+
+  <!-- paper texture -->
+  <rect width="1000" height="240" fill="#EAF0F2" filter="url(#tex_work_light_w)" opacity="0.06"/>
+
+  <!-- icon -->
+  <g transform="translate(880,120) scale(0.6)">
+  <!-- handle -->
+  <path d="M-13,-18 v-5 a7,7 0 0 1 7,-7 h12 a7,7 0 0 1 7,7 v5" fill="none" stroke="#4A7A8A" stroke-width="3.5"/>
+  <!-- briefcase body -->
+  <rect x="-44" y="-18" width="88" height="60" rx="9" fill="#78AABB" opacity="0.28"/>
+  <rect x="-44" y="-18" width="88" height="60" rx="9" fill="none" stroke="#4A7A8A" stroke-width="3.5"/>
+  <!-- lid seam -->
+  <line x1="-44" y1="3" x2="-8" y2="3" stroke="#4A7A8A" stroke-width="2.5" opacity="0.6"/>
+  <line x1="8" y1="3" x2="44" y2="3" stroke="#4A7A8A" stroke-width="2.5" opacity="0.6"/>
+  <!-- clasp -->
+  <rect x="-8" y="-3" width="16" height="13" rx="3" fill="#4A7A8A" opacity="0.9"/>
+  </g>
+
+  <!-- border -->
+  <rect width="1000" height="240" fill="none" stroke="#78AABB" stroke-width="1" opacity="0.3"/>
+</svg>
