@@ -56,3 +56,36 @@ export async function readPdfOutline(pdf: PDFDocumentProxy): Promise<PdfOutlineE
 	await walk(outline ?? [], 0);
 	return entries;
 }
+
+/**
+ * A title for each page the outline points at, so the thumbnails and the overlay picker can say
+ * "E-101 Lighting Plan" too, not only the bookmarks panel. Where several entries land on one page
+ * the deepest wins: plan sets nest sheets under a discipline heading ("Electrical" > "E-101 ...")
+ * that points at the same page as its first sheet, and the sheet is the name you want. Ties go to
+ * the first in reading order. Pages nothing points at get no title rather than the previous one's.
+ */
+export function outlineTitlesByPage(entries: readonly PdfOutlineEntry[]): Map<number, string> {
+	const titles = new Map<number, string>();
+	const depths = new Map<number, number>();
+	for (const entry of entries) {
+		const known = depths.get(entry.page);
+		if (known !== undefined && known >= entry.depth) continue;
+		titles.set(entry.page, entry.title);
+		depths.set(entry.page, entry.depth);
+	}
+	return titles;
+}
+
+/**
+ * The names people see on pages: their own (shared in the markup) over the PDF's. Hands back the
+ * same map when the PDF has none to add, so nothing downstream re-renders for nothing.
+ */
+export function withOutlineTitles(
+	names: ReadonlyMap<number, string>,
+	outlineTitles: ReadonlyMap<number, string>,
+): ReadonlyMap<number, string> {
+	if (outlineTitles.size === 0) return names;
+	const merged = new Map(outlineTitles);
+	for (const [page, name] of names) merged.set(page, name);
+	return merged;
+}

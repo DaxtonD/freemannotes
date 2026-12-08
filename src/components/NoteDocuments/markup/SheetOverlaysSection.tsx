@@ -82,7 +82,7 @@ export function SheetOverlaysSection(props: SheetOverlaysSectionProps): React.JS
 			{props.canEdit && choices.length > 0 ? (
 				<div className={styles.controlRow}>
 					<select
-						className={styles.action}
+						className={`${styles.action} ${styles.sourcePick}`}
 						value={source}
 						aria-label={t('documents.overlayPagePick')}
 						disabled={full}

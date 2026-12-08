@@ -15,7 +15,7 @@ import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { PdfPageNavigator, type PdfThumbnailCache } from './PdfPageNavigator';
 import { createPdfPageRenderer, pdfRenderBudget, type PdfPageRenderer, type PdfRenderTask } from './pdfPageRenderer';
 import { PdfBookmarksPanel } from './PdfBookmarksPanel';
-import { readPdfOutline, type PdfOutlineEntry } from './pdfOutline';
+import { outlineTitlesByPage, readPdfOutline, withOutlineTitles, type PdfOutlineEntry } from './pdfOutline';
 import { defaultBookmarkName, viewFromRects, zoomForView, type BookmarkView, type PdfBookmark } from './markup/markupBookmarks';
 import {
 	EMPTY_PDF_PAGE_TEXT,
@@ -989,11 +989,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const loadedPdf = load.status === 'ready' ? load.pdf : null;
 	React.useEffect(() => () => pageRenderer.releaseKept(), [loadedPdf, pageRenderer]);
 
-	// The PDF's own bookmarks, read the first time the bookmarks panel opens (most documents are
-	// never asked), and kept for as long as the same file is open.
+	// The PDF's own bookmarks, read the first time a panel that shows page names opens (bookmarks,
+	// pages, or the markup panel with its overlay picker; most documents are never asked), and kept
+	// for as long as the same file is open.
 	const [outlineState, setOutlineState] = React.useState<{ pdf: PDFDocumentProxy; entries: PdfOutlineEntry[] } | null>(null);
+	const wantsPageNames = bookmarksOpen || navigatorOpen || markupPanelOpen;
 	React.useEffect(() => {
-		if (!bookmarksOpen || !loadedPdf || outlineState?.pdf === loadedPdf) return undefined;
+		if (!wantsPageNames || !loadedPdf || outlineState?.pdf === loadedPdf) return undefined;
 		let cancelled = false;
 		void readPdfOutline(loadedPdf).then((entries) => {
 			if (!cancelled) setOutlineState({ pdf: loadedPdf, entries });
@@ -1001,8 +1003,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		return () => {
 			cancelled = true;
 		};
-	}, [bookmarksOpen, loadedPdf, outlineState]);
+	}, [wantsPageNames, loadedPdf, outlineState]);
 	const pdfOutline = outlineState && outlineState.pdf === loadedPdf ? outlineState.entries : null;
+	// Real pages keep their PDF page number as their markup page number, so these line up with
+	// markup.pageNames as they are. Blank pages aren't in the PDF and never get one.
+	const outlineTitles = React.useMemo(() => outlineTitlesByPage(pdfOutline ?? []), [pdfOutline]);
+	/** What each page is called: the name someone gave it in the markup, else the PDF's own title. */
+	const shownPageNames = React.useMemo(() => withOutlineTitles(markup.pageNames, outlineTitles), [markup.pageNames, outlineTitles]);
 
 	React.useEffect(() => {
 		const scroller = scrollerRef.current;
@@ -1889,14 +1896,14 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		setZoomCommitTick((tick) => tick + 1);
 	}, []);
 
-	const { putBookmark, removeBookmark, pageNames: markupPageNames } = markup;
+	const { putBookmark, removeBookmark } = markup;
 	const addBookmark = React.useCallback((): PdfBookmark | null => {
 		const view = captureBookmarkView();
 		if (!view) return null;
 		const now = Date.now();
 		const bookmark: PdfBookmark = {
 			id: createMarkupId(),
-			name: defaultBookmarkName(view.page, markupPageNames.get(view.page), t('documents.pageLabel')),
+			name: defaultBookmarkName(view.page, shownPageNames.get(view.page), t('documents.pageLabel')),
 			...view,
 			createdAt: now,
 			updatedAt: now,
@@ -1904,7 +1911,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		};
 		putBookmark(bookmark);
 		return bookmark;
-	}, [captureBookmarkView, markupAuthor, markupPageNames, putBookmark, t]);
+	}, [captureBookmarkView, markupAuthor, shownPageNames, putBookmark, t]);
 
 	const renameBookmark = React.useCallback((bookmark: PdfBookmark, name: string): void => {
 		putBookmark({ ...bookmark, name, updatedAt: Date.now() });
@@ -2933,6 +2940,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			cache={thumbnailCacheRef.current}
 			t={t}
 			pageNames={markup.pageNames}
+			outlineTitles={outlineTitles}
 			canRename={canMarkup}
 			onRenamePage={markup.setPageName}
 			onSelectPage={handleSelectPage}
@@ -2948,7 +2956,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 				variant={variant}
 				t={t}
 				bookmarks={markup.bookmarks}
-				pageNames={markup.pageNames}
+				pageNames={shownPageNames}
 				pageLabels={pageLabelByPage}
 				currentPage={currentPage}
 				canEdit={canMarkup}
@@ -3067,7 +3075,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			: null;
 	const currentSheet = sheets[currentPage - 1] ?? null;
 	const overlaySources = load.status === 'ready'
-		? load.pageSizes.map((_size, index) => ({ pdfPage: index + 1, position: pageLabelByPage.get(index + 1) ?? index + 1, name: markup.pageNames.get(index + 1) ?? '' }))
+		? load.pageSizes.map((_size, index) => ({ pdfPage: index + 1, position: pageLabelByPage.get(index + 1) ?? index + 1, name: shownPageNames.get(index + 1) ?? '' }))
 		: [];
 	const markupPanel = markupPanelOpen && load.status === 'ready' ? (
 		<MarkupPanel

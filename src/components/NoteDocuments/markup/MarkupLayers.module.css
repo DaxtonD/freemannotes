@@ -28,6 +28,16 @@
 	gap: 8px;
 }
 
+/* The overlay page picker. A select is as wide as its longest option, and with the PDF's own sheet
+   titles in it ("E-101 LIGHTING PLAN - LEVEL 1 - AREA A") that's wider than the panel. So it takes
+   the row's spare room beside the Overlay button and cuts the chosen title short instead. */
+.sourcePick {
+	flex: 1 1 140px;
+	min-width: 0;
+	max-width: 100%;
+	text-overflow: ellipsis;
+}
+
 .action {
 	height: 34px;
 	padding: 0 14px;

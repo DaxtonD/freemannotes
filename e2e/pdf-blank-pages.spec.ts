@@ -52,7 +52,17 @@ test('a graph paper page goes in after page 1, takes markup, and comes out again
 
 	await test.step('remove it (two presses), then Undo', async () => {
 		await viewer.getByRole('button', { name: 'Remove this added page' }).click();
-		await viewer.getByRole('button', { name: 'Remove page and its markup' }).click();
+		const confirm = viewer.getByRole('button', { name: 'Remove page and its markup' });
+		// Its words sit inside it: they used to spill out of a 26px pill (his screenshot, 2026-12-08).
+		const spill = await confirm.evaluate((button) => {
+			const range = document.createRange();
+			range.selectNodeContents(button);
+			const text = range.getBoundingClientRect();
+			const box = button.getBoundingClientRect();
+			return Math.max(box.left - text.left, text.right - box.right, box.top - text.top, text.bottom - box.bottom);
+		});
+		expect(spill).toBeLessThanOrEqual(0.5);
+		await confirm.click();
 		await expect(viewer.locator('[data-blank-page]')).toHaveCount(0);
 		expect(await sheetNumbers()).toEqual(['1', '2']);
 		await viewer.getByRole('button', { name: 'Undo', exact: true }).first().click();

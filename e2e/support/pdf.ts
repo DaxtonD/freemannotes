@@ -12,8 +12,12 @@ const EDITOR_TITLE = '[class*="editorTitleInput"]';
 const EDITOR_BODY = '.tiptap.ProseMirror';
 const EDITOR_SAVE = '[class*="bottomDockRightActions"] button';
 
-/** A real PDF of `pages` Letter pages, with a correct cross-reference table. */
-export function letterPdf(pages: number, label: string): Buffer {
+/**
+ * A real PDF of `pages` Letter pages, with a correct cross-reference table. `outline` gives it its
+ * own bookmarks, one per page in order, the way a plan set exported from Revit or Bluebeam has a
+ * "E-101 Lighting Plan" entry per sheet. Titles go in as PDF literal strings: no brackets or slashes.
+ */
+export function letterPdf(pages: number, label: string, outline: readonly string[] = []): Buffer {
 	const objects: string[] = [];
 	const add = (body: string): number => {
 		objects.push(body);
@@ -29,6 +33,18 @@ export function letterPdf(pages: number, label: string): Buffer {
 		kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${stream} 0 R /Resources << /Font << /F1 ${font} 0 R >> >> >>`));
 	}
 	objects[1] = `<< /Type /Pages /Kids [${kids.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages} >>`;
+	const titles = outline.slice(0, pages);
+	if (titles.length > 0) {
+		const root = add('OUTLINES');
+		const first = objects.length + 1;
+		titles.forEach((title, index) => {
+			const id = first + index;
+			const siblings = `${index > 0 ? ` /Prev ${id - 1} 0 R` : ''}${index < titles.length - 1 ? ` /Next ${id + 1} 0 R` : ''}`;
+			add(`<< /Title (${title}) /Parent ${root} 0 R /Dest [${kids[index]} 0 R /Fit]${siblings} >>`);
+		});
+		objects[root - 1] = `<< /Type /Outlines /First ${first} 0 R /Last ${first + titles.length - 1} 0 R /Count ${titles.length} >>`;
+		objects[0] = `<< /Type /Catalog /Pages 2 0 R /Outlines ${root} 0 R >>`;
+	}
 	let out = '%PDF-1.4\n';
 	const offsets: number[] = [];
 	objects.forEach((body, index) => {

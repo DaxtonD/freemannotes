@@ -23,6 +23,8 @@ type PdfPageNavigatorProps = {
 	t: Translate;
 	/** Markup page number → its label. Synced with the markup, so everyone sees the same names. */
 	pageNames: ReadonlyMap<number, string>;
+	/** The PDF's own title for a page (its outline, pdfOutline.ts), shown when nobody has named it. */
+	outlineTitles: ReadonlyMap<number, string>;
 	/** Renaming is an edit to shared state, so it follows markup edit rights. */
 	canRename: boolean;
 	onRenamePage: (pageNumber: number, name: string) => void;
@@ -64,7 +66,7 @@ async function renderThumbnailUrl(pdf: PDFDocumentProxy, pageNumber: number): Pr
 }
 
 export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Element {
-	const { pdf, sheets, currentPage, cache, t, onSelectPage, pageNames, canRename, onRenamePage, onAddBlankPage, onRemoveBlankPage } = props;
+	const { pdf, sheets, currentPage, cache, t, onSelectPage, pageNames, outlineTitles, canRename, onRenamePage, onAddBlankPage, onRemoveBlankPage } = props;
 	const [editingPage, setEditingPage] = React.useState<number | null>(null);
 	const [draftName, setDraftName] = React.useState('');
 	/** The sheet whose "add a page" choices are open. */
@@ -156,17 +158,24 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 		userScrolledAtRef.current = performance.now();
 	};
 
+	/** The name a page shows: the one someone gave it, else the PDF's own title, else nothing. */
+	const shownName = (pageNumber: number): string => pageNames.get(pageNumber) || outlineTitles.get(pageNumber) || '';
+
+	// A rename starts from the name on show, the PDF's title included, so tweaking "E-101 Lighting
+	// Plan" doesn't mean typing it all out again.
 	const beginRename = (pageNumber: number): void => {
 		if (!canRename) return;
 		setEditingPage(pageNumber);
-		setDraftName(pageNames.get(pageNumber) ?? '');
+		setDraftName(shownName(pageNumber));
 	};
 
 	const commitRename = (pageNumber: number): void => {
 		setEditingPage(null);
 		const next = draftName.trim();
-		if (next === (pageNames.get(pageNumber) ?? '')) return;
-		onRenamePage(pageNumber, next);
+		if (next === shownName(pageNumber)) return;
+		// Back to the PDF's own title (or emptied, which falls back to it) stores no name at all, so a
+		// page only carries a markup name while it actually says something different.
+		onRenamePage(pageNumber, next === (outlineTitles.get(pageNumber) ?? '') ? '' : next);
 	};
 
 	const handleGoToPage = (event: React.FormEvent): void => {
@@ -217,7 +226,7 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 					// A wrapper rather than one big button: a text input can't live inside a
 						// <button>, and a rename control nested in the select control would make
 						// every rename click also jump the page.
-						const name = pageNames.get(pageNumber) ?? '';
+						const name = shownName(pageNumber);
 						const isEditing = editingPage === pageNumber;
 						return (
 						<div
@@ -316,8 +325,8 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 									value={draftName}
 									autoFocus
 									maxLength={MAX_PAGE_NAME_LENGTH}
-									placeholder={t('documents.pageNamePlaceholder')}
-									aria-label={`${t('documents.renamePage')} ${pageNumber}`}
+									placeholder={outlineTitles.get(pageNumber) || t('documents.pageNamePlaceholder')}
+									aria-label={`${t('documents.renamePage')} ${position}`}
 									onChange={(event) => setDraftName(event.target.value)}
 									onBlur={() => commitRename(pageNumber)}
 									onKeyDown={(event) => {
