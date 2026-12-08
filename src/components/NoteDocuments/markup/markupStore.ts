@@ -14,6 +14,7 @@ import { createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumb
 import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
 import { isPdfBookmark, MAX_BOOKMARK_NAME_LENGTH, sameBookmarks, sortBookmarks, type PdfBookmark } from './markupBookmarks';
 import { isBlankPage, newBlankPageNumber, type BlankPage, type BlankPaper } from './markupSheets';
+import { isSheetOverlay, type SheetOverlay } from './markupOverlays';
 
 // One Yjs doc per document version holds its markup: a map of markup id → plain object, comment
 // replies in a map of their own (so two people replying at once both land), and a small "meta" map
@@ -64,6 +65,8 @@ type MarkupDocHandle = {
 	bookmarks: Y.Map<PdfBookmark>;
 	/** Blank page id -> a page added to this version in its markup (markupSheets.ts). */
 	blankPages: Y.Map<BlankPage>;
+	/** Overlay id -> another page of this PDF laid over a sheet (markupOverlays.ts). */
+	overlays: Y.Map<SheetOverlay>;
 	meta: Y.Map<unknown>;
 	undo: Y.UndoManager;
 	persistence: IndexeddbPersistence | null;
@@ -201,6 +204,7 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 	const layers = doc.getMap<MarkupLayerDef>('layers');
 	const bookmarks = doc.getMap<PdfBookmark>('bookmarks');
 	const blankPages = doc.getMap<BlankPage>('blankPages');
+	const overlays = doc.getMap<SheetOverlay>('overlays');
 	const meta = doc.getMap<unknown>('meta');
 	// captureTimeout 0: every stroke is its own undo step, however quickly you draw the next one.
 	// The comment counter (meta) is deliberately not undoable: undoing a new comment must not hand
@@ -208,7 +212,7 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 	// bring both back together. Bookmarks aren't: the undo button belongs to the drawing, and Ctrl+Z
 	// after a stroke shouldn't quietly take away a bookmark made five minutes earlier.
 	// Blank pages are, like layers: deleting one takes what was drawn on it, and Undo brings both back.
-	const undo = new Y.UndoManager([items, replies, scales, pageNames, layers, blankPages], { trackedOrigins: new Set([LOCAL_ORIGIN]), captureTimeout: 0 });
+	const undo = new Y.UndoManager([items, replies, scales, pageNames, layers, blankPages, overlays], { trackedOrigins: new Set([LOCAL_ORIGIN]), captureTimeout: 0 });
 	let persistence: IndexeddbPersistence | null = null;
 	try {
 		persistence = new IndexeddbPersistence(markupDatabaseName(versionId), doc);
@@ -225,6 +229,7 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 		layers,
 		bookmarks,
 		blankPages,
+		overlays,
 		meta,
 		undo,
 		persistence,
@@ -310,7 +315,7 @@ function sameBlankPages(left: readonly BlankPage[], right: readonly BlankPage[])
 	});
 }
 
-function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string>; layers: MarkupLayerDef[]; bookmarks: PdfBookmark[]; blankPages: BlankPage[] } {
+function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string>; layers: MarkupLayerDef[]; bookmarks: PdfBookmark[]; blankPages: BlankPage[]; overlays: SheetOverlay[] } {
 	const items = Array.from(handle.items.values())
 		.filter(isMarkup)
 		.sort((left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : 1));
@@ -331,7 +336,10 @@ function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies
 	}
 	const bookmarks = sortBookmarks(Array.from(handle.bookmarks.values()).filter(isPdfBookmark));
 	const blankPages = Array.from(handle.blankPages.values()).filter(isBlankPage);
-	return { items, replies, pageScales, pageNames, layers: orderedLayers(handle.layers.values()), bookmarks, blankPages };
+	const overlays = Array.from(handle.overlays.values())
+		.filter(isSheetOverlay)
+		.sort((left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : 1));
+	return { items, replies, pageScales, pageNames, layers: orderedLayers(handle.layers.values()), bookmarks, blankPages, overlays };
 }
 
 /**
@@ -343,7 +351,7 @@ function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies
 export async function readMarkupSnapshot(
 	versionId: string,
 	options: { websocketUrl: string | null; timeoutMs?: number },
-): Promise<{ items: readonly Markup[]; replies: readonly MarkupReply[]; pageScales: ReadonlyMap<number, PageScale>; layers: readonly MarkupLayerDef[]; blankPages: readonly BlankPage[] }> {
+): Promise<{ items: readonly Markup[]; replies: readonly MarkupReply[]; pageScales: ReadonlyMap<number, PageScale>; layers: readonly MarkupLayerDef[]; blankPages: readonly BlankPage[]; overlays: readonly SheetOverlay[] }> {
 	const handle = acquireMarkupDoc(versionId, { websocketUrl: options.websocketUrl, canEdit: false });
 	try {
 		await handle.whenReady;
@@ -421,6 +429,11 @@ export type PdfMarkup = {
 	addBlankPage: (args: { after: number; width: number; height: number; paper: BlankPaper }) => number | null;
 	/** Removes a blank page and everything drawn on it, as one undo step. */
 	removeBlankPage: (page: number) => void;
+	/** Other pages of this PDF laid over sheets, oldest first. */
+	overlays: readonly SheetOverlay[];
+	/** Adds or replaces an overlay (placing, aligning, tinting). Undoable. */
+	putOverlay: (overlay: SheetOverlay) => void;
+	removeOverlay: (id: string) => void;
 	/** Every layer, bottom first, always including base. The same array for as long as no layer
 	 *  changes, so drawing a stroke doesn't re-render every page's layers. */
 	layers: readonly MarkupLayerDef[];
@@ -451,7 +464,7 @@ export type PdfMarkup = {
 	redo: () => void;
 };
 
-type MarkupSnapshot = Pick<PdfMarkup, 'ready' | 'items' | 'replies' | 'canUndo' | 'canRedo' | 'syncState' | 'unsynced' | 'pageScales' | 'pageNames' | 'layers' | 'bookmarks' | 'blankPages'>;
+type MarkupSnapshot = Pick<PdfMarkup, 'ready' | 'items' | 'replies' | 'canUndo' | 'canRedo' | 'syncState' | 'unsynced' | 'pageScales' | 'pageNames' | 'layers' | 'bookmarks' | 'blankPages' | 'overlays'>;
 
 /** Long enough for "Level 3 — Mechanical (Rev C)", short enough not to wreck the list. */
 export const MAX_PAGE_NAME_LENGTH = 80;
@@ -461,7 +474,8 @@ const NO_PAGE_NAMES: ReadonlyMap<number, string> = new Map();
 const NO_LAYERS: readonly MarkupLayerDef[] = Object.freeze(orderedLayers([]));
 const NO_BOOKMARKS: readonly PdfBookmark[] = Object.freeze([]);
 const NO_BLANK_PAGES: readonly BlankPage[] = [];
-const EMPTY_SNAPSHOT: MarkupSnapshot = { ready: false, items: [], replies: [], canUndo: false, canRedo: false, syncState: 'local', unsynced: false, pageScales: NO_SCALES, pageNames: NO_PAGE_NAMES, layers: NO_LAYERS, bookmarks: NO_BOOKMARKS, blankPages: NO_BLANK_PAGES };
+const NO_OVERLAYS: readonly SheetOverlay[] = [];
+const EMPTY_SNAPSHOT: MarkupSnapshot = { ready: false, items: [], replies: [], canUndo: false, canRedo: false, syncState: 'local', unsynced: false, pageScales: NO_SCALES, pageNames: NO_PAGE_NAMES, layers: NO_LAYERS, bookmarks: NO_BOOKMARKS, blankPages: NO_BLANK_PAGES, overlays: NO_OVERLAYS };
 
 export function usePdfMarkup(
 	versionId: string | null,
@@ -487,7 +501,7 @@ export function usePdfMarkup(
 		let active = true;
 		const publish = (): void => {
 			if (!active || handle.destroyed) return;
-			const { items, replies, pageScales, pageNames, layers, bookmarks, blankPages } = readHandleContents(handle);
+			const { items, replies, pageScales, pageNames, layers, bookmarks, blankPages, overlays } = readHandleContents(handle);
 			setSnapshot((previous) => ({
 				ready: handle.ready,
 				items,
@@ -500,6 +514,8 @@ export function usePdfMarkup(
 				bookmarks: sameBookmarks(previous.bookmarks, bookmarks) ? previous.bookmarks : bookmarks,
 				// Same array while they haven't changed: the viewer rebuilds its page list from it.
 				blankPages: sameBlankPages(previous.blankPages, blankPages) ? previous.blankPages : blankPages,
+				// Same reason: every page with an overlay redraws it when this changes.
+				overlays: JSON.stringify(previous.overlays) === JSON.stringify(overlays) ? previous.overlays : overlays,
 				canUndo: handle.undo.canUndo(),
 				canRedo: handle.undo.canRedo(),
 				syncState: handle.syncState,
@@ -513,6 +529,7 @@ export function usePdfMarkup(
 		handle.layers.observe(publish);
 		handle.bookmarks.observe(publish);
 		handle.blankPages.observe(publish);
+		handle.overlays.observe(publish);
 		handle.undo.on('stack-item-added', publish);
 		handle.undo.on('stack-item-popped', publish);
 		handle.undo.on('stack-cleared', publish);
@@ -530,6 +547,7 @@ export function usePdfMarkup(
 				handle.layers.unobserve(publish);
 				handle.bookmarks.unobserve(publish);
 				handle.blankPages.unobserve(publish);
+				handle.overlays.unobserve(publish);
 				handle.undo.off('stack-item-added', publish);
 				handle.undo.off('stack-item-popped', publish);
 				handle.undo.off('stack-cleared', publish);
@@ -718,6 +736,18 @@ export function usePdfMarkup(
 		}, LOCAL_ORIGIN);
 	}, []);
 
+	const putOverlay = React.useCallback((overlay: SheetOverlay): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed || !isSheetOverlay(overlay)) return;
+		handle.doc.transact(() => handle.overlays.set(overlay.id, overlay), LOCAL_ORIGIN);
+	}, []);
+
+	const removeOverlay = React.useCallback((id: string): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed) return;
+		handle.doc.transact(() => handle.overlays.delete(id), LOCAL_ORIGIN);
+	}, []);
+
 	const undo = React.useCallback((): void => {
 		const handle = handleRef.current;
 		if (handle && !handle.destroyed) handle.undo.undo();
@@ -728,7 +758,7 @@ export function usePdfMarkup(
 		if (handle && !handle.destroyed) handle.undo.redo();
 	}, []);
 
-	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, addBlankPage, removeBlankPage, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo };
+	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, addBlankPage, removeBlankPage, putOverlay, removeOverlay, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo };
 }
 
 /** The shape being drawn right now. Kept out of React state so a stroke doesn't re-render the viewer. */
