@@ -1,6 +1,6 @@
 {
 	"name": "freemannotes",
-	"version": "1.30.2",
+	"version": "1.31.0",
 	"main": "index.js",
 	"scripts": {
 		"dev": "concurrently -k -n server,web \"npm run dev:server\" \"npm run dev:web\"",

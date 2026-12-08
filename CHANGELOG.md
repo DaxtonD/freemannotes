@@ -2,6 +2,38 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.31.0 - 2026-12-08
+
+The electrician's release. Engineered drawings route the plumbing and the ductwork and then leave the electrical blank, which is your problem now. The way to plan around it used to be pasting the other trades' sheets into Visio at half opacity and drawing boxes by hand. This is that, inside the PDF viewer, without Visio.
+
+### Added
+
+- **Lay another sheet over the one you're on.** Markup panel, Layers tab, Sheet overlays: pick any other page of the same PDF and it goes on top like tracing paper, tinted blue to start so its linework reads apart from the sheet's. White paper does nothing and lines darken whatever they cross, so the mechanical plan sits on the electrical plan instead of whiting it out. Up to three per page.
+
+  Lining it up: tap two things on the overlay (a column-line crossing, a corner), then the two places they belong on the sheet, and it snaps into place with the right scale, turn and shift. Then nudge it, turn it or stretch it across or down by hand, Shift for ten times the step, because no two consultants export at quite the same origin. The placement and the tint are shared with everyone on the document and on the undo stack. Fading and hiding are just yours, on this device, the same split as layers.
+
+  The marked-up PDF export includes them as a sharp vector copy of the other page, at the fade you had it on. It does *not* include the tint: you can't recolour a vector copy of someone else's drawing without redrawing it, so overlays print in their own colours.
+- **Junction boxes and strut, at their real size.** A new "Boxes & strut" section in the symbol library: 4x4x1-1/2, 4x4x2-1/8, 6x6x4, 6x6x6, 8x8x4, 8x8x6, 10x10x4, 12x12x4 and 16x16x4 boxes, each from the front and from the top, as plain outlines. No detail, just the shape. On a sheet with a scale set they go down at exactly their real size: a 6x6 at 1" = 1'-0" is six inches on the drawing, measured. On a sheet without one, a 4" box comes out at normal symbol size and the rest in proportion.
+
+  Strut (1" and 1-5/8" deep) isn't stamped, it's **dragged out to length**, and snaps level or plumb when you're within 4° of it. A tap puts down two feet. The markup panel shows each run's length on a scaled sheet, which is most of the reason to draw it in the first place. Front is the 1-5/8" open face for both depths, top is the depth.
+- **Blank pages and graph paper.** The page panel has a + under every page: add a blank page or a sheet of graph paper after it, the same size as the page it follows. They live in the markup, not the file, so nothing gets re-uploaded and they sync and work offline like everything else you draw. Graph paper is quarter-inch squares with every fourth line heavier, and it prints. An added page can be removed again (press twice); whatever was drawn on it goes too, and Undo brings both back. Page numbers renumber in reading order after an insert, like Acrobat does, while bookmarks stay on the page they were made on.
+
+  Under the hood, an added page can't just be "one more than the last page": two people adding one offline would both make page 13 and their sketches would land on the same sheet. Each one gets a random number far above any real page instead, with its place in the reading order kept separately.
+- **Page thumbnails and the overlay picker show the PDF's own sheet titles.** Plan sets exported from Revit or Bluebeam carry a bookmark per sheet, "E-101 Lighting Plan" and so on. The bookmarks panel already listed them; now the thumbnails and the overlay picker use them too instead of a bare "Page 2". A name you give a page still wins, and renaming starts from the title on show, so fixing one word doesn't mean retyping the lot.
+- **Card banners, redrawn.** Every category's art is new, generated from code in `scripts/cardbanners/` instead of hand-made one at a time: each scene is drawn in greys and tinted into its category colour by one filter, so the light and dark versions can't drift apart. Nine new categories too (art, contacts, fitness, garden, gifts, goals, music, pets and security), which fills the picker's grid evenly. "Workout" now guesses fitness instead of health, "playlist" guesses music instead of media, and "vet appointment" is pets, not your own health. The old set is archived, not deleted.
+
+### Fixed
+
+- **A fresh install opened onto a grid that flew apart.** Sign in on a new browser and the splash sat there for 11 to 18 seconds, lifted onto grey skeletons, and then the cards spent the next 40 seconds changing columns 500 to 900 times and jumping about 140 times while the real data arrived one note at a time. Shared notes vanished one by one as their data came in, because 25 of the 27 on the account were in the trash and nothing knew that yet. Now the server's note summary carries enough (attachment and collaborator counts, pins, the notes shared with you) to draw every card at roughly the right size before its data arrives, and the splash waits for the cards on screen to be ready, not for every note's connection. Measured on a real account: it lifts at 3 to 9 seconds, nothing on the first screen changes column, and the biggest settle is 45px.
+- **On a fresh install, every PDF card's paperclip row disappeared and came back.** About 15 seconds in, each card checked this device's own attachment cache, found it empty (it's a new device, of course it's empty), decided that meant zero attachments and dropped the row. A second later the server said otherwise and it came back, shoving every card beneath it down 42px. A list this device has never been given now counts as *unknown*, not *empty*, and the count already on the card stands until real data replaces it.
+- **The nine new banner categories showed raw keys** if the language file failed to load, because the built-in fallback names hadn't been told about them.
+
+### Infrastructure
+
+- `e2e/fresh-install-grid.spec.ts` signs in on a fresh browser and watches every card for a column change or a jump (10/10 on the test account). The PDF viewer gets three more journeys (boxes and strut, blank pages, sheet overlays) plus one for page titles, and the PDF helpers they share live in `e2e/support/pdf.ts`, which can now build a PDF with its own bookmarks.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.30.2 - 2026-12-07
 
 ### Fixed
