@@ -6,6 +6,7 @@ import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { useI18n } from '../../core/i18n';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { formatDocumentOcrStatus, readDocumentOcrProgress } from './documentOcrStatus';
+import { useLiveDocumentName } from './useLiveDocumentName';
 import viewerStyles from './PdfViewer.module.css';
 import styles from './DocumentTextViewer.module.css';
 
@@ -31,6 +32,8 @@ type DocumentTextViewerProps = {
 export function DocumentTextViewer(props: DocumentTextViewerProps): React.JSX.Element {
 	const { t } = useI18n();
 	const { document: noteDocument } = props;
+	// Its name kept current for the title and downloads, as in PdfViewer.
+	const namedDocument = useLiveDocumentName(noteDocument);
 	// Read by the mount-only viewer-state effect below, same reasoning as PdfViewer.
 	const documentIdRef = React.useRef(noteDocument.id);
 	documentIdRef.current = noteDocument.id;
@@ -132,21 +135,21 @@ export function DocumentTextViewer(props: DocumentTextViewerProps): React.JSX.El
 			onTouchMove={stopPropagation}
 			onTouchEnd={stopPropagation}
 		>
-			<section className={viewerStyles.viewer} role="dialog" aria-modal="true" aria-label={noteDocument.fileName}>
+			<section className={viewerStyles.viewer} role="dialog" aria-modal="true" aria-label={namedDocument.fileName}>
 				<header className={viewerStyles.header}>
 					<button type="button" className={viewerStyles.button} onClick={requestClose}>
 						<FontAwesomeIcon icon={faArrowLeft} />
 						<span className={viewerStyles.buttonLabel}>{t('common.back')}</span>
 					</button>
 					<div className={viewerStyles.titleWrap}>
-						<h2 className={viewerStyles.title} title={noteDocument.fileName}>{noteDocument.fileName}</h2>
+						<h2 className={viewerStyles.title} title={namedDocument.fileName}>{namedDocument.fileName}</h2>
 						<p className={viewerStyles.subtitle}>{t('documents.textViewSubtitle')}</p>
 					</div>
 					<div className={viewerStyles.toolbar}>
 						<button
 							type="button"
 							className={viewerStyles.iconButton}
-							onClick={() => props.onDownload(noteDocument)}
+							onClick={() => props.onDownload(namedDocument)}
 							aria-label={t('documents.download')}
 							title={t('documents.download')}
 						>

@@ -145,12 +145,26 @@
 	pointer-events: none;
 }
 
-/* Row under the header: the desktop page panel (when open) and the page scroller. */
+/* Row under the header: the desktop page panel (when open) and the page scroller.
+   The two desktop side panels take their widths from here (PdfPageNavigator .side, MarkupPanel
+   .side), and .pages reads the same numbers to stay where it was when one of them opens. */
 .body {
+	--pdf-pages-panel-width: 200px;
+	--pdf-markup-panel-width: 320px;
+	--pdf-left-room: 0px;
+	--pdf-right-room: 0px;
 	position: relative;
 	flex: 1 1 auto;
 	min-height: 0;
 	display: flex;
+}
+
+.body[data-pages-panel] {
+	--pdf-left-room: var(--pdf-pages-panel-width);
+}
+
+.body[data-markup-panel] {
+	--pdf-right-room: var(--pdf-markup-panel-width);
 }
 
 /* Phone page panel: dims the pages and slides the panel up from the bottom. */
@@ -209,14 +223,20 @@
 	touch-action: none;
 }
 
-/* Width, padding and gap are set inline from the zoom. Centred with auto margins while it's
-   narrower than the screen; wider than the screen, the scroller scrolls sideways. */
+/* Width, padding and gap are set inline from the zoom (--pdf-pages-width is the same width).
+   Wider than the screen, the scroller scrolls sideways.
+   Narrower, it's centred on the whole viewer, not on whatever a side panel leaves of it: opening
+   Comments used to slide the PDF half a panel to the left. 100% is the scroller, so 100% plus the
+   panels is the width it has with none open, and each margin gives up what its panel covers. Where
+   a panel would cover part of a page, its margin bottoms out at 0, the page stays put, and the
+   covered part is a sideways scroll away (PdfViewer's chrome effect sets that scroll). */
 .pages {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	box-sizing: border-box;
-	margin: 0 auto;
+	margin-left: max(0px, calc((100% + var(--pdf-left-room) + var(--pdf-right-room) - var(--pdf-pages-width, 100%)) / 2 - var(--pdf-left-room)));
+	margin-right: max(0px, calc((100% + var(--pdf-left-room) + var(--pdf-right-room) - var(--pdf-pages-width, 100%)) / 2 - var(--pdf-right-room)));
 }
 
 .zoomControls {

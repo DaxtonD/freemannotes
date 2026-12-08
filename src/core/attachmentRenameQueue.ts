@@ -1,8 +1,8 @@
 import { setPendingAttachmentName, clearPendingAttachmentNames, type AttachmentKind } from './attachmentNames';
 import { renameNoteDocument } from './noteDocumentApi';
-import { emitNoteDocumentsChanged, refreshRemoteNoteDocuments } from './noteDocumentStore';
+import { applyServerNoteDocument, emitNoteDocumentsChanged, refreshRemoteNoteDocuments } from './noteDocumentStore';
 import { renameNoteImage } from './noteMediaApi';
-import { applyPendingImageNames, emitNoteMediaChanged, refreshRemoteNoteImages } from './noteMediaStore';
+import { applyPendingImageNames, applyServerNoteImage, emitNoteMediaChanged, refreshRemoteNoteImages } from './noteMediaStore';
 
 // Renaming an attached image or document, offline included.
 //
@@ -86,14 +86,21 @@ function statusOf(error: unknown): number {
 	return typeof status === 'number' ? status : 0;
 }
 
+// After the server confirms, refreshing the list is not enough on its own. A refresh asked for while
+// the rename was in flight shares its fetch with this one, and that fetch was answered before the
+// rename: landing afterwards, it put the old name back, which then stuck until a restart (seen on
+// production in 1.30.0, where the round trips are long enough for the overlap to be the usual case).
+// So: let whatever fetch is in flight settle, and then write the server's own answer on top of it.
+// The pending name keeps covering the list the whole time, so nothing flickers.
 async function sendOne(row: PendingRename): Promise<void> {
 	if (row.kind === 'image') {
-		await renameNoteImage(row.id, row.name);
-		// Fetch the list while the pending name still covers it, so the old name can't flash back.
+		const { image } = await renameNoteImage(row.id, row.name);
 		await refreshRemoteNoteImages(row.docId, { force: true }).catch(() => undefined);
+		await applyServerNoteImage(image);
 	} else {
-		await renameNoteDocument(row.id, row.name);
+		const { document } = await renameNoteDocument(row.id, row.name);
 		await refreshRemoteNoteDocuments(row.docId, { userId: activeUserId, force: true }).catch(() => undefined);
+		await applyServerNoteDocument(document);
 	}
 }
 

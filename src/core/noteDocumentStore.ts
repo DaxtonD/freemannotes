@@ -585,6 +585,23 @@ export function emitNoteDocumentsChanged(docId: string): void {
 	window.dispatchEvent(new CustomEvent(NOTE_DOCUMENT_CHANGED_EVENT, { detail: { docId } }));
 }
 
+/**
+ * The server's own record for a document it has just changed (a rename), written over this
+ * device's copy in memory and in IndexedDB. Same reason as applyServerNoteImage: a list fetch
+ * already in flight when the rename was confirmed was answered before it, and landing afterwards
+ * it put the old name back until the app restarted. The rename queue lets any such fetch settle,
+ * then calls this.
+ */
+export async function applyServerNoteDocument(record: NoteDocumentRecord): Promise<void> {
+	const docId = record.docId;
+	if (!docId) return;
+	if (!remoteCache.has(docId)) await readStoredRemoteNoteDocuments(docId);
+	const current = remoteCache.get(docId) || [];
+	if (!current.some((document) => document.id === record.id)) return;
+	const next = current.map((document) => (document.id === record.id ? { ...document, ...record } : document));
+	await writeStoredRemoteDocuments(docId, next, { emitChange: false });
+}
+
 /** Everything the UI should show for a note right now: server list minus pending deletes, plus queued uploads. */
 export function getCachedNoteDocuments(docId: string): readonly NoteDocumentRecord[] {
 	return mergeDocuments(docId);

@@ -26,7 +26,6 @@ src/components/Share/NoteShareModal.tsx: error TS2345: Argument of type 'string 
 src/components/Share/NoteShareModal.tsx: error TS2345: Argument of type 'string' is not assignable to parameter of type '{ docId: string; permission: NoteShareRole; expiresInDays: ShareExpiryDays; }'.
 src/components/Share/NoteShareModal.tsx: error TS7006: Parameter 'next' implicitly has an 'any' type.
 src/components/Workspaces/NoteLabelsModal.tsx: error TS2345: Argument of type 'string | null' is not assignable to parameter of type 'string'.
-src/components/Workspaces/NoteLabelsModal.tsx: error TS2722: Cannot invoke an object which is possibly 'undefined'.
 src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2322: Type 'WorkspaceRole | null' is not assignable to type 'WorkspaceRole | undefined'.
 src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2345: Argument of type 'CachedWorkspaceListItem[]' is not assignable to parameter of type 'SetStateAction<readonly WorkspaceListItem[]>'.
 src/components/Workspaces/WorkspaceSwitcherModal.tsx: error TS2345: Argument of type 'CachedWorkspaceListItem[]' is not assignable to parameter of type 'SetStateAction<readonly WorkspaceListItem[]>'.
