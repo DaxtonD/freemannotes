@@ -64,8 +64,11 @@ import {
 	type BlankPaper,
 	type Sheet,
 } from './markup/markupSheets';
-import { alignByTwoPoints, applyMatrix, fitMatrix, invert, OVERLAY_TINTS, overlayOpacity, type Point } from './markup/markupOverlays';
-import { SheetOverlaysSection } from './markup/SheetOverlaysSection';
+import { fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlays';
+import { useOverlayAlign, type OverlayAlignMarks as OverlayAlignMarksData } from './markup/useOverlayAlign';
+import { OverlayAlignGuide } from './markup/OverlayAlignGuide';
+import { OverlayAlignMarks } from './markup/OverlayAlignMarks';
+import { overlaySourceLabel, SheetOverlaysSection } from './markup/SheetOverlaysSection';
 import { SheetOverlayLayer, type VisibleOverlay } from './markup/SheetOverlayLayer';
 import { useOverlayView } from './markup/useOverlayView';
 import { createMarkupId, stampDefinition, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupTool, type TypedMarkup } from './markup/markupTypes';
@@ -254,6 +257,8 @@ type PdfPageProps = {
 	paper: BlankPaper | null;
 	/** Other pages of this PDF laid over this one, that this device shows (markupOverlays.ts). */
 	overlays: readonly VisibleOverlay[];
+	/** Set on the one page an overlay is being lined up on: its picks so far (useOverlayAlign.ts). */
+	alignMarks: OverlayAlignMarksData | null;
 	cssWidth: number;
 	cssHeight: number;
 	shouldRender: boolean;
@@ -583,6 +588,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			} as React.CSSProperties}
 			data-pdf-page={pageNumber}
 			data-blank-page={pdfPage === null ? (props.paper ?? 'plain') : undefined}
+			data-align-target={props.alignMarks ? '' : undefined}
 		>
 			{!drawn && pdfPage !== null ? <span className={styles.pagePlaceholder}>{pdfPage}</span> : null}
 			<SheetOverlayLayer
@@ -627,6 +633,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			{props.textEdit ? (
 				<MarkupTextEditor key={props.textEdit.id} markup={props.textEdit} pageWidth={props.pageWidth} pageHeight={props.pageHeight} handlers={props.textEditor} />
 			) : null}
+			{props.alignMarks ? <OverlayAlignMarks marks={props.alignMarks} pageWidth={props.pageWidth} cssWidth={props.cssWidth} cssHeight={props.cssHeight} /> : null}
 		</div>
 	);
 });
@@ -2189,7 +2196,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		const onPointerDown = (event: PointerEvent): void => {
 			if (event.pointerType !== 'mouse' || gestureRef.current) return;
 			// While marking up, the left button draws; Space + drag or the middle button still pans.
-			const pans = event.button === 1 || (event.button === 0 && (!markupToolRef.current || spaceHeldRef.current));
+			// Lining up an overlay puts the drawing tool away, so the hand is back (useOverlayAlign).
+			const pans = event.button === 1 || (event.button === 0 && (!markupToolRef.current || spaceHeldRef.current || scroller.dataset.overlayAligning === 'true'));
 			if (!pans) return;
 			// A press on the scrollbars themselves still works the normal way.
 			const rect = scroller.getBoundingClientRect();
@@ -2225,9 +2233,23 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		};
 	}, [load.status]);
 
+	// Lining an overlay up by two points (markup/useOverlayAlign.ts): the picking, the marks on the
+	// page and the walk-through card's state.
+	const { putOverlay, removeOverlay } = markup;
+	const overlayAlign = useOverlayAlign({
+		scrollerRef,
+		overlays: markup.overlays,
+		pageSizesRef,
+		putOverlay,
+		untintedColor: OVERLAY_TINTS[0],
+	});
+	const overlayAligning = overlayAlign.alignment !== null;
+
 	useMarkupDrawing({
 		scrollerRef,
-		tool: load.status === 'ready' && canMarkup ? markupTool : null,
+		// Put away while lining up an overlay: a tap there is a pick, and with a pen out one finger
+		// draws instead of scrolling, which is no way to get to the spot you want to pick.
+		tool: load.status === 'ready' && canMarkup && !overlayAligning ? markupTool : null,
 		style: styleForTool(markupPrefs, markupTool),
 		textStyle: { color: markupPrefs.textColor, fontSize: markupPrefs.textSize },
 		cloudShape: markupPrefs.cloudShape,
@@ -2298,64 +2320,6 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		}
 		return grouped;
 	}, [load, markup.overlays, overlayView.view]);
-
-	// Two-point alignment: two taps on the overlay (read in its own units), then the two places on
-	// the sheet they belong (in the sheet's). Four taps and it snaps into place.
-	const [overlayAlign, setOverlayAlign] = React.useState<{ id: string; from: Point[]; to: Point[] } | null>(null);
-	const overlayAlignRef = React.useRef(overlayAlign);
-	overlayAlignRef.current = overlayAlign;
-	const { putOverlay, removeOverlay } = markup;
-	const overlaysRef = React.useRef(markup.overlays);
-	overlaysRef.current = markup.overlays;
-	React.useEffect(() => {
-		const scroller = scrollerRef.current;
-		if (!scroller || !overlayAlign) return undefined;
-		let press: { id: number; x: number; y: number } | null = null;
-		const onPointerDown = (event: PointerEvent): void => {
-			if (!(event.target as Element | null)?.closest?.('[data-pdf-page]')) return;
-			// Ours, not the drawing tools': a tap here picks a point.
-			event.stopPropagation();
-			press = { id: event.pointerId, x: event.clientX, y: event.clientY };
-		};
-		const onPointerUp = (event: PointerEvent): void => {
-			if (!press || press.id !== event.pointerId) return;
-			event.stopPropagation();
-			const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10;
-			press = null;
-			if (moved) return; // a scroll, not a pick
-			const current = overlayAlignRef.current;
-			const overlay = overlaysRef.current.find((entry) => entry.id === current?.id);
-			const host = (document.elementFromPoint(event.clientX, event.clientY) as Element | null)?.closest<HTMLElement>('[data-pdf-page]');
-			if (!current || !overlay || !host || Number(host.dataset.pdfPage) !== overlay.page) return;
-			const size = pageSizesRef.current.get(overlay.page);
-			const rect = host.getBoundingClientRect();
-			if (!size || rect.width <= 0) return;
-			const point = { x: ((event.clientX - rect.left) / rect.width) * size.width, y: ((event.clientY - rect.top) / rect.height) * size.height };
-			if (current.from.length < 2) {
-				setOverlayAlign({ ...current, from: [...current.from, applyMatrix(invert(overlay.matrix), point)] });
-				return;
-			}
-			const to = [...current.to, point];
-			if (to.length < 2) {
-				setOverlayAlign({ ...current, to });
-				return;
-			}
-			const matrix = alignByTwoPoints(current.from[0], current.from[1], to[0], to[1]);
-			// Two picks on the same spot say nothing about scale or angle: start the picking over.
-			if (!matrix) {
-				setOverlayAlign({ id: current.id, from: [], to: [] });
-				return;
-			}
-			putOverlay({ ...overlay, matrix });
-			setOverlayAlign(null);
-		};
-		scroller.addEventListener('pointerdown', onPointerDown, true);
-		scroller.addEventListener('pointerup', onPointerUp, true);
-		return () => {
-			scroller.removeEventListener('pointerdown', onPointerDown, true);
-			scroller.removeEventListener('pointerup', onPointerUp, true);
-		};
-	}, [overlayAlign, putOverlay]);
 
 	const markupsByPage = React.useMemo(() => {
 		const grouped = new Map<number, Markup[]>();
@@ -3077,6 +3041,41 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const overlaySources = load.status === 'ready'
 		? load.pageSizes.map((_size, index) => ({ pdfPage: index + 1, position: pageLabelByPage.get(index + 1) ?? index + 1, name: shownPageNames.get(index + 1) ?? '' }))
 		: [];
+	const startOverlayAlign = (id: string | null): void => {
+		if (!id) {
+			overlayAlign.cancel();
+			return;
+		}
+		// Points can't be picked on an overlay you can't see.
+		if (overlayView.view.hidden.has(id)) overlayView.setHidden(id, false);
+		overlayAlign.start(id);
+		// Phones: the panel is a sheet over the page, and its backdrop took the first tap on the page
+		// to mean "close", along with the instructions that were in it. So it goes as soon as lining
+		// up starts and the guide on the page takes over. On desktop it sits beside the page and stays.
+		if (isCoarsePointer) closeMarkupPanel();
+	};
+	const alignTarget = overlayAlign.alignment ?? overlayAlign.done;
+	const alignOverlay = alignTarget ? markup.overlays.find((overlay) => overlay.id === alignTarget.id) ?? null : null;
+	const overlayAlignGuide = load.status === 'ready' && alignOverlay ? (
+		<OverlayAlignGuide
+			t={t}
+			overlayName={overlaySourceLabel(t, overlaySources, alignOverlay.sourcePage)}
+			color={alignOverlay.tint ?? OVERLAY_TINTS[0]}
+			isCoarsePointer={isCoarsePointer}
+			picking={overlayAlign.alignment
+				? { picked: overlayAlign.alignment.from.length + overlayAlign.alignment.to.length, tooClose: overlayAlign.alignment.tooClose }
+				: null}
+			onUndo={overlayAlign.undoPoint}
+			onCancel={overlayAlign.cancel}
+			onStartOver={overlayAlign.startOver}
+			onDone={overlayAlign.dismiss}
+			// Back to Layers for the nudging, unless it's already open beside the page.
+			onFineTune={markupPanelOpen && !isCoarsePointer ? null : () => {
+				overlayAlign.dismiss();
+				openLayersPanel();
+			}}
+		/>
+	) : null;
 	const markupPanel = markupPanelOpen && load.status === 'ready' ? (
 		<MarkupPanel
 			variant={isCoarsePointer ? 'sheet' : 'side'}
@@ -3133,11 +3132,11 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 						}}
 						onChange={putOverlay}
 						onRemove={(id) => {
-							if (overlayAlign?.id === id) setOverlayAlign(null);
+							if (overlayAlign.alignment?.id === id) overlayAlign.cancel();
 							removeOverlay(id);
 						}}
-						aligning={overlayAlign ? { id: overlayAlign.id, picked: overlayAlign.from.length + overlayAlign.to.length } : null}
-						onAlign={(id) => setOverlayAlign(id ? { id, from: [], to: [] } : null)}
+						aligningId={overlayAlign.alignment?.id ?? null}
+						onAlign={startOverlayAlign}
 					/>
 				</>
 			)}
@@ -3496,9 +3495,11 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								className={styles.pages}
 								// Only the very bottom gets the extra room, after the last page, so pinch maths (which
 								// relies on padding and gaps scaling with the zoom) is untouched for every page.
+								// --pdf-guide-room: the overlay alignment card's height while it's up, so the bottom
+								// of the last sheet can still be scrolled out from under it (OverlayAlignGuide).
 								style={{
 									width: pageCssWidth + padding * 2,
-									padding: `${padding}px ${padding}px ${padding + (isCoarsePointer ? PAGE_PILL_CLEARANCE_PX : 0)}px`,
+									padding: `${padding}px ${padding}px calc(${padding + (isCoarsePointer ? PAGE_PILL_CLEARANCE_PX : 0)}px + var(--pdf-guide-room, 0px))`,
 									gap,
 									// The same width again, for the margins that keep the pages put beside the side panels.
 									'--pdf-pages-width': `${pageCssWidth + padding * 2}px`,
@@ -3512,6 +3513,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 										pdfPage={sheet.pdfPage}
 										paper={sheet.blank ? sheet.blank.paper : null}
 										overlays={visibleOverlaysByPage.get(sheet.page) ?? NO_OVERLAYS}
+										alignMarks={overlayAlign.marks?.page === sheet.page ? overlayAlign.marks : null}
 										cssWidth={pageCssWidth}
 										cssHeight={layout.heights[index]}
 										shouldRender={index >= renderFrom && index <= renderTo}
@@ -3546,11 +3548,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 						{load.status === 'loading' ? <p className={styles.status}>{t('documents.viewerLoading')}</p> : null}
 						{errorMessage ? <p className={styles.status}>{errorMessage}</p> : null}
 					</div>
+					{overlayAlignGuide}
 					{!isCoarsePointer ? markupPanel : null}
 					{/* Phones: page number and zoom live in a small pill over the page instead of squeezing the
 					    title out of the header. Tap the page count for the page panel; the zoom part only shows
 					    once zoomed, and tapping it goes back to fit-width. */}
-					{isCoarsePointer && load.status === 'ready' && !navigatorOpen && !markupPanelOpen && !bookmarksOpen ? (
+					{/* The overlay alignment card takes its place at the bottom while it's up. */}
+					{isCoarsePointer && load.status === 'ready' && !navigatorOpen && !markupPanelOpen && !bookmarksOpen && !overlayAlignGuide ? (
 						<div className={styles.pagePill}>
 							<button
 								type="button"

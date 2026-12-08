@@ -1,0 +1,242 @@
+/* Lining up a sheet overlay: the walk-through card over the page (OverlayAlignGuide) and the marks
+   on the page where the picks went (OverlayAlignMarks). --align-color is the overlay's tint. */
+
+/* Centred along the bottom of whatever the side panels leave of the page area (.body's
+   --pdf-*-room), in the phone's page pill's place (the viewer hides the pill meanwhile). 10px off
+   the edge, which GUIDE_MARGIN_PX in OverlayAlignGuide.tsx counts. Under the phone sheets'
+   backdrop (z-index 3): reopen Layers mid-way and the card waits behind it. */
+.guide {
+	position: absolute;
+	bottom: 10px;
+	left: calc(var(--pdf-left-room, 0px) + 10px);
+	right: calc(var(--pdf-right-room, 0px) + 10px);
+	z-index: 2;
+	max-width: 420px;
+	/* A narrow desktop window with a side panel open leaves next to nothing beside it: rather than
+	   one word per line, the card keeps a readable width and runs over the panel. */
+	min-width: min(320px, calc(100% - 20px));
+	margin: 0 auto;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+	padding: 10px 14px 12px;
+	border-radius: 16px;
+	border: 1px solid color-mix(in srgb, var(--align-color) 45%, var(--color-border));
+	background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+	color: var(--color-text);
+	animation: guideIn 180ms ease-out;
+}
+
+@keyframes guideIn {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.guide {
+		animation: none;
+	}
+}
+
+/* One line: what's going on, and which overlay (cut short; the Layers panel has the full name). */
+.head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.headIcon {
+	flex: 0 0 auto;
+	font-size: 16px;
+	color: var(--align-color);
+}
+
+.title {
+	flex: 0 0 auto;
+	font-size: 14px;
+	font-weight: 800;
+	line-height: 1.25;
+}
+
+.name {
+	flex: 1 1 auto;
+	min-width: 0;
+	font-size: 12px;
+	color: var(--color-text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ON THE OVERLAY (A)(B) → ON THIS SHEET (A)(B): two picks, then where each goes. Wraps rather than
+   squeezing on a narrow phone. */
+.progress {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px;
+}
+
+.groupLabel {
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--color-text-muted);
+	margin-right: 1px;
+}
+
+.progressArrow {
+	font-size: 11px;
+	color: var(--color-text-muted);
+	margin: 0 5px;
+}
+
+/* Overlay picks are open rings, sheet picks filled: the same as the marks on the page. */
+.chip {
+	box-sizing: border-box;
+	width: 24px;
+	height: 24px;
+	border-radius: 999px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 12px;
+	font-weight: 800;
+	border: 2px solid color-mix(in srgb, var(--color-border) 90%, transparent);
+	color: var(--color-text-muted);
+	background: transparent;
+}
+
+.chip[data-state='current'] {
+	border-color: var(--align-color);
+	color: var(--align-color);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--align-color) 25%, transparent);
+}
+
+.chip[data-state='done'] {
+	border-color: var(--align-color);
+	color: var(--align-color);
+}
+
+.chip[data-on='sheet'][data-state='done'] {
+	background: var(--align-color);
+	color: #fff;
+}
+
+.text {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.4;
+}
+
+.textWarn {
+	color: var(--color-danger, #e02424);
+	font-weight: 600;
+}
+
+.tip {
+	margin: -2px 0 0;
+	font-size: 12px;
+	color: var(--color-text-muted);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.spacer {
+	flex: 1 1 auto;
+}
+
+.button {
+	min-height: 34px;
+	padding: 0 14px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-surface-2);
+	color: var(--color-text);
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.buttonPrimary {
+	background: var(--color-accent);
+	color: var(--color-on-accent, #fff);
+}
+
+/* The marks on the page. Above the markup and its selection layers; never in the way of a tap. */
+.marks {
+	position: absolute;
+	inset: 0;
+	z-index: 6;
+	pointer-events: none;
+	overflow: visible;
+}
+
+.ringHalo,
+.tickHalo,
+.linkHalo {
+	fill: none;
+	stroke: #fff;
+	stroke-opacity: 0.9;
+	stroke-width: 4.5;
+	stroke-linecap: round;
+}
+
+.ring {
+	fill: none;
+	stroke: var(--align-color);
+	stroke-width: 2;
+}
+
+.ringFilled {
+	fill: var(--align-color);
+	fill-opacity: 0.22;
+}
+
+.tick {
+	fill: none;
+	stroke: var(--align-color);
+	stroke-width: 1.5;
+	stroke-linecap: round;
+}
+
+.link {
+	stroke: var(--align-color);
+	stroke-width: 1.75;
+	stroke-dasharray: 6 4;
+}
+
+.badge {
+	fill: var(--align-color);
+	stroke: #fff;
+	stroke-width: 1.5;
+}
+
+.badgeText {
+	fill: #fff;
+	font-size: 10.5px;
+	font-weight: 800;
+	font-family: inherit;
+}

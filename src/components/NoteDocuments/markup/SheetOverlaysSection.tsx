@@ -38,7 +38,14 @@ const NUDGE_UNITS = 1;
 const STRETCH_PERCENT = 0.25;
 const TURN_DEGREES = 0.1;
 
-export type OverlayAlignState = { id: string; picked: number };
+type OverlaySource = { pdfPage: number; position: number; name: string };
+
+/** An overlay's name as people know its page: "Page 3", or "Page 3: M-101 Mechanical" with a title. */
+export function overlaySourceLabel(t: Translate, sources: ReadonlyArray<OverlaySource>, pdfPage: number): string {
+	const entry = sources.find((candidate) => candidate.pdfPage === pdfPage);
+	const label = `${t('documents.pageLabel')} ${entry?.position ?? pdfPage}`;
+	return entry?.name ? `${label}: ${entry.name}` : label;
+}
 
 type SheetOverlaysSectionProps = {
 	t: Translate;
@@ -46,7 +53,7 @@ type SheetOverlaysSectionProps = {
 	/** The sheet on screen: its markup page number, place in reading order and size. */
 	sheet: { page: number; position: number; width: number; height: number; pdfPage: number | null } | null;
 	/** The PDF's pages that can be laid over it, with the place and name people know them by. */
-	sources: ReadonlyArray<{ pdfPage: number; position: number; name: string }>;
+	sources: ReadonlyArray<OverlaySource>;
 	overlays: readonly SheetOverlay[];
 	view: OverlayView;
 	onSetHidden: (id: string, hidden: boolean) => void;
@@ -54,8 +61,8 @@ type SheetOverlaysSectionProps = {
 	onAdd: (sourcePage: number) => void;
 	onChange: (overlay: SheetOverlay) => void;
 	onRemove: (id: string) => void;
-	/** The overlay being lined up and how many of its four points are picked, or null. */
-	aligning: OverlayAlignState | null;
+	/** The overlay being lined up, or null. The steps are on the page (OverlayAlignGuide). */
+	aligningId: string | null;
 	onAlign: (id: string | null) => void;
 };
 
@@ -63,16 +70,11 @@ export function SheetOverlaysSection(props: SheetOverlaysSectionProps): React.JS
 	const { t, sheet, overlays } = props;
 	const [source, setSource] = React.useState('');
 	if (!sheet) return null;
-	const sourceLabel = (pdfPage: number): string => {
-		const entry = props.sources.find((candidate) => candidate.pdfPage === pdfPage);
-		const label = `${t('documents.pageLabel')} ${entry?.position ?? pdfPage}`;
-		return entry?.name ? `${label}: ${entry.name}` : label;
-	};
+	const sourceLabel = (pdfPage: number): string => overlaySourceLabel(t, props.sources, pdfPage);
 	const centre = { x: sheet.width / 2, y: sheet.height / 2 };
 	const step = (event: React.MouseEvent): number => (event.shiftKey ? 10 : 1);
 	const full = overlays.length >= MAX_OVERLAYS_PER_SHEET;
 	const choices = props.sources.filter((candidate) => candidate.pdfPage !== sheet.pdfPage);
-	const alignSteps = ['documents.overlayAlignStep1', 'documents.overlayAlignStep2', 'documents.overlayAlignStep3', 'documents.overlayAlignStep4'];
 
 	return (
 		<section className={styles.controls} aria-label={t('documents.overlaysTitle')}>
@@ -109,7 +111,7 @@ export function SheetOverlaysSection(props: SheetOverlaysSectionProps): React.JS
 			{overlays.map((overlay) => {
 				const hidden = props.view.hidden.has(overlay.id);
 				const opacity = overlayOpacity(props.view, overlay.id);
-				const aligning = props.aligning?.id === overlay.id ? props.aligning : null;
+				const aligning = props.aligningId === overlay.id;
 				const change = (patch: Partial<SheetOverlay>): void => props.onChange({ ...overlay, ...patch });
 				return (
 					<div key={overlay.id} className={`${styles.row}${hidden ? ` ${styles.rowHidden}` : ''}`} data-overlay-row={overlay.id}>
@@ -168,7 +170,7 @@ export function SheetOverlaysSection(props: SheetOverlaysSectionProps): React.JS
 								</div>
 								{aligning ? (
 									<div className={styles.controlRow}>
-										<span className={styles.hint} role="status">{t(alignSteps[Math.min(3, aligning.picked)])}</span>
+										<span className={styles.hint}>{t('documents.overlayAlignInPanel')}</span>
 										<button type="button" className={styles.action} onClick={() => props.onAlign(null)}>
 											{t('documents.overlayAlignCancel')}
 										</button>

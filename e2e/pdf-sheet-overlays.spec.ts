@@ -49,12 +49,45 @@ test('a page laid over another lines up with two points and moves by hand', asyn
 		expect(Math.abs(e) + Math.abs(f)).toBeLessThan(0.01);
 	});
 
-	await test.step('line it up with two points', async () => {
+	// The walk-through over the page (2026-12-08): his ask after testing, because on a phone the
+	// Layers panel vanished at the first tap and took the instructions with it, and on desktop the
+	// sheet showed the grab hand as if it wanted dragging.
+	const guide = viewer.locator('[data-overlay-align-guide]');
+	const marks = sheet.locator('[data-align-mark]');
+
+	await test.step('the guide walks through the picks, with a crosshair and a mark per pick', async () => {
 		await viewer.getByRole('button', { name: 'Line up with 2 points' }).click();
+		await expect(guide).toHaveAttribute('data-overlay-align-guide', 'picking');
+		await expect(guide.getByRole('status')).toContainText('Tap point A on the overlay');
+		await expect(sheet).toHaveCSS('cursor', 'crosshair');
+		await expect(guide.getByRole('button', { name: 'Undo point' })).toBeDisabled();
+
+		await tapAt(page, sheet, 100, 100);
+		await expect(sheet.locator('[data-align-mark="overlay-A"]')).toHaveCount(1);
+		await expect(guide.getByRole('status')).toContainText('Tap point B on the overlay');
+
+		// B on top of A says nothing about angle or scale: refused on the spot, not after four taps.
+		await tapAt(page, sheet, 102, 101);
+		await expect(guide.getByRole('status')).toContainText('too close to A');
+		await expect(marks).toHaveCount(1);
+
+		await guide.getByRole('button', { name: 'Undo point' }).click();
+		await expect(marks).toHaveCount(0);
+		await expect(guide.getByRole('status')).toContainText('Tap point A on the overlay');
+	});
+
+	await test.step('line it up with two points', async () => {
 		await tapAt(page, sheet, 100, 100);
 		await tapAt(page, sheet, 300, 100);
 		await tapAt(page, sheet, 150, 120);
+		await expect(sheet.locator('[data-align-mark="sheet-A"]')).toHaveCount(1);
+		await expect(guide.getByRole('status')).toContainText('tap where B belongs');
 		await tapAt(page, sheet, 350, 120);
+		await expect(guide).toHaveAttribute('data-overlay-align-guide', 'done');
+		await expect(guide).toContainText('Lined up');
+		await expect(marks).toHaveCount(0);
+		await guide.getByRole('button', { name: 'Done', exact: true }).click();
+		await expect(guide).toHaveCount(0);
 		await expect(viewer.getByRole('button', { name: 'Line up with 2 points' })).toBeVisible();
 		const [a, b, c, d, e, f] = await overlayMatrix(sheet);
 		// Taps land on whole screen pixels, so allow a pixel's worth of page units.
@@ -64,6 +97,28 @@ test('a page laid over another lines up with two points and moves by hand', asyn
 		expect(d).toBeCloseTo(1, 2);
 		expect(Math.abs(e - 50)).toBeLessThan(1.5);
 		expect(Math.abs(f - 20)).toBeLessThan(1.5);
+	});
+
+	await test.step('dragging the sheet pans instead of picking, and Esc cancels without closing the viewer', async () => {
+		const before = await overlayMatrix(sheet);
+		await viewer.getByRole('button', { name: 'Line up with 2 points' }).click();
+		await tapAt(page, sheet, 120, 140);
+		await expect(marks).toHaveCount(1);
+		const scroller = viewer.locator('[data-overlay-aligning]');
+		const scrolledFrom = await scroller.evaluate((node) => node.scrollTop);
+		const box = await sheet.boundingBox();
+		await page.mouse.move(box!.x + 200, box!.y + 300);
+		await page.mouse.down();
+		await page.mouse.move(box!.x + 200, box!.y + 260, { steps: 4 });
+		await page.mouse.move(box!.x + 200, box!.y + 220, { steps: 4 });
+		await page.mouse.up();
+		expect(await scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(scrolledFrom + 40);
+		await expect(marks).toHaveCount(1);
+		await page.keyboard.press('Escape');
+		await expect(guide).toHaveCount(0);
+		await expect(marks).toHaveCount(0);
+		await expect(sheet).toBeVisible();
+		expect(await overlayMatrix(sheet)).toEqual(before);
 	});
 
 	await test.step('nudge, hide and remove', async () => {

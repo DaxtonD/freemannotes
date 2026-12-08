@@ -1056,6 +1056,15 @@ The rules live in `markup/markupSheets.ts` and `markup/markupOverlays.ts` (plain
 
 **Overlays are an affine matrix** `[a, b, c, d, e, f]` (canvas order) from the source page's units to the sheet's, in the version's `overlays` map, undoable. Placement and tint are shared; hide and fade are per device in localStorage (`useOverlayView.ts`), the same split as layers. Each overlay is its own pdf.js render through the viewer's queue, redrawn only on a zoom or scale change; moving one is a CSS transform. Export embeds the source page from a fresh load of the original bytes (so it doesn't bring that page's own markup along) with `cm = inverse(sheet viewport) · M · source viewport · translate(box)`. Tint isn't exported: a vector copy can't be recoloured.
 
+**Lining one up** is `markup/useOverlayAlign.ts` (the picking), `OverlayAlignGuide.tsx` (the card over the page) and `OverlayAlignMarks.tsx` (the A/B marks on the sheet). A few things in there are load-bearing:
+
+- **The phone's Layers sheet closes when lining up starts.** Its backdrop covers the page, so it used to take the first tap on the page to mean "close" and the instructions went with it. The guide on the page is the only place the steps live.
+- **The drawing tool is put away while lining up** (`useMarkupDrawing` gets `tool: null`). With a pen out, one finger draws instead of scrolling, and a tap would be a stroke rather than a pick.
+- **The mouse on the target sheet belongs to the hook, not to grab-to-pan.** The pan handler takes the pointer on press, before it knows whether it's a drag, which showed the grabbing hand on every click. The hook keeps a crosshair, and pans itself only once a press travels past `TAP_SLOP_PX`.
+- **A second finger cancels the pick** (`isPrimary`), so a pinch-to-zoom never lands a point.
+- **B too close to A is refused on the spot** (`MIN_SPREAD_PX` on screen) instead of producing a meaningless angle after the fourth tap.
+- The card reports its own height as `--pdf-guide-room`, and the pages add it to their bottom padding (only the bottom, so pinch maths is untouched). That means nothing on the last sheet can be stuck behind the card.
+
 ## PDF Viewer: Drawing Pages
 
 `pdfPageRenderer.ts` gives each viewer one render queue and one keeper, shared by its pages. Pinned by `tests/pdf-page-renderer.test.js`.

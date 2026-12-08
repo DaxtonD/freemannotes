@@ -214,6 +214,16 @@
 	.scroller[data-markup-tool][data-space-pan='true']:not([data-dragging='true']) {
 		cursor: grab;
 	}
+
+	/* Lining up an overlay: a click on its sheet picks a point, so it's a crosshair there, not the
+	   hand that says "drag me". Dragging still pans (useOverlayAlign), and shows the hand while it does. */
+	.scroller[data-overlay-aligning] [data-align-target] {
+		cursor: crosshair;
+	}
+
+	.scroller[data-overlay-aligning][data-dragging='true'] [data-align-target] {
+		cursor: grabbing;
+	}
 }
 
 /* Markup mode: one finger draws instead of scrolling. Two fingers still pan and pinch through the
