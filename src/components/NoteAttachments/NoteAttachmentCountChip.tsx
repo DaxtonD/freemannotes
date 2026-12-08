@@ -11,11 +11,12 @@ import { MOBILE_GRID_EDGE_MARGIN_PX } from '../NoteGrid/layout';
 import { readDrawingLinkState } from '../../core/noteModel';
 import { extractNoteLinksFromDoc } from '../../core/noteLinks';
 import { getCachedRemoteNoteLinks, getNoteLinksChangedEventName, readStoredNoteLinks, refreshRemoteNoteLinks } from '../../core/noteLinkStore';
-import { filterQueuedUploadsNotYetRemote, filterRemoteNoteImagesByPendingDeletes, getCachedRemoteNoteImages, getNoteMediaChangedEventName, readQueuedNoteImageDeletions, readQueuedNoteImages, readStoredRemoteNoteImages, refreshRemoteNoteImages } from '../../core/noteMediaStore';
+import { filterQueuedUploadsNotYetRemote, filterRemoteNoteImagesByPendingDeletes, getCachedRemoteNoteImages, getNoteMediaChangedEventName, hasCachedRemoteNoteImages, readQueuedNoteImageDeletions, readQueuedNoteImages, readStoredRemoteNoteImages, refreshRemoteNoteImages } from '../../core/noteMediaStore';
 import {
 	getCachedNoteDocuments,
 	getNoteDocumentsChangedEventName,
 	hasCachedRemoteNoteDocuments,
+	knowsRemoteNoteDocuments,
 	readQueuedNoteDocumentDeletions,
 	readQueuedNoteDocuments,
 	readStoredRemoteNoteDocuments,
@@ -46,6 +47,17 @@ type NoteAttachmentCountChipProps = {
 	suspendRemoteRefresh?: boolean;
 	disableInitialRemoteRefresh?: boolean;
 };
+
+/**
+ * The next count for one kind. A list this device actually has is the truth, drop to zero
+ * included. A list it has never been told about is not zero, it's "don't know yet", so the count
+ * the chip already shows (from the note digest or the render snapshot) stands until something
+ * that knows says otherwise. Treating the empty cache as zero cost every PDF card on a fresh
+ * install its paperclip row for a second or two, which shoved every card below it up and back.
+ */
+function settleCount(current: number, next: number, known: boolean): number {
+	return known ? next : Math.max(current, next);
+}
 
 function readAnchorRect(element: HTMLElement | null): { top: number; left: number; width: number; height: number } | null {
 	if (!element) return null;
@@ -153,7 +165,7 @@ export function NoteAttachmentCountChip(props: NoteAttachmentCountChipProps): Re
 		const includeDocuments = scope === 'all' || scope === 'documents';
 		// Combine queued + cached + remote counts so the chip reflects the user's intent
 		// immediately, even while uploads/deletes are still in flight or offline.
-		const [queuedImages, queuedDeletes, storedRemoteImages, storedRemoteLinks, localDocumentCount] = await Promise.all([
+		const [queuedImages, queuedDeletes, storedRemoteImages, storedRemoteLinks, localDocuments] = await Promise.all([
 			props.authUserId ? readQueuedNoteImages(props.authUserId, props.docId) : Promise.resolve([]),
 			props.authUserId ? readQueuedNoteImageDeletions(props.authUserId, props.docId) : Promise.resolve([]),
 			includeMedia ? readStoredRemoteNoteImages(props.docId) : Promise.resolve([]),
@@ -169,9 +181,9 @@ export function NoteAttachmentCountChip(props: NoteAttachmentCountChipProps): Re
 						props.authUserId ? readQueuedNoteDocuments(props.authUserId, props.docId).catch(() => []) : Promise.resolve([]),
 						props.authUserId ? readQueuedNoteDocumentDeletions(props.authUserId, props.docId).catch(() => []) : Promise.resolve([]),
 					]);
-					return getCachedNoteDocuments(props.docId).length;
+					return { count: getCachedNoteDocuments(props.docId).length, known: knowsRemoteNoteDocuments(props.docId) };
 				})()
-				: Promise.resolve(countsRef.current.documents),
+				: Promise.resolve({ count: countsRef.current.documents, known: true }),
 		]);
 		const extractedLinkCount = extractNoteLinksFromDoc(props.doc).length;
 		const drawingCount = readDrawingLinkState(props.doc).drawingIds.length;
@@ -181,19 +193,23 @@ export function NoteAttachmentCountChip(props: NoteAttachmentCountChipProps): Re
 				queuedDeletes
 			)
 			: [];
+		// Whether this device actually has the image list, or only an empty cache because nothing has
+		// stored or fetched it yet (a fresh install, before the card's own request lands).
+		const imagesKnownLocally = storedRemoteImages.length > 0 || hasCachedRemoteNoteImages(props.docId);
+		const localImageCount = visibleRemoteLocal.length + filterQueuedUploadsNotYetRemote(queuedImages, visibleRemoteLocal).length;
 		const localCounts: AttachmentCounts = {
 			images: includeMedia
-				? visibleRemoteLocal.length + filterQueuedUploadsNotYetRemote(queuedImages, visibleRemoteLocal).length
+				? settleCount(countsRef.current.images, localImageCount, imagesKnownLocally)
 				: countsRef.current.images,
 			links: includeLinks ? Math.max(storedRemoteLinks.length, extractedLinkCount) : countsRef.current.links,
 			drawings: includeDrawings ? drawingCount : countsRef.current.drawings,
-			documents: localDocumentCount,
+			documents: settleCount(countsRef.current.documents, localDocuments.count, localDocuments.known),
 		};
 		setCounts((current) => ({
-			images: includeMedia ? localCounts.images : current.images,
+			images: includeMedia ? settleCount(current.images, localImageCount, imagesKnownLocally) : current.images,
 			links: includeLinks ? localCounts.links : current.links,
 			drawings: includeDrawings ? localCounts.drawings : current.drawings,
-			documents: includeDocuments ? localCounts.documents : current.documents,
+			documents: includeDocuments ? settleCount(current.documents, localDocuments.count, localDocuments.known) : current.documents,
 		}));
 
 		if (!options?.syncRemote) return localCounts;
@@ -218,19 +234,23 @@ export function NoteAttachmentCountChip(props: NoteAttachmentCountChipProps): Re
 					: Promise.resolve(localCounts.documents),
 			]);
 			const visibleRemoteSync = filterRemoteNoteImagesByPendingDeletes(remoteImages, queuedDeletes);
+			// A failed or offline refresh can still leave the lists untold; same rule as above.
+			const imagesKnown = hasCachedRemoteNoteImages(props.docId);
+			const documentsKnown = knowsRemoteNoteDocuments(props.docId);
+			const remoteImageCount = visibleRemoteSync.length + filterQueuedUploadsNotYetRemote(queuedImages, visibleRemoteSync).length;
 			const remoteCounts: AttachmentCounts = {
 				images: includeMedia
-					? visibleRemoteSync.length + filterQueuedUploadsNotYetRemote(queuedImages, visibleRemoteSync).length
+					? settleCount(countsRef.current.images, remoteImageCount, imagesKnown)
 					: localCounts.images,
 				links: includeLinks ? Math.max(remoteLinks.length, extractedLinkCount) : localCounts.links,
 				drawings: includeDrawings ? drawingCount : localCounts.drawings,
-				documents: remoteDocumentCount,
+				documents: settleCount(countsRef.current.documents, remoteDocumentCount, documentsKnown),
 			};
 			setCounts((current) => ({
-				images: includeMedia ? remoteCounts.images : current.images,
+				images: includeMedia ? settleCount(current.images, remoteImageCount, imagesKnown) : current.images,
 				links: includeLinks ? remoteCounts.links : current.links,
 				drawings: includeDrawings ? remoteCounts.drawings : current.drawings,
-				documents: includeDocuments ? remoteCounts.documents : current.documents,
+				documents: includeDocuments ? settleCount(current.documents, remoteDocumentCount, documentsKnown) : current.documents,
 			}));
 			return remoteCounts;
 		} catch {

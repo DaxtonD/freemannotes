@@ -122,6 +122,13 @@ const LEGACY_NOTE_DOCUMENT_ANNOTATION_STORE = 'note_document_annotation';
 const MOVE_EMPTY_LIST_GRACE_MS = 15_000;
 
 const remoteCache = new Map<string, readonly NoteDocumentRecord[]>();
+// Notes whose list this device has never had: IndexedDB held no row when it was read, and nothing
+// has fetched one since. readStoredRemoteNoteDocuments still caches [] for them (a lot of callers
+// lean on that), so without this mark "this note has no documents" and "this device hasn't been
+// told yet" look identical. On a fresh install that difference is the whole chip row: the note
+// digest says 1, the empty cache said 0, and every PDF card lost its paperclip row for a second or
+// two before its own fetch put it back.
+const remoteListNeverStored = new Set<string>();
 const queuedCache = new Map<string, readonly NoteDocumentRecord[]>();
 const pendingDeleteIds = new Map<string, Set<string>>();
 const recentMoveTargets = new Map<string, number>();
@@ -350,6 +357,7 @@ async function writeStoredRemoteDocuments(
 	options: { emitChange?: boolean } = {}
 ): Promise<void> {
 	remoteCache.set(docId, documents.slice());
+	remoteListNeverStored.delete(docId);
 	try {
 		const db = await openDb();
 		const tx = db.transaction([NOTE_DOCUMENT_CACHE_STORE], 'readwrite');
@@ -616,6 +624,15 @@ export function hasCachedRemoteNoteDocuments(docId: string): boolean {
 	return remoteCache.has(docId);
 }
 
+/**
+ * True when this device actually has the note's server list, even an empty one. False while the
+ * cached list is only a stand-in because nothing ever stored or fetched it, which is when a count
+ * from somewhere else (the note digest, the render snapshot) knows better than this cache does.
+ */
+export function knowsRemoteNoteDocuments(docId: string): boolean {
+	return remoteCache.has(docId) && !remoteListNeverStored.has(docId);
+}
+
 export async function readStoredRemoteNoteDocuments(docId: string): Promise<readonly NoteDocumentRecord[]> {
 	if (!docId) return [];
 	try {
@@ -624,6 +641,7 @@ export async function readStoredRemoteNoteDocuments(docId: string): Promise<read
 		const row = (await requestToPromise(tx.objectStore(NOTE_DOCUMENT_CACHE_STORE).get(docId))) as { docId: string; documents: NoteDocumentRecord[] } | undefined;
 		await transactionToPromise(tx);
 		const documents = Array.isArray(row?.documents) ? row.documents : [];
+		if (!row && !remoteCache.has(docId)) remoteListNeverStored.add(docId);
 		remoteCache.set(docId, documents);
 		// Offline search reads this: it should find a document by the name it was just given.
 		return hasPendingAttachmentNames() ? documents.map(withPendingName) : documents;
@@ -719,6 +737,7 @@ export async function moveLocalNoteDocuments(sourceDocId: string, targetDocId: s
 	const targetQueuedCache = queuedCache.get(target) || [];
 	if (movedRemoteCache.length > 0 || targetRemoteCache.length > 0) {
 		remoteCache.set(target, mergeNoteDocumentCache([...targetRemoteCache, ...movedRemoteCache]));
+		remoteListNeverStored.delete(target);
 	}
 	if (movedQueuedCache.length > 0 || targetQueuedCache.length > 0) {
 		queuedCache.set(target, mergeNoteDocumentCache([...targetQueuedCache, ...movedQueuedCache]));
@@ -728,6 +747,7 @@ export async function moveLocalNoteDocuments(sourceDocId: string, targetDocId: s
 		pendingDeleteIds.set(target, new Set([...(pendingDeleteIds.get(target) || []), ...movedDeletes]));
 	}
 	remoteCache.delete(source);
+	remoteListNeverStored.delete(source);
 	queuedCache.delete(source);
 	pendingDeleteIds.delete(source);
 	emitNoteDocumentsChanged(source);
@@ -1460,6 +1480,7 @@ export async function clearNoteDocumentDeviceDataForLogout(): Promise<void> {
 		backgroundSyncRequestTimer = null;
 	}
 	remoteCache.clear();
+	remoteListNeverStored.clear();
 	queuedCache.clear();
 	pendingDeleteIds.clear();
 	recentMoveTargets.clear();

@@ -21,8 +21,8 @@ import { useDocumentManager } from '../../core/DocumentManagerContext';
 import { runNoteGuards } from '../../core/devGuards';
 import { useI18n } from '../../core/i18n';
 import { getCachedRemoteNoteLinks, syncNoteLinksForDoc } from '../../core/noteLinkStore';
-import { getCachedRemoteNoteImages, getQueuedNoteImageCount } from '../../core/noteMediaStore';
-import { getCachedNoteDocuments, getNoteDocumentsChangedEventName } from '../../core/noteDocumentStore';
+import { getCachedRemoteNoteImages, getQueuedNoteImageCount, hasCachedRemoteNoteImages } from '../../core/noteMediaStore';
+import { getCachedNoteDocuments, getNoteDocumentsChangedEventName, knowsRemoteNoteDocuments } from '../../core/noteDocumentStore';
 import { readInheritedNoteColorVars } from '../../core/noteChipOverlayColors';
 import { getNotePinPrefsSnapshot, resolveUserNotePinned, setUserNotePinnedOnDoc, subscribeNotePinPrefs } from '../../core/notePinPreferences';
 import { resolveNoteReminderAt } from '../../core/reminderLookup';
@@ -3264,7 +3264,12 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			.map((id) => {
 				const liveDoc = docsById[id] ?? manager.peekDoc(id) ?? null;
 				if (liveDoc && hasRenderableNoteContent(liveDoc)) {
-					const previousSnapshot = workspaceRenderSnapshotNoteById.get(id) ?? null;
+					// On a fresh install there is no earlier snapshot, and every "fall back to what we had"
+					// below fell back to nothing: a card whose attachment list never loaded this session
+					// (scrolled past, never mounted) was saved with zero attachments, and since this
+					// snapshot outranks the digest shell, the next boot drew it without its chip row. The
+					// digest shell is what we had.
+					const previousSnapshot = workspaceRenderSnapshotNoteById.get(id) ?? digestShellById.get(id) ?? null;
 					const placement = (props.sharedNotes ?? []).find((entry) => entry.aliasId === id);
 					// Same reasoning as the render-side fallback below: resolveMediaDocId()
 					// returns '' for a shared-placement id when the live placement hasn't
@@ -3296,11 +3301,18 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 						collaboratorCount: (id in collaboratorSummariesByNoteId)
 							? (collaboratorSummariesByNoteId[id]?.count ?? 0)
 							: (previousSnapshot?.collaboratorCount ?? 0),
+						// Images and documents: the list itself when this device has it (a deleted
+						// attachment has to be able to bring the number DOWN), the earlier number only
+						// while it hasn't been told yet. A plain max() never forgot an attachment.
 						attachmentCounts: {
-							images: Math.max(getCachedRemoteNoteImages(docId).length, previousSnapshot?.attachmentCounts.images ?? 0),
+							images: hasCachedRemoteNoteImages(docId)
+								? getCachedRemoteNoteImages(docId).length
+								: Math.max(getCachedRemoteNoteImages(docId).length, previousSnapshot?.attachmentCounts.images ?? 0),
 							links: Math.max(getCachedRemoteNoteLinks(docId).length, previewLinks.length, previousSnapshot?.attachmentCounts.links ?? 0),
 							drawings: Math.max(readDrawingLinkState(liveDoc).drawingIds.length, previousSnapshot?.attachmentCounts.drawings ?? 0),
-							documents: Math.max(getCachedNoteDocuments(docId).length, previousSnapshot?.attachmentCounts.documents ?? 0),
+							documents: knowsRemoteNoteDocuments(docId)
+								? getCachedNoteDocuments(docId).length
+								: Math.max(getCachedNoteDocuments(docId).length, previousSnapshot?.attachmentCounts.documents ?? 0),
 						},
 						previewCards: cachedPreviewCards.length > 0 ? cachedPreviewCards : (previousSnapshot?.previewCards ?? []),
 						// Same reasoning as collaboratorCount/attachmentCounts above: a live
@@ -3322,7 +3334,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				return workspaceRenderSnapshotNoteById.get(id) ?? null;
 			})
 			.filter((note): note is WorkspaceRenderSnapshotNote => Boolean(note));
-	}, [collaboratorSummariesByNoteId, docsById, manager, orderedIds, props.noteReminderByDocId, props.sharedNotes, resolveMediaDocId, workspaceRenderSnapshotNoteById]);
+	}, [collaboratorSummariesByNoteId, digestShellById, docsById, manager, orderedIds, props.noteReminderByDocId, props.sharedNotes, resolveMediaDocId, workspaceRenderSnapshotNoteById]);
 	React.useEffect(() => {
 		return () => {
 			if (typeof window !== 'undefined' && workspaceRenderSnapshotWriteTimerRef.current) {

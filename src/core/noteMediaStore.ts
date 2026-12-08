@@ -947,6 +947,15 @@ export function getCachedRemoteNoteImages(docId: string): readonly NoteImageReco
 }
 
 /**
+ * True once this note's server image list is in memory this session (fetched, or read back from a
+ * non-empty IndexedDB copy). An empty getCachedRemoteNoteImages() without it means "not told yet",
+ * not "no images", and a count from the note digest or the render snapshot knows better.
+ */
+export function hasCachedRemoteNoteImages(docId: string): boolean {
+	return remoteCache.has(docId);
+}
+
+/**
  * Lay this device's pending renames over the in-memory list for a note and tell the panels. The
  * rename queue calls it right after a rename, so the new name shows without a round trip.
  */
