@@ -39,6 +39,9 @@ translated; labels belong in the UI).
   only**: no stripes, crumbs, spice dots or other extras in the W banners.
 - Filenames are lowercase stem + `W` for list art and must not change
   (stored notes reference `<name>.svg`).
+- Adding a category also needs its label in `src/locales/{en,es}.json`
+  (`noteBanners.images.<name>`) and keywords in
+  `src/core/noteBannerCategoryGuess.ts`.
 
 ## Category colours (agreed)
 
@@ -54,10 +57,17 @@ translated; labels belong in the UI).
 | household | soft sage | journal | leather tan |
 | reading | library navy | maintenance | safety yellow on steel |
 | industrial | neutral steel gray | media | cinema purple |
+| music | violet | fitness | energetic lime |
+| gifts | rose pink | pets | warm caramel |
+| garden | terracotta clay | goals | gold |
+| art | fuchsia | contacts | aqua |
+| security | wine | | |
 
 ## Status
 
-All 20 categories are generated (`categories/*.mjs`). "industrial" is the
+All 29 categories are generated (`categories/*.mjs`). 29 banners plus the
+picker's "no image" tile make 30, which fills the picker grid evenly at 5, 3
+and 2 columns. "industrial" is the
 intentionally blank steel plate from the mockup, so its list art is texture
 only.
 

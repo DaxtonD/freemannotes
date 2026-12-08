@@ -7,7 +7,7 @@
  * titles ("biopsy results", "severance terms") to a third party from an app whose entire premise
  * is self-hosting, and it would need the network in a product where offline-first is the one
  * non-negotiable. This gets most of the benefit for none of that: it is local, instant, free, and
- * it draws from the twenty banner sets the app already ships, so a guessed tile looks like it
+ * it draws from the banner sets the app already ships, so a guessed tile looks like it
  * belongs next to a deliberately-chosen one.
  *
  * It is decorative and it is allowed to be wrong. A miss costs a mildly odd picture, never a wrong
@@ -17,9 +17,10 @@
 
 /** The categories in `public/CardBanners/{Dark,Light}/`. Keep in sync if art is ever added. */
 export type NoteBannerCategory =
-	| 'calendar' | 'checklist' | 'coding' | 'finance' | 'gaming' | 'grocery' | 'health'
-	| 'household' | 'ideas' | 'important' | 'industrial' | 'journal' | 'maintenance' | 'media'
-	| 'reading' | 'recipes' | 'reminder' | 'school' | 'travel' | 'work';
+	| 'art' | 'calendar' | 'checklist' | 'coding' | 'contacts' | 'finance' | 'fitness' | 'gaming'
+	| 'garden' | 'gifts' | 'goals' | 'grocery' | 'health' | 'household' | 'ideas' | 'important'
+	| 'industrial' | 'journal' | 'maintenance' | 'media' | 'music' | 'pets' | 'reading' | 'recipes'
+	| 'reminder' | 'school' | 'security' | 'travel' | 'work';
 
 // Longest match wins (see below), so a general word and a specific phrase can both live here
 // without the general one swallowing the specific one.
@@ -28,22 +29,31 @@ const CATEGORY_KEYWORDS: Record<NoteBannerCategory, readonly string[]> = {
 	recipes: ['recipe', 'recipes', 'baking', 'cooking', 'dinner', 'breakfast', 'meal plan', 'ingredients'],
 	coding: ['code', 'coding', 'bug report', 'bugfix', 'api', 'repo', 'git', 'github', 'gitlab', 'pull request', 'deploy', 'refactor', 'changelog', 'release notes', 'database', 'regex', 'stack trace', 'frontend', 'backend', 'typescript', 'javascript', 'python', 'sql', 'migration'],
 	finance: ['budget', 'invoice', 'taxes', 'expense', 'expenses', 'salary', 'mortgage', 'receipt', 'insurance', 'rent', 'bills', 'banking', 'savings'],
-	health: ['doctor', 'dentist', 'appointment', 'prescription', 'workout', 'medical', 'symptoms', 'therapy', 'pharmacy', 'clinic', 'fitness'],
+	health: ['doctor', 'dentist', 'appointment', 'prescription', 'medical', 'symptoms', 'therapy', 'pharmacy', 'clinic'],
 	travel: ['travel', 'trip', 'flight', 'hotel', 'itinerary', 'passport', 'vacation', 'packing list', 'airport'],
 	school: ['lecture', 'homework', 'exam', 'assignment', 'semester', 'coursework', 'thesis', 'study guide'],
 	work: ['meeting', 'standup', 'client', 'deadline', 'performance review', 'onboarding', 'interview', 'retro', 'roadmap'],
 	calendar: ['schedule', 'calendar', 'agenda', 'birthday', 'anniversary'],
 	checklist: ['checklist', 'todo', 'to-do', 'to do', 'punch list', 'tasks'],
 	reading: ['book', 'books', 'reading', 'article', 'chapter', 'library', 'podcast'],
-	media: ['movie', 'movies', 'film', 'series', 'watchlist', 'music', 'album', 'playlist'],
+	media: ['movie', 'movies', 'film', 'series', 'watchlist', 'tv show', 'documentary'],
 	gaming: ['game', 'gaming', 'steam', 'xbox', 'playstation', 'nintendo', 'campaign'],
-	household: ['chores', 'cleaning', 'laundry', 'garden', 'furniture', 'decor', 'moving house'],
+	household: ['chores', 'cleaning', 'laundry', 'furniture', 'decor', 'moving house'],
 	maintenance: ['repair', 'maintenance', 'oil change', 'plumbing', 'hvac', 'furnace', 'tune up', 'tune-up'],
 	industrial: ['equipment', 'warehouse', 'inventory', 'shipment', 'machinery', 'jobsite', 'job site'],
 	journal: ['journal', 'diary', 'daily log', 'gratitude', 'reflection'],
 	ideas: ['idea', 'ideas', 'brainstorm', 'concept', 'sketches'],
 	important: ['important', 'urgent', 'critical', 'emergency', 'warranty', 'contract', 'legal'],
 	reminder: ['reminder', 'remember to', 'follow up', 'follow-up'],
+	music: ['music', 'song', 'songs', 'lyrics', 'playlist', 'album', 'band', 'concert', 'chords', 'setlist', 'guitar', 'piano'],
+	fitness: ['workout', 'workouts', 'fitness', 'gym', 'exercise', 'training plan', 'running', 'marathon', 'cardio', 'yoga', 'lifting', 'personal best'],
+	gifts: ['gift', 'gifts', 'gift ideas', 'wishlist', 'wish list', 'christmas list', 'present', 'presents', 'secret santa'],
+	pets: ['pet', 'pets', 'dog', 'cat', 'puppy', 'kitten', 'vet', 'vet appointment', 'vet visit', 'grooming', 'dog food', 'cat food', 'pet sitter'],
+	garden: ['garden', 'gardening', 'plants', 'seeds', 'yard work', 'lawn', 'compost', 'planting', 'watering schedule'],
+	goals: ['goal', 'goals', 'resolution', 'resolutions', 'habit', 'habits', 'okr', 'okrs', 'milestone', 'bucket list'],
+	art: ['art', 'drawing', 'painting', 'illustration', 'artwork', 'mood board', 'moodboard', 'watercolor', 'sketchbook'],
+	contacts: ['contact', 'contacts', 'phone number', 'phone numbers', 'address book', 'addresses', 'emergency contacts'],
+	security: ['password', 'passwords', 'login', 'logins', 'recovery codes', 'backup codes', '2fa', 'wifi password', 'wi-fi password', 'security'],
 };
 
 /** Word-boundary-ish containment: "code" must not match "barcode" or "encoded". */
