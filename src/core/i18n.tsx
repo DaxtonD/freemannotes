@@ -655,6 +655,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		markupSymbol: 'Symbol',
 		markupSymbols: 'Symbols',
 		markupSymbolLibrary: 'Symbol library',
+		markupSymbolRotate: 'Turn the next symbol',
 		markupSymbolSearch: 'Search symbols',
 		markupSymbolNoResults: 'No symbols match that search',
 		markupSymbolAll: 'All',

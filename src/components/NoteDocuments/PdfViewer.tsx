@@ -68,6 +68,7 @@ import { fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlay
 import { useOverlayAlign, type OverlayAlignMarks as OverlayAlignMarksData } from './markup/useOverlayAlign';
 import { OverlayAlignGuide } from './markup/OverlayAlignGuide';
 import { OverlayAlignMarks } from './markup/OverlayAlignMarks';
+import { useSymbolPlacement } from './markup/useSymbolPlacement';
 import { overlaySourceLabel, SheetOverlayRows } from './markup/SheetOverlayRows';
 import { OverlaySetupPanel } from './markup/OverlaySetupPanel';
 import { useOverlaySetup } from './markup/useOverlaySetup';
@@ -285,6 +286,8 @@ type PdfPageProps = {
 	/** The layer being drawn on: the shape under the pointer is drawn at its opacity. */
 	activeLayerOpacity: number;
 	draftStore: MarkupDraftStore;
+	/** The symbol riding under the mouse before it's placed, drawn faint (useSymbolPlacement). */
+	ghostStore: MarkupDraftStore;
 	/** The selected markup, when it's on this page and it's the only one selected. */
 	selectedMarkup: Markup | null;
 	/** Several selected on this page: outlined as a group, with no resize handles. */
@@ -615,7 +618,10 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 				<MarkupPinLayer items={props.markups} pending={props.pendingComment} activeId={props.activeCommentId} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
 			) : null}
 			{shouldRender ? (
-				<MarkupDraftLayer store={props.draftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
+				<>
+					<MarkupDraftLayer store={props.draftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
+					<MarkupDraftLayer store={props.ghostStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} opacity={props.activeLayerOpacity * 0.5} />
+				</>
 			) : null}
 			{shouldRender ? (
 				<MarkupCalibrationLayer store={props.calibrationStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
@@ -2251,12 +2257,30 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		untintedColor: OVERLAY_TINTS[0],
 	});
 	const overlayAligning = overlayAlign.alignment !== null;
+	// Put away while lining up an overlay: a tap there is a pick, and with a pen out one finger
+	// draws instead of scrolling, which is no way to get to the spot you want to pick.
+	const drawingTool = load.status === 'ready' && canMarkup && !overlayAligning ? markupTool : null;
+
+	// Symbols: the preview under the mouse and which way round the next one goes (markup/useSymbolPlacement.ts).
+	const rotateDragRef = React.useRef<(() => boolean) | null>(null);
+	const symbolPlacement = useSymbolPlacement({
+		scrollerRef,
+		tool: drawingTool,
+		symbolId: markupPrefs.symbolId,
+		color: markupPrefs.penColor,
+		items: markup.items,
+		pageScales: markup.pageScales,
+		pageSizesRef,
+		spaceHeldRef,
+		rotateDragRef,
+		onRotateSelection: rotateSelectedMarkup,
+	});
 
 	useMarkupDrawing({
 		scrollerRef,
-		// Put away while lining up an overlay: a tap there is a pick, and with a pen out one finger
-		// draws instead of scrolling, which is no way to get to the spot you want to pick.
-		tool: load.status === 'ready' && canMarkup && !overlayAligning ? markupTool : null,
+		tool: drawingTool,
+		symbolRotation: symbolPlacement.rotation,
+		rotateDragRef,
 		style: styleForTool(markupPrefs, markupTool),
 		textStyle: { color: markupPrefs.textColor, fontSize: markupPrefs.textSize },
 		cloudShape: markupPrefs.cloudShape,
@@ -3250,6 +3274,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			onStampPresetChange={(stampPreset) => updateMarkupPrefs({ stampPreset })}
 			symbolId={markupPrefs.symbolId}
 			recentSymbols={markupPrefs.recentSymbols}
+			symbolRotation={symbolPlacement.rotation}
+			onRotateSymbol={symbolPlacement.canRotate ? symbolPlacement.rotate : null}
 			onSymbolChange={(symbolId) => updateMarkupPrefs({
 				symbolId,
 				recentSymbols: [symbolId, ...markupPrefs.recentSymbols.filter((id) => id !== symbolId)].slice(0, MAX_RECENT_SYMBOLS),
@@ -3574,6 +3600,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 										layerPaint={markupLayers.paint}
 										activeLayerOpacity={markupLayers.activeOpacity}
 										draftStore={markupDraftStore}
+										ghostStore={symbolPlacement.ghostStore}
 										selectedMarkup={selectedMarkup && selectedMarkup.page === sheet.page && previewMarkupId !== selectedMarkup.id ? selectedMarkup : null}
 										groupSelection={groupSelectionByPage.get(sheet.page) ?? NO_MARKUPS}
 										groupDraftStore={groupDraftStore}

@@ -604,6 +604,7 @@
     "markupSymbol": "Símbolo",
     "markupSymbols": "Símbolos",
     "markupSymbolLibrary": "Biblioteca de símbolos",
+    "markupSymbolRotate": "Girar el próximo símbolo",
     "markupSymbolSearch": "Buscar símbolos",
     "markupSymbolNoResults": "Ningún símbolo coincide con la búsqueda",
     "markupSymbolAll": "Todos",

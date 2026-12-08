@@ -13,6 +13,7 @@ import {
 	pickMarkup,
 	rectCloudPoints,
 	resizeMarkup,
+	rotateSymbol,
 	roundUnit,
 	simplifyPoints,
 	snapSegmentEnd,
@@ -112,7 +113,7 @@ const STRUT_TAP_LENGTH_INCHES = 24;
 
 type PageSize = { width: number; height: number };
 
-type PagePoint = { host: HTMLElement; page: number; size: PageSize; x: number; y: number; unitsPerPx: number };
+export type PagePoint = { host: HTMLElement; page: number; size: PageSize; x: number; y: number; unitsPerPx: number };
 
 type Stroke = {
 	pointerId: number;
@@ -220,6 +221,10 @@ type UseMarkupDrawingOptions = {
 	stamp: MarkupStampChoice;
 	/** Library id of the symbol the Symbol tool places. */
 	symbolId: string;
+	/** Which way round the next symbol goes down (useSymbolPlacement: Space, or the tool bar's turn button). */
+	symbolRotation?: SymbolMarkup['rotation'];
+	/** Set here while a gesture is live: turns a symbol being dragged 90°, true if there was one. */
+	rotateDragRef?: React.MutableRefObject<(() => boolean) | null>;
 	/** Each page's scale, so boxes and strut go down at their real size where there is one. */
 	pageScales: ReadonlyMap<number, PageScale>;
 	/** Signed on callouts and stamps. */
@@ -486,7 +491,8 @@ function unitsPerRealInch(page: number, unitsPerPx: number, items: readonly Mark
 	return found > 0 ? found : (SYMBOL_SIZE_PX * unitsPerPx) / UNSCALED_REFERENCE_INCHES;
 }
 
-function newSymbol(point: PagePoint, symbolId: string, color: string, items: readonly Markup[], scale: PageScale | null): SymbolMarkup | null {
+/** Also the preview under the mouse before it's placed (useSymbolPlacement.ts), so the two always match. */
+export function newSymbol(point: PagePoint, symbolId: string, color: string, items: readonly Markup[], scale: PageScale | null, rotation: SymbolMarkup['rotation'] = 0): SymbolMarkup | null {
 	const definition = symbolById(symbolId);
 	if (!definition || definition.run) return null;
 	let w: number;
@@ -519,7 +525,7 @@ function newSymbol(point: PagePoint, symbolId: string, color: string, items: rea
 		color,
 		width: 0,
 		symbol: definition.id,
-		rotation: 0,
+		rotation,
 		// Centred on the tap, kept on the page.
 		x: roundUnit(clamp(point.x - w / 2, 0, Math.max(0, point.size.width - w))),
 		y: roundUnit(clamp(point.y - h / 2, 0, Math.max(0, point.size.height - h))),
@@ -772,7 +778,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				}
 				case 'symbol': {
 					// One tap, one symbol; the tool stays on for the next one.
-					const symbol = newSymbol(point, current.symbolId, current.style.color, current.items, current.pageScales.get(point.page) ?? null);
+					const symbol = newSymbol(point, current.symbolId, current.style.color, current.items, current.pageScales.get(point.page) ?? null, current.symbolRotation ?? 0);
 					if (symbol) current.onCommit(symbol);
 					return;
 				}
@@ -1338,6 +1344,24 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			delete scroller.dataset.spacePan;
 		};
 
+		// "Pick it up, turn it, put it down": a Space tap while dragging a symbol turns it 90°
+		// (useSymbolPlacement decides it was a tap and calls this). A press that hasn't moved yet still
+		// counts: the turned copy becomes the preview, and letting go saves it.
+		const rotateDrag = (): boolean => {
+			if (!edit || edit.group || edit.handle !== null || edit.original.kind !== 'symbol') return false;
+			edit.original = rotateSymbol(edit.original);
+			if (edit.preview?.kind === 'symbol') {
+				edit.preview = rotateSymbol(edit.preview);
+			} else {
+				latest.current.onPreview(edit.original.id);
+				edit.preview = edit.original;
+			}
+			scheduleDraft();
+			return true;
+		};
+		const rotateDragRef = latest.current.rotateDragRef;
+		if (rotateDragRef) rotateDragRef.current = rotateDrag;
+
 		scroller.addEventListener('pointerdown', onPointerDown);
 		scroller.addEventListener('pointermove', onPointerMove);
 		scroller.addEventListener('pointerup', onPointerUp);
@@ -1357,6 +1381,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			// Switching tool (or closing) keeps a path or area that's far enough along.
 			finishPoly();
 			latest.current.polyControlsRef.current = null;
+			if (rotateDragRef?.current === rotateDrag) rotateDragRef.current = null;
 			cancelGesture();
 			latest.current.spaceHeldRef.current = false;
 			delete scroller.dataset.markupTool;

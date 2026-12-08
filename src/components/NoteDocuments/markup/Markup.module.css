@@ -275,6 +275,18 @@
 	background: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-2));
 }
 
+/* The bar's symbols, turned the way the next one will go down (the Turn button, or Space). */
+.symbolTurn {
+	display: inline-flex;
+	transition: transform 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.symbolTurn {
+		transition: none;
+	}
+}
+
 .library {
 	position: absolute;
 	left: 12px;

@@ -174,6 +174,10 @@ type MarkupToolbarProps = {
 	stampPreset: StampPreset;
 	symbolId: string;
 	recentSymbols: readonly string[];
+	/** Which way round the next symbol goes down; the bar's symbols are drawn turned to match. */
+	symbolRotation: number;
+	/** Turns the next symbol 90° (Space does the same on a keyboard). Null for strut, which is dragged. */
+	onRotateSymbol: (() => void) | null;
 	hasSelection: boolean;
 	/** A symbol is selected: offer the quarter-turn button. */
 	canRotate: boolean;
@@ -345,6 +349,20 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 					<FontAwesomeIcon icon={faShapes} />
 					<span>{t('documents.markupSymbols')}</span>
 				</button>
+				{/* A phone has no mouse to carry a turned preview, so this is how it picks which way round:
+				    set it here, then every tap places it that way. */}
+				{props.onRotateSymbol ? (
+					<button
+						type="button"
+						className={styles.tool}
+						onClick={props.onRotateSymbol}
+						aria-label={t('documents.markupSymbolRotate')}
+						title={isCoarsePointer ? t('documents.markupSymbolRotate') : `${t('documents.markupSymbolRotate')} (Space)`}
+						data-symbol-rotate={props.symbolRotation}
+					>
+						<FontAwesomeIcon icon={faRotateRight} />
+					</button>
+				) : null}
 				{recent.map((definition) => (
 					<button
 						key={definition.id}
@@ -355,7 +373,12 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 						aria-label={symbolName(definition, t)}
 						title={symbolName(definition, t)}
 					>
-						<SymbolGlyph definition={definition} size={24} />
+						<span
+							className={styles.symbolTurn}
+							style={props.onRotateSymbol && props.symbolRotation ? { transform: `rotate(${props.symbolRotation}deg)` } : undefined}
+						>
+							<SymbolGlyph definition={definition} size={24} />
+						</span>
 					</button>
 				))}
 			</div>,
