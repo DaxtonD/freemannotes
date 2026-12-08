@@ -3396,6 +3396,10 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								replies: markup.replies,
 								pageScales: markup.pageScales,
 								blankPages: markup.blankPages,
+								// As this device shows them: hidden ones left out, at its fade.
+								overlays: markup.overlays
+									.filter((overlay) => !overlayView.view.hidden.has(overlay.id))
+									.map((overlay) => ({ overlay, opacity: overlayOpacity(overlayView.view, overlay.id) })),
 								hiddenLayers: markupLayers.hiddenWithMarkup > 0 ? { count: markupLayers.hiddenWithMarkup, isHidden: markupLayers.isHiddenMarkup } : null,
 							} : null}
 							onDownloadOriginal={props.onDownload}

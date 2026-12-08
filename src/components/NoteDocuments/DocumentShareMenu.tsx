@@ -7,6 +7,7 @@ import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { resolveNoteDocumentBlob, resolveNoteDocumentViewBlob } from '../../core/noteDocumentStore';
 import type { PageViewportSource } from './markup/exportMarkupPdf';
 import type { BlankPage } from './markup/markupSheets';
+import { DEFAULT_OVERLAY_OPACITY, type SheetOverlay } from './markup/markupOverlays';
 import type { Markup, MarkupReply, PageScale } from './markup/markupTypes';
 import { saveBlobToDevice } from './saveBlobToDevice';
 import { canShareFileType, shareFile } from './shareFile';
@@ -26,6 +27,8 @@ export type DocumentMarkupContent = {
 	pageScales: ReadonlyMap<number, PageScale>;
 	/** Pages added in the markup: they're part of the marked-up copy even with nothing drawn on them. */
 	blankPages: readonly BlankPage[];
+	/** Sheet overlays to print, at the fade they're shown at. */
+	overlays: ReadonlyArray<{ overlay: SheetOverlay; opacity: number }>;
 };
 
 type MarkupLookup = { versionId: string; checking: boolean; content: DocumentMarkupContent | null };
@@ -63,7 +66,7 @@ type DocumentShareMenuProps = {
 // Room the floating menu wants below its button before it opens upwards instead.
 const MENU_MIN_SPACE_PX = 280;
 const VIEWPORT_MARGIN_PX = 8;
-const EMPTY_MARKUP: DocumentMarkupContent = { items: [], replies: [], pageScales: new Map(), blankPages: [] };
+const EMPTY_MARKUP: DocumentMarkupContent = { items: [], replies: [], pageScales: new Map(), blankPages: [], overlays: [] };
 
 async function loadPdfjs(): Promise<typeof import('pdfjs-dist')> {
 	const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
@@ -108,7 +111,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 
 	const lookedUp = lookup && lookup.versionId === markupVersionId ? lookup : null;
 	const markup: DocumentMarkupContent | null = live ?? lookedUp?.content ?? null;
-	const hasMarkup = Boolean(markup && (markup.items.length > 0 || markup.blankPages.length > 0));
+	const hasMarkup = Boolean(markup && (markup.items.length > 0 || markup.blankPages.length > 0 || markup.overlays.length > 0));
 	const hasResolvedComments = Boolean(markup && markup.items.some((item) => item.kind === 'comment' && item.status === 'resolved'));
 	const hiddenLayers = live?.hiddenLayers && live.hiddenLayers.count > 0 ? live.hiddenLayers : null;
 	// Only until the first answer; after that the last answer stays up while it checks again.
@@ -137,7 +140,9 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 				const [{ readMarkupSnapshot }, { sortByLayer }] = await Promise.all([import('./markup/markupStore'), import('./markup/markupLayers')]);
 				const snapshot = await readMarkupSnapshot(versionId, { websocketUrl });
 				// Drawing order, so a top layer stays on top in the PDF. Every layer is included here.
-				content = { items: sortByLayer(snapshot.items, snapshot.layers), replies: snapshot.replies, pageScales: snapshot.pageScales, blankPages: snapshot.blankPages };
+				content = { items: sortByLayer(snapshot.items, snapshot.layers), replies: snapshot.replies, pageScales: snapshot.pageScales, blankPages: snapshot.blankPages,
+					// From the document list there's no one's view to go by: shared placement, default fade.
+					overlays: snapshot.overlays.map((overlay) => ({ overlay, opacity: DEFAULT_OVERLAY_OPACITY })) };
 			} catch (lookupError) {
 				console.error('[document-share] markup lookup failed', lookupError);
 				content = EMPTY_MARKUP;
@@ -205,7 +210,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 	// "With markup": the PDF the viewer shows (the converted copy for office files) with the markup
 	// drawn in and a comment summary at the end, built on the device so it works offline.
 	const buildMarkedUpFile = async (): Promise<{ blob: Blob; fileName: string } | null> => {
-		if (!markup || (markup.items.length === 0 && markup.blankPages.length === 0)) return null;
+		if (!markup || (markup.items.length === 0 && markup.blankPages.length === 0 && markup.overlays.length === 0)) return null;
 		const source = await resolveNoteDocumentViewBlob(noteDocument);
 		if (!source) {
 			setError(t('documents.downloadOffline'));
@@ -233,6 +238,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 				t,
 				pageScales: markup.pageScales,
 				blankPages: markup.blankPages,
+				overlays: markup.overlays,
 				noScaleLabel: t('documents.markupNoScale'),
 			});
 			const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
