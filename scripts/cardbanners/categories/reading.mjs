@@ -1,38 +1,44 @@
-// Reading: a stack of old hardbacks with an open book lying in front,
-// barcode (card only). Library navy.
-import { g, barcode } from '../lib.mjs';
+// Reading: a run of upright hardbacks on a shelf (spines with bands and
+// label plates, one leaning), reading glasses in front, barcode (card).
+// List icon: a few upright books with one leaning. Library navy.
+import { g, f, barcode } from '../lib.mjs';
 
-// one closed book lying flat: w x h slab, cover + page edge + spine bands
-function slab(c, w, h, tone) {
+// one upright book, origin at its bottom-left corner on the shelf
+function spine(c, w, h, tone, tilt = 0) {
+	const t = c[tone];
 	return `
-		<rect x="0" y="0" width="${w}" height="${h}" rx="4" fill="${g(c[tone])}"/>
-		<rect x="0" y="0" width="${w}" height="${h * 0.16}" rx="4" fill="${g(c.coverHi)}" opacity="0.5"/>
-		<rect x="5" y="${h * 0.2}" width="${w - 20}" height="${h * 0.6}" rx="2" fill="${g(c.pages)}"/>
-		<path d="M8,${h * 0.32} H${w - 18} M8,${h * 0.44} H${w - 18} M8,${h * 0.56} H${w - 18} M8,${h * 0.68} H${w - 18}" stroke="${g(c.pageLine)}" stroke-width="1" opacity="0.5"/>
-		<path d="M${w - 18},0 H${w - 6} Q${w},0 ${w},${h * 0.5} Q${w},${h} ${w - 6},${h} H${w - 18} Z" fill="${g(c.spine)}"/>
-		<path d="M${w - 12},${h * 0.2} V${h * 0.8}" stroke="${g(c.gilt)}" stroke-width="2" opacity="0.7"/>`;
+	<g transform="rotate(${tilt})">
+		<rect x="0" y="${-h}" width="${w}" height="${h}" rx="3" fill="${g(t)}"/>
+		<rect x="0" y="${-h}" width="${f(w * 0.22)}" height="${h}" rx="3" fill="${g(t + 0.1)}" opacity="0.7"/>
+		<rect x="${f(w * 0.78)}" y="${-h}" width="${f(w * 0.22)}" height="${h}" rx="3" fill="${g(t - 0.09)}" opacity="0.8"/>
+		<path d="M2,${-h + 12} H${w - 2} M2,${-h + 17} H${w - 2} M2,-14 H${w - 2} M2,-19 H${w - 2}" stroke="${g(c.gilt)}" stroke-width="2" opacity="0.75"/>
+		<rect x="${f(w * 0.2)}" y="${f(-h * 0.62)}" width="${f(w * 0.6)}" height="${f(h * 0.2)}" rx="2" fill="${g(c.label)}" opacity="0.85"/>
+		<path d="M${f(w * 0.3)},${f(-h * 0.55)} H${f(w * 0.7)} M${f(w * 0.3)},${f(-h * 0.49)} H${f(w * 0.62)}" stroke="${g(t - 0.06)}" stroke-width="1.6" opacity="0.7"/>
+	</g>`;
 }
 
-function stack(c) {
-	return `
-		<g transform="translate(12,10)" opacity="${c.shadowOp}" filter="url(#soft)"><rect x="0" y="0" width="206" height="170" fill="${g(c.shadow)}"/></g>
-		<g transform="translate(8,112) rotate(-2)">${slab(c, 200, 58, 'coverA')}</g>
-		<g transform="translate(0,58) rotate(1.5)">${slab(c, 188, 56, 'coverB')}</g>
-		<g transform="translate(20,6) rotate(-3)">${slab(c, 172, 54, 'coverA')}</g>`;
+// shelf of books; origin = left end of the shelf top
+function shelf(c, books) {
+	let x = 0, out = '';
+	for (const [w, h, tone, tilt] of books) {
+		out += `<g transform="translate(${tilt > 0 ? x + 4 : x},0)">${spine(c, w, h, tone, tilt || 0)}</g>`;
+		x += w + 3 + (tilt ? 12 : 0);
+	}
+	return { out, width: x };
 }
 
-function openBook(c) {
+function glasses(c) {
+	const lens = (cx) => `<circle cx="${cx}" cy="0" r="17" fill="${g(c.lens)}" opacity="0.45"/><circle cx="${cx}" cy="0" r="17" fill="none" stroke="${g(c.frame)}" stroke-width="4"/>`;
 	return `
-		<g transform="translate(8,10)" opacity="${c.shadowOp}" filter="url(#soft)"><path d="M-110,0 H110 V70 H-110 Z" fill="${g(c.shadow)}"/></g>
-		<path d="M-112,6 C-70,-6 -24,-4 0,8 C24,-4 70,-6 112,6 L116,72 C70,62 24,64 0,76 C-24,64 -70,62 -116,72 Z" fill="${g(c.coverB)}"/>
-		<path d="M0,6 C-30,-8 -70,-10 -106,0 L-110,64 C-70,56 -30,58 0,70 Z" fill="${g(c.pages)}"/>
-		<path d="M0,6 C30,-8 70,-10 106,0 L110,64 C70,56 30,58 0,70 Z" fill="${g(c.pages)}"/>
-		<g stroke="${g(c.pageLine)}" stroke-width="1.6" opacity="0.6" fill="none">
-			<path d="M-94,14 C-70,8 -40,8 -14,16 M-96,28 C-70,22 -40,22 -14,30 M-98,42 C-70,36 -40,36 -14,44"/>
-			<path d="M14,16 C40,8 70,8 94,14 M14,30 C40,22 70,22 96,28 M14,44 C40,36 70,36 98,42"/>
-		</g>
-		<path d="M0,8 V70" stroke="${g(c.spine)}" stroke-width="2.5" opacity="0.7"/>`;
+		<g transform="translate(4,6)" opacity="${c.shadowOp}" filter="url(#tight)" fill="none" stroke="${g(c.shadow)}" stroke-width="5"><circle cx="-22" r="17"/><circle cx="22" r="17"/></g>
+		<path d="M-39,-4 L-62,-12 M39,-4 L62,-12" stroke="${g(c.frame)}" stroke-width="3.5" stroke-linecap="round"/>
+		${lens(-22)}${lens(22)}
+		<path d="M-5,-2 Q0,-8 5,-2" fill="none" stroke="${g(c.frame)}" stroke-width="4" stroke-linecap="round"/>
+		<path d="M-32,-8 a12,12 0 0 1 8,-6 M12,-8 a12,12 0 0 1 8,-6" stroke="${g(c.lensHi)}" stroke-width="2.4" stroke-linecap="round" opacity="0.8"/>`;
 }
+
+const CARD_BOOKS = [[34, 150, 'coverA'], [28, 128, 'coverB'], [40, 162, 'coverC'], [30, 140, 'coverA'], [36, 118, 'coverC'], [26, 150, 'coverB'], [38, 134, 'coverA'], [30, 156, 'coverC', 12]];
+const ICON_BOOKS = [[20, 70, 'coverA'], [16, 60, 'coverC'], [22, 76, 'coverB'], [18, 66, 'coverA', 14]];
 
 export default {
 	name: 'reading',
@@ -43,16 +49,36 @@ export default {
 	levels: {
 		dark: {
 			bg: 0.22, barcode: 0.46, shadow: 0.03, shadowOp: 0.6,
-			coverA: 0.34, coverB: 0.27, coverHi: 0.46, spine: 0.2, gilt: 0.6, pages: 0.58, pageLine: 0.36,
+			coverA: 0.36, coverB: 0.28, coverC: 0.46, gilt: 0.7, label: 0.62,
+			shelf: 0.4, shelfHi: 0.56, shelfLo: 0.2, lens: 0.6, lensHi: 0.9, frame: 0.14,
 		},
 		light: {
 			bg: 0.9, barcode: 0.62, shadow: 0.45, shadowOp: 0.4,
-			coverA: 0.5, coverB: 0.43, coverHi: 0.64, spine: 0.34, gilt: 0.82, pages: 0.97, pageLine: 0.7,
+			coverA: 0.64, coverB: 0.56, coverC: 0.74, gilt: 0.92, label: 0.95,
+			shelf: 0.78, shelfHi: 0.9, shelfLo: 0.72, lens: 0.97, lensHi: 1, frame: 0.3,
 		},
 	},
-	card: (c) => `
+	card: (c) => {
+		const s = shelf(c, CARD_BOOKS);
+		return `
 		${barcode(c, 22, 196, 16, 19)}
-		<g transform="translate(586,8)">${stack(c)}</g>
-		<g transform="translate(560,170) rotate(-8) scale(0.85)">${openBook(c)}</g>`,
-	icon: (c) => `<g transform="translate(-46,-38) scale(0.44)">${stack(c)}</g>`,
+		<rect x="452" y="196" width="${s.width + 40}" height="30" transform="translate(6,10)" fill="${g(c.shadow)}" opacity="${c.shadowOp}" filter="url(#soft)"/>
+		<g transform="translate(470,196)">
+			<rect x="-8" y="${-170}" width="${s.width + 16}" height="170" fill="${g(c.shadow)}" opacity="${c.shadowOp * 0.35}" filter="url(#soft)"/>
+			${s.out}
+		</g>
+		<rect x="450" y="196" width="${s.width + 44}" height="14" fill="${g(c.shelf)}"/>
+		<rect x="450" y="196" width="${s.width + 44}" height="3" fill="${g(c.shelfHi)}"/>
+		<rect x="450" y="210" width="${s.width + 44}" height="20" fill="${g(c.shelfLo)}"/>
+		<g transform="translate(408,186) rotate(-8)">${glasses(c)}</g>`;
+	},
+	icon: (c) => {
+		const s = shelf(c, ICON_BOOKS);
+		return `
+		<g transform="translate(${-s.width / 2},34)">
+			${s.out}
+			<rect x="-6" y="0" width="${s.width + 10}" height="7" fill="${g(c.shelf)}"/>
+			<rect x="-6" y="0" width="${s.width + 10}" height="2" fill="${g(c.shelfHi)}"/>
+		</g>`;
+	},
 };

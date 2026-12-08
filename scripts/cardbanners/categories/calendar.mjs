@@ -37,19 +37,22 @@ function month(c) {
 		<path d="M${x0 + 2 * cw + 6},${y0 + 14 + rh + 26} c-2,-18 18,-22 30,-16 c14,6 10,26 -6,30 c-12,3 -26,-2 -26,-14" fill="none" stroke="${g(c.circle)}" stroke-width="3" stroke-linecap="round"/>`;
 }
 
-// calendar page icon, ~96x84 centred
+// desk-calendar page icon (~88x88): rings, header band, big day number,
+// week strip with today marked, curled corner
 function page(c) {
-	let cells = '';
-	for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) {
-		const hot = r === 1 && k === 2;
-		cells += `<rect x="${-36 + k * 19}" y="${-2 + r * 15}" width="14" height="11" rx="2" fill="${g(hot ? c.circle : c.cell)}"/>`;
-	}
+	const PAGE = 'M-37,-32 H37 Q44,-32 44,-25 V30 L28,46 H-37 Q-44,46 -44,39 V-25 Q-44,-32 -37,-32 Z';
+	const big = (n, cx, cy) => String(n).split('').map((d, i, arr) => digit(+d, f(cx - (arr.length * 15 + (arr.length - 1) * 7) / 2 + i * 22), cy, 15, 26)).join(' ');
+	let week = '';
+	for (let k = 0; k < 7; k++) week += `<rect x="${-37 + k * 11}" y="26" width="8" height="7" rx="1.5" fill="${g(k === 3 ? c.circle : c.cell)}"/>`;
 	return `
-		<rect x="-46" y="-30" width="92" height="76" rx="8" transform="translate(5,8)" fill="${g(c.shadow)}" opacity="${c.shadowOp}" filter="url(#tight)"/>
-		<rect x="-46" y="-30" width="92" height="76" rx="8" fill="${g(c.paper)}"/>
-		<path d="M-46,-12 V-22 a8,8 0 0 1 8,-8 h76 a8,8 0 0 1 8,8 V-12 Z" fill="${g(c.band)}"/>
-		${cells}
-		<rect x="-26" y="-42" width="8" height="22" rx="4" fill="${g(c.ring)}"/><rect x="18" y="-42" width="8" height="22" rx="4" fill="${g(c.ring)}"/>`;
+		<path d="${PAGE}" transform="translate(5,8)" fill="${g(c.shadow)}" opacity="${c.shadowOp}" filter="url(#tight)"/>
+		<path d="${PAGE}" fill="${g(c.paper)}"/>
+		<path d="M-44,-14 V-25 Q-44,-32 -37,-32 H37 Q44,-32 44,-25 V-14 Z" fill="${g(c.band)}"/>
+		<path d="M44,30 L28,46 L31,33 Z" fill="${g(c.cell)}"/>
+		<circle cx="-22" cy="-23" r="3.5" fill="${g(c.hole)}"/><circle cx="22" cy="-23" r="3.5" fill="${g(c.hole)}"/>
+		<rect x="-25" y="-42" width="6" height="20" rx="3" fill="${g(c.ring)}"/><rect x="19" y="-42" width="6" height="20" rx="3" fill="${g(c.ring)}"/>
+		<path d="${big(25, 0, -9)}" fill="none" stroke="${g(c.big)}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+		${week}`;
 }
 
 export default {
@@ -62,13 +65,13 @@ export default {
 	levels: {
 		dark: {
 			bg: 0.24, grid: 0.3, gridOp: 0.3, hazard: 0.46, hazardOp: 0.6, line: 0.42, head: 0.6, num: 0.66, circle: 0.8,
-			paper: 0.56, band: 0.36, cell: 0.42, ring: 0.7, shadow: 0.03, shadowOp: 0.6,
+			paper: 0.56, band: 0.36, cell: 0.42, ring: 0.7, hole: 0.18, big: 0.22, shadow: 0.03, shadowOp: 0.6,
 		},
 		light: {
 			bg: 0.9, grid: 0.8, gridOp: 0.5, hazard: 0.66, hazardOp: 0.6, line: 0.7, head: 0.5, num: 0.42, circle: 0.5,
-			paper: 0.98, band: 0.6, cell: 0.86, ring: 0.42, shadow: 0.45, shadowOp: 0.4,
+			paper: 0.98, band: 0.6, cell: 0.86, ring: 0.42, hole: 0.4, big: 0.4, shadow: 0.45, shadowOp: 0.4,
 		},
 	},
 	card: (c) => `${hazard(c, 0, 184, 240, 22)}${month(c)}`,
-	icon: (c) => `<g transform="translate(0,-2) scale(0.84)">${page(c)}</g>`,
+	icon: (c) => `<g transform="translate(0,-2) scale(0.9)">${page(c)}</g>`,
 };
