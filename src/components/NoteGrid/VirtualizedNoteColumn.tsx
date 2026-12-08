@@ -80,16 +80,39 @@ const FORCE_VIRTUALIZATION = (() => {
 	}
 })();
 
+/**
+ * Is this item showing a skeleton rather than a card?
+ *
+ * A skeleton is drawn AT the grid's estimate for the note, so its height is that estimate echoed
+ * back, not a measurement of anything. Reporting it as one was how an invented height (a hash of
+ * the note id, see estimateUnmeasuredNoteHeightPx) got recorded as the note's measured height. Two
+ * things then went wrong on every fresh install, both measured:
+ *   - the splash lifted onto skeletons, because "every card on screen is measured" was true of them;
+ *   - a card drawn from the server's digest was then FORCED to that invented height (forcedHeightPx
+ *     takes the measured height for any card drawn from a shell), so a one-line note sat at 353px
+ *     until its document arrived and it snapped to 132px.
+ * The virtualizer still measures skeletons (it lays them out); only the grid's height record skips
+ * them. That is not withholding a measurement, which broke drag in 1.11.1: there is no measurement.
+ */
+function isShowingSkeleton(node: HTMLElement): boolean {
+	return node.firstElementChild?.getAttribute('data-note-skeleton') === 'true';
+}
+
 const VirtualizedNoteColumnItem = React.memo(function VirtualizedNoteColumnItem(
 	props: VirtualizedNoteColumnItemProps
 ): React.JSX.Element {
 	const nodeRef = React.useRef<HTMLDivElement | null>(null);
+	// The card that replaces a skeleton can happen to be exactly the skeleton's height, and then no
+	// resize is ever observed to report it. So the swap itself is the cue (see the effect below).
+	const showedSkeletonRef = React.useRef(false);
 
 	const handleRef = React.useCallback(
 		(node: HTMLDivElement | null) => {
 			nodeRef.current = node;
 			if (!node) return;
 			props.virtualizer.measureElement(node);
+			showedSkeletonRef.current = isShowingSkeleton(node);
+			if (showedSkeletonRef.current) return;
 			const height = Math.round(node.getBoundingClientRect().height);
 			if (height > 0) {
 				props.onItemHeightChange(props.noteId, height);
@@ -100,13 +123,24 @@ const VirtualizedNoteColumnItem = React.memo(function VirtualizedNoteColumnItem(
 
 	React.useLayoutEffect(() => {
 		const node = nodeRef.current;
+		if (!node) return;
+		const skeleton = isShowingSkeleton(node);
+		const wasSkeleton = showedSkeletonRef.current;
+		showedSkeletonRef.current = skeleton;
+		if (!wasSkeleton || skeleton) return;
+		const height = Math.round(node.getBoundingClientRect().height);
+		if (height > 0) props.onItemHeightChange(props.noteId, height);
+	});
+
+	React.useLayoutEffect(() => {
+		const node = nodeRef.current;
 		if (!node || typeof ResizeObserver === 'undefined') return;
 
 		const observer = new ResizeObserver((entries) => {
 			const entry = entries[0];
 			const height = Math.round(entry?.contentRect.height ?? node.getBoundingClientRect().height);
 			recordHeadingCollapseDebug('resizeObserver', { noteId: props.noteId, height, surface: 'virtual-column-item' });
-			if (height > 0) {
+			if (height > 0 && !isShowingSkeleton(node)) {
 				props.onItemHeightChange(props.noteId, height);
 			}
 			props.virtualizer.measureElement(node);

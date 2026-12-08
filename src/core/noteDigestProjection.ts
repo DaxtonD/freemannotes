@@ -48,7 +48,30 @@ export type NoteDigestEntry = {
 	serverUpdatedAt: string | null;
 	/** Raw URL strings from the note's `urlPreviewLinks` metadata field. */
 	previewLinkUrls?: string[];
+	/**
+	 * Counted by the server (server/noteDigestCounts.js), so the chip row is on the card from its
+	 * first frame. Absent from an older server, which reads as 0, the old behaviour.
+	 */
+	imageCount?: number;
+	documentCount?: number;
+	collaboratorCount?: number;
+	/**
+	 * The note's legacy `metadata.isPinned`. Only a fallback for notes with no per-user pin entry
+	 * (resolveUserNotePinned), but a real one: without it such a note jumped to the top when its
+	 * document arrived.
+	 */
+	isPinned?: boolean;
+	/**
+	 * Notes shared with you only: the room the note lives in. Their id is a `shared-placement:`
+	 * alias, which cannot be turned into a room, and the card needs one to find its attachments
+	 * before the placements list has loaded.
+	 */
+	docId?: string | null;
 };
+
+function countOf(value: unknown): number {
+	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
 
 function toPreviewLinks(entry: NoteDigestEntry): ExtractedNoteLink[] {
 	const urls = Array.isArray(entry.previewLinkUrls) ? entry.previewLinkUrls : [];
@@ -82,10 +105,13 @@ function toChecklistItems(entry: NoteDigestEntry): WorkspaceRenderSnapshotCheckl
  *
  * Fields the digest cannot know are left at their neutral defaults rather than guessed. A
  * reminder, a pin, a note colour and the per-user banner preference are user- or device-scoped and
- * arrive by their own routes. Attachment counts are zeroed for the same reason - images, documents
- * and links are SQL rows delivered over `/ws/metadata`, not part of the Yjs document the digest
- * projects. Attached drawings are the exception: `drawingIds` lives in the document itself, so the
- * digest does know those and the count is real.
+ * arrive by their own routes.
+ *
+ * Image, document and collaborator counts used to be zeroed too, because they are SQL rows rather
+ * than part of the Yjs document the digest projects. That made the chip row (a whole 42px of card)
+ * arrive on its own, many seconds after the card, on every such card at once: measured on a fresh
+ * install as the single biggest late jump. The server counts them now (server/noteDigestCounts.js),
+ * so they are real here. Drawings and links come from the document itself, as before.
  *
  * Guessing any of the others would put a wrong value into a cache that outlives the seed, which is
  * a worse failure than the blank card this exists to fix.
@@ -105,9 +131,10 @@ export function digestEntryToSnapshotNote(entry: NoteDigestEntry): WorkspaceRend
 		updatedAt: Number(entry.updatedAt) || 0,
 		collectionId: entry.collectionId ?? null,
 		labelIds: Array.isArray(entry.labelIds) ? [...entry.labelIds] : [],
-		docId: null,
+		docId: typeof entry.docId === 'string' && entry.docId.trim() ? entry.docId.trim() : null,
 		reminderAt: null,
-		isPinned: false,
+		// Legacy bit only; the per-user pin still wins wherever one exists (resolveUserNotePinned).
+		isPinned: entry.isPinned === true,
 		lastAccessedAt: '',
 		drawingIds,
 		trashed: entry.trashed === true,
@@ -115,8 +142,13 @@ export function digestEntryToSnapshotNote(entry: NoteDigestEntry): WorkspaceRend
 		colorToken: null,
 		bannerFile: entry.bannerFile ?? null,
 		hasSharedBannerPreference: false,
-		collaboratorCount: 0,
-		attachmentCounts: { images: 0, links: previewLinks.length, drawings: drawingIds.length, documents: 0 },
+		collaboratorCount: countOf(entry.collaboratorCount),
+		attachmentCounts: {
+			images: countOf(entry.imageCount),
+			links: previewLinks.length,
+			drawings: drawingIds.length,
+			documents: countOf(entry.documentCount),
+		},
 		previewLinks,
 		// The link PREVIEW CARD (title, image, description) is a server-side fetch cached per
 		// device, not part of the note document, so the digest cannot supply it. The link row

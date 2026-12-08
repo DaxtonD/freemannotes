@@ -1396,6 +1396,9 @@ export function App(): React.JSX.Element {
 		() => cachedDeviceAppearancePrefs?.noteCardCompletedInteractions ?? cachedDeviceAppearancePrefs?.noteCardClickOpens ?? true
 	);
 	const [prefsHydrationAttempted, setPrefsHydrationAttempted] = React.useState(false);
+	// The part of that hydration the note grid needs: pins, card size, text size, banners. Set the
+	// moment they are applied, well before the rest finishes (see the hydration effect).
+	const [gridPrefsApplied, setGridPrefsApplied] = React.useState(false);
 	// When auth bootstrap already fetched server preferences to apply theme early,
 	// reuse that payload during normal preference hydration so we do not refetch and
 	// accidentally make the first visible theme correction happen after notes render.
@@ -4380,6 +4383,7 @@ export function App(): React.JSX.Element {
 	React.useEffect(() => {
 		if (authStatus !== 'authed') {
 			setPrefsHydrationAttempted(false);
+			setGridPrefsApplied(false);
 			return;
 		}
 		if (authOfflineMode) {
@@ -4387,12 +4391,13 @@ export function App(): React.JSX.Element {
 			if (cachedAppearance) {
 				applyDevicePreferenceState(cachedAppearance);
 			}
+			setGridPrefsApplied(true);
 			setPrefsHydrationAttempted(true);
 			return;
 		}
 		let cancelled = false;
 		(async () => {
-			const localSnapshot = authUserId ? await readCachedWorkspaceSnapshot(authUserId, deviceId) : null;
+			const localSnapshotPromise = authUserId ? readCachedWorkspaceSnapshot(authUserId, deviceId).catch(() => null) : Promise.resolve(null);
 			const localAppearanceSnapshot = readCachedDeviceAppearancePreferences(deviceId, authUserId);
 			const prefetched = prefetchedAuthPreferencesRef.current;
 			prefetchedAuthPreferencesRef.current = null;
@@ -4440,81 +4445,19 @@ export function App(): React.JSX.Element {
 						pref = updatedNotePinPrefs;
 					}
 				}
-				let syncedWorkspaceId = pref.activeWorkspaceId;
-				let syncedActiveSharedFolder = pref.activeSharedFolder;
-				const localSelectionNewer = Boolean(
-					localSnapshot && isLocalWorkspaceSelectionNewer(localSnapshot.preferenceUpdatedAt, pref.updatedAt)
-				);
-				if (
-					localSnapshot &&
-					localSnapshot.activeWorkspaceId &&
-					localSnapshot.activeWorkspaceId !== pref.activeWorkspaceId &&
-					localSelectionNewer
-				) {
-					const activatedWorkspaceId = await activateWorkspace(deviceId, localSnapshot.activeWorkspaceId);
-					if (!cancelled && activatedWorkspaceId) {
-						syncedWorkspaceId = activatedWorkspaceId;
-						handleWorkspaceActivatedRef.current(activatedWorkspaceId);
-					}
-				}
-				if (
-					localSnapshot &&
-					localSelectionNewer &&
-					(localSnapshot.activeSharedFolder ?? null) !== (pref.activeSharedFolder ?? null)
-				) {
-					const updatedPref = await updateUserPreferences(deviceId, {
-						activeSharedFolder: localSnapshot.activeSharedFolder ?? null,
-					});
-					if (!cancelled) {
-						syncedActiveSharedFolder = updatedPref?.activeSharedFolder ?? (localSnapshot.activeSharedFolder ?? null);
-					}
-				}
-				await cacheActiveWorkspaceSelection({
-					userId: pref.userId,
-					deviceId: pref.deviceId,
-					activeWorkspaceId: syncedWorkspaceId,
-					activeSharedFolder: syncedActiveSharedFolder,
-					createdAt: pref.createdAt,
-					updatedAt: syncedWorkspaceId === pref.activeWorkspaceId ? pref.updatedAt : new Date().toISOString(),
-				});
-				setPendingRestoredSharedFolder(syncedActiveSharedFolder ?? null);
-				// If the user changed theme/language while offline, push the local
-				// value to the server instead of overwriting it with the stale
-				// server preference.
-				const pendingTheme = (() => { try { return window.localStorage.getItem('freemannotes.pendingThemeSync'); } catch { return null; } })();
-				const pendingLanguage = (() => { try { return window.localStorage.getItem('freemannotes.pendingLanguageSync'); } catch { return null; } })();
-				if (pendingTheme) {
-					const pendingThemeId = pendingTheme as ThemeId;
-					setThemeId(pendingThemeId);
-					const updatedPref = await updateUserPreferences(deviceId, { theme: pendingThemeId });
-					if (updatedPref) {
-						try {
-							if (window.localStorage.getItem('freemannotes.pendingThemeSync') === pendingThemeId) {
-								window.localStorage.removeItem('freemannotes.pendingThemeSync');
-							}
-						} catch {
-							// best effort
-						}
-					}
-				} else if (pref.theme) {
-					setThemeId(pref.theme as ThemeId);
-				}
-				if (pendingLanguage) {
-					const pendingLocale = pendingLanguage as LocaleCode;
-					setLocale(pendingLocale);
-					const updatedPref = await updateUserPreferences(deviceId, { language: pendingLocale });
-					if (updatedPref) {
-						try {
-							if (window.localStorage.getItem('freemannotes.pendingLanguageSync') === pendingLocale) {
-								window.localStorage.removeItem('freemannotes.pendingLanguageSync');
-							}
-						} catch {
-							// best effort
-						}
-					}
-				} else if (pref.language) {
-					setLocale(pref.language as LocaleCode);
-				}
+				// The per-note preferences that change what the GRID draws, applied the moment they
+				// arrive. They used to wait at the bottom of this function, behind the workspace
+				// selection's IndexedDB write below, and on a fresh login that write queues behind
+				// every note's own IndexedDB setup: measured, pins reached the grid 12-24s after the
+				// response did. A pinned note then sat down in the grid for that long and jumped to
+				// the top, shifting every card after it by a column. Nothing below changes these.
+				seedNoteCardCompletedExpandedByNoteId(pref.noteCardCompletedExpandedByNoteId || {});
+				replaceCollapsedRichHeadingPrefs(pref.collapsedRichHeadingIds || {});
+				replaceUserNoteColorPrefs(pref.noteColorsByNoteId || {});
+				replaceUserNoteBannerPrefs(pref.noteBannersByNoteId || {});
+				replaceUserNotePinPrefs(pref.notePinsByDocId || {});
+				// Card size and text size, straight away too, for the same reason: they decide how tall
+				// every card is, and they used to wait behind the IndexedDB work below.
 				const localAppearanceNewer = Boolean(
 					localAppearanceSnapshot && isLocalAppearancePreferenceNewer(localAppearanceSnapshot.updatedAt, pref.updatedAt)
 				);
@@ -4571,12 +4514,95 @@ export function App(): React.JSX.Element {
 					clearPendingAppearanceSync();
 					syncLocalDevicePrefsFromServerRef.current(pref);
 				}
+				// Everything that shapes the grid is applied: the first screen may now be shown
+				// (NoteGrid's preferencesReady). prefsHydrationAttempted still waits for the rest.
+				setGridPrefsApplied(true);
+				// Only the workspace selection below needs this device's cached copy. It was read before
+				// the preferences were even looked at, and on a fresh login that read queues behind every
+				// note's own IndexedDB setup: measured, it held all of the above back by 13 seconds.
+				const localSnapshot = await localSnapshotPromise;
+				if (cancelled) return;
+				let syncedWorkspaceId = pref.activeWorkspaceId;
+				let syncedActiveSharedFolder = pref.activeSharedFolder;
+				const localSelectionNewer = Boolean(
+					localSnapshot && isLocalWorkspaceSelectionNewer(localSnapshot.preferenceUpdatedAt, pref.updatedAt)
+				);
+				if (
+					localSnapshot &&
+					localSnapshot.activeWorkspaceId &&
+					localSnapshot.activeWorkspaceId !== pref.activeWorkspaceId &&
+					localSelectionNewer
+				) {
+					const activatedWorkspaceId = await activateWorkspace(deviceId, localSnapshot.activeWorkspaceId);
+					if (!cancelled && activatedWorkspaceId) {
+						syncedWorkspaceId = activatedWorkspaceId;
+						handleWorkspaceActivatedRef.current(activatedWorkspaceId);
+					}
+				}
+				if (
+					localSnapshot &&
+					localSelectionNewer &&
+					(localSnapshot.activeSharedFolder ?? null) !== (pref.activeSharedFolder ?? null)
+				) {
+					const updatedPref = await updateUserPreferences(deviceId, {
+						activeSharedFolder: localSnapshot.activeSharedFolder ?? null,
+					});
+					if (!cancelled) {
+						syncedActiveSharedFolder = updatedPref?.activeSharedFolder ?? (localSnapshot.activeSharedFolder ?? null);
+					}
+				}
+				// Not awaited: it is this device's cache for its NEXT start, and nothing below reads it.
+				// Awaiting it held up everything after it by as long as IndexedDB was busy, which on a
+				// fresh login is many seconds (see above).
+				void cacheActiveWorkspaceSelection({
+					userId: pref.userId,
+					deviceId: pref.deviceId,
+					activeWorkspaceId: syncedWorkspaceId,
+					activeSharedFolder: syncedActiveSharedFolder,
+					createdAt: pref.createdAt,
+					updatedAt: syncedWorkspaceId === pref.activeWorkspaceId ? pref.updatedAt : new Date().toISOString(),
+				});
+				setPendingRestoredSharedFolder(syncedActiveSharedFolder ?? null);
+				// If the user changed theme/language while offline, push the local
+				// value to the server instead of overwriting it with the stale
+				// server preference.
+				const pendingTheme = (() => { try { return window.localStorage.getItem('freemannotes.pendingThemeSync'); } catch { return null; } })();
+				const pendingLanguage = (() => { try { return window.localStorage.getItem('freemannotes.pendingLanguageSync'); } catch { return null; } })();
+				if (pendingTheme) {
+					const pendingThemeId = pendingTheme as ThemeId;
+					setThemeId(pendingThemeId);
+					const updatedPref = await updateUserPreferences(deviceId, { theme: pendingThemeId });
+					if (updatedPref) {
+						try {
+							if (window.localStorage.getItem('freemannotes.pendingThemeSync') === pendingThemeId) {
+								window.localStorage.removeItem('freemannotes.pendingThemeSync');
+							}
+						} catch {
+							// best effort
+						}
+					}
+				} else if (pref.theme) {
+					setThemeId(pref.theme as ThemeId);
+				}
+				if (pendingLanguage) {
+					const pendingLocale = pendingLanguage as LocaleCode;
+					setLocale(pendingLocale);
+					const updatedPref = await updateUserPreferences(deviceId, { language: pendingLocale });
+					if (updatedPref) {
+						try {
+							if (window.localStorage.getItem('freemannotes.pendingLanguageSync') === pendingLocale) {
+								window.localStorage.removeItem('freemannotes.pendingLanguageSync');
+							}
+						} catch {
+							// best effort
+						}
+					}
+				} else if (pref.language) {
+					setLocale(pref.language as LocaleCode);
+				}
 				setTrashDeleteAfterDaysPref(pref.deleteAfterDays ?? null);
-				seedNoteCardCompletedExpandedByNoteId(pref.noteCardCompletedExpandedByNoteId || {});
-				replaceCollapsedRichHeadingPrefs(pref.collapsedRichHeadingIds || {});
-				replaceUserNoteColorPrefs(pref.noteColorsByNoteId || {});
-				replaceUserNoteBannerPrefs(pref.noteBannersByNoteId || {});
-				replaceUserNotePinPrefs(pref.notePinsByDocId || {});
+				// (The per-note preferences that shape the grid are applied further up, as soon as
+				// the response is in hand.)
 				setBubbleWorkspaceColorOverrides(pref.bubbleWorkspaceColors || {});
 				// Merge the server-backed dismissed IDs with the local offline cache so
 				// users keep dismissals made on other devices without losing any that
@@ -4612,6 +4638,8 @@ export function App(): React.JSX.Element {
 					void refreshNoteShareStateRef.current();
 				}
 			}
+			// No preferences to apply (the request failed): the grid has waited for nothing.
+			setGridPrefsApplied(true);
 			setPrefsHydrationAttempted(true);
 		})();
 		return () => {
@@ -11900,6 +11928,8 @@ export function App(): React.JSX.Element {
 						// Use it only for true cold starts. Warm starts and workspace switches
 						// wait for onReady so cached hydration/repack tail and late chip rows
 						// remain hidden behind the splash.
+						// Pins, card size and text size decide the first screen, so it waits for them.
+						preferencesReady={gridPrefsApplied}
 						onViewportReady={() => {
 							if (splashDismissMode !== 'viewport') return;
 							setGridReady(true);

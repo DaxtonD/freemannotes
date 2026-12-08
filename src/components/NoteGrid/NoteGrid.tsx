@@ -240,6 +240,13 @@ export type NoteGridProps = {
 	 * out-of-viewport cards on large workspaces.
 	 */
 	onViewportReady?: () => void;
+	/**
+	 * False until this device has applied the user's preferences from the server (pins, card size,
+	 * text size, banners). They decide where cards go and how tall they are, so the first screen is
+	 * not known before they are: a pinned note drawn before them sits down in the grid and then
+	 * jumps to the top. Undefined means "don't wait" (offline boots set it true straight away).
+	 */
+	preferencesReady?: boolean;
 	/** Enable framer-motion layout animations. Keep false during initially cold loads. */
 	enableLayoutAnimations?: boolean;
 	/** Device ID for persisting measured card heights across page loads. */
@@ -264,7 +271,7 @@ export type NoteGridProps = {
 	 * When true the workspace was just freshly imported and all note docs need
 	 * to arrive via WS before the grid is usable. Extends the shimmer stall
 	 * timeout so the grid stays behind the shimmer until all docs have synced,
-	 * rather than exposing a chaotic half-loaded grid after the normal 5 s cap.
+	 * rather than giving up after the normal 20s of silence.
 	 */
 	isPostImportSync?: boolean;
 	/** Fires the first time allDocsLoaded becomes true (per mount). */
@@ -1465,14 +1472,24 @@ export function NoteGrid(props: NoteGridProps): React.JSX.Element {
 		}
 	}, [connection.registryWsSynced]);
 
-	// ── Shimmer guard: stall timeout ─────────────────────────────────────
-	// If the shimmer has been up for more than 5 s without resolving (e.g.
-	// WS sync stalls on a flaky connection), force-clear it so the user
-	// never sees an infinite spinner. 5 s covers even very slow connections.
-	// For freshly imported workspaces (isPostImportSync) all note docs must
-	// arrive via WS before the grid is safe to show, so we extend the stall
-	// timeout to 3 minutes — the shimmer overlay already communicates progress.
-	const SHIMMER_STALL_TIMEOUT_MS = props.isPostImportSync ? 3 * 60 * 1000 : 5000;
+	// ── Shimmer guard: stall watchdog ────────────────────────────────────
+	// How long NOTHING may arrive before the grid stops waiting for every note's document
+	// (allDocsLoaded). Counted from the last progress, not from the start: see the effect below
+	// loadedNoteCount.
+	//
+	// This was a fixed 5s from the start of the wait, with the note "5 s covers even very slow
+	// connections". It did not cover localhost: measured on a real account on a fresh install, one
+	// note takes 6.5s to arrive on average and up to 27s, so it fired on every cold boot and the
+	// splash lifted onto skeletons. The screen no longer depends on it (viewportLayoutSettled waits
+	// for the cards ON screen to be drawable, from a document or the digest), so all this decides
+	// now is when "every note is here" may stop being waited for: layout animations, onReady.
+	//
+	// 20s of silence matches the splash's own watchdog in App.tsx (STARTUP_STALL_MS) and its
+	// reasoning: a slow connection that is still delivering never trips it, a dead one releases in
+	// 20s. Too short fails towards claiming everything has loaded while notes are still on their
+	// way; too long only keeps card animations off for longer on a dead connection.
+	// Freshly imported workspaces keep their 3 minutes: every note there must arrive first.
+	const SHIMMER_STALL_TIMEOUT_MS = props.isPostImportSync ? 3 * 60 * 1000 : 20000;
 
 // ── Deciding which notes get a live connection ───────────────────────────────
 //
@@ -1533,21 +1550,9 @@ const VIEWPORT_CONNECT_OVERSCAN_RATIO_FINE = 1;
 // so they cost the visible notes nothing in queue position — only in total batch
 // size, which is why this is 5 rather than 8.
 const RECENT_CONNECTION_SEED_COUNT = 5;
+	// Set by the stall watchdog further down (it counts progress, so it has to sit below
+	// loadedNoteCount and unresolvedOrderedIds).
 	const [shimmerStalled, setShimmerStalled] = React.useState(false);
-	React.useEffect(() => {
-		if (allDocsLoaded) {
-			setShimmerStalled(false);
-			return;
-		}
-		const id = setTimeout(() => {
-			// The single most important line in a sync timing report: the grid has stopped
-			// waiting for documents and is about to paint whatever it has, which for a note
-			// this device has never seen is an empty card.
-			recordSyncDiagMark('shimmer-stall-timeout-fired', `${SHIMMER_STALL_TIMEOUT_MS}ms budget exhausted`);
-			setShimmerStalled(true);
-		}, SHIMMER_STALL_TIMEOUT_MS);
-		return () => clearTimeout(id);
-	}, [allDocsLoaded, SHIMMER_STALL_TIMEOUT_MS]);
 	React.useEffect(() => {
 		if (!props.enableLayoutAnimations) return;
 		if (!allDocsLoaded) return; // wait for shimmer to finish before enabling springs
@@ -2653,7 +2658,13 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			const liveDoc = docsById[id] ?? manager.peekDoc(id) ?? null;
 			const doc = liveDoc && hasRenderableNoteContent(liveDoc) ? liveDoc : null;
 			if (!doc) {
-				const snapshotNote = workspaceRenderSnapshotNoteById.get(id);
+				// This device's own last render, else the server's digest shell. The shell matters
+				// most on a fresh install, where there is no render of anything: without it every
+				// note in the order counted as not trashed, not archived and dated 0 until its own
+				// document arrived. Measured on a real account: 25 of its 27 shared notes were in
+				// the trash, so the first screen opened full of them and then lost them one at a
+				// time as each document landed, the whole grid closing up under each one.
+				const snapshotNote = workspaceRenderSnapshotNoteById.get(id) ?? digestShellById.get(id);
 				if (!snapshotNote) return createFallbackNoteSnapshot(id);
 				const placement = sharedPlacementByAlias.get(id) ?? null;
 				const docId = placement?.roomId || snapshotNote.docId || resolveMediaDocId(id);
@@ -2713,7 +2724,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				archived: note.archived,
 			};
 		});
-	}, [docsById, manager, metadataVersion, orderedIds, pinPrefsSnapshot, props.authUserId, props.noteReminderByDocId, resolveMediaDocId, sharedPlacementByAlias, workspaceRenderSnapshotNoteById]);
+	}, [digestShellById, docsById, manager, metadataVersion, orderedIds, pinPrefsSnapshot, props.authUserId, props.noteReminderByDocId, resolveMediaDocId, sharedPlacementByAlias, workspaceRenderSnapshotNoteById]);
 	const noteSnapshotById = React.useMemo(() => new Map(noteSnapshots.map((note) => [note.id, note] as const)), [noteSnapshots]);
 	// ── "We do not know what notes exist yet" ────────────────────────────────
 	//
@@ -2764,6 +2775,22 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		}, 0),
 		[docsById, manager, orderedIds]
 	);
+
+	// The stall watchdog (see SHIMMER_STALL_TIMEOUT_MS): every sign of progress starts the count
+	// again, so it only fires after that long with nothing arriving at all.
+	React.useEffect(() => {
+		if (allDocsLoaded) {
+			setShimmerStalled(false);
+			return;
+		}
+		const id = setTimeout(() => {
+			// The grid has stopped waiting for documents. Since the first screen stopped depending
+			// on this, it means "stop waiting for every note", not "paint what you have".
+			recordSyncDiagMark('shimmer-stall-timeout-fired', `${SHIMMER_STALL_TIMEOUT_MS}ms with nothing arriving`);
+			setShimmerStalled(true);
+		}, SHIMMER_STALL_TIMEOUT_MS);
+		return () => clearTimeout(id);
+	}, [allDocsLoaded, SHIMMER_STALL_TIMEOUT_MS, loadedNoteCount, unresolvedOrderedIds.length, connection.pendingNoteWsSync, connection.registryWsSynced]);
 
 	// ── Display order pipeline ───────────────────────────────────────────────
 	// Two orderings derived from the same filters:
@@ -3734,7 +3761,8 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		// grid of empty "Untitled" cards that slowly populate over 30–60 seconds.
 		// DocumentManager tracks these rooms in noIdbContentRooms and surfaces the
 		// count via connection.pendingNoteWsSync, decrementing as each WS sync fires.
-		// The shimmerStalled timeout (5 s) serves as a fallback for offline/stall cases.
+		// The stall watchdog (SHIMMER_STALL_TIMEOUT_MS, 20s with nothing arriving) is the fallback
+		// for offline/stall cases. The first screen no longer waits on this (viewportLayoutSettled).
 		if (
 			!initialLoadCompleteRef.current &&
 			noteOrder != null &&
@@ -3789,6 +3817,15 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			clearTimeout(timeoutId);
 		};
 	}, [allDocsLoaded, initialDataSettleSignature]);
+
+	// The note order has stopped changing: the part of initialDataSettled that the first screen
+	// needs, without the "every note has arrived" part it is built on (see viewportLayoutSettled).
+	const [orderSettled, setOrderSettled] = React.useState(false);
+	React.useEffect(() => {
+		setOrderSettled(false);
+		const timeoutId = setTimeout(() => setOrderSettled(true), INITIAL_DATA_SETTLE_MS);
+		return () => clearTimeout(timeoutId);
+	}, [initialDataSettleSignature]);
 
 	const renderedIds = React.useMemo(() => {
 		const pendingCommitted = pendingCommittedVisibleOrderRef.current;
@@ -4059,6 +4096,36 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 	// Mirrors initialLayoutSettled but only waits for the first viewportCapacity
 	// cards. On a 1000-note workspace this fires after ~20 cards are ready rather
 	// than all 1000, making the splash feel instant while the rest load silently.
+	//
+	// "Holding still" is judged on THOSE cards' heights only. It used to be any card's: every
+	// measurement anywhere restarted the wait, and on a fresh login the notes below the fold are
+	// streaming in and being measured the whole time, so the first screen, drawn and still, could be
+	// held behind the splash for another 8s (measured). Cards below the screen cannot move the ones
+	// on it: a column's cards are stacked from the top, and the balancer only moves bottom cards.
+	// Keyed by content: renderedIds is a new array whenever any note arrives, and a new identity here
+	// restarted the wait just the same as a real change did.
+	const viewportGateKey = renderedIds.slice(0, viewportCapacity).join('\u001f');
+	const viewportGateIds = React.useMemo(() => (viewportGateKey ? viewportGateKey.split('\u001f') : []), [viewportGateKey]);
+	const readViewportHeightSignature = React.useCallback(
+		() => viewportGateIds.map((id) => noteHeightByIdRef.current.get(id) ?? -1).join(','),
+		[viewportGateIds]
+	);
+	const viewportHeightSignature = React.useMemo(
+		() => {
+			void noteHeightsVersion;
+			return readViewportHeightSignature();
+		},
+		[noteHeightsVersion, readViewportHeightSignature]
+	);
+	// For each card on screen: drawn from its document (L), from a shell (S), or not drawable (-).
+	const viewportDrawableSignature = React.useMemo(
+		() => viewportGateIds.map((id) => {
+			const liveDoc = docsById[id] ?? manager.peekDoc(id) ?? null;
+			if (liveDoc && hasRenderableNoteContent(liveDoc)) return 'L';
+			return snapshotDocById.has(id) ? 'S' : '-';
+		}).join(''),
+		[docsById, manager, snapshotDocById, viewportGateIds]
+	);
 	React.useEffect(() => {
 		// List/strip views need no card measurement — settle immediately.
 		if (!isGridVisible || props.viewMode !== 'card') {
@@ -4066,38 +4133,54 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			return;
 		}
 		if (!noteOrder && orderedIds.length === 0) { setViewportLayoutSettled(false); return; }
-		// Wait for full data quiescence before checking viewport stability.
-		if (!allDocsLoaded || !initialDataSettled) { setViewportLayoutSettled(false); return; }
+		// The screen is ready when the cards ON it can be drawn for real, not when every note in
+		// the workspace has arrived.
+		//
+		// This used to wait for every note's own document (allDocsLoaded, pendingNoteWsSync) and
+		// lean on a fixed 5s timer to stop waiting. Measured on a real account on a fresh install:
+		// one note takes 6.5s to arrive on average and up to 27s, even on localhost, so the timer
+		// fired every time, and after it the check below accepted a skeleton as ready (an empty
+		// Y.Doc and its own invented height). So the splash either lifted onto skeletons, which then
+		// reflowed the grid hundreds of times as notes landed (7 runs of 9), or, when notes happened
+		// to keep arriving without a lull, waited about 30s for all of them (the other 2).
+		//
+		// A card the server's digest describes is drawn from that, at its real size, so the screen
+		// no longer needs the documents behind it. What still has to hold: the note order is known
+		// and has stopped changing, and every card on screen is drawn from a document or a shell
+		// and has been measured as drawn (skeletons don't report heights any more, see
+		// isShowingSkeleton in VirtualizedNoteColumn.tsx).
+		if (!orderSettled) { setViewportLayoutSettled(false); return; }
+		if (props.preferencesReady === false) { setViewportLayoutSettled(false); return; }
 		if (!viewportBannerAssetsReady) { setViewportLayoutSettled(false); return; }
-		// Apply the same WS-ordering guards as allDocsLoaded to prevent premature
-		// reveal with a stale or incomplete note order.
+		// The order itself must come from the server's registry, not a stale or empty local copy.
 		if (noteOrder != null && connection.state !== 'offline' && !connection.registryWsSynced && !shimmerStalled) {
 			setViewportLayoutSettled(false); return;
 		}
 		if (noteOrder != null && connection.registryWsSynced && orderedIds.length === 0 && wsSyncJustFired) {
 			setViewportLayoutSettled(false); return;
 		}
-		if (noteOrder != null && connection.registryWsSynced && connection.pendingNoteWsSync > 0 && !shimmerStalled) {
-			setViewportLayoutSettled(false); return;
-		}
 		// Only check the first viewportCapacity cards.
-		const viewportIds = renderedIds.slice(0, viewportCapacity);
+		const viewportIds = viewportGateIds;
 		if (viewportIds.length === 0) { setViewportLayoutSettled(false); return; }
-		// All viewport docs must have a Y.Doc instance (not just a skeleton placeholder).
-		const viewportDocsLoaded = viewportIds.every((id) => !!docsById[id]);
-		if (!viewportDocsLoaded) { setViewportLayoutSettled(false); return; }
+		const viewportDrawable = !viewportDrawableSignature.includes('-');
+		if (!viewportDrawable) { setViewportLayoutSettled(false); return; }
 		// All viewport card heights must be measured.
 		const viewportMeasured = viewportIds.every((id) => noteHeightByIdRef.current.has(id));
 		if (!viewportMeasured) { setViewportLayoutSettled(false); return; }
-		// Wait for 2 stable rAFs with no height changes.
+		// Wait for 2 frames in which the cards on screen keep their heights.
 		let cancelled = false;
 		const rafIds: number[] = [];
-		const baselineVersion = latestNoteHeightsVersionRef.current;
+		let baselineSignature = readViewportHeightSignature();
 		const waitForStableFrames = (remaining: number): void => {
 			const rafId = requestAnimationFrame(() => {
 				if (cancelled) return;
-				if (latestNoteHeightsVersionRef.current !== baselineVersion) {
+				const current = readViewportHeightSignature();
+				if (current !== baselineSignature) {
+					// Moved: start counting again from here rather than giving up and relying on some
+					// other change to run this effect again (which could be a long time coming).
+					baselineSignature = current;
 					setViewportLayoutSettled(false);
+					waitForStableFrames(2);
 					return;
 				}
 				if (remaining <= 1) { setViewportLayoutSettled(true); return; }
@@ -4111,9 +4194,13 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			cancelled = true;
 			for (const rafId of rafIds) cancelAnimationFrame(rafId);
 		};
-	}, [allDocsLoaded, connection.pendingNoteWsSync, connection.registryWsSynced, connection.state, docsById,
-		initialDataSettled, isGridVisible, noteHeightsVersion, noteOrder, orderedIds.length,
-		props.viewMode, renderedIds, shimmerStalled, viewportBannerAssetsReady, viewportCapacity, wsSyncJustFired]);
+	// Deliberately not docsById / snapshotDocById / noteHeightsVersion themselves: they change every
+	// time ANY note arrives, which restarted this wait over and over for notes nowhere near the
+	// screen. The two signatures change only when a card on screen does.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [connection.registryWsSynced, connection.state, isGridVisible, noteOrder, orderedIds.length, orderSettled,
+		props.preferencesReady, props.viewMode, readViewportHeightSignature, shimmerStalled, viewportBannerAssetsReady,
+		viewportDrawableSignature, viewportGateIds, viewportHeightSignature, wsSyncJustFired]);
 
 	React.useEffect(() => {
 		if (!allDocsLoaded) {
@@ -5170,7 +5257,9 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			// and no layout repack occurs when the doc loads.
 			const skeletonH = noteHeightByIdRef.current.get(note.id) ?? getEstimatedNoteHeight(note.id);
 			return (
-				<div key={note.id} className={styles.item} data-note-id={note.id} style={{ height: skeletonH }}>
+				// data-note-skeleton: the column must not record this height as a measurement (it is
+				// the estimate, echoed back). See isShowingSkeleton in VirtualizedNoteColumn.tsx.
+				<div key={note.id} className={styles.item} data-note-id={note.id} data-note-skeleton="true" style={{ height: skeletonH }}>
 					<div className={styles.skeletonCard} style={{ height: skeletonH }} />
 				</div>
 			);
@@ -5180,7 +5269,11 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		const changeChips = changeChipRowsByNoteId.get(note.id) ?? null;
 		const cachedMeasuredHeightPx = noteHeightByIdRef.current.get(note.id) ?? null;
 		const collaboratorSummary = collaboratorSummariesByNoteId[note.id];
-		const snapshotShell = workspaceRenderSnapshotNoteById.get(note.id) ?? null;
+		// This device's own last render first; failing that, the server's digest shell. The digest
+		// knows the chip row too (attachment and collaborator counts) and, for a note shared with
+		// you, its room, so a card this device has never drawn gets its chips from the first frame
+		// instead of growing a row when the counts arrive by themselves.
+		const snapshotShell = workspaceRenderSnapshotNoteById.get(note.id) ?? digestShellById.get(note.id) ?? null;
 		const noteType = String(doc.getMap('metadata').get('type') ?? 'text') === 'checklist' ? 'checklist' : 'text';
 		const placement = (props.sharedNotes ?? []).find((entry) => entry.aliasId === note.id);
 		// resolveMediaDocId() deliberately returns '' for a shared-placement id — it
@@ -5348,7 +5441,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				loadDrawingDoc={props.loadDrawingDoc ? (drawingId) => props.loadDrawingDoc!(note.id, drawingId) : undefined}
 			/>
 		);
-	}, [allDocsLoaded, cardPositionAnimationsReady, changeChipRowsByNoteId, collaboratorSummariesByNoteId, collectionPathById, disableAttachmentInitialRemoteRefresh, docsById, documentPresenceVersion, dragManager.activeDragId, dragManager.dropOverlay, dragManager.setHandleElement, dragManager.setItemElement, dropSettlingNoteId, getEstimatedNoteHeight, gridRef, isChipInteractionGuardActive, isCoarsePointer, isDropSettling, isTrashView, labelById, manager, moreMenuNoteId, noteById, noteHeightByIdRef, openAttachmentChipNoteId, openCollaboratorChip, openMetadataChip, overlayActiveNoteId, pendingSyncNoteIds, props.activeCollectionId, props.activeLabelIds, props.authUserId, props.canEditWorkspaceContent, props.debugTransitionTraceId, props.loadDrawingDoc, props.maxCardHeightPx, props.noteCardBannerTitlePosition, props.noteCardCheckboxInteractions, props.noteCardCompletedInteractions, props.noteCardFontScale, props.noteCardLinkInteractions, props.noteReminderByDocId, props.onAddCollaborator, props.onAddImage, props.onAddReminder, props.onOpenAttachmentBrowser, props.onSelectNote, props.selectedNoteId, props.sharedNotes, props.themeId, resolveMediaDocId, snapshotDocById, suspendAttachmentRemoteRefresh, t]);
+	}, [allDocsLoaded, cardPositionAnimationsReady, digestShellById, changeChipRowsByNoteId, collaboratorSummariesByNoteId, collectionPathById, disableAttachmentInitialRemoteRefresh, docsById, documentPresenceVersion, dragManager.activeDragId, dragManager.dropOverlay, dragManager.setHandleElement, dragManager.setItemElement, dropSettlingNoteId, getEstimatedNoteHeight, gridRef, isChipInteractionGuardActive, isCoarsePointer, isDropSettling, isTrashView, labelById, manager, moreMenuNoteId, noteById, noteHeightByIdRef, openAttachmentChipNoteId, openCollaboratorChip, openMetadataChip, overlayActiveNoteId, pendingSyncNoteIds, props.activeCollectionId, props.activeLabelIds, props.authUserId, props.canEditWorkspaceContent, props.debugTransitionTraceId, props.loadDrawingDoc, props.maxCardHeightPx, props.noteCardBannerTitlePosition, props.noteCardCheckboxInteractions, props.noteCardCompletedInteractions, props.noteCardFontScale, props.noteCardLinkInteractions, props.noteReminderByDocId, props.onAddCollaborator, props.onAddImage, props.onAddReminder, props.onOpenAttachmentBrowser, props.onSelectNote, props.selectedNoteId, props.sharedNotes, props.themeId, resolveMediaDocId, snapshotDocById, suspendAttachmentRemoteRefresh, t]);
 	const isGroupedView = groupedSections.length > 0;
 	const groupedGapPx = mobileGridGapPx ?? readCssPxVariable('--grid-gap', 16);
 	const groupedFallbackHeightPx = Math.min(props.maxCardHeightPx, 220);

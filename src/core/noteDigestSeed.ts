@@ -32,10 +32,13 @@
  * The rules for building and merging shells live in `./noteDigestProjection` (pure, tested) and the
  * storage in `./noteDigestStore`. What is left here is the plumbing: a fetch and a cursor.
  *
- * ## Known gap
+ * ## Shared notes
  *
- * Shared notes are not covered: their documents live in the owner's workspace, so a
- * workspace-scoped digest cannot see them. Accepted for now — the shimmer is the mitigation.
+ * Their documents live in the owner's workspace, so the cursor (which walks this workspace's own
+ * documents) cannot see them. They used to be left out, "the shimmer is the mitigation", and that
+ * turned out to be most of the fresh-install chaos: on a real account the first screen was mostly
+ * shared notes, every one a blank card at an invented height. The server now sends them in full
+ * with the first page of every fetch (`shared=1`), keyed by their `shared-placement:` alias.
  */
 
 import { fetchJsonWithTimeout } from './network';
@@ -57,6 +60,8 @@ export type { NoteDigestEntry };
 
 type DigestResponse = {
 	notes: NoteDigestEntry[];
+	/** Notes shared with you and placed here. First page only, never on the cursor. */
+	sharedNotes?: NoteDigestEntry[];
 	cursor: string | null;
 	hasMore: boolean;
 };
@@ -129,11 +134,18 @@ export async function seedWorkspaceDigest(args: {
 		for (let page = 0; page < DIGEST_MAX_PAGES; page++) {
 			const params = new URLSearchParams({ workspaceId, limit: String(DIGEST_PAGE_SIZE) });
 			if (cursor) params.set('since', cursor);
+			// Notes shared with you live in their owner's workspace, outside the cursor this walks, so
+			// they come whole with the first page of every fetch. Without them a fresh install drew
+			// every shared note as a blank card at an invented height until its document arrived.
+			if (page === 0) params.set('shared', '1');
 			const response = await fetchJsonWithTimeout<DigestResponse>(
 				`/api/note-digest?${params.toString()}`,
 				{ credentials: 'include', timeoutMs: DIGEST_TIMEOUT_MS, requestName: 'note-digest' }
 			);
-			const notes = Array.isArray(response?.notes) ? response.notes : [];
+			const notes = [
+				...(Array.isArray(response?.notes) ? response.notes : []),
+				...(Array.isArray(response?.sharedNotes) ? response.sharedNotes : []),
+			];
 			fetched += notes.length;
 			const merged = mergeNoteDigestEntries(workspaceId, notes);
 			added += merged.added;

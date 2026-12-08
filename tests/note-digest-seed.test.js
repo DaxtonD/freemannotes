@@ -125,10 +125,10 @@ describe('digest entry -> card shell', () => {
 	});
 
 	it('leaves what the digest cannot know at neutral defaults', () => {
-		// Reminders, pins, note colour and the per-user banner preference are user- or
-		// device-scoped and arrive by their own routes. Image/link/document counts are SQL rows
-		// over /ws/metadata, not part of the Yjs document the digest projects. Guessing any of
-		// them would put a wrong value into a cache that outlives the seed.
+		// Reminders, note colour and the per-user banner preference are user- or device-scoped
+		// and arrive by their own routes. Counts and the legacy pin bit are sent by the server
+		// now (see below), but an entry from an older server has none of them, and that must
+		// still read as zero / unpinned rather than as a guess.
 		const shell = digestEntryToSnapshotNote(digestEntry());
 		assert.equal(shell.reminderAt, null);
 		assert.equal(shell.isPinned, false);
@@ -140,6 +140,35 @@ describe('digest entry -> card shell', () => {
 		assert.deepEqual(shell.attachmentCounts, { images: 0, links: 0, drawings: 0, documents: 0 });
 		assert.deepEqual(shell.previewLinks, []);
 		assert.deepEqual(shell.previewCards, []);
+	});
+
+	it('takes the server\'s image, document and collaborator counts, so the chip row is there from the first frame', () => {
+		// The chip row is 42px of card. Measured on a fresh install: without these counts it
+		// arrived on its own ~15s later, on every such card at once, and shoved the grid down.
+		const shell = digestEntryToSnapshotNote(digestEntry({ imageCount: 2, documentCount: 3, collaboratorCount: 1 }));
+		assert.equal(shell.attachmentCounts.images, 2);
+		assert.equal(shell.attachmentCounts.documents, 3);
+		assert.equal(shell.collaboratorCount, 1);
+	});
+
+	it('refuses nonsense counts rather than drawing a chip for them', () => {
+		const shell = digestEntryToSnapshotNote(digestEntry({ imageCount: -4, documentCount: Number.NaN, collaboratorCount: '7' }));
+		assert.equal(shell.attachmentCounts.images, 0);
+		assert.equal(shell.attachmentCounts.documents, 0);
+		assert.equal(shell.collaboratorCount, 0);
+	});
+
+	it('keeps a shared note\'s room, which its alias id cannot be turned back into', () => {
+		const shell = digestEntryToSnapshotNote(digestEntry({ id: 'shared-placement:p1', docId: ' ws-owner:note-9 ' }));
+		assert.equal(shell.id, 'shared-placement:p1');
+		assert.equal(shell.docId, 'ws-owner:note-9');
+	});
+
+	it('carries the legacy pin bit, which a note with no per-user pin still falls back to', () => {
+		// Without it a note pinned the old way was drawn down in the grid on a fresh install and
+		// jumped to the top when its document arrived, moving every card after it a column.
+		assert.equal(digestEntryToSnapshotNote(digestEntry({ isPinned: true })).isPinned, true);
+		assert.equal(digestEntryToSnapshotNote(digestEntry({ isPinned: 'yes' })).isPinned, false);
 	});
 
 	it('does count attached drawings, because those it genuinely knows', () => {

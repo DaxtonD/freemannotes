@@ -33,7 +33,8 @@ const { randomUUID } = require('crypto');
 const { docs: liveDocs } = require('y-websocket/bin/utils');
 const { createTimestampFormatter } = require('./timezone');
 const { findLiveWorkspace, findLiveWorkspaceMembership } = require('./workspaceAccess');
-const { normalizeWorkspaceRole, canEditWorkspaceContent } = require('./workspaceRoles');
+const { normalizeWorkspaceRole, canEditWorkspaceContent, canViewWorkspace } = require('./workspaceRoles');
+const { loadDigestCounts } = require('./noteDigestCounts');
 const { ensureSharedWithMeWorkspace } = require('./systemWorkspaces');
 const { getMoveDebugTrace, normalizeMoveDebugTraceId, recordMoveDebugTrace } = require('./moveDebugTrace');
 
@@ -437,6 +438,12 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 				bannerFile: typeof metadata.get('bannerFile') === 'string' ? metadata.get('bannerFile') : null,
 				trashed: metadata.get('trashed') === true,
 				archived: metadata.get('archived') === true,
+				// The LEGACY pin bit. Pins are per user now (notePinPreferences), but a note pinned
+				// before that, with no per-user entry, still falls back to this (resolveUserNotePinned),
+				// so the shell has to carry it: without it, a fresh install drew such a note unpinned,
+				// down in the grid, until its document arrived and it jumped to the top, shifting
+				// every card after it by a column. Measured on a real account at 23s in.
+				isPinned: metadata.get('isPinned') === true,
 				// The cursor field. Document.updatedAt is @updatedAt, so Postgres already
 				// maintains exactly the "changed since" ordering this needs — no new column.
 				serverUpdatedAt: serverUpdatedAt instanceof Date ? serverUpdatedAt.toISOString() : null,
@@ -1499,6 +1506,8 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 					const hasMore = rows.length > limit;
 					const page = hasMore ? rows.slice(0, limit) : rows;
 					const notes = [];
+					// The room each returned note lives in, for the attachment/collaborator counts below.
+					const countTargets = [];
 					for (const row of page) {
 						const rawDocId = stripDocNamespace(workspaceId, row.docId);
 						if (!isDigestEligibleDocId(row.docId)) continue;
@@ -1524,6 +1533,95 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 						// maintenance endpoints use their own audit and do not rely on it.
 						if (!includeUnclaimed && registry && inNoteOrder !== true) continue;
 						notes.push(projected);
+						countTargets.push({ storedDocId: row.docId, entry: projected });
+					}
+
+					// Notes shared WITH this user and placed in this workspace. They live in their
+					// owner's workspace, so the document-table scan above can never see them, and they
+					// used to have no shell at all: on a fresh install every one of them was a blank
+					// card at an invented height until its own document arrived, which on a real
+					// account (mostly shared notes on the first screen) was the whole grid. Asked for
+					// on the first page only (`shared=1`): they are not on the cursor, which walks
+					// this workspace's own documents, so the client takes the full set each time.
+					const sharedNotes = [];
+					if (url.searchParams.get('shared') === '1') {
+						const placements = await prisma.noteSharePlacement.findMany({
+							where: {
+								userId,
+								targetWorkspaceId: workspaceId,
+								deletedAt: null,
+								collaborator: { revokedAt: null },
+							},
+							select: {
+								id: true,
+								collectionId: true,
+								labelIds: true,
+								collaborator: {
+									select: {
+										id: true,
+										docId: true,
+										invitation: { select: { inviterUserId: true } },
+									},
+								},
+							},
+							orderBy: { createdAt: 'desc' },
+							take: 500,
+						});
+						const sharedDocIds = placements.map((placement) => placement.collaborator.docId);
+						const sharedRows = sharedDocIds.length > 0
+							? await prisma.document.findMany({
+								where: { docId: { in: sharedDocIds } },
+								select: { docId: true, state: true, updatedAt: true },
+							})
+							: [];
+						const sharedRowByDocId = new Map(sharedRows.map((row) => [row.docId, row]));
+						for (const placement of placements) {
+							const row = sharedRowByDocId.get(placement.collaborator.docId);
+							if (!row) continue;
+							const aliasId = `shared-placement:${placement.id}`;
+							const projected = projectNoteDigestFromState(row.state, aliasId, row.updatedAt);
+							if (!projected) continue;
+							// Where it is filed is the recipient's own choice, kept on the placement rather
+							// than in the owner's document.
+							projected.collectionId = typeof placement.collectionId === 'string' && placement.collectionId.trim()
+								? placement.collectionId.trim()
+								: null;
+							projected.labelIds = Array.isArray(placement.labelIds)
+								? placement.labelIds.filter((id) => typeof id === 'string' && id.trim())
+								: [];
+							// The room, so the card can find its attachments before the placements list has
+							// loaded (an alias id alone cannot be turned into a room).
+							projected.docId = placement.collaborator.docId;
+							sharedNotes.push(projected);
+							countTargets.push({
+								storedDocId: placement.collaborator.docId,
+								viaCollaboratorId: placement.collaborator.id,
+								sharedByUserId: placement.collaborator.invitation ? placement.collaborator.invitation.inviterUserId : null,
+								entry: projected,
+							});
+						}
+					}
+
+					if (countTargets.length > 0) {
+						const members = await prisma.workspaceMember.findMany({
+							where: { workspaceId },
+							select: { userId: true, role: true, user: { select: { disabled: true } } },
+						});
+						const workspaceMemberUserIds = members
+							.filter((member) => canViewWorkspace(member.role) && !(member.user && member.user.disabled === true))
+							.map((member) => member.userId);
+						const counts = await loadDigestCounts(prisma, {
+							viewerUserId: userId,
+							workspaceMemberUserIds,
+							targets: countTargets,
+						});
+						for (const target of countTargets) {
+							const found = counts.get(target.storedDocId);
+							if (!found) continue;
+							target.entry.imageCount = found.imageCount;
+							target.entry.documentCount = found.documentCount;
+							target.entry.collaboratorCount = found.collaboratorCount;
+						}
 					}
 
 					// The cursor advances past every row INSPECTED, not every note returned —
@@ -1532,6 +1630,7 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 					const last = page.length > 0 ? page[page.length - 1] : null;
 					jsonResponse(res, 200, {
 						notes,
+						sharedNotes,
 						cursor: last ? formatDigestCursor(last.updatedAt, last.docId) : (url.searchParams.get('since') ?? null),
 						hasMore,
 						// Echoed so a cursor that silently failed to parse cannot be mistaken for
