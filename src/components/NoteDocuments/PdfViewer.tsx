@@ -53,6 +53,17 @@ import { copyableMarkups, prepareMarkupPaste, readMarkupClipboard, writeMarkupCl
 import { MarkupPanel, type MarkupPanelTab } from './markup/MarkupPanel';
 import { MAX_RECENT_SYMBOLS, styleForTool, useMarkupPrefs } from './markup/markupPrefs';
 import { createMarkupDraftStore, createMarkupGroupDraftStore, usePdfMarkup, type MarkupDraftStore, type MarkupGroupDraftStore } from './markup/markupStore';
+import {
+	buildSheets,
+	GRAPH_MAJOR_COLOR,
+	GRAPH_MAJOR_EVERY,
+	GRAPH_MAJOR_WIDTH,
+	GRAPH_MINOR_COLOR,
+	GRAPH_MINOR_WIDTH,
+	GRAPH_SQUARE_UNITS,
+	type BlankPaper,
+	type Sheet,
+} from './markup/markupSheets';
 import { createMarkupId, stampDefinition, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupTool, type TypedMarkup } from './markup/markupTypes';
 import { useMarkupDrawing, type MarkupStampChoice, type MarqueeRect, type PolyControls } from './markup/useMarkupDrawing';
 import { resolveKnownUserById } from '../../core/userIdentityCache';
@@ -138,7 +149,25 @@ const EMPTY_SEARCH: SearchState = { needle: '', matches: [], searchedPages: 0, h
 
 const NO_MARKUP_IDS: ReadonlySet<string> = new Set();
 const NO_MARKUPS: readonly Markup[] = [];
-const NO_PAGE_SIZES: readonly PageSize[] = [];
+const NO_SHEETS: readonly Sheet[] = [];
+
+/**
+ * Graph paper for a blank page, as CSS: quarter-inch squares (in page units, so they zoom with the
+ * page), every fourth line heavier. The PDF export draws the same grid (markupSheets.graphLines).
+ */
+function graphPaperStyle(cssWidth: number, pageWidth: number): React.CSSProperties {
+	const pxPerUnit = pageWidth > 0 ? cssWidth / pageWidth : 1;
+	const square = GRAPH_SQUARE_UNITS * pxPerUnit;
+	const major = square * GRAPH_MAJOR_EVERY;
+	const thin = Math.max(0.5, GRAPH_MINOR_WIDTH * pxPerUnit);
+	const thick = Math.max(1, GRAPH_MAJOR_WIDTH * pxPerUnit);
+	const line = (direction: string, color: string, width: number): string => `linear-gradient(to ${direction}, ${color} ${width}px, transparent ${width}px)`;
+	return {
+		backgroundColor: '#ffffff',
+		backgroundImage: [line('right', GRAPH_MAJOR_COLOR, thick), line('bottom', GRAPH_MAJOR_COLOR, thick), line('right', GRAPH_MINOR_COLOR, thin), line('bottom', GRAPH_MINOR_COLOR, thin)].join(', '),
+		backgroundSize: `${major}px ${major}px, ${major}px ${major}px, ${square}px ${square}px, ${square}px ${square}px`,
+	};
+}
 // Desktop tool shortcuts while marking up (shown in the tool tooltips).
 const MARKUP_TOOL_KEYS: Record<string, MarkupTool | undefined> = {
 	v: 'select',
@@ -212,7 +241,12 @@ function visiblePagesAt(layout: PageLayout, top: number, height: number): Visibl
 
 type PdfPageProps = {
 	pdf: PDFDocumentProxy;
+	/** Its page number in the markup (the PDF's page number, or a blank page's own). */
 	pageNumber: number;
+	/** The PDF page to draw on it; null for a blank page added in the markup. */
+	pdfPage: number | null;
+	/** A blank page's paper. */
+	paper: BlankPaper | null;
 	cssWidth: number;
 	cssHeight: number;
 	shouldRender: boolean;
@@ -268,6 +302,8 @@ type DrawnFor = { pdf: PDFDocumentProxy; cssWidth: number; redrawToken: number; 
 
 const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Element {
 	const { pdf, pageNumber, cssWidth, shouldRender, redrawToken, renderer } = props;
+	// A blank page has nothing for pdf.js to draw: the page box is the sheet.
+	const pdfPage = props.pdfPage;
 	const hostRef = React.useRef<HTMLDivElement | null>(null);
 	const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
 	const drawnForRef = React.useRef<DrawnFor | null>(null);
@@ -275,7 +311,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 	const measure = React.useMemo<MeasureContext>(() => ({ scale: props.pageScale, noScale: props.noScaleLabel }), [props.noScaleLabel, props.pageScale]);
 	// A page just out of the drawing window can still have its picture (the renderer keeps a few),
 	// and then it keeps its markup too, so a fast fling or a pinch out never shows a bare page.
-	const showContent = shouldRender || drawn;
+	const showContent = shouldRender || drawn || (pdfPage === null && shouldRender);
 
 	// Chrome fires contextlost on a 2D canvas when it reclaims the backing store, which is the
 	// precise signal where it exists. The resume token above is the portable fallback.
@@ -292,6 +328,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 	}, []);
 
 	React.useEffect(() => {
+		if (pdfPage === null) return;
 		if (!shouldRender) {
 			// Out of the drawing window. This used to throw the picture away on the spot, so scrolling
 			// from page 3 to page 23 and back drew page 3 again from nothing. Now the renderer keeps
@@ -305,7 +342,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			else forget();
 			// pdf.js's parsed drawing instructions for the page go now either way: on a busy plan
 			// they're far bigger than the picture, and the kept picture doesn't need them.
-			void pdf.getPage(pageNumber).then((page) => page.cleanup()).catch(() => undefined);
+			void pdf.getPage(pdfPage).then((page) => page.cleanup()).catch(() => undefined);
 			return;
 		}
 		renderer.unkeep(pageNumber);
@@ -331,7 +368,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			kind: 'page',
 			run: async (attach) => {
 				try {
-					const page = await pdf.getPage(pageNumber);
+					const page = await pdf.getPage(pdfPage);
 					if (cancelled) return;
 					const base = page.getViewport({ scale: 1 });
 					const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
@@ -377,7 +414,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 				nextCanvas.height = 0;
 			}
 		};
-	}, [contextLostToken, cssWidth, pageNumber, pdf, redrawToken, releaseCanvas, renderer, shouldRender]);
+	}, [contextLostToken, cssWidth, pageNumber, pdf, pdfPage, redrawToken, releaseCanvas, renderer, shouldRender]);
 
 	React.useEffect(() => () => {
 		renderer.unkeep(pageNumber);
@@ -403,7 +440,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 		const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
 		const fullWidthPx = cssWidth * pixelRatio;
 		const capped = pageWidth > 0 && fullWidthPx * fullWidthPx * (pageHeight / pageWidth) > renderer.maxCanvasPixels * 1.1;
-		if (!shouldRender || !capped || !host || !scroller) {
+		if (pdfPage === null || !shouldRender || !capped || !host || !scroller) {
 			releaseDetail();
 			return;
 		}
@@ -444,7 +481,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			drawingRegion = region;
 			let pending: HTMLCanvasElement | null = null;
 			try {
-				const page = await pdf.getPage(pageNumber);
+				const page = await pdf.getPage(pdfPage);
 				if (cancelled || mine !== generation) return;
 				const base = page.getViewport({ scale: 1 });
 				let scale = (cssWidth / base.width) * pixelRatio;
@@ -522,7 +559,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			stopDrawing();
 			scroller.removeEventListener('scroll', settle);
 		};
-	}, [contextLostToken, cssWidth, pageHeight, pageNumber, pageWidth, pdf, redrawToken, releaseDetail, renderer, scrollerRef, shouldRender]);
+	}, [contextLostToken, cssWidth, pageHeight, pageNumber, pageWidth, pdf, pdfPage, redrawToken, releaseDetail, renderer, scrollerRef, shouldRender]);
 
 	React.useEffect(() => releaseDetail, [releaseDetail]);
 
@@ -531,10 +568,16 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			ref={hostRef}
 			className={styles.page}
 			// --markup-scale: screen pixels per page unit, which text markup sizes itself with.
-			style={{ width: props.cssWidth, height: props.cssHeight, '--markup-scale': props.pageWidth > 0 ? props.cssWidth / props.pageWidth : 1 } as React.CSSProperties}
+			style={{
+				width: props.cssWidth,
+				height: props.cssHeight,
+				'--markup-scale': props.pageWidth > 0 ? props.cssWidth / props.pageWidth : 1,
+				...(props.paper === 'graph' ? graphPaperStyle(props.cssWidth, props.pageWidth) : {}),
+			} as React.CSSProperties}
 			data-pdf-page={pageNumber}
+			data-blank-page={pdfPage === null ? (props.paper ?? 'plain') : undefined}
 		>
-			{!drawn ? <span className={styles.pagePlaceholder}>{pageNumber}</span> : null}
+			{!drawn && pdfPage !== null ? <span className={styles.pagePlaceholder}>{pdfPage}</span> : null}
 			{showContent && props.highlights ? props.highlights.map((highlight) => highlight.rects.map((rect, rectIndex) => (
 				<span
 					key={`${highlight.index}:${rectIndex}`}
@@ -1187,8 +1230,27 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		setErasingMarkupIds(NO_MARKUP_IDS);
 	}, [removeMarkups]);
 
-	const pageSizesRef = React.useRef<readonly PageSize[]>(NO_PAGE_SIZES);
-	pageSizesRef.current = load.status === 'ready' ? load.pageSizes : NO_PAGE_SIZES;
+	// The sheets on screen in reading order: the PDF's pages with any blank pages added in the markup
+	// slotted in (markupSheets.ts). Layout and scroll position work in this list's index; everything
+	// stored (markup, scales, names, bookmarks) works in sheet.page, which never moves.
+	const sheets = React.useMemo<readonly Sheet[]>(
+		() => (load.status === 'ready' ? buildSheets(load.pageSizes, markup.blankPages) : NO_SHEETS),
+		[load, markup.blankPages],
+	);
+	const sheetSizeByPage = React.useMemo(
+		() => new Map(sheets.map((sheet) => [sheet.page, { width: sheet.width, height: sheet.height }] as const)),
+		[sheets],
+	);
+	/** Markup page number -> where that sheet is in reading order (0-based). */
+	const sheetIndexByPage = React.useMemo(() => new Map(sheets.map((sheet, index) => [sheet.page, index] as const)), [sheets]);
+	/** Markup page number -> the page number to show people (its place in reading order). */
+	const pageLabelByPage = React.useMemo(() => new Map(sheets.map((sheet, index) => [sheet.page, index + 1] as const)), [sheets]);
+	const sheetsRef = React.useRef(sheets);
+	sheetsRef.current = sheets;
+	const sheetIndexByPageRef = React.useRef(sheetIndexByPage);
+	sheetIndexByPageRef.current = sheetIndexByPage;
+	const pageSizesRef = React.useRef<ReadonlyMap<number, PageSize>>(sheetSizeByPage);
+	pageSizesRef.current = sheetSizeByPage;
 	const markupItemsRef = React.useRef(markup.items);
 	markupItemsRef.current = markup.items;
 	// Read by the clipboard actions, which need a page's scale without depending on a render.
@@ -1219,7 +1281,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		}
 		// Store the height it actually took up (a callout's author line included), so selecting and
 		// erasing it hit the whole box.
-		const size = pageSizesRef.current[target.page - 1];
+		const size = pageSizesRef.current.get(target.page);
 		const scale = size && size.width > 0 ? layoutRef.current.pageWidth / size.width : 0;
 		const element = textEditorElementRef.current;
 		const measured = element && scale > 0 ? element.offsetHeight / scale : target.h;
@@ -1328,7 +1390,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			clipboard,
 			targetPage,
 			targetScale: markupPageScalesRef.current.get(targetPage) ?? null,
-			targetSize: pageSizesRef.current[targetPage - 1] ?? null,
+			targetSize: pageSizesRef.current.get(targetPage) ?? null,
 		});
 		if (markups.length > 0) {
 			// Onto the layer being drawn on, wherever they were copied from: copied markup still names
@@ -1347,7 +1409,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (ids.size === 0) return;
 		const targets = markupItemsRef.current.filter((item) => ids.has(item.id));
 		if (targets.length === 0) return;
-		const size = pageSizesRef.current[targets[0].page - 1];
+		const size = pageSizesRef.current.get(targets[0].page);
 		const box = markupsBounds(targets);
 		// Clamped like a drag is, and as a group so the arrangement holds. Arrow keys are also the
 		// way back for anything already sitting off-page from before this was enforced: select it in
@@ -1403,9 +1465,10 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		const scroller = scrollerRef.current;
 		const pages = pagesRef.current;
 		const layout = layoutRef.current;
-		const size = pageSizesRef.current[target.page - 1];
-		const pageTop = layout.offsets[target.page - 1];
-		const pageHeight = layout.heights[target.page - 1];
+		const size = pageSizesRef.current.get(target.page);
+		const sheetIndex = sheetIndexByPageRef.current.get(target.page) ?? -1;
+		const pageTop = layout.offsets[sheetIndex];
+		const pageHeight = layout.heights[sheetIndex];
 		if (!scroller || !pages || !size || pageTop === undefined || !pageHeight || size.width <= 0 || size.height <= 0) return;
 		const bounds = markupBounds(target);
 		const centreX = (bounds.x + bounds.w / 2) / size.width;
@@ -1720,9 +1783,29 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		const scroller = scrollerRef.current;
 		const layout = layoutRef.current;
 		if (!scroller || layout.offsets.length === 0 || gestureRef.current) return;
-		const index = Math.min(layout.offsets.length - 1, Math.max(0, pageNumber - 1));
+		// A markup page number: the PDF's own for a real page (the outline uses those), a blank page's own otherwise.
+		const index = sheetIndexByPageRef.current.get(pageNumber) ?? Math.min(layout.offsets.length - 1, Math.max(0, pageNumber - 1));
 		scroller.scrollTop = Math.max(0, layout.offsets[index] - layout.gap / 2);
 	}, []);
+
+	// A blank page goes in after the sheet it was asked for from, the same size as that sheet, and
+	// the view follows it there once it's laid out.
+	const { addBlankPage } = markup;
+	const pendingBlankPageRef = React.useRef<number | null>(null);
+	const addBlankPageAfter = React.useCallback((sheetPage: number, paper: BlankPaper): void => {
+		const sheet = sheetsRef.current.find((entry) => entry.page === sheetPage);
+		if (!sheet) return;
+		// After a blank page means after the real page it follows; it was added before this one, so
+		// this one lands after it.
+		const after = sheet.blank ? sheet.blank.after : (sheet.pdfPage ?? 0);
+		pendingBlankPageRef.current = addBlankPage({ after, width: sheet.width, height: sheet.height, paper });
+	}, [addBlankPage]);
+	React.useLayoutEffect(() => {
+		const page = pendingBlankPageRef.current;
+		if (page === null || !sheetIndexByPage.has(page)) return;
+		pendingBlankPageRef.current = null;
+		goToPage(page);
+	}, [goToPage, sheetIndexByPage]);
 
 	const handleSelectPage = React.useCallback((pageNumber: number): void => {
 		goToPage(pageNumber);
@@ -1739,11 +1822,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		const layout = layoutRef.current;
 		if (!scroller || !pages || layout.offsets.length === 0 || gestureRef.current) return null;
 		const index = findLastAtOrBefore(layout.offsets, scroller.scrollTop + scroller.clientHeight / 2 - pages.offsetTop);
-		const host = pages.querySelector<HTMLElement>(`[data-pdf-page="${index + 1}"]`);
-		if (!host) return null;
+		const page = sheetsRef.current[index]?.page;
+		const host = page === undefined ? null : pages.querySelector<HTMLElement>(`[data-pdf-page="${page}"]`);
+		if (!host || page === undefined) return null;
 		const scrollerRect = scroller.getBoundingClientRect();
 		// clientWidth/Height, not the box: a desktop scrollbar isn't part of what you can see.
-		return viewFromRects(index + 1, host.getBoundingClientRect(), {
+		// The sheet's markup page number, not its place: a page added earlier mustn't move the bookmark.
+		return viewFromRects(page, host.getBoundingClientRect(), {
 			left: scrollerRect.left,
 			top: scrollerRect.top,
 			width: scroller.clientWidth,
@@ -1761,7 +1846,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		const pages = pagesRef.current;
 		const layout = layoutRef.current;
 		if (!scroller || !pages || layout.offsets.length === 0 || layout.pageWidth <= 0 || gestureRef.current) return;
-		const index = Math.min(layout.offsets.length - 1, Math.max(0, view.page - 1));
+		const index = sheetIndexByPageRef.current.get(view.page) ?? Math.min(layout.offsets.length - 1, Math.max(0, view.page - 1));
 		const height = layout.heights[index] || 0;
 		if (height <= 0) return;
 		const currentZoom = zoomRef.current;
@@ -2130,7 +2215,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		onPlaceComment: placeComment,
 		onOpenComment: openCommentFromPin,
 		author: markupAuthor,
-		pageSizes: load.status === 'ready' ? load.pageSizes : NO_PAGE_SIZES,
+		pageSizes: sheetSizeByPage,
 		// Only the layer being drawn on (plus comment pins): a faded layer is there to look at, so a
 		// tap near a faint lighting run while drawing power must not pick it up.
 		items: markupLayers.editableItems,
@@ -2221,7 +2306,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 
 	// ── Layout ──────────────────────────────────────────────────────────────
 
-	const pageSizes = load.status === 'ready' ? load.pageSizes : [];
+	const pageSizes = sheets;
+	/** The PDF's own pages: what search reads (blank pages have no text). */
+	const pdfPageCount = load.status === 'ready' ? load.pageSizes.length : 0;
 	// Every page is laid out at the same width, so the widest sheet (in points) sets both the fit
 	// width's ceiling and how much zoom it takes to reach MAX_ZOOM_PX_PER_POINT.
 	const widestPagePoints = pageSizes.reduce((widest, size) => Math.max(widest, size.width), 0);
@@ -2453,7 +2540,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			if (needle === searchNeedleRef.current) return;
 			searchNeedleRef.current = needle;
 			// Like a browser's find: the first hit shown is the next one from where you're reading.
-			searchStartPageRef.current = Math.max(0, currentPageRef.current - 1);
+			// Search works in PDF pages; start from the last real page at or before the one on screen.
+			const onScreen = sheetsRef.current.slice(0, Math.max(1, currentPageRef.current)).reverse().find((sheet) => sheet.pdfPage !== null);
+			searchStartPageRef.current = Math.max(0, (onScreen?.pdfPage ?? 1) - 1);
 			setActiveMatch(-1);
 			setSearchNeedle(needle);
 			if (needle) setTextWanted(true);
@@ -2484,11 +2573,11 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (activeMatch >= 0 || search.matches.length === 0) return;
 		const startPage = searchStartPageRef.current;
 		let index = search.matches.findIndex((match) => match.pageIndex >= startPage);
-		if (index < 0 && search.searchedPages >= pageCount) index = 0;
+		if (index < 0 && search.searchedPages >= pdfPageCount) index = 0;
 		if (index < 0) return;
 		setActiveMatch(index);
 		setMatchJumpTick((tick) => tick + 1);
-	}, [activeMatch, pageCount, search]);
+	}, [activeMatch, pdfPageCount, search]);
 
 	const scrollToMatch = React.useCallback((match: PdfSearchMatch): void => {
 		const scroller = scrollerRef.current;
@@ -2496,8 +2585,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		const layout = layoutRef.current;
 		const rect = match.rects[0];
 		if (!scroller || !pages || !rect || gestureRef.current) return;
-		const pageTop = layout.offsets[match.pageIndex];
-		const pageHeight = layout.heights[match.pageIndex];
+		const sheetIndex = sheetIndexByPageRef.current.get(match.pageIndex + 1) ?? -1;
+		const pageTop = layout.offsets[sheetIndex];
+		const pageHeight = layout.heights[sheetIndex];
 		if (pageTop === undefined || !pageHeight) return;
 		// Only move when the hit isn't comfortably on screen already, so stepping through hits
 		// on the same screen doesn't make the page jump about.
@@ -2710,7 +2800,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	}, [closeNavigator, closeSearch, copySelectedMarkup, cutSelectedMarkup, deleteSelectedMarkup, goToPage, markupRedo, markupUndo, nudgeSelectedMarkup, openSearch, pasteMarkup, requestClose, selectAllOnCurrentPage, selectMarkupTool, selectOnlyMarkup, stepMatch]);
 
 	const searchTotal = search.matches.length;
-	const readingText = textWanted && pageTextsRead < pageCount;
+	const readingText = textWanted && pageTextsRead < pdfPageCount;
 	const searchPending = foldSearchQuery(searchQuery) !== searchNeedle || search.needle !== searchNeedle || readingText;
 	const searchStatus = !searchNeedle
 		? ''
@@ -2746,7 +2836,9 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const pageNavigator = load.status === 'ready' && navigatorOpen ? (
 		<PdfPageNavigator
 			pdf={load.pdf}
-			pageSizes={load.pageSizes}
+			sheets={sheets}
+			onAddBlankPage={canMarkup ? addBlankPageAfter : undefined}
+			onRemoveBlankPage={canMarkup ? markup.removeBlankPage : undefined}
 			currentPage={currentPage}
 			variant={isCoarsePointer ? 'sheet' : 'side'}
 			cache={thumbnailCacheRef.current}
@@ -2768,6 +2860,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 				t={t}
 				bookmarks={markup.bookmarks}
 				pageNames={markup.pageNames}
+				pageLabels={pageLabelByPage}
 				currentPage={currentPage}
 				canEdit={canMarkup}
 				outline={pdfOutline}
@@ -2911,6 +3004,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			onClose={closeMarkupPanel}
 			pageScales={markup.pageScales}
 			noScaleLabel={noScaleLabel}
+			pageLabels={pageLabelByPage}
 			layersTab={<MarkupLayersTab t={t} canEdit={canMarkup} layers={markupLayers} />}
 		/>
 	) : null;
@@ -3174,6 +3268,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								items: exportMarkupItems,
 								replies: markup.replies,
 								pageScales: markup.pageScales,
+								blankPages: markup.blankPages,
 								hiddenLayers: markupLayers.hiddenWithMarkup > 0 ? { count: markupLayers.hiddenWithMarkup, isHidden: markupLayers.isHiddenMarkup } : null,
 							} : null}
 							onDownloadOriginal={props.onDownload}
@@ -3270,32 +3365,34 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 									'--pdf-pages-width': `${pageCssWidth + padding * 2}px`,
 								} as React.CSSProperties}
 							>
-								{pageSizes.map((_size, index) => (
+								{sheets.map((sheet, index) => (
 									<PdfPage
-										key={index}
+										key={sheet.page}
 										pdf={load.pdf}
-										pageNumber={index + 1}
+										pageNumber={sheet.page}
+										pdfPage={sheet.pdfPage}
+										paper={sheet.blank ? sheet.blank.paper : null}
 										cssWidth={pageCssWidth}
 										cssHeight={layout.heights[index]}
 										shouldRender={index >= renderFrom && index <= renderTo}
 										redrawToken={pageRedrawToken}
-										highlights={highlightsByPage.get(index)}
-										activeHighlight={index === activeMatchPageIndex ? activeMatch : -1}
-										pageWidth={pageSizes[index].width}
-										pageHeight={pageSizes[index].height}
-										markups={markupsByPage.get(index + 1) ?? NO_MARKUPS}
+										highlights={sheet.pdfPage === null ? undefined : highlightsByPage.get(sheet.pdfPage - 1)}
+										activeHighlight={sheet.pdfPage !== null && sheet.pdfPage - 1 === activeMatchPageIndex ? activeMatch : -1}
+										pageWidth={sheet.width}
+										pageHeight={sheet.height}
+										markups={markupsByPage.get(sheet.page) ?? NO_MARKUPS}
 										layerPaint={markupLayers.paint}
 										activeLayerOpacity={markupLayers.activeOpacity}
 										draftStore={markupDraftStore}
-										selectedMarkup={selectedMarkup && selectedMarkup.page === index + 1 && previewMarkupId !== selectedMarkup.id ? selectedMarkup : null}
-										groupSelection={groupSelectionByPage.get(index + 1) ?? NO_MARKUPS}
+										selectedMarkup={selectedMarkup && selectedMarkup.page === sheet.page && previewMarkupId !== selectedMarkup.id ? selectedMarkup : null}
+										groupSelection={groupSelectionByPage.get(sheet.page) ?? NO_MARKUPS}
 										groupDraftStore={groupDraftStore}
-										marquee={marqueeRect && marqueeRect.page === index + 1 ? marqueeRect : null}
-										textEdit={textEdit && textEdit.markup.page === index + 1 ? textEdit.markup : null}
+										marquee={marqueeRect && marqueeRect.page === sheet.page ? marqueeRect : null}
+										textEdit={textEdit && textEdit.markup.page === sheet.page ? textEdit.markup : null}
 										textEditor={textEditorHandlers}
-										pendingComment={pendingComment && pendingComment.page === index + 1 ? pendingComment : null}
+										pendingComment={pendingComment && pendingComment.page === sheet.page ? pendingComment : null}
 										activeCommentId={openCommentId}
-										pageScale={markup.pageScales.get(index + 1) ?? null}
+										pageScale={markup.pageScales.get(sheet.page) ?? null}
 										noScaleLabel={noScaleLabel}
 										calibrationStore={calibrationStore}
 										scrollerRef={scrollerRef}

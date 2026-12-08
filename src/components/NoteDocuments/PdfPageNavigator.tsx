@@ -1,29 +1,37 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faPlus, faTrashCan, faXmark } from '@fortawesome/free-solid-svg-icons';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { MAX_PAGE_NAME_LENGTH } from './markup/markupStore';
+import type { BlankPaper, Sheet } from './markup/markupSheets';
 import styles from './PdfPageNavigator.module.css';
 
 type Translate = (key: string) => string;
 
-/** page number → object URL of its thumbnail. Owned by the viewer so closing the panel doesn't throw the thumbnails away. */
+/** PDF page number → object URL of its thumbnail. Owned by the viewer so closing the panel doesn't throw the thumbnails away. */
 export type PdfThumbnailCache = Map<number, string>;
 
 type PdfPageNavigatorProps = {
 	pdf: PDFDocumentProxy;
-	pageSizes: readonly { width: number; height: number }[];
+	/** Every sheet in reading order, blank pages added in the markup included (markupSheets.ts). */
+	sheets: readonly Sheet[];
+	/** Where you are, as a place in reading order (1-based). */
 	currentPage: number;
 	/** Desktop: a panel beside the pages. Phone: a sheet over the bottom of the viewer. */
 	variant: 'side' | 'sheet';
 	cache: PdfThumbnailCache;
 	t: Translate;
-	/** Page number → its label. Synced with the markup, so everyone sees the same names. */
+	/** Markup page number → its label. Synced with the markup, so everyone sees the same names. */
 	pageNames: ReadonlyMap<number, string>;
 	/** Renaming is an edit to shared state, so it follows markup edit rights. */
 	canRename: boolean;
 	onRenamePage: (pageNumber: number, name: string) => void;
+	/** Takes a markup page number (sheet.page). */
 	onSelectPage: (pageNumber: number) => void;
+	/** Adds a blank page after this sheet. Absent for people who can't mark the document up. */
+	onAddBlankPage?: (sheetPage: number, paper: BlankPaper) => void;
+	/** Removes a blank page and what's drawn on it. */
+	onRemoveBlankPage?: (sheetPage: number) => void;
 	onClose: () => void;
 };
 
@@ -56,10 +64,14 @@ async function renderThumbnailUrl(pdf: PDFDocumentProxy, pageNumber: number): Pr
 }
 
 export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Element {
-	const { pdf, pageSizes, currentPage, cache, t, onSelectPage, pageNames, canRename, onRenamePage } = props;
+	const { pdf, sheets, currentPage, cache, t, onSelectPage, pageNames, canRename, onRenamePage, onAddBlankPage, onRemoveBlankPage } = props;
 	const [editingPage, setEditingPage] = React.useState<number | null>(null);
 	const [draftName, setDraftName] = React.useState('');
-	const pageCount = pageSizes.length;
+	/** The sheet whose "add a page" choices are open. */
+	const [addingAfter, setAddingAfter] = React.useState<number | null>(null);
+	/** The blank page whose remove button has been pressed once: the second press removes it. */
+	const [confirmingRemove, setConfirmingRemove] = React.useState<number | null>(null);
+	const pageCount = sheets.length;
 	const listRef = React.useRef<HTMLDivElement | null>(null);
 	const [, setThumbnailVersion] = React.useState(0);
 	const [pageInput, setPageInput] = React.useState('');
@@ -102,7 +114,7 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 		if (!list || typeof IntersectionObserver === 'undefined') return;
 		const observer = new IntersectionObserver((entries) => {
 			for (const entry of entries) {
-				const pageNumber = Number((entry.target as HTMLElement).dataset.pageNumber);
+				const pageNumber = Number((entry.target as HTMLElement).dataset.pdfThumb);
 				if (!Number.isFinite(pageNumber) || cache.has(pageNumber)) continue;
 				if (entry.isIntersecting) {
 					if (!queueRef.current.includes(pageNumber)) queueRef.current.push(pageNumber);
@@ -113,13 +125,13 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 			}
 			void pumpQueue();
 		}, { root: list, rootMargin: '300px 0px' });
-		for (const item of Array.from(list.querySelectorAll<HTMLElement>('[data-page-number]'))) observer.observe(item);
+		for (const item of Array.from(list.querySelectorAll<HTMLElement>('[data-pdf-thumb]'))) observer.observe(item);
 		return () => observer.disconnect();
-	}, [cache, pageCount, pumpQueue]);
+	}, [cache, sheets, pumpQueue]);
 
 	const scrollItemIntoView = React.useCallback((pageNumber: number, behavior: ScrollBehavior): void => {
 		const list = listRef.current;
-		const item = list?.querySelector<HTMLElement>(`[data-page-number="${pageNumber}"]`);
+		const item = list?.querySelector<HTMLElement>(`[data-position="${pageNumber}"]`);
 		if (!list || !item) return;
 		const itemTop = item.offsetTop;
 		const itemBottom = itemTop + item.offsetHeight;
@@ -162,7 +174,9 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 		const pageNumber = Number.parseInt(pageInput, 10);
 		if (!Number.isFinite(pageNumber)) return;
 		setPageInput('');
-		onSelectPage(Math.min(pageCount, Math.max(1, pageNumber)));
+		// Typed as a place in reading order, the number shown on each thumbnail.
+		const sheet = sheets[Math.min(pageCount, Math.max(1, pageNumber)) - 1];
+		if (sheet) onSelectPage(sheet.page);
 	};
 
 	return (
@@ -194,10 +208,12 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 				onTouchStart={markUserScroll}
 				onPointerDown={markUserScroll}
 			>
-				{pageSizes.map((size, index) => {
-					const pageNumber = index + 1;
-					const url = cache.get(pageNumber);
-					const isCurrent = pageNumber === currentPage;
+				{sheets.map((sheet, index) => {
+					const position = index + 1;
+					const pageNumber = sheet.page;
+					const url = sheet.pdfPage === null ? undefined : cache.get(sheet.pdfPage);
+					const isCurrent = position === currentPage;
+					const paper = sheet.blank?.paper ?? null;
 					// A wrapper rather than one big button: a text input can't live inside a
 						// <button>, and a rename control nested in the select control would make
 						// every rename click also jump the page.
@@ -206,21 +222,94 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 						return (
 						<div
 							key={pageNumber}
-							data-page-number={pageNumber}
+							data-position={position}
+							data-pdf-thumb={sheet.pdfPage ?? undefined}
 							className={`${styles.item}${isCurrent ? ` ${styles.itemCurrent}` : ''}`}
 						>
 							<button
 								type="button"
 								className={styles.itemSelect}
 								onClick={() => onSelectPage(pageNumber)}
-								aria-label={name ? `${t('documents.pageLabel')} ${pageNumber}: ${name}` : `${t('documents.pageLabel')} ${pageNumber}`}
+								aria-label={[
+									`${t('documents.pageLabel')} ${position}`,
+									paper ? t(paper === 'graph' ? 'documents.blankPageGraph' : 'documents.blankPagePlain') : '',
+									name,
+								].filter(Boolean).join(': ')}
 								aria-current={isCurrent ? 'page' : undefined}
 							>
-								<span className={styles.thumb} style={{ aspectRatio: `${size.width} / ${size.height}` }}>
+								<span
+									className={`${styles.thumb}${paper === 'graph' ? ` ${styles.thumbGraph}` : ''}`}
+									style={{ aspectRatio: `${sheet.width} / ${sheet.height}` }}
+								>
 									{url ? <img className={styles.thumbImage} src={url} alt="" draggable={false} /> : null}
 								</span>
-								<span className={styles.itemLabel}>{pageNumber}</span>
+								<span className={styles.itemLabel}>{position}</span>
 							</button>
+							{onAddBlankPage || (paper && onRemoveBlankPage) ? (
+								<div className={styles.itemActions}>
+									{onAddBlankPage ? (
+										<button
+											type="button"
+											className={`${styles.itemAction}${addingAfter === pageNumber ? ` ${styles.itemActionActive}` : ''}`}
+											onClick={() => {
+												setConfirmingRemove(null);
+												setAddingAfter((current) => (current === pageNumber ? null : pageNumber));
+											}}
+											aria-expanded={addingAfter === pageNumber}
+											aria-label={t('documents.addBlankPage')}
+											title={t('documents.addBlankPage')}
+										>
+											<FontAwesomeIcon icon={faPlus} />
+										</button>
+									) : null}
+									{paper && onRemoveBlankPage ? (
+										confirmingRemove === pageNumber ? (
+											<button
+												type="button"
+												className={`${styles.itemAction} ${styles.itemActionDanger}`}
+												onClick={() => {
+													setConfirmingRemove(null);
+													onRemoveBlankPage(pageNumber);
+												}}
+												title={t('documents.removeBlankPageConfirm')}
+											>
+												{t('documents.removeBlankPageConfirm')}
+											</button>
+										) : (
+											<button
+												type="button"
+												className={styles.itemAction}
+												onClick={() => {
+													setAddingAfter(null);
+													setConfirmingRemove(pageNumber);
+												}}
+												aria-label={t('documents.removeBlankPage')}
+												title={t('documents.removeBlankPage')}
+											>
+												<FontAwesomeIcon icon={faTrashCan} />
+											</button>
+										)
+									) : null}
+								</div>
+							) : null}
+							{onAddBlankPage && addingAfter === pageNumber ? (
+								<div className={styles.addMenu} role="group" aria-label={t('documents.addBlankPage')}>
+									{(['plain', 'graph'] as const).map((choice) => (
+										<button
+											key={choice}
+											type="button"
+											className={styles.addChoice}
+											onClick={() => {
+												setAddingAfter(null);
+												onAddBlankPage(pageNumber, choice);
+											}}
+										>
+											<span className={`${styles.addChoiceSwatch}${choice === 'graph' ? ` ${styles.thumbGraph}` : ''}`} aria-hidden="true" />
+											{t(choice === 'graph' ? 'documents.blankPageGraph' : 'documents.blankPagePlain')}
+										</button>
+									))}
+								</div>
+							) : null}
 							{isEditing ? (
 								<input
 									className={styles.itemNameInput}

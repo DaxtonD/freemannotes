@@ -16,7 +16,10 @@ type PdfBookmarksPanelProps = {
 	t: Translate;
 	bookmarks: readonly PdfBookmark[];
 	pageNames: ReadonlyMap<number, string>;
+	/** Where you are, as a place in reading order. */
 	currentPage: number;
+	/** Page number -> its place in reading order, which is what people see (blank pages shift it). */
+	pageLabels: ReadonlyMap<number, number>;
 	/** Bookmarks are shared, so adding, renaming and deleting follow markup edit rights. */
 	canEdit: boolean;
 	/** The PDF's own bookmarks. Null while they're still being read. */
@@ -32,6 +35,7 @@ type PdfBookmarksPanelProps = {
 
 export function PdfBookmarksPanel(props: PdfBookmarksPanelProps): React.JSX.Element {
 	const { t, bookmarks, pageNames, currentPage, canEdit, outline, onClose, variant } = props;
+	const label = (page: number): number => props.pageLabels.get(page) ?? page;
 	const panelRef = React.useRef<HTMLDivElement | null>(null);
 	const [editingId, setEditingId] = React.useState<string | null>(null);
 	const [draft, setDraft] = React.useState('');
@@ -133,7 +137,7 @@ export function PdfBookmarksPanel(props: PdfBookmarksPanelProps): React.JSX.Elem
 					<ul className={styles.list}>
 						{listed.map((bookmark) => {
 							const pageName = pageNames.get(bookmark.page);
-							const isCurrent = bookmark.page === currentPage;
+							const isCurrent = label(bookmark.page) === currentPage;
 							if (editingId === bookmark.id) {
 								return (
 									<li key={bookmark.id} className={`${styles.row} ${styles.rowEditing}`}>
@@ -174,7 +178,7 @@ export function PdfBookmarksPanel(props: PdfBookmarksPanelProps): React.JSX.Elem
 										<span className={styles.rowText}>
 											<span className={styles.rowName}>{bookmark.name}</span>
 											<span className={styles.rowMeta}>
-												{pageLabel} {bookmark.page}
+												{pageLabel} {label(bookmark.page)}
 												{pageName && pageName !== bookmark.name ? ` · ${pageName}` : ''}
 											</span>
 										</span>
@@ -231,14 +235,14 @@ export function PdfBookmarksPanel(props: PdfBookmarksPanelProps): React.JSX.Elem
 								<li key={`${index}:${entry.page}`}>
 									<button
 										type="button"
-										className={`${styles.outlineEntry}${entry.page === currentPage ? ` ${styles.rowCurrent}` : ''}`}
+										className={`${styles.outlineEntry}${label(entry.page) === currentPage ? ` ${styles.rowCurrent}` : ''}`}
 										// Nesting shows as indent, capped so a deep outline doesn't squeeze titles to nothing.
 										style={{ paddingLeft: 12 + Math.min(entry.depth, 4) * 14 }}
 										onClick={() => props.onOpenPage(entry.page)}
 										title={entry.title}
 									>
 										<span className={styles.rowName}>{entry.title}</span>
-										<span className={styles.outlinePage}>{entry.page}</span>
+										<span className={styles.outlinePage}>{label(entry.page)}</span>
 									</button>
 								</li>
 							))}

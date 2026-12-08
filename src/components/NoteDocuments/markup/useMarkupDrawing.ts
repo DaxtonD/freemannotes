@@ -224,7 +224,8 @@ type UseMarkupDrawingOptions = {
 	pageScales: ReadonlyMap<number, PageScale>;
 	/** Signed on callouts and stamps. */
 	author: MarkupAuthor | null;
-	pageSizes: readonly PageSize[];
+	/** Each sheet's size by its markup page number (blank pages have big ones, see markupSheets.ts). */
+	pageSizes: ReadonlyMap<number, PageSize>;
 	items: readonly Markup[];
 	selectedId: string | null;
 	/**
@@ -791,7 +792,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			const host = (element ? element.closest('[data-pdf-page]') : null) as HTMLElement | null;
 			if (!host || !scroller.contains(host)) return null;
 			const page = Number(host.dataset.pdfPage);
-			const size = latest.current.pageSizes[page - 1];
+			const size = latest.current.pageSizes.get(page);
 			return size ? { host, page, size } : null;
 		};
 
@@ -813,7 +814,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			const host = (event.target instanceof Element ? event.target.closest('[data-pdf-page]') : null) as HTMLElement | null;
 			if (!host || !scroller.contains(host)) return null;
 			const page = Number(host.dataset.pdfPage);
-			const size = latest.current.pageSizes[page - 1];
+			const size = latest.current.pageSizes.get(page);
 			if (!size) return null;
 			return { host, page, size, ...toPage(host, size, event.clientX, event.clientY) };
 		};

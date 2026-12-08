@@ -6,6 +6,7 @@ import type { PDFDocumentLoadingTask } from 'pdfjs-dist';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { resolveNoteDocumentBlob, resolveNoteDocumentViewBlob } from '../../core/noteDocumentStore';
 import type { PageViewportSource } from './markup/exportMarkupPdf';
+import type { BlankPage } from './markup/markupSheets';
 import type { Markup, MarkupReply, PageScale } from './markup/markupTypes';
 import { saveBlobToDevice } from './saveBlobToDevice';
 import { canShareFileType, shareFile } from './shareFile';
@@ -23,6 +24,8 @@ export type DocumentMarkupContent = {
 	items: readonly Markup[];
 	replies: readonly MarkupReply[];
 	pageScales: ReadonlyMap<number, PageScale>;
+	/** Pages added in the markup: they're part of the marked-up copy even with nothing drawn on them. */
+	blankPages: readonly BlankPage[];
 };
 
 type MarkupLookup = { versionId: string; checking: boolean; content: DocumentMarkupContent | null };
@@ -60,7 +63,7 @@ type DocumentShareMenuProps = {
 // Room the floating menu wants below its button before it opens upwards instead.
 const MENU_MIN_SPACE_PX = 280;
 const VIEWPORT_MARGIN_PX = 8;
-const EMPTY_MARKUP: DocumentMarkupContent = { items: [], replies: [], pageScales: new Map() };
+const EMPTY_MARKUP: DocumentMarkupContent = { items: [], replies: [], pageScales: new Map(), blankPages: [] };
 
 async function loadPdfjs(): Promise<typeof import('pdfjs-dist')> {
 	const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
@@ -105,7 +108,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 
 	const lookedUp = lookup && lookup.versionId === markupVersionId ? lookup : null;
 	const markup: DocumentMarkupContent | null = live ?? lookedUp?.content ?? null;
-	const hasMarkup = Boolean(markup && markup.items.length > 0);
+	const hasMarkup = Boolean(markup && (markup.items.length > 0 || markup.blankPages.length > 0));
 	const hasResolvedComments = Boolean(markup && markup.items.some((item) => item.kind === 'comment' && item.status === 'resolved'));
 	const hiddenLayers = live?.hiddenLayers && live.hiddenLayers.count > 0 ? live.hiddenLayers : null;
 	// Only until the first answer; after that the last answer stays up while it checks again.
@@ -134,7 +137,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 				const [{ readMarkupSnapshot }, { sortByLayer }] = await Promise.all([import('./markup/markupStore'), import('./markup/markupLayers')]);
 				const snapshot = await readMarkupSnapshot(versionId, { websocketUrl });
 				// Drawing order, so a top layer stays on top in the PDF. Every layer is included here.
-				content = { items: sortByLayer(snapshot.items, snapshot.layers), replies: snapshot.replies, pageScales: snapshot.pageScales };
+				content = { items: sortByLayer(snapshot.items, snapshot.layers), replies: snapshot.replies, pageScales: snapshot.pageScales, blankPages: snapshot.blankPages };
 			} catch (lookupError) {
 				console.error('[document-share] markup lookup failed', lookupError);
 				content = EMPTY_MARKUP;
@@ -202,7 +205,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 	// "With markup": the PDF the viewer shows (the converted copy for office files) with the markup
 	// drawn in and a comment summary at the end, built on the device so it works offline.
 	const buildMarkedUpFile = async (): Promise<{ blob: Blob; fileName: string } | null> => {
-		if (!markup || markup.items.length === 0) return null;
+		if (!markup || (markup.items.length === 0 && markup.blankPages.length === 0)) return null;
 		const source = await resolveNoteDocumentViewBlob(noteDocument);
 		if (!source) {
 			setError(t('documents.downloadOffline'));
@@ -229,6 +232,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 				fileName: noteDocument.fileName,
 				t,
 				pageScales: markup.pageScales,
+				blankPages: markup.blankPages,
 				noScaleLabel: t('documents.markupNoScale'),
 			});
 			const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;

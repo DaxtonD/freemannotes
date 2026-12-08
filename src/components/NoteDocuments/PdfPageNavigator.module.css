@@ -241,3 +241,78 @@ button.itemName:focus-visible {
 	color: var(--color-text);
 	text-align: center;
 }
+
+/* A blank page added as graph paper, at thumbnail size (the full page draws it at page scale). */
+.thumbGraph {
+	background-color: #fff;
+	background-image:
+		linear-gradient(to right, #93b3d6 1px, transparent 1px),
+		linear-gradient(to bottom, #93b3d6 1px, transparent 1px),
+		linear-gradient(to right, #c7d7ea 1px, transparent 1px),
+		linear-gradient(to bottom, #c7d7ea 1px, transparent 1px);
+	background-size: 20px 20px, 20px 20px, 5px 5px, 5px 5px;
+}
+
+/* Add a page after this one; remove an added one (a second press confirms). */
+.itemActions {
+	display: flex;
+	gap: 4px;
+	justify-content: center;
+}
+
+.itemAction {
+	border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	border-radius: 999px;
+	min-width: 26px;
+	height: 26px;
+	padding: 0 8px;
+	font: inherit;
+	font-size: 11px;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.itemAction:hover,
+.itemActionActive {
+	color: var(--color-text);
+	border-color: var(--color-accent);
+}
+
+.itemActionDanger {
+	color: #fff;
+	background: var(--color-danger, #d92d20);
+	border-color: var(--color-danger, #d92d20);
+}
+
+.addMenu {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 100%;
+}
+
+.addChoice {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	border: 1px solid var(--color-border);
+	background: var(--color-surface-2);
+	color: var(--color-text);
+	border-radius: 6px;
+	padding: 4px 6px;
+	font: inherit;
+	font-size: 11px;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.addChoiceSwatch {
+	width: 14px;
+	height: 18px;
+	flex: none;
+	background-color: #fff;
+	border: 1px solid var(--color-border);
+	border-radius: 2px;
+}

@@ -155,6 +155,8 @@ type MarkupPanelProps = {
 	/** For measurement titles in the list: each page's scale, and the "no scale" wording. */
 	pageScales: ReadonlyMap<number, PageScale>;
 	noScaleLabel: string;
+	/** Page number -> its place in reading order, which is what people see (blank pages shift it). */
+	pageLabels: ReadonlyMap<number, number>;
 	onBackToList: () => void;
 	onCommentChange: (text: string) => void;
 	/** Saves edits to an existing comment. */
@@ -274,7 +276,7 @@ function CommentView(props: MarkupPanelProps & { comment: NonNullable<MarkupPane
 			</div>
 			<div className={styles.commentBody}>
 				<p className={styles.meta}>
-					{[markupFooterText(markup.author, markup.createdAt), `${t('documents.pageLabel')} ${markup.page}`].filter(Boolean).join(' · ')}
+					{[markupFooterText(markup.author, markup.createdAt), `${t('documents.pageLabel')} ${props.pageLabels.get(markup.page) ?? markup.page}`].filter(Boolean).join(' · ')}
 				</p>
 				<textarea
 					ref={textareaRef}
@@ -456,7 +458,7 @@ function CommentsTab(props: MarkupPanelProps & { comments: readonly CommentMarku
 						const replies = replyCounts.get(comment.id) ?? 0;
 						const meta = [
 							markupFooterText(comment.author, comment.createdAt),
-							`${t('documents.pageLabel')} ${comment.page}`,
+							`${t('documents.pageLabel')} ${props.pageLabels.get(comment.page) ?? comment.page}`,
 							replies > 0 ? `${t('documents.markupCommentReplies')}: ${replies}` : '',
 						].filter(Boolean).join(' · ');
 						return (
@@ -544,7 +546,9 @@ function AllMarkupTab(props: MarkupPanelProps & { openCount: number }): React.JS
 		list.push(item);
 		byPage.set(item.page, list);
 	}
-	const pages = Array.from(byPage.keys()).sort((left, right) => left - right);
+	// In reading order: a blank page's number is huge (markupSheets.ts), its place isn't.
+	const placeOf = (page: number): number => props.pageLabels.get(page) ?? page;
+	const pages = Array.from(byPage.keys()).sort((left, right) => placeOf(left) - placeOf(right));
 	// Top to bottom, then left to right, the way people read a sheet.
 	const position = (markup: Markup): [number, number] => ('y' in markup && 'x' in markup ? [markup.y, markup.x] : 'y1' in markup ? [markup.y1, markup.x1] : [markup.points[1] ?? 0, markup.points[0] ?? 0]);
 
@@ -628,7 +632,7 @@ function AllMarkupTab(props: MarkupPanelProps & { openCount: number }): React.JS
 				) : (
 					pages.map((page) => (
 						<section key={page}>
-							<h4 className={styles.pageTitle}>{`${t('documents.pageLabel')} ${page}`}</h4>
+							<h4 className={styles.pageTitle}>{`${t('documents.pageLabel')} ${placeOf(page)}`}</h4>
 							{(byPage.get(page) ?? [])
 								.slice()
 								.sort((left, right) => {
