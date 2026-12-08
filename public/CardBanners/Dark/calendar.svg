@@ -1,63 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="520" height="240" viewBox="0 0 520 240">
-  <defs>
-    <filter id="tex_calendar_dark" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="linearRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.60" numOctaves="4" seed="12" stitchTiles="stitch" result="n"/>
-      <feColorMatrix in="n" type="saturate" values="0" result="gn"/>
-      <feBlend in="SourceGraphic" in2="gn" mode="overlay"/>
-    </filter>
-    <linearGradient id="hfade_calendar_dark" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%"  stop-color="#1E120A" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#1E120A" stop-opacity="0"/>
-      <stop offset="82%" stop-color="#1E120A" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#1E120A" stop-opacity="1"/>
-    </linearGradient>
-    <linearGradient id="vign_calendar_dark" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%"   stop-color="#D47A3A" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#D47A3A" stop-opacity="0.09"/>
-    </linearGradient>
-    <linearGradient id="diag_calendar_dark" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#3C2010" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#3C2010" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#3C2010" stop-opacity="0.18"/>
-    </linearGradient>
-  </defs>
-
-  <!-- base -->
-  <rect width="520" height="240" fill="#1E120A"/>
-  <rect width="520" height="240" fill="url(#vign_calendar_dark)"/>
-
-  <!-- diagonal sheen -->
-  <rect width="520" height="240" fill="url(#diag_calendar_dark)"/>
-  <rect width="520" height="240" fill="url(#hfade_calendar_dark)"/>
-
-  <!-- paper texture -->
-  <rect width="520" height="240" fill="#1E120A" filter="url(#tex_calendar_dark)" opacity="0.06"/>
-
-  <!-- icon -->
-  <g transform="translate(420,120)">
-  <!-- calendar body -->
-  <rect x="-44" y="-30" width="88" height="74" rx="8" fill="#3C2010" opacity="0.3"/>
-  <rect x="-44" y="-30" width="88" height="74" rx="8" fill="none" stroke="#D47A3A" stroke-width="3.5"/>
-  <!-- header band -->
-  <path d="M-36,-30 h72 a8,8 0 0 1 8,8 v15 h-88 v-15 a8,8 0 0 1 8,-8 Z" fill="#D47A3A" opacity="0.4"/>
-  <!-- ring hooks -->
-  <line x1="-22" y1="-40" x2="-22" y2="-22" stroke="#D47A3A" stroke-width="5" stroke-linecap="round"/>
-  <line x1="22" y1="-40" x2="22" y2="-22" stroke="#D47A3A" stroke-width="5" stroke-linecap="round"/>
-  <!-- day grid -->
-  <rect x="-35" y="-2" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="-15" y="-2" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="5" y="-2" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="25" y="-2" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="-35" y="14" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="-15" y="14" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="5" y="14" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.9"/>
-  <rect x="25" y="14" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="-35" y="30" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="-15" y="30" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="5" y="30" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  <rect x="25" y="30" width="11" height="11" rx="3" fill="#D47A3A" opacity="0.4"/>
-  </g>
-
-  <!-- border -->
-  <rect width="520" height="240" fill="none" stroke="#3C2010" stroke-width="1" opacity="0.3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="230" viewBox="0 0 800 230">
+	<defs>
+		<filter id="tint" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+			<feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0"/>
+			<feComponentTransfer><feFuncR type="table" tableValues="0.08 0.22 0.47 0.88 1"/><feFuncG type="table" tableValues="0.02 0.07 0.16 0.38 0.83"/><feFuncB type="table" tableValues="0.01 0.03 0.07 0.21 0.75"/></feComponentTransfer>
+		</filter>
+		
+		<filter id="grit" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="6" stitchTiles="stitch"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  1.2 0 0 0 -0.35"/>
+		</filter>
+		<filter id="grunge" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="4"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  2.2 0 0 0 -1"/>
+		</filter>
+		<filter id="woodGrain" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.0025 0.045" numOctaves="2" seed="2"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.4 0 0 0 0.8"/>
+		</filter>
+		<filter id="paperTex" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="9"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.6 0 0 0 0.95"/>
+		</filter>
+		<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+		<filter id="tight" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter>
+		<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+		<radialGradient id="vig" cx="0.62" cy="0.5" r="0.8" gradientTransform="translate(0.62,0.5) scale(1,1.74) translate(-0.62,-0.5)">
+			<stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.38"/>
+		</radialGradient>
+		
+	</defs>
+	<g filter="url(#tint)">
+		
+	<rect width="800" height="230" fill="#3d3d3d"/>
+	<rect width="800" height="230" filter="url(#grunge)" opacity="0.08"/>
+	<g opacity="0.3">
+		<pattern id="gridMinor" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#4d4d4d" stroke-width="0.8"/></pattern>
+		<pattern id="gridMajor" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0H0V100" fill="none" stroke="#4d4d4d" stroke-width="1.4"/></pattern>
+		<rect width="800" height="230" fill="url(#gridMinor)" opacity="0.5"/>
+		<rect width="800" height="230" fill="url(#gridMajor)"/>
+	</g>
+		<clipPath id="hz"><rect x="0" y="184" width="240" height="22"/></clipPath>
+	<g clip-path="url(#hz)" fill="#757575" opacity="0.6"><path d="M-22,206 l22,-22 h20 l-22,22 Z"/><path d="M16,206 l22,-22 h20 l-22,22 Z"/><path d="M54,206 l22,-22 h20 l-22,22 Z"/><path d="M92,206 l22,-22 h20 l-22,22 Z"/><path d="M130,206 l22,-22 h20 l-22,22 Z"/><path d="M168,206 l22,-22 h20 l-22,22 Z"/><path d="M206,206 l22,-22 h20 l-22,22 Z"/><path d="M244,206 l22,-22 h20 l-22,22 Z"/></g>
+		<path d="M424,44 V236M476,44 V236M528,44 V236M580,44 V236M632,44 V236M684,44 V236M736,44 V236M788,44 V236 M424,44 H788 M424,92 H788 M424,140 H788 M424,188 H788 M424,236 H788" fill="none" stroke="#6b6b6b" stroke-width="1.4" opacity="0.6"/>
+		<g fill="#999999" opacity="0.8"><rect x="444" y="30" width="12" height="4" rx="2"/><rect x="496" y="30" width="12" height="4" rx="2"/><rect x="548" y="30" width="12" height="4" rx="2"/><rect x="600" y="30" width="12" height="4" rx="2"/><rect x="652" y="30" width="12" height="4" rx="2"/><rect x="704" y="30" width="12" height="4" rx="2"/><rect x="756" y="30" width="12" height="4" rx="2"/></g>
+		<path d="M610,61 v7 M610,68 v7 M654,61 h8 M662,61 v7 M654,75 h8 M654,68 v7 M654,68 h8 M706,61 h8 M714,61 v7 M714,68 v7 M706,75 h8 M706,68 h8 M766,61 v7 M766,68 v7 M758,61 v7 M758,68 h8 M446,109 h8 M454,116 v7 M446,123 h8 M446,109 v7 M446,116 h8 M498,109 h8 M506,116 v7 M498,123 h8 M498,116 v7 M498,109 v7 M498,116 h8 M550,109 h8 M558,109 v7 M558,116 v7 M602,109 h8 M610,109 v7 M610,116 v7 M602,123 h8 M602,116 v7 M602,109 v7 M602,116 h8 M654,109 h8 M662,109 v7 M662,116 v7 M654,123 h8 M654,109 v7 M654,116 h8 M708,109 v7 M708,116 v7 M712,109 h8 M720,109 v7 M720,116 v7 M712,123 h8 M712,116 v7 M712,109 v7 M760,109 v7 M760,116 v7 M772,109 v7 M772,116 v7 M448,157 v7 M448,164 v7 M452,157 h8 M460,157 v7 M452,171 h8 M452,164 v7 M452,164 h8 M500,157 v7 M500,164 v7 M504,157 h8 M512,157 v7 M512,164 v7 M504,171 h8 M504,164 h8 M552,157 v7 M552,164 v7 M564,157 v7 M564,164 v7 M556,157 v7 M556,164 h8 M604,157 v7 M604,164 v7 M608,157 h8 M616,164 v7 M608,171 h8 M608,157 v7 M608,164 h8 M656,157 v7 M656,164 v7 M660,157 h8 M668,164 v7 M660,171 h8 M660,164 v7 M660,157 v7 M660,164 h8 M708,157 v7 M708,164 v7 M712,157 h8 M720,157 v7 M720,164 v7 M760,157 v7 M760,164 v7 M764,157 h8 M772,157 v7 M772,164 v7 M764,171 h8 M764,164 v7 M764,157 v7 M764,164 h8 M448,205 v7 M448,212 v7 M452,205 h8 M460,205 v7 M460,212 v7 M452,219 h8 M452,205 v7 M452,212 h8 M492,205 h8 M500,205 v7 M492,219 h8 M492,212 v7 M492,212 h8 M504,205 h8 M512,205 v7 M512,212 v7 M504,219 h8 M504,212 v7 M504,205 v7 M544,205 h8 M552,205 v7 M544,219 h8 M544,212 v7 M544,212 h8 M564,205 v7 M564,212 v7 M596,205 h8 M604,205 v7 M596,219 h8 M596,212 v7 M596,212 h8 M608,205 h8 M616,205 v7 M608,219 h8 M608,212 v7 M608,212 h8 M648,205 h8 M656,205 v7 M648,219 h8 M648,212 v7 M648,212 h8 M660,205 h8 M668,205 v7 M668,212 v7 M660,219 h8 M660,212 h8 M700,205 h8 M708,205 v7 M700,219 h8 M700,212 v7 M700,212 h8 M720,205 v7 M720,212 v7 M712,205 v7 M712,212 h8 M752,205 h8 M760,205 v7 M752,219 h8 M752,212 v7 M752,212 h8 M764,205 h8 M772,212 v7 M764,219 h8 M764,205 v7 M764,212 h8 " fill="none" stroke="#a8a8a8" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+		<path d="M534,118 c-2,-18 18,-22 30,-16 c14,6 10,26 -6,30 c-12,3 -26,-2 -26,-14" fill="none" stroke="#cccccc" stroke-width="3" stroke-linecap="round"/>
+		<rect width="800" height="230" filter="url(#grit)" opacity="0.08"/>
+	</g>
+	<rect width="800" height="230" fill="url(#vig)"/>
 </svg>
