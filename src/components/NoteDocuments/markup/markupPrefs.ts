@@ -10,6 +10,7 @@ import {
 	type StampPreset,
 } from './markupTypes';
 import { SYMBOL_IDS } from './markupSymbols';
+import { isMarkupColor } from './markupCustomColor';
 
 /** How many recently used symbols the tool bar keeps within one tap. */
 export const MAX_RECENT_SYMBOLS = 8;
@@ -65,13 +66,15 @@ function readPrefs(): MarkupPrefs {
 		const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null') as Partial<MarkupPrefs> | null;
 		if (!parsed || typeof parsed !== 'object') return DEFAULT_PREFS;
 		const pick = <T,>(value: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(value as T) ? (value as T) : fallback);
+		// Colours aren't held to the palettes any more: each row has a custom slot (markupCustomColor.ts).
+		const pickColor = (value: unknown, fallback: string): string => (isMarkupColor(value) ? value : fallback);
 		return {
 			tool: pick(parsed.tool, TOOLS, DEFAULT_PREFS.tool),
-			penColor: pick(parsed.penColor, MARKUP_PEN_COLORS, DEFAULT_PREFS.penColor),
+			penColor: pickColor(parsed.penColor, DEFAULT_PREFS.penColor),
 			penWidth: pick(parsed.penWidth, MARKUP_PEN_WIDTHS, DEFAULT_PREFS.penWidth),
-			highlighterColor: pick(parsed.highlighterColor, MARKUP_HIGHLIGHTER_COLORS, DEFAULT_PREFS.highlighterColor),
+			highlighterColor: pickColor(parsed.highlighterColor, DEFAULT_PREFS.highlighterColor),
 			highlighterWidth: pick(parsed.highlighterWidth, MARKUP_HIGHLIGHTER_WIDTHS, DEFAULT_PREFS.highlighterWidth),
-			textColor: pick(parsed.textColor, MARKUP_PEN_COLORS, DEFAULT_PREFS.textColor),
+			textColor: pickColor(parsed.textColor, DEFAULT_PREFS.textColor),
 			textSize: pick(parsed.textSize, MARKUP_TEXT_SIZES, DEFAULT_PREFS.textSize),
 			cloudShape: pick(parsed.cloudShape, CLOUD_SHAPES, DEFAULT_PREFS.cloudShape),
 			stampPreset: pick(parsed.stampPreset, STAMP_PRESETS, DEFAULT_PREFS.stampPreset),
@@ -79,7 +82,7 @@ function readPrefs(): MarkupPrefs {
 			recentSymbols: Array.isArray(parsed.recentSymbols)
 				? parsed.recentSymbols.filter((id): id is string => SYMBOL_IDS.includes(id as string)).slice(0, MAX_RECENT_SYMBOLS)
 				: [],
-			commentColor: pick(parsed.commentColor, MARKUP_PEN_COLORS, DEFAULT_PREFS.commentColor),
+			commentColor: pickColor(parsed.commentColor, DEFAULT_PREFS.commentColor),
 		};
 	} catch {
 		return DEFAULT_PREFS;

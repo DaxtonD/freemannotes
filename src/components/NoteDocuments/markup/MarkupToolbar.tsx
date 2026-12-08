@@ -39,6 +39,7 @@ import { MarkupLayerMenu } from './MarkupLayerMenu';
 import type { MarkupLayerEntry } from './useMarkupLayers';
 import layerStyles from './MarkupLayers.module.css';
 import { SymbolGlyph, symbolById, symbolName, type SymbolDefinition } from './markupSymbols';
+import { CustomColorSwatch } from './CustomColorSwatch';
 import styles from './Markup.module.css';
 
 type IconKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'cloudRect' | 'cloudFreeform' | 'callout' | 'move' | 'measureLength' | 'measurePath' | 'measureArea';
@@ -409,6 +410,15 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 						title={`${t('documents.markupColor')} ${index + 1}`}
 					/>
 				))}
+				<CustomColorSwatch
+					t={t}
+					slot={family === 'highlighter' ? 'highlighter' : 'pen'}
+					value={styleControls.color}
+					palette={colors}
+					onPick={(color) => props.onStyleChange({ color })}
+					className={styles.swatch}
+					activeClassName={styles.swatchActive}
+				/>
 			</div>,
 		);
 		if (sizes.length > 0) {

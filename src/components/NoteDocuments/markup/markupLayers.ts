@@ -30,7 +30,7 @@ export type MarkupLayerDef = {
 	id: string;
 	/** As typed. Empty only for the base layer, which then shows its translated default name. */
 	name: string;
-	/** One of MARKUP_PEN_COLORS. Making the layer active switches the pen to it. */
+	/** A `#rrggbb`: one of MARKUP_PEN_COLORS or a custom one. Making the layer active switches the pen to it. */
 	color?: string;
 	/** Drawing order: higher is drawn on top. Ties are broken by id so every device agrees. */
 	order: number;

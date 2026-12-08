@@ -16,7 +16,8 @@ import {
 	type ResolvedLayerView,
 } from './markupLayers';
 import type { PdfMarkup } from './markupStore';
-import { createMarkupId, MARKUP_PEN_COLORS, type Markup } from './markupTypes';
+import { createMarkupId, type Markup } from './markupTypes';
+import { isMarkupColor } from './markupCustomColor';
 import { useMarkupLayerView } from './useMarkupLayerView';
 
 // Everything the PDF viewer needs to know about layers, in one place so PdfViewer.tsx only wires it
@@ -143,7 +144,8 @@ export function useMarkupLayers(args: {
 
 	const switchPen = (layerId: string): void => {
 		const color = latest.current.layers.find((layer) => layer.id === layerId)?.color;
-		if (color && (MARKUP_PEN_COLORS as readonly string[]).includes(color)) latest.current.onPenColor(color);
+		// Any colour a pen can take, custom ones included (markupCustomColor.ts).
+		if (isMarkupColor(color)) latest.current.onPenColor(color);
 	};
 
 	const activate = React.useCallback((layerId: string): void => {

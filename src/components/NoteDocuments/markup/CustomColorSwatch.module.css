@@ -1,0 +1,48 @@
+/* The custom slot in a row of colour swatches (CustomColorSwatch.tsx). */
+
+.wrap {
+	position: relative;
+	display: inline-flex;
+	flex: 0 0 auto;
+}
+
+.custom {
+	position: relative;
+}
+
+/* Marks it as the custom one, whatever colour it's holding. */
+.custom::after {
+	content: '';
+	position: absolute;
+	right: -4px;
+	bottom: -4px;
+	width: 11px;
+	height: 11px;
+	box-sizing: border-box;
+	border-radius: 50%;
+	border: 1.5px solid var(--color-surface);
+	background: conic-gradient(#e02424, #ff8a00, #facc15, #0e9f6e, #1c64f2, #9333ea, #e02424);
+	pointer-events: none;
+}
+
+/* Nothing picked yet: the whole swatch is the rainbow, and the badge would just repeat it. */
+.rainbow {
+	background: conic-gradient(#e02424, #ff8a00, #facc15, #0e9f6e, #1c64f2, #9333ea, #e02424);
+}
+
+.rainbow::after {
+	display: none;
+}
+
+/* The picker opens from here, so it's on the swatch, but nobody can see or tap it. */
+.input {
+	position: absolute;
+	left: 50%;
+	bottom: 0;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	border: 0;
+	opacity: 0;
+	pointer-events: none;
+}

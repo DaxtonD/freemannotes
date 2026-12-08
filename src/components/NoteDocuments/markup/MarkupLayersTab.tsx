@@ -15,6 +15,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { BASE_LAYER_ID, LAYER_TRADE_SETS, MAX_LAYER_NAME_LENGTH, MIN_LAYER_OPACITY, layerDisplayName, type MarkupLayerDef } from './markupLayers';
 import { MARKUP_PEN_COLORS } from './markupTypes';
+import { CustomColorSwatch } from './CustomColorSwatch';
 import type { MarkupLayersController } from './useMarkupLayers';
 import styles from './MarkupLayers.module.css';
 
@@ -187,6 +188,16 @@ function LayerRow(props: RowProps): React.JSX.Element {
 								title={`${t('documents.markupLayerColor')} ${index + 1}`}
 							/>
 						))}
+						{/* Any colour at all: some trades have their own, bright yellow for lighting and so on. */}
+						<CustomColorSwatch
+							t={t}
+							slot="layer"
+							value={layer.color}
+							palette={MARKUP_PEN_COLORS}
+							onPick={(color) => controller.recolor(layer.id, color)}
+							className={styles.swatch}
+							activeClassName={styles.swatchActive}
+						/>
 					</div>
 					<div className={styles.optionButtons}>
 						<button type="button" className={styles.optionButton} disabled={props.isTop} onClick={() => controller.move(layer.id, 'up')}>
