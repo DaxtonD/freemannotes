@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="240" viewBox="0 0 1000 240">
+	<defs>
+		<filter id="tint" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+			<feColorMatrix type="matrix" values="0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0.3 0.59 0.11 0 0  0 0 0 1 0"/>
+			<feComponentTransfer><feFuncR type="table" tableValues="0.09 0.24 0.49 0.91 1"/><feFuncG type="table" tableValues="0.02 0.06 0.14 0.38 0.84"/><feFuncB type="table" tableValues="0.05 0.13 0.27 0.56 0.89"/></feComponentTransfer>
+		</filter>
+		
+		<filter id="grit" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="6" stitchTiles="stitch"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  1.2 0 0 0 -0.35"/>
+		</filter>
+		<filter id="grunge" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="3" seed="4"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  2.2 0 0 0 -1"/>
+		</filter>
+		<filter id="woodGrain" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.0025 0.045" numOctaves="2" seed="2"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.4 0 0 0 0.8"/>
+		</filter>
+		<filter id="paperTex" x="0" y="0" width="100%" height="100%">
+			<feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="9"/>
+			<feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.6 0 0 0 0.95"/>
+		</filter>
+		<filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+		<filter id="tight" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.5"/></filter>
+		<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+		<radialGradient id="vig" cx="0.62" cy="0.5" r="0.8" gradientTransform="translate(0.62,0.5) scale(1,2.08) translate(-0.62,-0.5)">
+			<stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.38"/>
+		</radialGradient>
+		
+	</defs>
+	<g filter="url(#tint)">
+		
+	<rect width="1000" height="240" fill="#3d3d3d"/>
+	<rect width="1000" height="240" filter="url(#grunge)" opacity="0.1"/>
+		<g transform="translate(880,120)"><g transform="translate(0,40) scale(0.45)">
+		<g transform="translate(10,12)" opacity="0.6" filter="url(#soft)"><rect x="-78" y="-132" width="156" height="132" fill="#080808"/></g>
+		<rect x="-70" y="-106" width="140" height="106" fill="#616161"/>
+		<rect x="-70" y="-106" width="22.400000000000002" height="106" fill="#999999" opacity="0.35"/>
+		<rect x="50.4" y="-106" width="19.6" height="106" fill="#3d3d3d" opacity="0.5"/>
+		<rect x="-78" y="-132" width="156" height="26" rx="3" fill="#707070"/>
+		<rect x="-78" y="-110" width="156" height="4" fill="#3d3d3d" opacity="0.6"/>
+		<rect x="-12" y="-132" width="24" height="132" fill="#b3b3b3"/>
+		<rect x="-12" y="-132" width="7" height="132" fill="#dbdbdb" opacity="0.5"/>
+		<g transform="translate(0,-132)">
+			<path d="M0,0 C-20,-34 -62,-36 -56,-10 C-52,6 -20,4 0,0 Z" fill="#b3b3b3"/>
+			<path d="M0,0 C20,-34 62,-36 56,-10 C52,6 20,4 0,0 Z" fill="#b3b3b3"/>
+			<path d="M-8,-2 C-24,-22 -46,-24 -44,-10" fill="none" stroke="#808080" stroke-width="3" opacity="0.6"/>
+			<path d="M8,-2 C24,-22 46,-24 44,-10" fill="none" stroke="#808080" stroke-width="3" opacity="0.6"/>
+			<path d="M-4,2 L-20,26 L-12,24 L-8,32 Z M4,2 L20,26 L12,24 L8,32 Z" fill="#808080"/>
+			<ellipse cx="0" cy="-2" rx="11" ry="9" fill="#dbdbdb"/>
+		</g></g></g>
+		<rect width="1000" height="240" filter="url(#grit)" opacity="0.08"/>
+	</g>
+	<rect width="1000" height="240" fill="url(#vig)"/>
+</svg>
