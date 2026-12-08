@@ -13,7 +13,7 @@
 	min-height: 0;
 	overflow-y: auto;
 	/* A sheet's scroller keeps its scroll to itself, or a drag that runs out of panel scrolls the
-	   page behind it (CLAUDE.md "Scroll Lock"). */
+	   page behind it. Every scroller inside a modal or sheet in this app carries the same rule. */
 	overscroll-behavior: contain;
 	touch-action: pan-y;
 	display: flex;

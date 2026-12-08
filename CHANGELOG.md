@@ -2,6 +2,26 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.32.0 - 2026-12-08
+
+The electrician's release, the morning after: what it felt like to actually use it on a real set of drawings, and what got fixed once it had been.
+
+### Added
+
+- **Lining up an overlay walks you through it now.** On a phone, the Layers panel sat over the sheet on a dimmed backdrop, so the first tap on the page closed the panel, took the step-by-step instructions with it, and didn't even count as a pick. You were halfway through something with no idea what. Now the panel gets out of the way on its own, and a card at the bottom of the screen walks you through it: A and B on the overlay, then where each one goes on the sheet. Undo and Cancel are within thumb reach, and every pick gets a labelled mark on the sheet, with a dashed line showing where it'll move to. Put B right on top of A and it's refused on the spot, instead of after the fourth tap when it quietly started over. Pinching to zoom in never drops a point by accident. On desktop the sheet shows a crosshair instead of the grab hand that looked like it wanted dragging; a click picks, a drag still pans.
+- **Overlays are set up in private, then added to the layers.** Picking a page to overlay starts it straight away (the second "Overlay" button is gone), as a draft only you can see while you line it up and nudge it. So nobody else watches a half-aligned mechanical sheet slide around their screen, Cancel leaves no trace, and **Add to layers** puts it in as one step of undo instead of forty. Overlays then sit in the Layers list under Base, which is where they're drawn, with an eye, a fade slider and a menu for tint, **Line up and adjust** and remove. Adjusting one works on a copy until you **Save**.
+
+  The setup gets the whole Layers tab to itself, because it used to be a few rows squashed under the overlay's name with arrows that didn't line up with their own labels. Now it has a full-width Line up button, a proper arrow pad, Turn and Stretch rows, and a **Fine / Coarse** switch. The ten-times step used to be Shift-click only, and a phone has no Shift key. Moving an overlay an inch on a phone took 72 taps. We're not proud of that one.
+- **Custom colours.** "Some people are picky: they need bright yellow for lighting." Every colour row in the markup tool bar (pen, text, comments, symbols, highlighter) and the layer colour swatches now ends in a custom slot. It's a rainbow until you pick something, then it holds the last custom colour that row used on this device. Tap it to use it, tap it again to change it. A layer in a custom colour switches the pen to it like any other, so a yellow Lighting layer draws yellow. Fair warning: pale yellow on white paper is faint. That's physics, not us.
+- **Symbols ride under the mouse, and Space turns them.** With the symbol tool out, the shape you've picked follows the pointer as a faint preview, and a click puts it down exactly as shown. A quick tap of Space turns it 90°. Holding Space and dragging is still the hand tool, because a press with a drag in it was a pan and only one without is a turn. With the select tool, the same tap turns the symbol you're dragging (pick it up, turn it, put it down) or the selected one. On a phone, which has no mouse to carry a preview, the tool bar has a **Turn** button and its symbols turn with it: set which way round, then every tap places it that way.
+
+### Infrastructure
+
+- Two new PDF journeys: `e2e/pdf-custom-colors.spec.ts` and `e2e/pdf-symbol-placing.spec.ts`. The symbol one includes the Space-hold pan, Space with the Turn button still focused (one turn, not two), and turning mid-drag. `e2e/pdf-sheet-overlays.spec.ts` now covers the walk-through, the marks, the too-close refusal, drag-to-pan while picking, Esc, Fine/Coarse, Cancel and Save.
+- The new overlay and symbol logic went into new files under `markup/` (`useOverlayAlign`, `useOverlaySetup`, `useSymbolPlacement` and friends) instead of `PdfViewer.tsx`, which only grew by the 79 lines it takes to wire them in.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.31.0 - 2026-12-08
 
 The electrician's release. Engineered drawings route the plumbing and the ductwork and then leave the electrical blank, which is your problem now. The way to plan around it used to be pasting the other trades' sheets into Visio at half opacity and drawing boxes by hand. This is that, inside the PDF viewer, without Visio.

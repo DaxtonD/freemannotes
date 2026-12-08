@@ -1067,6 +1067,17 @@ The rules live in `markup/markupSheets.ts` and `markup/markupOverlays.ts` (plain
 - **B too close to A is refused on the spot** (`MIN_SPREAD_PX` on screen) instead of producing a meaningless angle after the fourth tap.
 - The card reports its own height as `--pdf-guide-room`, and the pages add it to their bottom padding (only the bottom, so pinch maths is untouched). That means nothing on the last sheet can be stuck behind the card.
 
+## PDF Markup: Custom Colours and Placing Symbols
+
+**Colours are any `#rrggbb`**, not just the palette (`markup/markupCustomColor.ts`, `isMarkupColor`). The palettes in `markupTypes.ts` are what the swatches offer; nothing else should treat them as an allow-list. The saved prefs and the "layer becomes active, so the pen switches to its colour" path both used to, and quietly reset custom colours to red. `CustomColorSwatch` is the one custom slot per row: it remembers the last custom colour per row on this device (`freemannotes.markupCustomColors.v1`), and applies the picker's colour on the native `change` event, not React's `onChange` (`input`). Otherwise every drag inside the picker is a shared edit and an undo step.
+
+**Placing symbols** is `markup/useSymbolPlacement.ts`. It holds:
+- the next symbol's rotation;
+- the preview under the mouse, a second draft store drawn at half opacity and built by the same `newSymbol` the click uses, so they can't disagree;
+- the Space handling.
+
+Space is already the hold-to-pan key in markup mode (`spaceHeldRef`), so **a Space press is a turn only if no pointer went down while it was held**, decided on keyup. That keyup calls `preventDefault`, because a toolbar button that still has focus would otherwise be clicked by the same Space. With the select tool, the tap turns a symbol mid-drag through `rotateDragRef`, which the drawing hook fills in, or else the selected symbol. Phones get the toolbar's Turn button instead. Press-and-hold-to-place was ruled out, because it fights one-finger scrolling.
+
 ## PDF Viewer: Drawing Pages
 
 `pdfPageRenderer.ts` gives each viewer one render queue and one keeper, shared by its pages. Pinned by `tests/pdf-page-renderer.test.js`.
