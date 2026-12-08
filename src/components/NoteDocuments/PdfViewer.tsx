@@ -64,6 +64,10 @@ import {
 	type BlankPaper,
 	type Sheet,
 } from './markup/markupSheets';
+import { alignByTwoPoints, applyMatrix, fitMatrix, invert, OVERLAY_TINTS, overlayOpacity, type Point } from './markup/markupOverlays';
+import { SheetOverlaysSection } from './markup/SheetOverlaysSection';
+import { SheetOverlayLayer, type VisibleOverlay } from './markup/SheetOverlayLayer';
+import { useOverlayView } from './markup/useOverlayView';
 import { createMarkupId, stampDefinition, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupTool, type TypedMarkup } from './markup/markupTypes';
 import { useMarkupDrawing, type MarkupStampChoice, type MarqueeRect, type PolyControls } from './markup/useMarkupDrawing';
 import { resolveKnownUserById } from '../../core/userIdentityCache';
@@ -150,6 +154,7 @@ const EMPTY_SEARCH: SearchState = { needle: '', matches: [], searchedPages: 0, h
 const NO_MARKUP_IDS: ReadonlySet<string> = new Set();
 const NO_MARKUPS: readonly Markup[] = [];
 const NO_SHEETS: readonly Sheet[] = [];
+const NO_OVERLAYS: readonly VisibleOverlay[] = [];
 
 /**
  * Graph paper for a blank page, as CSS: quarter-inch squares (in page units, so they zoom with the
@@ -247,6 +252,8 @@ type PdfPageProps = {
 	pdfPage: number | null;
 	/** A blank page's paper. */
 	paper: BlankPaper | null;
+	/** Other pages of this PDF laid over this one, that this device shows (markupOverlays.ts). */
+	overlays: readonly VisibleOverlay[];
 	cssWidth: number;
 	cssHeight: number;
 	shouldRender: boolean;
@@ -578,6 +585,14 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			data-blank-page={pdfPage === null ? (props.paper ?? 'plain') : undefined}
 		>
 			{!drawn && pdfPage !== null ? <span className={styles.pagePlaceholder}>{pdfPage}</span> : null}
+			<SheetOverlayLayer
+				pdf={pdf}
+				overlays={props.overlays}
+				cssWidth={cssWidth}
+				pageWidth={props.pageWidth}
+				shouldRender={shouldRender}
+				renderer={renderer}
+			/>
 			{showContent && props.highlights ? props.highlights.map((highlight) => highlight.rects.map((rect, rectIndex) => (
 				<span
 					key={`${highlight.index}:${rectIndex}`}
@@ -2261,6 +2276,80 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	// on no layer and always stay.
 	const markupsByPageRef = React.useRef(new Map<number, readonly Markup[]>());
 	const { knownLayerIds, visibleLayerIds } = markupLayers;
+	// Sheet overlays: shared placement, this device's fade and hide.
+	const overlayView = useOverlayView(authUserId, markupVersionId);
+	const visibleOverlaysByPage = React.useMemo(() => {
+		const grouped = new Map<number, VisibleOverlay[]>();
+		if (load.status !== 'ready') return grouped;
+		for (const overlay of markup.overlays) {
+			if (overlayView.view.hidden.has(overlay.id)) continue;
+			const sourceSize = load.pageSizes[overlay.sourcePage - 1];
+			if (!sourceSize) continue;
+			const list = grouped.get(overlay.page) ?? [];
+			list.push({ overlay, opacity: overlayOpacity(overlayView.view, overlay.id), sourceSize });
+			grouped.set(overlay.page, list);
+		}
+		return grouped;
+	}, [load, markup.overlays, overlayView.view]);
+
+	// Two-point alignment: two taps on the overlay (read in its own units), then the two places on
+	// the sheet they belong (in the sheet's). Four taps and it snaps into place.
+	const [overlayAlign, setOverlayAlign] = React.useState<{ id: string; from: Point[]; to: Point[] } | null>(null);
+	const overlayAlignRef = React.useRef(overlayAlign);
+	overlayAlignRef.current = overlayAlign;
+	const { putOverlay, removeOverlay } = markup;
+	const overlaysRef = React.useRef(markup.overlays);
+	overlaysRef.current = markup.overlays;
+	React.useEffect(() => {
+		const scroller = scrollerRef.current;
+		if (!scroller || !overlayAlign) return undefined;
+		let press: { id: number; x: number; y: number } | null = null;
+		const onPointerDown = (event: PointerEvent): void => {
+			if (!(event.target as Element | null)?.closest?.('[data-pdf-page]')) return;
+			// Ours, not the drawing tools': a tap here picks a point.
+			event.stopPropagation();
+			press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+		};
+		const onPointerUp = (event: PointerEvent): void => {
+			if (!press || press.id !== event.pointerId) return;
+			event.stopPropagation();
+			const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10;
+			press = null;
+			if (moved) return; // a scroll, not a pick
+			const current = overlayAlignRef.current;
+			const overlay = overlaysRef.current.find((entry) => entry.id === current?.id);
+			const host = (document.elementFromPoint(event.clientX, event.clientY) as Element | null)?.closest<HTMLElement>('[data-pdf-page]');
+			if (!current || !overlay || !host || Number(host.dataset.pdfPage) !== overlay.page) return;
+			const size = pageSizesRef.current.get(overlay.page);
+			const rect = host.getBoundingClientRect();
+			if (!size || rect.width <= 0) return;
+			const point = { x: ((event.clientX - rect.left) / rect.width) * size.width, y: ((event.clientY - rect.top) / rect.height) * size.height };
+			if (current.from.length < 2) {
+				setOverlayAlign({ ...current, from: [...current.from, applyMatrix(invert(overlay.matrix), point)] });
+				return;
+			}
+			const to = [...current.to, point];
+			if (to.length < 2) {
+				setOverlayAlign({ ...current, to });
+				return;
+			}
+			const matrix = alignByTwoPoints(current.from[0], current.from[1], to[0], to[1]);
+			// Two picks on the same spot say nothing about scale or angle: start the picking over.
+			if (!matrix) {
+				setOverlayAlign({ id: current.id, from: [], to: [] });
+				return;
+			}
+			putOverlay({ ...overlay, matrix });
+			setOverlayAlign(null);
+		};
+		scroller.addEventListener('pointerdown', onPointerDown, true);
+		scroller.addEventListener('pointerup', onPointerUp, true);
+		return () => {
+			scroller.removeEventListener('pointerdown', onPointerDown, true);
+			scroller.removeEventListener('pointerup', onPointerUp, true);
+		};
+	}, [overlayAlign, putOverlay]);
+
 	const markupsByPage = React.useMemo(() => {
 		const grouped = new Map<number, Markup[]>();
 		for (const item of markup.items) {
@@ -2976,6 +3065,10 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		: openCommentMarkup
 			? { markup: openCommentMarkup, isNew: false }
 			: null;
+	const currentSheet = sheets[currentPage - 1] ?? null;
+	const overlaySources = load.status === 'ready'
+		? load.pageSizes.map((_size, index) => ({ pdfPage: index + 1, position: pageLabelByPage.get(index + 1) ?? index + 1, name: markup.pageNames.get(index + 1) ?? '' }))
+		: [];
 	const markupPanel = markupPanelOpen && load.status === 'ready' ? (
 		<MarkupPanel
 			variant={isCoarsePointer ? 'sheet' : 'side'}
@@ -3005,7 +3098,41 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			pageScales={markup.pageScales}
 			noScaleLabel={noScaleLabel}
 			pageLabels={pageLabelByPage}
-			layersTab={<MarkupLayersTab t={t} canEdit={canMarkup} layers={markupLayers} />}
+			layersTab={(
+				<>
+					<MarkupLayersTab t={t} canEdit={canMarkup} layers={markupLayers} />
+					<SheetOverlaysSection
+						t={t}
+						canEdit={canMarkup}
+						sheet={currentSheet ? { page: currentSheet.page, position: currentPage, width: currentSheet.width, height: currentSheet.height, pdfPage: currentSheet.pdfPage } : null}
+						sources={overlaySources}
+						overlays={currentSheet ? markup.overlays.filter((overlay) => overlay.page === currentSheet.page) : []}
+						view={overlayView.view}
+						onSetHidden={overlayView.setHidden}
+						onSetOpacity={overlayView.setOpacity}
+						onAdd={(sourcePage) => {
+							const sourceSize = load.pageSizes[sourcePage - 1];
+							if (!currentSheet || !sourceSize) return;
+							putOverlay({
+								id: createMarkupId(),
+								page: currentSheet.page,
+								sourcePage,
+								matrix: fitMatrix(sourceSize, currentSheet),
+								// Tinted from the start, so it reads apart from the sheet's own linework.
+								tint: OVERLAY_TINTS[0],
+								createdAt: Date.now(),
+							});
+						}}
+						onChange={putOverlay}
+						onRemove={(id) => {
+							if (overlayAlign?.id === id) setOverlayAlign(null);
+							removeOverlay(id);
+						}}
+						aligning={overlayAlign ? { id: overlayAlign.id, picked: overlayAlign.from.length + overlayAlign.to.length } : null}
+						onAlign={(id) => setOverlayAlign(id ? { id, from: [], to: [] } : null)}
+					/>
+				</>
+			)}
 		/>
 	) : null;
 	const showMarkupListButton = load.status === 'ready' && (canMarkup || markup.items.length > 0);
@@ -3372,6 +3499,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 										pageNumber={sheet.page}
 										pdfPage={sheet.pdfPage}
 										paper={sheet.blank ? sheet.blank.paper : null}
+										overlays={visibleOverlaysByPage.get(sheet.page) ?? NO_OVERLAYS}
 										cssWidth={pageCssWidth}
 										cssHeight={layout.heights[index]}
 										shouldRender={index >= renderFrom && index <= renderTo}

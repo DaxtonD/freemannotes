@@ -840,3 +840,30 @@
 	stroke-width: 1;
 	stroke-dasharray: 3 3;
 }
+
+/* Sheet overlays (SheetOverlayLayer.tsx): above the page's own picture, under every markup layer.
+   The group multiplies onto the page (the page isolates, so that is all it blends with), and each
+   overlay multiplies onto the ones under it, so a second overlay's white paper can't hide the
+   first one's lines. Clipped to the sheet: an overlay slid half off it shouldn't spill out. */
+.overlayLayer {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	pointer-events: none;
+	overflow: hidden;
+	mix-blend-mode: multiply;
+}
+
+.overlayHolder {
+	position: absolute;
+	left: 0;
+	top: 0;
+	transform-origin: 0 0;
+	mix-blend-mode: multiply;
+}
+
+.overlayCanvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
