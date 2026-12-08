@@ -40,6 +40,11 @@ export function RenameAttachmentDialog(props: RenameAttachmentDialogProps) {
 	const [value, setValue] = React.useState(props.initialName);
 	const [error, setError] = React.useState<string | null>(null);
 	const inputRef = React.useRef<HTMLInputElement | null>(null);
+	// Whether the press that ends in a click began on the backdrop itself. A browser sends a click
+	// to whatever holds both ends of the press, so a drag-select that starts in the field and lets
+	// go over the backdrop arrives as a click ON the backdrop. Only a press that started there too
+	// means "close".
+	const pressStartedOnBackdropRef = React.useRef(false);
 	useBodyScrollLock(true);
 
 	React.useEffect(() => {
@@ -80,11 +85,18 @@ export function RenameAttachmentDialog(props: RenameAttachmentDialogProps) {
 	return createPortal(
 		<div
 			className={styles.backdrop}
+			// The editor's desktop attachments flyout closes on any press outside itself except in
+			// things marked as belonging to it, which this dialog does.
+			data-note-editor-overlay="true"
 			onClick={(event) => {
 				event.stopPropagation();
-				if (event.target === event.currentTarget) onClose();
+				if (event.target === event.currentTarget && pressStartedOnBackdropRef.current) onClose();
+				pressStartedOnBackdropRef.current = false;
 			}}
-			onPointerDown={stop}
+			onPointerDown={(event) => {
+				pressStartedOnBackdropRef.current = event.target === event.currentTarget;
+				event.stopPropagation();
+			}}
 			onMouseDown={stop}
 			onTouchStart={stop}
 			onTouchEnd={stop}
