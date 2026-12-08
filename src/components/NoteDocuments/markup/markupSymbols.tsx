@@ -21,22 +21,38 @@ export type SymbolPart =
 	| { type: 'path'; d: string; fill?: boolean }
 	| { type: 'text'; x: number; y: number; size: number; text: string };
 
-export type SymbolCategory = 'electrical' | 'plumbing' | 'hvac' | 'network' | 'fire' | 'general' | 'flowchart';
+export type SymbolCategory = 'electrical' | 'boxes' | 'plumbing' | 'hvac' | 'network' | 'fire' | 'general' | 'flowchart';
 
 export type SymbolDefinition = {
 	id: string;
 	category: SymbolCategory;
 	nameKey: string;
+	/**
+	 * A size dropped into the name's {size}, for families that share one name ("{size} box, front").
+	 * Trade shorthand, the same in every language.
+	 */
+	nameSize?: string;
 	/** Extra English words to search by (the translated name is always searched too). */
 	tags: string;
 	w: number;
 	h: number;
 	stroke: number;
 	parts: readonly SymbolPart[];
+	/**
+	 * Its real size in inches. Placed on a sheet with a scale, it goes down at exactly that size,
+	 * which is the point of a box symbol: will a 6×6 fit between those two ducts or not.
+	 */
+	real?: { w: number; h: number };
+	/**
+	 * A run rather than a thing: dragged to length (strut channel), `thickness` real inches across.
+	 * Placed as a StrutMarkup, not a SymbolMarkup; the parts above are only its library picture.
+	 */
+	run?: { thickness: number };
 };
 
 export const SYMBOL_CATEGORIES: ReadonlyArray<{ id: SymbolCategory; labelKey: string }> = [
 	{ id: 'electrical', labelKey: 'documents.symbolCategoryElectrical' },
+	{ id: 'boxes', labelKey: 'documents.symbolCategoryBoxes' },
 	{ id: 'plumbing', labelKey: 'documents.symbolCategoryPlumbing' },
 	{ id: 'hvac', labelKey: 'documents.symbolCategoryHvac' },
 	{ id: 'network', labelKey: 'documents.symbolCategoryNetwork' },
@@ -72,6 +88,55 @@ function S(
 	};
 }
 
+// ── Boxes & strut ──
+//
+// Plain outlines at their real size, no detail: on a sheet with a scale they're exactly as big as
+// the box or channel, which is what you're checking when you place one. Drawn ten units to the
+// inch, with a 0.2" line, so every one of them (and every strut run, see STRUT_STROKE_INCHES) is
+// drawn with the same pen however big it is.
+const UNITS_PER_INCH = 10;
+/** The outline of a box or a strut run, in real inches. */
+export const BOX_STROKE_INCHES = 0.2;
+// Strut channel is 1-5/8" across its open face whichever depth it is.
+const STRUT_FACE_INCHES = 1.625;
+
+function box(id: string, size: string, w: number, h: number, tags: string, view: 'Front' | 'Top'): SymbolDefinition {
+	const boxW = w * UNITS_PER_INCH;
+	const boxH = h * UNITS_PER_INCH;
+	return {
+		...S(id, 'boxes', `${tags} junction box j-box jbox device box ${view.toLowerCase()} ${size}`, [R(0, 0, boxW, boxH)], {
+			w: boxW,
+			h: boxH,
+			stroke: BOX_STROKE_INCHES * UNITS_PER_INCH,
+		}),
+		nameKey: `documents.symbolBox${view}`,
+		nameSize: size,
+		real: { w, h },
+	};
+}
+
+// Face (W × H) from the front, W × depth from above.
+const boxPair = (key: string, size: string, w: number, h: number, depth: number, tags = ''): SymbolDefinition[] => [
+	box(`box${key}Front`, size, w, h, tags, 'Front'),
+	box(`box${key}Top`, size, w, depth, tags, 'Top'),
+];
+
+function strut(id: string, size: string, thickness: number, view: 'Front' | 'Top'): SymbolDefinition {
+	// The library picture: a short length of it, at its own proportions.
+	const length = 8 * UNITS_PER_INCH;
+	const across = thickness * UNITS_PER_INCH;
+	return {
+		...S(id, 'boxes', `strut unistrut channel run ${view.toLowerCase()} ${size}`, [R(0, 0, length, across)], {
+			w: length,
+			h: across,
+			stroke: BOX_STROKE_INCHES * UNITS_PER_INCH,
+		}),
+		nameKey: `documents.symbolStrut${view}`,
+		nameSize: size,
+		run: { thickness },
+	};
+}
+
 // A circle with letters in it: half the plan symbols on earth.
 const lettered = (text: string, size = 30, r = 32): SymbolPart[] => [C(50, 50, r), T(50, 50, size, text)];
 const duplex = (cx: number): SymbolPart[] => [C(cx, 50, 28), L(cx - 14, 14, cx - 14, 86), L(cx + 14, 14, cx + 14, 86)];
@@ -101,6 +166,22 @@ export const SYMBOLS: readonly SymbolDefinition[] = [
 	S('motor', 'electrical', 'motor', lettered('M', 36)),
 	S('transformer', 'electrical', 'transformer xfmr', [R(4, 4, 112, 52, 4), T(60, 30, 24, 'XFMR')], { w: 120, h: 60 }),
 	S('homeRun', 'electrical', 'home run circuit wire panel', [L(8, 30, 98, 30), G('112,30 92,18 92,42', true), L(36, 16, 44, 44), L(52, 16, 60, 44)], { w: 120, h: 60 }),
+
+	// ── Boxes & strut (true size on a scaled sheet) ──
+	...boxPair('4x4x1_5', '4×4×1-1/2', 4, 4, 1.5, 'square'),
+	...boxPair('4x4x2_125', '4×4×2-1/8', 4, 4, 2.125, 'square deep'),
+	...boxPair('6x6x4', '6×6×4', 6, 6, 4, 'pull box'),
+	...boxPair('6x6x6', '6×6×6', 6, 6, 6, 'pull box'),
+	...boxPair('8x8x4', '8×8×4', 8, 8, 4, 'pull box'),
+	...boxPair('8x8x6', '8×8×6', 8, 8, 6, 'pull box'),
+	...boxPair('10x10x4', '10×10×4', 10, 10, 4, 'pull box'),
+	...boxPair('12x12x4', '12×12×4', 12, 12, 4, 'pull box'),
+	...boxPair('16x16x4', '16×16×4', 16, 16, 4, 'pull box'),
+	// Front shows the open face, 1-5/8" on both depths; from above you see the depth.
+	strut('strut1Front', '1"', STRUT_FACE_INCHES, 'Front'),
+	strut('strut1Top', '1"', 1, 'Top'),
+	strut('strut158Front', '1-5/8"', STRUT_FACE_INCHES, 'Front'),
+	strut('strut158Top', '1-5/8"', 1.625, 'Top'),
 
 	// ── Plumbing ──
 	S('floorDrain', 'plumbing', 'floor drain fd', lettered('FD', 28)),
@@ -188,6 +269,20 @@ export const SYMBOL_IDS: readonly string[] = SYMBOLS.map((definition) => definit
 
 export function symbolById(id: string): SymbolDefinition | null {
 	return byId.get(id) ?? null;
+}
+
+/** What to call a symbol: its translated name, with the size filled in for the sized families. */
+export function symbolName(definition: SymbolDefinition, t: (key: string) => string): string {
+	const name = t(definition.nameKey);
+	return definition.nameSize ? name.replace('{size}', definition.nameSize) : name;
+}
+
+/**
+ * Page units per real inch on a sheet with this scale. realPerUnit is real inches per page unit
+ * on an imperial scale and real millimetres per page unit on a metric one.
+ */
+export function pageUnitsPerRealInch(scale: { system: 'imperial' | 'metric'; realPerUnit: number }): number {
+	return scale.system === 'imperial' ? 1 / scale.realPerUnit : 25.4 / scale.realPerUnit;
 }
 
 const MARKUP_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";

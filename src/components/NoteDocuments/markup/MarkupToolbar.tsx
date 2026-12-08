@@ -38,7 +38,7 @@ import { MarkupSymbolLibrary } from './MarkupSymbolLibrary';
 import { MarkupLayerMenu } from './MarkupLayerMenu';
 import type { MarkupLayerEntry } from './useMarkupLayers';
 import layerStyles from './MarkupLayers.module.css';
-import { SymbolGlyph, symbolById, type SymbolDefinition } from './markupSymbols';
+import { SymbolGlyph, symbolById, symbolName, type SymbolDefinition } from './markupSymbols';
 import styles from './Markup.module.css';
 
 type IconKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'cloudRect' | 'cloudFreeform' | 'callout' | 'move' | 'measureLength' | 'measurePath' | 'measureArea';
@@ -351,8 +351,8 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 						className={`${styles.tool}${definition.id === props.symbolId ? ` ${styles.toolActive}` : ''}`}
 						onClick={() => props.onSymbolChange(definition.id)}
 						aria-pressed={definition.id === props.symbolId}
-						aria-label={t(definition.nameKey)}
-						title={t(definition.nameKey)}
+						aria-label={symbolName(definition, t)}
+						title={symbolName(definition, t)}
 					>
 						<SymbolGlyph definition={definition} size={24} />
 					</button>

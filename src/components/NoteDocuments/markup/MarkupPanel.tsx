@@ -2,9 +2,9 @@ import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowLeft, faCheck, faMagnifyingGlass, faPlus, faRotateLeft, faTrashCan, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { markupFooterText, stampMainText } from './markupGeometry';
-import { SymbolGlyph, symbolById } from './markupSymbols';
+import { SymbolGlyph, symbolById, symbolName } from './markupSymbols';
 import { formatMeasure } from './markupMeasure';
-import type { CommentMarkup, Markup, MarkupReply, PageScale } from './markupTypes';
+import type { CommentMarkup, Markup, MarkupReply, PageScale, StrutMarkup } from './markupTypes';
 import styles from './MarkupPanel.module.css';
 
 // The markup panel, beside the pages on desktop and a sheet on phones. Two tabs:
@@ -27,7 +27,7 @@ const FILTERS: ReadonlyArray<{ id: Filter; labelKey: string; test: (markup: Mark
 	{ id: 'all', labelKey: 'documents.markupFilterAll', test: () => true },
 	{ id: 'comments', labelKey: 'documents.markupFilterComments', test: (markup) => markup.kind === 'comment' },
 	{ id: 'stamps', labelKey: 'documents.markupFilterStamps', test: (markup) => markup.kind === 'stamp' },
-	{ id: 'symbols', labelKey: 'documents.markupFilterSymbols', test: (markup) => markup.kind === 'symbol' },
+	{ id: 'symbols', labelKey: 'documents.markupFilterSymbols', test: (markup) => markup.kind === 'symbol' || markup.kind === 'strut' },
 	{ id: 'text', labelKey: 'documents.markupFilterText', test: (markup) => markup.kind === 'text' || markup.kind === 'callout' },
 	{
 		id: 'shapes',
@@ -50,6 +50,7 @@ const KIND_LABEL_KEYS: Record<Markup['kind'], string> = {
 	callout: 'documents.markupCallout',
 	stamp: 'documents.markupStamp',
 	symbol: 'documents.markupSymbol',
+	strut: 'documents.markupSymbol',
 	comment: 'documents.markupComment',
 	measure: 'documents.markupMeasurement',
 };
@@ -62,9 +63,10 @@ function markupTitle(markup: Markup, t: Translate): string {
 			return markup.text.trim() || t('documents.markupCommentEmpty');
 		case 'stamp':
 			return stampMainText(markup);
-		case 'symbol': {
+		case 'symbol':
+		case 'strut': {
 			const definition = symbolById(markup.symbol);
-			return definition ? t(definition.nameKey) : t('documents.markupSymbol');
+			return definition ? symbolName(definition, t) : t('documents.markupSymbol');
 		}
 		case 'text':
 		case 'callout':
@@ -74,6 +76,15 @@ function markupTitle(markup: Markup, t: Translate): string {
 		default:
 			return t(KIND_LABEL_KEYS[markup.kind]);
 	}
+}
+
+/** How long a strut run is, read at its page's scale the same way a length measurement would be. */
+function strutLength(markup: StrutMarkup, scale: PageScale | null, noScale: string): string {
+	return formatMeasure(
+		{ ...markup, kind: 'measure', mode: 'length', points: [markup.x1, markup.y1, markup.x2, markup.y2] },
+		scale,
+		noScale,
+	);
 }
 
 function markupAuthorName(markup: Markup): string {
@@ -108,7 +119,7 @@ function RowIcon(props: { markup: Markup }): React.JSX.Element {
 	if (markup.kind === 'comment') {
 		return <span className={styles.rowPin} style={{ background: markup.color }}>{markup.number}</span>;
 	}
-	if (markup.kind === 'symbol') {
+	if (markup.kind === 'symbol' || markup.kind === 'strut') {
 		const definition = symbolById(markup.symbol);
 		if (definition) {
 			return (
@@ -486,10 +497,16 @@ function CommentsTab(props: MarkupPanelProps & { comments: readonly CommentMarku
 
 function AllMarkupTab(props: MarkupPanelProps & { openCount: number }): React.JSX.Element {
 	const { t, items } = props;
-	// A measurement's title is its reading ("12'-6 1/2"", "124 sq ft"), at its page's scale.
-	const title = (item: Markup): string => (item.kind === 'measure'
-		? formatMeasure(item, props.pageScales.get(item.page) ?? null, props.noScaleLabel)
-		: markupTitle(item, t));
+	// A measurement's title is its reading ("12'-6 1/2"", "124 sq ft"), at its page's scale. A strut
+	// run says how long it is too, which is half of why you draw one: what to cut.
+	const title = (item: Markup): string => {
+		if (item.kind === 'measure') return formatMeasure(item, props.pageScales.get(item.page) ?? null, props.noScaleLabel);
+		if (item.kind === 'strut') {
+			const scale = props.pageScales.get(item.page) ?? null;
+			return scale ? `${markupTitle(item, t)} · ${strutLength(item, scale, props.noScaleLabel)}` : markupTitle(item, t);
+		}
+		return markupTitle(item, t);
+	};
 	const [listState, setListState] = React.useState<ListState>(rememberedListState);
 	const update = (patch: Partial<ListState>): void => {
 		setListState((current) => {
@@ -505,7 +522,7 @@ function AllMarkupTab(props: MarkupPanelProps & { openCount: number }): React.JS
 	const counts = React.useMemo(() => {
 		const tally = new Map<string, number>();
 		for (const item of items) {
-			if (item.kind !== 'symbol' && item.kind !== 'stamp') continue;
+			if (item.kind !== 'symbol' && item.kind !== 'strut' && item.kind !== 'stamp') continue;
 			const label = item.kind === 'stamp' ? item.label : markupTitle(item, t);
 			tally.set(label, (tally.get(label) ?? 0) + 1);
 		}

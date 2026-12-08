@@ -16,6 +16,7 @@ import {
 	roundUnit,
 	simplifyPoints,
 	snapSegmentEnd,
+	snapStrutEnd,
 	squareBoxEnd,
 	stampMainText,
 	stampWidthFor,
@@ -25,7 +26,7 @@ import {
 } from './markupGeometry';
 import type { CloudShape } from './markupPrefs';
 import type { MarkupDraftStore } from './markupStore';
-import { symbolById } from './markupSymbols';
+import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSymbols';
 import {
 	createMarkupId,
 	stampDefinition,
@@ -36,8 +37,10 @@ import {
 	type MarkupAuthor,
 	type MeasureMarkup,
 	type MarkupTool,
+	type PageScale,
 	type StampMarkup,
 	type StampPreset,
+	type StrutMarkup,
 	type SymbolMarkup,
 	type TextMarkup,
 	type TypedMarkup,
@@ -101,6 +104,11 @@ const CALLOUT_DRAG_PX = 12;
 const DEFAULT_CALLOUT_WIDTH_UNITS = 160;
 // On-screen size of the first symbol on a document; after that each new one matches the last used.
 const SYMBOL_SIZE_PX = 32;
+// A box or strut on a sheet with no scale has no true size to go by, so a 4" box comes out at the
+// symbol size above and the rest in proportion to it: a 16x16 is still four times a 4x4.
+const UNSCALED_REFERENCE_INCHES = 4;
+// A strut run put down with a tap instead of a drag: two feet of it, level, to stretch from there.
+const STRUT_TAP_LENGTH_INCHES = 24;
 
 type PageSize = { width: number; height: number };
 
@@ -125,6 +133,8 @@ type Stroke = {
 	unitsPerPx: number;
 	shift: boolean;
 	erased: Set<string>;
+	/** Set when the symbol tool is dragging out a strut run, sized when the press started. */
+	strut?: { symbol: string; thickness: number; width: number; tapLength: number };
 };
 
 type PageTarget = { host: HTMLElement; page: number; size: PageSize };
@@ -210,6 +220,8 @@ type UseMarkupDrawingOptions = {
 	stamp: MarkupStampChoice;
 	/** Library id of the symbol the Symbol tool places. */
 	symbolId: string;
+	/** Each page's scale, so boxes and strut go down at their real size where there is one. */
+	pageScales: ReadonlyMap<number, PageScale>;
 	/** Signed on callouts and stamps. */
 	author: MarkupAuthor | null;
 	pageSizes: readonly PageSize[];
@@ -336,9 +348,34 @@ function buildMarkup(stroke: Stroke, id: string, final: boolean, author: MarkupA
 		}
 		case 'callout':
 			return placeCallout(stroke, id, author);
+		case 'symbol':
+			if (stroke.strut) return buildStrut(stroke, stroke.strut, base, final);
+			return { ...base, kind: 'ink', points: stroke.points.slice() };
 		default:
 			return { ...base, kind: 'ink', points: stroke.points.slice(), highlighter: stroke.tool === 'highlighter' };
 	}
+}
+
+/**
+ * A strut run from where the press started to where the pointer is, snapped level or plumb when
+ * it's nearly there. Let go without dragging and it's a tap: a two-foot run, level, centred on it.
+ */
+function buildStrut(
+	stroke: Stroke,
+	run: NonNullable<Stroke['strut']>,
+	base: { id: string; page: number; color: string; width: number; createdAt: number; updatedAt: number },
+	final: boolean,
+): StrutMarkup {
+	let x1 = stroke.startX;
+	const y1 = stroke.startY;
+	let { x: x2, y: y2 } = snapStrutEnd(stroke.startX, stroke.startY, stroke.lastX, stroke.lastY, stroke.shift);
+	if (final && Math.hypot(x2 - x1, y2 - y1) < MIN_SHAPE_PX * stroke.unitsPerPx) {
+		const length = Math.min(run.tapLength, stroke.size.width);
+		x1 = roundUnit(clamp(stroke.startX - length / 2, 0, Math.max(0, stroke.size.width - length)));
+		x2 = roundUnit(x1 + length);
+		y2 = y1;
+	}
+	return { ...base, kind: 'strut', width: run.width, x1, y1, x2, y2, thickness: run.thickness, symbol: run.symbol };
 }
 
 function isWorthKeeping(markup: Markup, unitsPerPx: number): boolean {
@@ -420,21 +457,59 @@ function newStamp(point: PagePoint, choice: MarkupStampChoice, author: MarkupAut
 	};
 }
 
-function newSymbol(point: PagePoint, symbolId: string, color: string, items: readonly Markup[]): SymbolMarkup | null {
-	const definition = symbolById(symbolId);
-	if (!definition) return null;
-	// Same size as the symbol most recently placed or resized, so a row of receptacles matches.
-	let size = SYMBOL_SIZE_PX * point.unitsPerPx;
+/**
+ * Page units per real inch for a box or a strut run going on this page. A sheet with a scale says
+ * exactly. One without can't, so: whatever the newest box or strut on this page was drawn at (resize
+ * one and the next ones follow it), or failing that, a 4" box at the usual symbol size.
+ */
+function unitsPerRealInch(page: number, unitsPerPx: number, items: readonly Markup[], scale: PageScale | null): number {
+	if (scale) return pageUnitsPerRealInch(scale);
 	let newest = -Infinity;
+	let found = 0;
 	for (const item of items) {
-		if (item.kind === 'symbol' && item.updatedAt > newest) {
-			newest = item.updatedAt;
-			size = Math.max(item.w, item.h);
+		if (item.page !== page || item.updatedAt <= newest) continue;
+		if (item.kind === 'symbol') {
+			const real = symbolById(item.symbol)?.real;
+			if (real && real.w > 0) {
+				newest = item.updatedAt;
+				found = item.w / real.w;
+			}
+		} else if (item.kind === 'strut') {
+			const run = symbolById(item.symbol)?.run;
+			if (run && run.thickness > 0) {
+				newest = item.updatedAt;
+				found = item.thickness / run.thickness;
+			}
 		}
 	}
-	const scale = size / Math.max(definition.w, definition.h);
-	const w = roundUnit(definition.w * scale);
-	const h = roundUnit(definition.h * scale);
+	return found > 0 ? found : (SYMBOL_SIZE_PX * unitsPerPx) / UNSCALED_REFERENCE_INCHES;
+}
+
+function newSymbol(point: PagePoint, symbolId: string, color: string, items: readonly Markup[], scale: PageScale | null): SymbolMarkup | null {
+	const definition = symbolById(symbolId);
+	if (!definition || definition.run) return null;
+	let w: number;
+	let h: number;
+	if (definition.real) {
+		// Boxes go down at their real size (see unitsPerRealInch for a sheet with no scale).
+		const perInch = unitsPerRealInch(point.page, point.unitsPerPx, items, scale);
+		w = roundUnit(definition.real.w * perInch);
+		h = roundUnit(definition.real.h * perInch);
+	} else {
+		// Same size as the symbol most recently placed or resized, so a row of receptacles matches.
+		// Boxes don't count: a true-size 4x4 is a few units across and would shrink the next receptacle.
+		let size = SYMBOL_SIZE_PX * point.unitsPerPx;
+		let newest = -Infinity;
+		for (const item of items) {
+			if (item.kind === 'symbol' && item.updatedAt > newest && !symbolById(item.symbol)?.real) {
+				newest = item.updatedAt;
+				size = Math.max(item.w, item.h);
+			}
+		}
+		const fit = size / Math.max(definition.w, definition.h);
+		w = roundUnit(definition.w * fit);
+		h = roundUnit(definition.h * fit);
+	}
 	const now = Date.now();
 	return {
 		id: createMarkupId(),
@@ -696,7 +771,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				}
 				case 'symbol': {
 					// One tap, one symbol; the tool stays on for the next one.
-					const symbol = newSymbol(point, current.symbolId, current.style.color, current.items);
+					const symbol = newSymbol(point, current.symbolId, current.style.color, current.items, current.pageScales.get(point.page) ?? null);
 					if (symbol) current.onCommit(symbol);
 					return;
 				}
@@ -917,7 +992,20 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				return;
 			}
 			if (!point) return;
-			if (TAP_TOOLS.has(tool)) {
+			// Strut is in the symbol library but dragged to length, so it draws like a line, not a tap.
+			const runDefinition = tool === 'symbol' ? symbolById(latest.current.symbolId) : null;
+			const strut = runDefinition?.run
+				? (() => {
+					const perInch = unitsPerRealInch(point.page, point.unitsPerPx, latest.current.items, latest.current.pageScales.get(point.page) ?? null);
+					return {
+						symbol: runDefinition.id,
+						thickness: roundUnit(runDefinition.run.thickness * perInch),
+						width: roundUnit(BOX_STROKE_INCHES * perInch),
+						tapLength: STRUT_TAP_LENGTH_INCHES * perInch,
+					};
+				})()
+				: undefined;
+			if (TAP_TOOLS.has(tool) && !strut) {
 				// Text, stamps, symbols and comments go down on release, as a tap. A press that turns into
 				// a swipe is a scroll instead (the browser takes it over and cancels this pointer), so one
 				// finger still flicks through the pages with these tools. Placing on release also stops a
@@ -973,6 +1061,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				unitsPerPx: point.unitsPerPx,
 				shift: event.shiftKey,
 				erased: new Set(),
+				strut,
 			};
 			if (tool === 'eraser') eraseAlong(point.x, point.y, point.x, point.y);
 			else scheduleDraft();
@@ -1273,4 +1362,14 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			delete scroller.dataset.spacePan;
 		};
 	}, [draftStore, scrollerRef, tool]);
+
+	// The symbol tool is a tap tool, so one finger scrolls the page with it (PdfViewer.module.css).
+	// Not while a strut is picked: that's dragged out, so the finger has to draw. Runs after the
+	// effect above, which sets the plain tool name.
+	const drawsRun = tool === 'symbol' && Boolean(symbolById(options.symbolId)?.run);
+	React.useEffect(() => {
+		const scroller = scrollerRef.current;
+		if (!scroller || tool !== 'symbol') return;
+		scroller.dataset.markupTool = drawsRun ? 'strut' : 'symbol';
+	}, [drawsRun, scrollerRef, tool]);
 }

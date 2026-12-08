@@ -13,6 +13,7 @@ import {
 	STAMP_LAYOUT,
 	stampMainText,
 	stampWidestLine,
+	strutOutline,
 } from './markupGeometry';
 import {
 	formatMeasure,
@@ -122,6 +123,9 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 			);
 		case 'line':
 			return <line x1={markup.x1} y1={markup.y1} x2={markup.x2} y2={markup.y2} {...stroke} />;
+		case 'strut':
+			// Square corners: it's a length of steel, not a pen stroke.
+			return <path d={pointsPath(strutOutline(markup), true)} {...stroke} strokeLinejoin="miter" />;
 		case 'arrow': {
 			const arrow = arrowGeometry(markup.x1, markup.y1, markup.x2, markup.y2, markup.width);
 			return (
@@ -485,7 +489,7 @@ export function MarkupSelectionLayer(props: { markup: Markup; pageWidth: number;
 	const bounds = markupBounds(markup);
 	const pad = 4 * unitsPerPx;
 	const radius = 5.5 * unitsPerPx;
-	const segment = markup.kind === 'line' || markup.kind === 'arrow' || markup.kind === 'move';
+	const segment = markup.kind === 'line' || markup.kind === 'arrow' || markup.kind === 'move' || markup.kind === 'strut';
 	// Handle positions come back already turned to match a rotated symbol (see markupHandles) — the
 	// dashed outline has to turn with them, or the box would visibly disagree with its own handles.
 	const rotation = markup.kind === 'symbol' ? markup.rotation : 0;

@@ -1,4 +1,4 @@
-import type { CalloutMarkup, CloudMarkup, Markup, MarkupAuthor, StampMarkup, SymbolMarkup } from './markupTypes';
+import type { CalloutMarkup, CloudMarkup, Markup, MarkupAuthor, StampMarkup, StrutMarkup, SymbolMarkup } from './markupTypes';
 
 export type MarkupBounds = { x: number; y: number; w: number; h: number };
 /** `v0`, `v1`…: a point of a measurement, dragged on its own. */
@@ -143,6 +143,40 @@ export function snapSegmentEnd(ax: number, ay: number, bx: number, by: number): 
 	const step = Math.PI / 4;
 	const angle = Math.round(Math.atan2(by - ay, bx - ax) / step) * step;
 	return { x: roundUnit(ax + Math.cos(angle) * length), y: roundUnit(ay + Math.sin(angle) * length) };
+}
+
+/**
+ * A strut run's end while it's dragged: within this many degrees of level or plumb it snaps there.
+ * Strut goes up square to the building almost every time, and a finger can't draw dead level.
+ * Shift snaps to 45 degrees on top of that, like a line.
+ */
+const STRUT_SNAP_DEGREES = 4;
+
+export function snapStrutEnd(ax: number, ay: number, bx: number, by: number, shift: boolean): { x: number; y: number } {
+	if (shift) return snapSegmentEnd(ax, ay, bx, by);
+	const angle = Math.atan2(by - ay, bx - ax);
+	const quarter = Math.PI / 2;
+	const nearest = Math.round(angle / quarter) * quarter;
+	if (Math.abs(angle - nearest) > (STRUT_SNAP_DEGREES * Math.PI) / 180) return { x: roundUnit(bx), y: roundUnit(by) };
+	const length = Math.hypot(bx - ax, by - ay);
+	return { x: roundUnit(ax + Math.cos(nearest) * length), y: roundUnit(ay + Math.sin(nearest) * length) };
+}
+
+/** The four corners of a strut run's band, flat [x0, y0, …], going round. */
+export function strutOutline(strut: Pick<StrutMarkup, 'x1' | 'y1' | 'x2' | 'y2' | 'thickness'>): number[] {
+	const length = Math.hypot(strut.x2 - strut.x1, strut.y2 - strut.y1);
+	// A zero-length run (mid-drag) still has a direction so it draws as a sliver, not NaN.
+	const ux = length > 0 ? (strut.x2 - strut.x1) / length : 1;
+	const uy = length > 0 ? (strut.y2 - strut.y1) / length : 0;
+	const half = strut.thickness / 2;
+	const nx = -uy * half;
+	const ny = ux * half;
+	return [
+		strut.x1 + nx, strut.y1 + ny,
+		strut.x2 + nx, strut.y2 + ny,
+		strut.x2 - nx, strut.y2 - ny,
+		strut.x1 - nx, strut.y1 - ny,
+	].map(roundUnit);
 }
 
 /** Shift while drawing a rectangle or ellipse: keep it square / round. */
@@ -339,6 +373,9 @@ export function hitTestMarkup(markup: Markup, px: number, py: number, tolerance:
 		case 'move':
 			return distanceToSegment(px, py, markup.x1, markup.y1, markup.x2, markup.y2) <= reach
 				|| (markup.kind === 'move' && Math.hypot(px - markup.x1, py - markup.y1) <= moveMarkerRadius(markup.width) + reach);
+		case 'strut':
+			// Solid, like a stamp: anywhere on the band counts, it's often only a few units across.
+			return distanceToSegment(px, py, markup.x1, markup.y1, markup.x2, markup.y2) <= reach + markup.thickness / 2;
 		case 'rect': {
 			const { x, y, w, h } = markup;
 			return distanceToSegment(px, py, x, y, x + w, y) <= reach
@@ -422,6 +459,8 @@ export function markupBounds(markup: Markup): MarkupBounds {
 		}
 		case 'cloud':
 			return padBounds(pointExtents(markup.points), markup.arc * CLOUD_BULGE + markup.width / 2);
+		case 'strut':
+			return padBounds(pointExtents(strutOutline(markup)), markup.width / 2);
 		case 'comment':
 			return { x: markup.x, y: markup.y, w: 0, h: 0 };
 		case 'callout': {
@@ -467,6 +506,7 @@ export function translateMarkup<T extends Markup>(markup: T, dx: number, dy: num
 		case 'line':
 		case 'arrow':
 		case 'move':
+		case 'strut':
 			return { ...markup, x1: roundUnit(markup.x1 + dx), y1: roundUnit(markup.y1 + dy), x2: roundUnit(markup.x2 + dx), y2: roundUnit(markup.y2 + dy) };
 		case 'callout':
 			return { ...markup, tipX: roundUnit(markup.tipX + dx), tipY: roundUnit(markup.tipY + dy), x: roundUnit(markup.x + dx), y: roundUnit(markup.y + dy) };
@@ -577,6 +617,7 @@ export function markupHandles(markup: Markup, unitsPerPx = 1): Array<{ handle: M
 		case 'line':
 		case 'arrow':
 		case 'move':
+		case 'strut':
 			return [
 				{ handle: 'start', x: markup.x1, y: markup.y1 },
 				{ handle: 'end', x: markup.x2, y: markup.y2 },
@@ -652,6 +693,15 @@ export function resizeMarkup(original: Markup, handle: MarkupHandle, px: number,
 				return { ...original, x1: point.x, y1: point.y };
 			}
 			const point = shift ? snapSegmentEnd(original.x1, original.y1, px, py) : { x: roundUnit(px), y: roundUnit(py) };
+			return { ...original, x2: point.x, y2: point.y };
+		}
+		case 'strut': {
+			// Stretched by its ends, same as it was drawn: thickness stays, level and plumb still snap.
+			if (handle === 'start') {
+				const point = snapStrutEnd(original.x2, original.y2, px, py, shift);
+				return { ...original, x1: point.x, y1: point.y };
+			}
+			const point = snapStrutEnd(original.x1, original.y1, px, py, shift);
 			return { ...original, x2: point.x, y2: point.y };
 		}
 		case 'text':

@@ -142,6 +142,23 @@ export type SymbolMarkup = MarkupBase & {
 };
 
 /**
+ * A run of strut channel, dragged to length: a band `thickness` page units across, centred on the
+ * line from (x1, y1) to (x2, y2). Any angle, and stretched by its two ends like a line, so the
+ * thickness never changes when the length does (a symbol box scales both ways, which is wrong for
+ * this). `width` is its outline, stored rather than derived so rendering and export just use it.
+ */
+export type StrutMarkup = MarkupBase & {
+	kind: 'strut';
+	x1: number;
+	y1: number;
+	x2: number;
+	y2: number;
+	thickness: number;
+	/** Library id (strut158Top…), for its name. One this version doesn't know still draws. */
+	symbol: string;
+};
+
+/**
  * A comment pin. The pin keeps the same size on screen at any zoom, so only its point is stored.
  * Numbers come from a counter in the document and only ever go up, so "comment 4" never changes
  * meaning when comment 3 is deleted.
@@ -197,7 +214,7 @@ export type MeasureMarkup = MarkupBase & {
 	points: number[];
 };
 
-export type Markup = InkMarkup | SegmentMarkup | BoxMarkup | CloudMarkup | TextMarkup | CalloutMarkup | StampMarkup | SymbolMarkup | CommentMarkup | MeasureMarkup;
+export type Markup = InkMarkup | SegmentMarkup | BoxMarkup | CloudMarkup | TextMarkup | CalloutMarkup | StampMarkup | SymbolMarkup | StrutMarkup | CommentMarkup | MeasureMarkup;
 
 /** Markups that are typed into after they're placed. */
 export type TypedMarkup = TextMarkup | CalloutMarkup | StampMarkup;
@@ -300,6 +317,12 @@ export function isMarkup(value: unknown): value is Markup {
 				&& symbol.w > 0
 				&& symbol.h > 0
 				&& [0, 90, 180, 270].includes(symbol.rotation);
+		}
+		case 'strut': {
+			const strut = candidate as StrutMarkup;
+			return typeof strut.symbol === 'string'
+				&& [strut.x1, strut.y1, strut.x2, strut.y2, strut.thickness].every(isNumber)
+				&& strut.thickness > 0;
 		}
 		case 'comment': {
 			const comment = candidate as CommentMarkup;

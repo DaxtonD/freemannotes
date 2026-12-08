@@ -2126,6 +2126,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		cloudShape: markupPrefs.cloudShape,
 		stamp: stampChoice,
 		symbolId: markupPrefs.symbolId,
+		pageScales: markup.pageScales,
 		onPlaceComment: placeComment,
 		onOpenComment: openCommentFromPin,
 		author: markupAuthor,
@@ -2788,7 +2789,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (selectedMarkup) {
 			if (selectedMarkup.kind === 'text' || selectedMarkup.kind === 'callout') {
 				styleControls = { family: 'text', color: selectedMarkup.color, size: selectedMarkup.fontSize };
-			} else if (selectedMarkup.kind === 'stamp' || selectedMarkup.kind === 'symbol' || selectedMarkup.kind === 'comment') {
+			} else if (selectedMarkup.kind === 'stamp' || selectedMarkup.kind === 'symbol' || selectedMarkup.kind === 'strut' || selectedMarkup.kind === 'comment') {
 				styleControls = { family: 'colors', color: selectedMarkup.color, size: 0 };
 			} else {
 				styleControls = {
@@ -2821,7 +2822,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 					// Keep the stored height roughly right until it's next edited and re-measured.
 					next.h = roundUnit((selectedMarkup.h * patch.size) / selectedMarkup.fontSize);
 					if (next.kind === 'callout') next.width = calloutStrokeWidth(patch.size);
-				} else if (next.kind !== 'text' && next.kind !== 'callout' && next.kind !== 'stamp' && next.kind !== 'symbol' && next.kind !== 'comment') {
+				} else if (next.kind !== 'text' && next.kind !== 'callout' && next.kind !== 'stamp' && next.kind !== 'symbol' && next.kind !== 'strut' && next.kind !== 'comment') {
 					next.width = patch.size;
 				}
 			}

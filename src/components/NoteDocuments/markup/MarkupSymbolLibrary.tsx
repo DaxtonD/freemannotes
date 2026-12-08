@@ -1,7 +1,7 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faMagnifyingGlass, faXmark } from '@fortawesome/free-solid-svg-icons';
-import { SYMBOL_CATEGORIES, SYMBOLS, SymbolGlyph, type SymbolCategory, type SymbolDefinition } from './markupSymbols';
+import { SYMBOL_CATEGORIES, SYMBOLS, SymbolGlyph, symbolName, type SymbolCategory, type SymbolDefinition } from './markupSymbols';
 import styles from './Markup.module.css';
 
 // The symbol library panel: search, category chips, and a grid of symbols grouped by category.
@@ -54,12 +54,12 @@ export function MarkupSymbolLibrary(props: MarkupSymbolLibraryProps): React.JSX.
 	const searching = words.length > 0;
 	const matches = SYMBOLS.filter((definition) => {
 		if (!searching) return category === 'all' || definition.category === category;
-		const haystack = fold(`${t(definition.nameKey)} ${definition.tags}`);
+		const haystack = fold(`${symbolName(definition, t)} ${definition.tags}`);
 		return words.every((word) => haystack.includes(word));
 	});
 
 	const tile = (definition: SymbolDefinition): React.JSX.Element => {
-		const name = t(definition.nameKey);
+		const name = symbolName(definition, t);
 		const active = definition.id === props.selectedId;
 		return (
 			<button
