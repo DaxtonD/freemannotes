@@ -35,6 +35,13 @@ function clipboard(c, tf, { w, h, rows, k = 1, rowGap = 48, firstRow = 62, check
 	</g>`;
 }
 
+// small pencil, tip at 0,0, body along +x (~120 long)
+const pencil = (c) => `
+	<g transform="translate(6,9)" opacity="${c.shadowOp}" filter="url(#tight)"><path d="M0,0 L22,-8 H120 V8 H22 Z" fill="${g(c.shadow)}"/></g>
+	<path d="M0,0 L22,-8 V8 Z" fill="${g(c.paper)}"/><path d="M0,0 L7,-2.6 V2.6 Z" fill="${g(c.ink)}"/>
+	<rect x="22" y="-8" width="86" height="16" fill="${g(c.metalDark)}"/><rect x="22" y="-8" width="86" height="5" fill="${g(c.metal)}" opacity="0.6"/>
+	<rect x="108" y="-8.5" width="10" height="17" fill="${g(c.metal)}"/><path d="M118,-8.5 H124 Q128,-8.5 128,0 Q128,8.5 124,8.5 H118 Z" fill="${g(c.box)}"/>`;
+
 export default {
 	name: 'checklist',
 	ramp: {
@@ -58,5 +65,6 @@ export default {
 		${hazard(c, 0, 184, 240, 22)}
 		${clipboard(c, 'translate(604,46) rotate(3)', { w: 320, h: 300, rows: 4, checked: 4 })}`,
 	// whole clipboard, ~84px tall incl. clip, centred on the anchor
-	icon: (c) => clipboard(c, 'translate(0,-34) rotate(3) scale(0.185)', { w: 300, h: 400, rows: 3, k: 1.9, rowGap: 104, firstRow: 96, checked: 2 }),
+	icon: (c) => `${clipboard(c, 'translate(-6,-36) rotate(3) scale(0.185)', { w: 300, h: 400, rows: 4, k: 1.7, rowGap: 80, firstRow: 84, checked: 3 })}
+		<g transform="translate(6,40) rotate(-56) scale(0.62)">${pencil(c)}</g>`,
 };

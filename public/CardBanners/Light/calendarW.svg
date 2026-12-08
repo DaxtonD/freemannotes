@@ -39,12 +39,15 @@
 		<rect width="1000" height="240" fill="url(#gridMinor)" opacity="0.5"/>
 		<rect width="1000" height="240" fill="url(#gridMajor)"/>
 	</g>
-		<g transform="translate(880,120)"><g transform="translate(0,-2) scale(0.84)">
-		<rect x="-46" y="-30" width="92" height="76" rx="8" transform="translate(5,8)" fill="#737373" opacity="0.4" filter="url(#tight)"/>
-		<rect x="-46" y="-30" width="92" height="76" rx="8" fill="#fafafa"/>
-		<path d="M-46,-12 V-22 a8,8 0 0 1 8,-8 h76 a8,8 0 0 1 8,8 V-12 Z" fill="#999999"/>
-		<rect x="-36" y="-2" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="-17" y="-2" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="2" y="-2" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="21" y="-2" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="-36" y="13" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="-17" y="13" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="2" y="13" width="14" height="11" rx="2" fill="#808080"/><rect x="21" y="13" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="-36" y="28" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="-17" y="28" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="2" y="28" width="14" height="11" rx="2" fill="#dbdbdb"/><rect x="21" y="28" width="14" height="11" rx="2" fill="#dbdbdb"/>
-		<rect x="-26" y="-42" width="8" height="22" rx="4" fill="#6b6b6b"/><rect x="18" y="-42" width="8" height="22" rx="4" fill="#6b6b6b"/></g></g>
+		<g transform="translate(880,120)"><g transform="translate(0,-2) scale(0.9)">
+		<path d="M-37,-32 H37 Q44,-32 44,-25 V30 L28,46 H-37 Q-44,46 -44,39 V-25 Q-44,-32 -37,-32 Z" transform="translate(5,8)" fill="#737373" opacity="0.4" filter="url(#tight)"/>
+		<path d="M-37,-32 H37 Q44,-32 44,-25 V30 L28,46 H-37 Q-44,46 -44,39 V-25 Q-44,-32 -37,-32 Z" fill="#fafafa"/>
+		<path d="M-44,-14 V-25 Q-44,-32 -37,-32 H37 Q44,-32 44,-25 V-14 Z" fill="#999999"/>
+		<path d="M44,30 L28,46 L31,33 Z" fill="#dbdbdb"/>
+		<circle cx="-22" cy="-23" r="3.5" fill="#666666"/><circle cx="22" cy="-23" r="3.5" fill="#666666"/>
+		<rect x="-25" y="-42" width="6" height="20" rx="3" fill="#6b6b6b"/><rect x="19" y="-42" width="6" height="20" rx="3" fill="#6b6b6b"/>
+		<path d="M-18.5,-9 h15 M-3.5,-9 v13 M-18.5,17 h15 M-18.5,4 v13 M-18.5,4 h15 M3.5,-9 h15 M18.5,4 v13 M3.5,17 h15 M3.5,-9 v13 M3.5,4 h15" fill="none" stroke="#666666" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+		<rect x="-37" y="26" width="8" height="7" rx="1.5" fill="#dbdbdb"/><rect x="-26" y="26" width="8" height="7" rx="1.5" fill="#dbdbdb"/><rect x="-15" y="26" width="8" height="7" rx="1.5" fill="#dbdbdb"/><rect x="-4" y="26" width="8" height="7" rx="1.5" fill="#808080"/><rect x="7" y="26" width="8" height="7" rx="1.5" fill="#dbdbdb"/><rect x="18" y="26" width="8" height="7" rx="1.5" fill="#dbdbdb"/><rect x="29" y="26" width="8" height="7" rx="1.5" fill="#dbdbdb"/></g></g>
 		<rect width="1000" height="240" filter="url(#grit)" opacity="0.08"/>
 	</g>
 	<rect width="1000" height="240" fill="url(#vig)"/>

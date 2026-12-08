@@ -43,7 +43,7 @@ export default {
 		light: {
 			bg: 0.9, hazard: 0.66, hazardOp: 0.6, rule: 0.72, shadow: 0.45, shadowOp: 0.4,
 			bottle: 0.62, bottleHi: 0.82, label: 0.92, labelInk: 0.5, cap: 0.48, head: 0.4,
-			towel: 0.94, towelLo: 0.5, towelHi: 0.98, core: 0.56, dimple: 0.84,
+			towel: 0.76, towelLo: 0.46, towelHi: 0.86, core: 0.5, dimple: 0.7,
 		},
 	},
 	defs: (c) => `<pattern id="emboss" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="1.8" fill="${g(c.dimple)}"/></pattern>`,
@@ -53,5 +53,7 @@ export default {
 		<g transform="translate(736,40) scale(1.18,1)">${towel(c)}</g>
 		<g transform="translate(556,252) scale(1.25)">${spray(c)}</g>
 		<g transform="translate(652,256) scale(0.95)">${spray(c)}</g>`,
-	icon: (c) => `<g transform="translate(2,40) scale(0.38)">${spray(c)}</g>`,
+	icon: (c) => `
+		<g transform="translate(20,-30) scale(0.34,0.26)">${towel(c)}</g>
+		<g transform="translate(-10,38) scale(0.38)">${spray(c)}</g>`,
 };

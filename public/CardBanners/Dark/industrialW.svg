@@ -37,7 +37,32 @@
 		
 	<rect width="1000" height="240" fill="#404040"/>
 	<rect width="1000" height="240" filter="url(#grunge)" opacity="0.1"/>
-		<g transform="translate(880,120)"><rect x="-880" y="-120" width="1000" height="240" filter="url(#brushed)" opacity="0.5"/></g>
+		<g transform="translate(880,120)">
+		<rect x="-44" y="18" width="88" height="18" transform="translate(4,6)" fill="#0a0a0a" opacity="0.6" filter="url(#tight)"/>
+		
+	<rect x="-4.5" y="-4" width="9" height="24" fill="#666666"/>
+	<rect x="-3.2399999999999998" y="-4" width="1.8" height="24" fill="#949494" opacity="0.7"/>
+	<rect x="2.16" y="-4" width="2.34" height="24" fill="#424242" opacity="0.8"/>
+		
+	<rect x="-44" y="18" width="88" height="18" fill="#666666"/>
+	<rect x="-44" y="20.16" width="88" height="3.2399999999999998" fill="#949494" opacity="0.7"/>
+	<rect x="-44" y="31.32" width="88" height="4.68" fill="#424242" opacity="0.8"/>
+		
+	<rect x="-39" y="9" width="14" height="36" rx="3" fill="#575757"/>
+	<rect x="-39" y="9" width="4" height="36" rx="2" fill="#949494" opacity="0.5"/>
+	<circle cx="-32" cy="15" r="2.6" fill="#999999"/><circle cx="-32" cy="39" r="2.6" fill="#999999"/>
+	<rect x="25" y="9" width="14" height="36" rx="3" fill="#575757"/>
+	<rect x="25" y="9" width="4" height="36" rx="2" fill="#949494" opacity="0.5"/>
+	<circle cx="32" cy="15" r="2.6" fill="#999999"/><circle cx="32" cy="39" r="2.6" fill="#999999"/>
+		<g transform="translate(0,-12)">
+		<circle r="28" transform="translate(6,8)" fill="#0a0a0a" opacity="0.6" filter="url(#tight)"/>
+		<circle r="26" fill="#4d4d4d"/>
+		<circle r="21.84" fill="#a8a8a8"/>
+		<path d="M-16.12,-6.24 A17.16,17.16 0 0 1 -3.12,-17.16" fill="none" stroke="#dbdbdb" stroke-width="3" opacity="0.7"/>
+		<path d="M-10.66,10.66 L-13.97,13.97 M-16.32,5.3 L-18.79,6.11 M-16.95,-2.68 L-19.52,-3.09 M-13.88,-10.09 L-15.99,-11.61 M-7.79,-15.29 L-8.97,-17.61 M0,-15.08 L0,-19.76 M7.79,-15.29 L8.97,-17.61 M13.88,-10.09 L15.99,-11.61 M16.95,-2.68 L19.52,-3.09 M16.32,5.3 L18.79,6.11 M10.66,10.66 L13.97,13.97 " stroke="#3d3d3d" stroke-width="2.4" stroke-linecap="round"/>
+		<path d="M3.59,2.99 L13.94,-11.7" stroke="#1f1f1f" stroke-width="3.4" stroke-linecap="round"/>
+		<circle r="3.12" fill="#1f1f1f"/>
+		<circle r="26" fill="none" stroke="#c7c7c7" stroke-width="2" opacity="0.45"/></g></g>
 		<rect width="1000" height="240" filter="url(#grit)" opacity="0.08"/>
 	</g>
 	<rect width="1000" height="240" fill="url(#vig)"/>
