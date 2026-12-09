@@ -2560,6 +2560,7 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 		>
 			<div
 				className={`${styles.header}${noteBannerFile ? ` ${styles.headerWithBanner}` : ` ${styles.headerPlain}`}`}
+				data-banner-title={headerBannerUrl ? bannerTitlePosition : undefined}
 				ref={handleHeaderRef}
 				data-drag-handle="true"
 				{...props.dragHandleProps}

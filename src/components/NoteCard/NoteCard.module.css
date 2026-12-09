@@ -226,9 +226,30 @@
 	gap: var(--space-2);
 	padding: 8px 10px;
 	background: var(--note-color-header-bg, color-mix(in srgb, var(--color-surface-2) 78%, var(--color-text) 22%));
+	/* The soft header's fade (.headerPlain), for banner cards, which read flat next to plain cards
+	   once those got it. It always sits at the TOP of the card (his call): here when the title is
+	   above the banner, over the banner's top when it's below (the rule after this one). The row's
+	   colour comes inline from the banner sample and its text colour is the readable one for it, so
+	   a wash of currentColor runs from a lit top edge down into the card on every banner, theme and
+	   note colour. 18% matches how far the plain header's top sits from its card. A background-image
+	   only, so the inline background-color still shows beneath it. */
+	background-image: linear-gradient(180deg, color-mix(in srgb, currentColor 18%, transparent), transparent);
 	min-width: 0;
 	position: relative;
 	z-index: 1;
+}
+
+/* Title below the banner: the banner is the card's top, so the fade moves onto it, layered over
+   the theme wash that ::after already carries, and the title row goes flat. It fades out by 70%
+   of the banner's height, which on a phone is about the depth of the title row it replaces. */
+.headerWithBanner[data-banner-title='below'] .headerBannerTitleRow {
+	background-image: none;
+}
+
+.headerWithBanner[data-banner-title='below'] .headerBannerMedia::after {
+	background:
+		linear-gradient(180deg, color-mix(in srgb, currentColor 18%, transparent), transparent 70%),
+		linear-gradient(180deg, var(--note-banner-overlay-top, transparent), var(--note-banner-overlay-bottom, transparent));
 }
 
 @media (pointer: coarse) {
