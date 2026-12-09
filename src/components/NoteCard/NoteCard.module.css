@@ -166,6 +166,19 @@
 	background: transparent;
 }
 
+/* No banner: the bar fades down into the card instead of stopping in a hard grey slab. He picked
+   this from two rounds of mockups (2026-12-08) over ten other looks. It starts a touch lighter
+   than the old bar (14% text, not 22%) and ends on the card's own colour, so with a note colour
+   it runs from that colour's header shade into its card shade. Paint only: no size changes, so no
+   card moves on the grid. */
+.headerPlain {
+	background: linear-gradient(
+		180deg,
+		var(--note-color-header-bg, color-mix(in srgb, var(--color-surface-2) 86%, var(--color-text) 14%)),
+		var(--note-color-card-bg, var(--color-surface))
+	);
+}
+
 .headerBannerMedia {
 	position: relative;
 	overflow: hidden;
