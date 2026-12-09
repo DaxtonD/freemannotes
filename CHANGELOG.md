@@ -2,6 +2,14 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.33.1 - 2026-12-08
+
+### Changed
+
+- **Banner cards get the soft fade too.** Half an hour after 1.33.0 gave plain cards their soft header, the cards *with* banners were the ones looking flat next to them. Can't win. Now every banner card has the same fade at the top of the card: on the title row when the title sits above the banner, over the top of the banner when it sits below, with the title row left flat. It's drawn from the title row's own text colour, so it suits every banner, theme and note colour without a lookup table. Nothing changes size, so nothing moves on the grid.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.33.0 - 2026-12-08
 
 The banners got redrawn last release and looked so good that every card without one suddenly looked like it had turned up to the party in sweatpants. This one's about the sweatpants.
