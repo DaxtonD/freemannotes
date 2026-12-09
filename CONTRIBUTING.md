@@ -1074,6 +1074,7 @@ A note nobody gave a banner shows one anyway (`src/core/noteBannerDefaults.ts`).
 - Cards, list rows and pickers all go through `useDisplayedNoteBannerFile` / `useChosenNoteBanner`. Don't read `readEffectiveNoteBannerFile` directly for display, or that spot will disagree with the cards.
 - **A stored `bannerFile: null` is not a choice.** Every note is created with that key set to null (`noteModel.ts`), while the placeholder cards drawn before a note loads don't carry it. Counting it as "No banner" made each card show a default and then drop it as the note loaded: 143px jumps, caught by `e2e/fresh-install-grid.spec.ts`. Only a real stored file, or this user's own pick (including "No banner"), counts as chosen.
 - The guesser is pinned by `tests/note-banner-category-guess.test.js`. Add a case there with any new keyword that could trip up an existing one.
+- **A card with no banner** (defaults off, or "No banner" picked) gets `.headerPlain` in `NoteCard.module.css`: the bar fades from the header shade into the card colour, note colour included. Keep anything added there paint-only. The grid measures card heights, and a plain card that grows when its banner state changes moves everything under it.
 
 ## PDF Markup: Custom Colours and Placing Symbols
 

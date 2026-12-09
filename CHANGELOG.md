@@ -2,6 +2,33 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.33.0 - 2026-12-08
+
+The banners got redrawn last release and looked so good that every card without one suddenly looked like it had turned up to the party in sweatpants. This one's about the sweatpants.
+
+### Added
+
+- **Every note gets a banner, even if you never picked one.** A note nobody gave a banner shows one anyway, guessed from its title: "Vegas trip" gets travel, "Costco run" gets grocery, "Planting schedule" gets garden. If the title gives nothing away, the first line of a text note gets a go, and failing that the note's type decides: plain notes get a new **notes** banner (a notepad and a couple of sticky notes, indigo), drawings a new **drawing** one (a sketched diagram in blueprint cyan), checklists the checklist one.
+
+  Nothing is saved. The banner is worked out each time the card is drawn, so there's no write per note and nothing to sync, and it works offline like everything else. Picking a banner yourself, or picking **No banner**, is a real choice and always wins. Don't want any of it? Appearance has **Banners for every note** (on by default, this device only), and turning it off changes every note at once, old ones included.
+- **The guesser got a lot less literal.** It knows its word forms (baked, planting, shopping), shrugs off accents and punctuation (Café, Mom's, Wi-Fi), handles words run together (roadtrip), abbreviations (bday, xmas, appt), emoji and the usual holiday spots. Vague words like "schedule" or "appointment" only win when nothing better matches, so "Dentist appointment" stays health instead of becoming a calendar.
+
+### Changed
+
+- **A card with no banner gets a soft header.** The flat grey bar now fades down into the card instead of stopping in a hard slab. With a note colour it runs from that colour's header shade into its card shade. This one was picked from two rounds of mockups and ten candidates, which is more design review than most of this app ever got. Nothing changes size, so nothing moves on the grid.
+- The banner pickers no longer claim **No banner** is selected while a default banner is sitting right there on the card.
+
+### Fixed
+
+- **Caught before it shipped:** every note is created with an empty banner value already stored, and that first read as "this person chose no banner." Cards showed their default, then dropped it as each note loaded, and jumped 143px each on a fresh install. `e2e/fresh-install-grid.spec.ts` earned its keep. Only a real banner counts as a choice now.
+
+### Infrastructure
+
+- `tests/note-banner-category-guess.test.js`: 57 cases for the guesser, odd words and edge cases included.
+- Two new banners in `scripts/cardbanners/categories/` (`notes`, `drawing`), built like the rest.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.32.0 - 2026-12-08
 
 The electrician's release, the morning after: what it felt like to actually use it on a real set of drawings, and what got fixed once it had been.
