@@ -19,8 +19,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { useI18n } from '../../core/i18n';
 import { getNoteBannerPresentationStyle, useThemedNoteBannerImageUrl } from '../../core/noteBannerTheme';
-import { readEffectiveNoteBannerFile } from '../../core/noteBanners';
-import { getUserNoteBannerFile, hasUserNoteBannerPref, subscribeNoteBannerPrefs } from '../../core/noteBannerPreferences';
+import { useDisplayedNoteBannerFile } from '../../core/noteBannerDefaults';
 import { getUserNoteColorPrefsSnapshot, getUserNoteColorToken, hasUserNoteColorPref, subscribeNoteColorPrefs } from '../../core/noteColorPreferences';
 import { useNoteBannerReadableColors } from '../../core/noteBannerReadability';
 import { readEffectiveNoteColorToken, resolveThemeNoteColorModel } from '../../core/noteColors';
@@ -166,19 +165,13 @@ const NoteRow = React.memo(function NoteRow(props: NoteRowProps): React.JSX.Elem
 	const metadata = React.useMemo(() => doc.getMap<any>('metadata'), [doc]);
 	const colorVars = getColorVars(noteId, doc, props.themeId);
 	const colorVarMap = colorVars as Record<string, string> | undefined;
-	const noteBannerFile = React.useSyncExternalStore(
-		(onStoreChange) => {
-			const unsubscribePrefs = subscribeNoteBannerPrefs(onStoreChange);
-			const observer = (): void => onStoreChange();
-			metadata.observe(observer);
-			return () => {
-				unsubscribePrefs();
-				metadata.unobserve(observer);
-			};
-		},
-		() => readEffectiveNoteBannerFile(metadata, getUserNoteBannerFile(noteId), hasUserNoteBannerPref(noteId)),
-		() => readEffectiveNoteBannerFile(metadata, getUserNoteBannerFile(noteId), hasUserNoteBannerPref(noteId))
-	);
+	// The chosen banner, or a default one when nobody chose (core/noteBannerDefaults.ts), the same as
+	// the grid card so a note looks the same in both views.
+	const { file: noteBannerFile } = useDisplayedNoteBannerFile(noteId, metadata, {
+		title: rawTitle,
+		body: noteType === 'text' ? doc.getText('content').toString().slice(0, 160) : null,
+		type: noteType,
+	});
 	const noteBannerUrl = useThemedNoteBannerImageUrl(noteBannerFile, props.themeId, {
 		surface: colorVarMap?.['--list-row-bg'],
 		surfaceAlt: colorVarMap?.['--list-row-header-bg'],

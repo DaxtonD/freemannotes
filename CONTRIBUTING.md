@@ -1067,6 +1067,14 @@ The rules live in `markup/markupSheets.ts` and `markup/markupOverlays.ts` (plain
 - **B too close to A is refused on the spot** (`MIN_SPREAD_PX` on screen) instead of producing a meaningless angle after the fourth tap.
 - The card reports its own height as `--pdf-guide-room`, and the pages add it to their bottom padding (only the bottom, so pinch maths is untouched). That means nothing on the last sheet can be stuck behind the card.
 
+## Default Note Banners
+
+A note nobody gave a banner shows one anyway (`src/core/noteBannerDefaults.ts`). The pick comes from `guessNoteBannerCategory` (title first, then the first 160 characters of a text note's text), and falls back to the note's type: `notes`, `checklist` or `drawing`. It's **worked out on the fly and never saved**: no write per note, nothing synced, and switching it off (Appearance, this device, local storage only) changes every note at once.
+
+- Cards, list rows and pickers all go through `useDisplayedNoteBannerFile` / `useChosenNoteBanner`. Don't read `readEffectiveNoteBannerFile` directly for display, or that spot will disagree with the cards.
+- **A stored `bannerFile: null` is not a choice.** Every note is created with that key set to null (`noteModel.ts`), while the placeholder cards drawn before a note loads don't carry it. Counting it as "No banner" made each card show a default and then drop it as the note loaded: 143px jumps, caught by `e2e/fresh-install-grid.spec.ts`. Only a real stored file, or this user's own pick (including "No banner"), counts as chosen.
+- The guesser is pinned by `tests/note-banner-category-guess.test.js`. Add a case there with any new keyword that could trip up an existing one.
+
 ## PDF Markup: Custom Colours and Placing Symbols
 
 **Colours are any `#rrggbb`**, not just the palette (`markup/markupCustomColor.ts`, `isMarkupColor`). The palettes in `markupTypes.ts` are what the swatches offer; nothing else should treat them as an allow-list. The saved prefs and the "layer becomes active, so the pen switches to its colour" path both used to, and quietly reset custom colours to red. `CustomColorSwatch` is the one custom slot per row: it remembers the last custom colour per row on this device (`freemannotes.markupCustomColors.v1`), and applies the picker's colour on the native `change` event, not React's `onChange` (`input`). Otherwise every drag inside the picker is a shared edit and an undo step.

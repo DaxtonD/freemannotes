@@ -71,12 +71,11 @@ import {
 } from '../../core/noteCardCompletedExpansion';
 import { readEffectiveNoteColorToken, resolveThemeNoteColorModel } from '../../core/noteColors';
 import { useLiveAvatarUrlLookup } from '../../core/liveUserAvatarCache';
-import { readEffectiveNoteBannerFile } from '../../core/noteBanners';
+import { useDisplayedNoteBannerFile } from '../../core/noteBannerDefaults';
 import { resolveNoteBannerReadableColors, useNoteBannerReadableColors } from '../../core/noteBannerReadability';
 import { getNoteBannerPresentationStyle, transformNoteBannerSampleColor, useThemedNoteBannerImageUrl } from '../../core/noteBannerTheme';
 import type { NoteLinkRecord } from '../../core/noteLinkApi';
 import { getUserNoteColorToken, hasUserNoteColorPref, saveUserNoteColorToken, subscribeNoteColorPrefs } from '../../core/noteColorPreferences';
-import { getUserNoteBannerFile, hasUserNoteBannerPref, subscribeNoteBannerPrefs } from '../../core/noteBannerPreferences';
 import { readDrawingLinkState, type NoteType } from '../../core/noteModel';
 import type { ThemeId } from '../../core/theme';
 import type { NoteCardBannerTitlePosition } from '../../core/deviceAppearancePreferences';
@@ -1286,19 +1285,17 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 	);
 	const typeValue = useMetadataString(metadata, 'type');
 	const type: NoteType = typeValue === 'checklist' ? 'checklist' : typeValue === 'drawing' ? 'drawing' : 'text';
-	const noteBannerFile = React.useSyncExternalStore(
-		(onStoreChange) => {
-			const unsubscribePrefs = subscribeNoteBannerPrefs(onStoreChange);
-			const observer = (): void => onStoreChange();
-			metadata.observe(observer);
-			return () => {
-				unsubscribePrefs();
-				metadata.unobserve(observer);
-			};
-		},
-		() => readEffectiveNoteBannerFile(metadata, getUserNoteBannerFile(props.noteId), hasUserNoteBannerPref(props.noteId)),
-		() => readEffectiveNoteBannerFile(metadata, getUserNoteBannerFile(props.noteId), hasUserNoteBannerPref(props.noteId))
+	const title = useOptionalYTextValue(React.useCallback(() => props.doc.getText('title'), [props.doc]));
+	const content = useOptionalYTextValue(
+		React.useCallback(() => (type === 'text' ? props.doc.getText('content') : null), [props.doc, type])
 	);
+	// The chosen banner, or a default one when nobody chose (core/noteBannerDefaults.ts). The start
+	// of a text note's text is read only when its title says nothing.
+	const { file: noteBannerFile } = useDisplayedNoteBannerFile(props.noteId, metadata, {
+		title,
+		body: type === 'text' ? content.slice(0, 160) : null,
+		type,
+	});
 	const resolvedColor = React.useMemo(
 		() => (colorToken ? resolveThemeNoteColorModel(props.themeId).tokens[colorToken] : null),
 		[colorToken, props.themeId]
@@ -1381,10 +1378,6 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 		};
 	}, [displayedCardColors, props.noteId]);
 
-	const title = useOptionalYTextValue(React.useCallback(() => props.doc.getText('title'), [props.doc]));
-	const content = useOptionalYTextValue(
-		React.useCallback(() => (type === 'text' ? props.doc.getText('content') : null), [props.doc, type])
-	);
 	const drawingThumbnailUrl = useDrawingThumbnail(props.doc, props.noteId, type, title, drawingPlaceholderOptions);
 	const linkedDrawingIds = useLinkedDrawingIds(props.doc);
 	// Two hook calls cover the max DRAWING_PREVIEW_MAX (2) drawing slots.

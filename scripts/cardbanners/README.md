@@ -61,15 +61,20 @@ translated; labels belong in the UI).
 | gifts | rose pink | pets | warm caramel |
 | garden | terracotta clay | goals | gold |
 | art | fuchsia | contacts | aqua |
-| security | wine | | |
+| security | wine | notes | indigo |
+| drawing | blueprint cyan | | |
 
 ## Status
 
-All 29 categories are generated (`categories/*.mjs`). 29 banners plus the
-picker's "no image" tile make 30, which fills the picker grid evenly at 5, 3
-and 2 columns. "industrial" is the
+All 31 categories are generated (`categories/*.mjs`). "industrial" is the
 intentionally blank steel plate from the mockup, so its list art is texture
 only.
+
+`notes` and `drawing` (added 2026-12-08) are the **type defaults**: the banner a
+plain text note or a drawing shows when nobody picked one and its title gives
+no better guess (`src/core/noteBannerDefaults.ts`). Checklist notes use
+`checklist`. They're ordinary categories too, so they can be picked. With
+them the picker has 32 tiles, no longer an even fill at 5 and 3 columns.
 
 ## After regenerating art
 

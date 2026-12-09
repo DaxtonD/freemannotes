@@ -12,6 +12,7 @@ import { addNotePreviewLinkToDoc, extractNoteLinksFromDoc } from '../../core/not
 import { loadImage } from '../../core/avatarProfileImage';
 import { getNoteBannerAssetUrl } from '../../core/noteBannerApi';
 import { readEffectiveNoteBannerFile } from '../../core/noteBanners';
+import { areDefaultNoteBannersEnabled, hasExplicitNoteBanner } from '../../core/noteBannerDefaults';
 import { getNoteBannerPresentationStyle, useThemedNoteBannerImageUrl } from '../../core/noteBannerTheme';
 import type { NoteCardBannerTitlePosition } from '../../core/deviceAppearancePreferences';
 import { readEffectiveNoteColorToken, resolveThemeNoteColorModel } from '../../core/noteColors';
@@ -6310,6 +6311,13 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 						return pickerDoc
 							? readEffectiveNoteBannerFile(pickerDoc.getMap<any>('metadata'), userPreference, hasUserPreference)
 							: userPreference;
+					})()}
+					// Nobody chose this note's banner, so the card is showing a default one (core/noteBannerDefaults.ts).
+					showingDefault={(() => {
+						const pickerDoc = docsById[bannerPickerNoteId];
+						const chosen = bannerPickerNoteId in noteBannerPrefsSnapshot
+							|| Boolean(pickerDoc && hasExplicitNoteBanner(bannerPickerNoteId, pickerDoc.getMap<any>('metadata')));
+						return areDefaultNoteBannersEnabled() && !chosen;
 					})()}
 					onClose={() => setBannerPickerNoteId(null)}
 				onSelect={(fileName) => {

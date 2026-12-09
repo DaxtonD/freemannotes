@@ -109,6 +109,13 @@
 	font-weight: 600;
 }
 
+/* A line under a field saying what it does. */
+.fieldHint {
+	font-size: 12px;
+	line-height: 1.35;
+	color: var(--color-text-muted);
+}
+
 .footer {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));

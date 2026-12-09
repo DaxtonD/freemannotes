@@ -44,7 +44,8 @@ import { autoLinkifyRichContentJson, collectLinkedUrlsFromRichContentJson } from
 import { yXmlFragmentToProsemirrorJSON } from 'y-prosemirror';
 import { readEffectiveNoteColorToken, resolveThemeNoteColorModel } from '../../core/noteColors';
 import { getUserNoteColorToken, hasUserNoteColorPref, saveUserNoteColorToken, subscribeNoteColorPrefs } from '../../core/noteColorPreferences';
-import { getUserNoteBannerFile, hasUserNoteBannerPref, saveUserNoteBannerFile, subscribeNoteBannerPrefs } from '../../core/noteBannerPreferences';
+import { saveUserNoteBannerFile } from '../../core/noteBannerPreferences';
+import { useChosenNoteBanner, useDefaultNoteBannersEnabled } from '../../core/noteBannerDefaults';
 import { getNotePinPrefsSnapshot, resolveUserNotePinned, subscribeNotePinPrefs } from '../../core/notePinPreferences';
 import { useLiveAvatarUrlLookup } from '../../core/liveUserAvatarCache';
 import {
@@ -93,7 +94,6 @@ import { RichTextEditor, RichTextToolbar, ensureEditorSelectionVisible, focusRic
 import { ChecklistProgressBar } from './ChecklistProgressBar';
 import styles from './Editors.module.css';
 import { useNoteEditorMorph } from '../Motion/noteEditorMorph';
-import { readEffectiveNoteBannerFile } from '../../core/noteBanners';
 import { writeNoteBannerWarmCacheFile } from '../../core/noteBannerWarmCache';
 import { closeReferenceSuggestion } from '../../core/extensions/ReferenceExtension';
 import { syncNoteShareCollaborators } from '../../core/noteShareApi';
@@ -1938,19 +1938,9 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		() => readEffectiveNoteColorToken(metadata, getUserNoteColorToken(props.noteId), hasUserNoteColorPref(props.noteId)),
 		() => readEffectiveNoteColorToken(metadata, getUserNoteColorToken(props.noteId), hasUserNoteColorPref(props.noteId))
 	);
-	const noteBannerFile = useSyncExternalStore(
-		(onStoreChange) => {
-			const unsubscribePrefs = subscribeNoteBannerPrefs(onStoreChange);
-			const observer = (): void => onStoreChange();
-			metadata.observe(observer);
-			return () => {
-				unsubscribePrefs();
-				metadata.unobserve(observer);
-			};
-		},
-		() => readEffectiveNoteBannerFile(metadata, getUserNoteBannerFile(props.noteId), hasUserNoteBannerPref(props.noteId)),
-		() => readEffectiveNoteBannerFile(metadata, getUserNoteBannerFile(props.noteId), hasUserNoteBannerPref(props.noteId))
-	);
+	// For the banner picker: what was chosen, and whether the card is showing a default instead.
+	const { file: noteBannerFile, explicit: hasChosenBanner } = useChosenNoteBanner(props.noteId, metadata);
+	const bannerDefaultsOn = useDefaultNoteBannersEnabled();
 	const typeValue = useMetadataString(metadata, 'type');
 	const type: NoteType = typeValue === 'checklist' ? 'checklist' : 'text';
 	const [textHistoryState, setTextHistoryState] = React.useState({ canUndo: false, canRedo: false });
@@ -4839,6 +4829,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 			isOpen={isBannerPickerOpen}
 			themeId={props.themeId}
 			selectedFileName={noteBannerFile}
+			showingDefault={bannerDefaultsOn && !hasChosenBanner}
 			onClose={() => setIsBannerPickerOpen(false)}
 			onSelect={(fileName) => {
 				// Per-user, never into the note's shared metadata — see readEffectiveNoteBannerFile.

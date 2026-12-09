@@ -13,10 +13,10 @@ import { DRAWING_BACKGROUND_PRESETS, getDrawingRecommendedInkColor, normalizeDra
 import { getDeviceId } from '../../core/deviceId';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { useI18n } from '../../core/i18n';
-import { readEffectiveNoteBannerFile } from '../../core/noteBanners';
+import { useChosenNoteBanner, useDefaultNoteBannersEnabled } from '../../core/noteBannerDefaults';
 import { readEffectiveNoteColorToken, resolveThemeNoteColorModel } from '../../core/noteColors';
 import { getUserNoteColorToken, hasUserNoteColorPref, saveUserNoteColorToken, subscribeNoteColorPrefs } from '../../core/noteColorPreferences';
-import { getUserNoteBannerFile, hasUserNoteBannerPref, saveUserNoteBannerFile, subscribeNoteBannerPrefs } from '../../core/noteBannerPreferences';
+import { saveUserNoteBannerFile } from '../../core/noteBannerPreferences';
 import { isLightTheme, type ThemeId } from '../../core/theme';
 import { consumeStoredLibraryImport, subscribeLibraryImport } from '../../core/excalidrawLibraryImport';
 import { useIsCoarsePointer } from '../../core/useIsCoarsePointer';
@@ -368,19 +368,9 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 		() => readEffectiveNoteColorToken(metadata, getUserNoteColorToken(props.noteId), hasUserNoteColorPref(props.noteId)),
 		() => readEffectiveNoteColorToken(metadata, getUserNoteColorToken(props.noteId), hasUserNoteColorPref(props.noteId))
 	);
-	const noteBannerFile = useSyncExternalStore(
-		(onStoreChange) => {
-			const metadataObserver = (): void => onStoreChange();
-			metadata.observe(metadataObserver);
-			const unsubscribePrefs = subscribeNoteBannerPrefs(onStoreChange);
-			return () => {
-				metadata.unobserve(metadataObserver);
-				unsubscribePrefs();
-			};
-		},
-		() => readEffectiveNoteBannerFile(metadata, getUserNoteBannerFile(props.noteId), hasUserNoteBannerPref(props.noteId)),
-		() => readEffectiveNoteBannerFile(metadata, getUserNoteBannerFile(props.noteId), hasUserNoteBannerPref(props.noteId))
-	);
+	// For the banner picker: what was chosen, and whether the card is showing a default instead.
+	const { file: noteBannerFile, explicit: hasChosenBanner } = useChosenNoteBanner(props.noteId, metadata);
+	const bannerDefaultsOn = useDefaultNoteBannersEnabled();
 	const resolvedNoteColor = React.useMemo(
 		() => (colorToken ? resolveThemeNoteColorModel(props.themeId).tokens[colorToken] : null),
 		[colorToken, props.themeId]
@@ -1610,6 +1600,7 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 				isOpen={isBannerPickerOpen}
 				themeId={props.themeId}
 				selectedFileName={noteBannerFile}
+				showingDefault={bannerDefaultsOn && !hasChosenBanner}
 				onClose={() => setIsBannerPickerOpen(false)}
 				onSelect={(fileName) => {
 					// Per-user, never into the note's shared metadata — see readEffectiveNoteBannerFile.

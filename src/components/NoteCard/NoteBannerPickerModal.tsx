@@ -10,6 +10,11 @@ export type NoteBannerPickerModalProps = {
 	isOpen: boolean;
 	themeId: ThemeId;
 	selectedFileName: string | null;
+	/**
+	 * The note shows a default banner (core/noteBannerDefaults.ts): nobody chose one, so "No banner"
+	 * isn't picked either, however null selectedFileName looks. Choosing "No banner" here removes it.
+	 */
+	showingDefault?: boolean;
 	onClose: () => void;
 	onSelect: (fileName: string | null) => void;
 };
@@ -136,11 +141,12 @@ export function NoteBannerPickerModal(props: NoteBannerPickerModalProps): React.
 					</button>
 				</header>
 				{statusText ? <div className={styles.status}>{statusText}</div> : null}
+				{props.showingDefault ? <div className={styles.status}>{t('noteBanners.defaultHint')}</div> : null}
 				<div className={styles.grid} role="list" aria-label={t('noteBanners.dialogTitle')}>
 					<button
 						type="button"
 						role="listitem"
-						className={`${styles.option}${props.selectedFileName === null ? ` ${styles.optionActive}` : ''}`}
+						className={`${styles.option}${props.selectedFileName === null && !props.showingDefault ? ` ${styles.optionActive}` : ''}`}
 						onClick={() => props.onSelect(null)}
 					>
 						<span className={styles.clearPreview} aria-hidden="true" />
