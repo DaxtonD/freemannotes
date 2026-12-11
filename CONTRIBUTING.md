@@ -1092,6 +1092,7 @@ A note nobody gave a banner shows one anyway (`src/core/noteBannerDefaults.ts`).
 - The card turns its groups into one table per panel (`circuitTables`) and calls `onTables`. PdfViewer's `placeCountTables` writes them as text markups with `table: true`, keeping one id per panel per result, so a change edits a table rather than adding one. It skips unchanged tables, so toggles don't spam undo, and never moves one that's been moved.
 - `table: true` draws a row per line with the first as the header (`.textTable`, and `drawTextBox` in the export). Both use the geometry in `circuitColors.ts` (`TABLE_ROW_EM`, `countTableSize`).
 - A table's rows carry no panel prefix, so `commitTextEdit` keeps a table's saved `circuitColors` instead of re-detecting.
+- **Overlays:** `readCountLabels` (PdfViewer) adds each visible overlay's labels, mapped onto the sheet with `applyMatrix(overlay.matrix)` from the overlay page's own units (the holder's `transform-origin` is 0 0). The card's "Count the overlaid sheets too" checkbox (`freemannotes.circuitCountOverlays.v1`, on by default) re-reads the session, and that drops hand picks because they are stored by label index.
 
 **Ctrl+click** (Cmd on a Mac) at the top of `onPointerDown` in `useMarkupDrawing.ts` hit-tests `pickableItems` (every visible layer, not just the active one) and calls `focusLayerOf`. Mouse only. A miss falls through to the tool.
 

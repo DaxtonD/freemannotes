@@ -2,6 +2,14 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.36.0 - 2026-12-10
+
+### Added
+
+- **Sheets overlaid on the page count too.** Lighting and power live on different pages, so the honest way to count a room is with the lighting plan laid over the power plan, and now the count does exactly that. Labels on any overlay that's showing get read off their own page, put through the overlay's placement so they land right where you see them, and counted, outlined and tappable like the sheet's own. Different panel, different table. The card tells you it's happening ("Count the overlaid sheets too", whenever overlays are showing); untick it to count the sheet alone, and this device remembers. Hidden overlays never count.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.35.0 - 2026-12-10
 
 Count circuits met a real lab fit-out and came back with notes. Fair notes.
