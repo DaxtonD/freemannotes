@@ -2,6 +2,14 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.36.1 - 2026-12-10
+
+### Changed
+
+- **Pasted markup lands in the middle of the screen.** It used to land where it was copied from, nudged a little. Fine when you paste right away, useless when you zoom in on a shape, copy it, pan across the sheet and paste: the copy appeared back where you'd been, off screen, and you had to go find it. Now it lands in front of you, centred on the screen, arrangement intact, still kept on the sheet near an edge.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.36.0 - 2026-12-10
 
 ### Added
