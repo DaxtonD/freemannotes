@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatNeutralGroup, groupNeutrals } from './circuitCount';
+import { circuitTables, formatNeutralGroup, groupNeutrals, type CircuitTable, type PageBox } from './circuitCount';
 import {
 	CIRCUIT_COLOR_SCHEME_IDS,
 	circuitLineSegments,
@@ -13,10 +13,12 @@ import type { CircuitColorScheme, CircuitColors } from './markupTypes';
 import type { CircuitCountResult } from './useCircuitCount';
 import styles from './CircuitCount.module.css';
 
-// What the Count tool found in its box: the circuits, grouped by shared neutral, with a phase
-// switch, phase colours, a tap on any circuit to give it a neutral of its own, and Copy for
-// pasting into a text, a callout or a schedule. Phases and colours are this device's; neutral
-// picks last as long as the card.
+// What the Count tool picked: the circuits, grouped by shared neutral, with a phase switch, phase
+// colours, and a tap on any circuit for a neutral of its own. Each power source gets a table on
+// the sheet beside the area, kept in step with the card while it's open (his ask: tables, not a
+// Copy button). Without the right to edit the document there are no tables, so it's Copy instead.
+
+export type CountTablesInput = { resultId: number; page: number; bounds: PageBox; tables: CircuitTable[]; colors: CircuitColors | null };
 
 const SCHEME_LABEL_KEYS: Record<CircuitColorScheme | 'off', string> = {
 	ca: 'documents.circuitColorsCanada',
@@ -26,17 +28,23 @@ const SCHEME_LABEL_KEYS: Record<CircuitColorScheme | 'off', string> = {
 	off: 'documents.circuitColorsOff',
 };
 
-const escapeHtml = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
 export function CircuitCountCard(props: {
 	t: (key: string) => string;
-	result: CircuitCountResult;
+	result: CircuitCountResult | null;
+	/** Points so far in a shape being tapped out; 0 when none. */
+	shapePoints: number;
+	onFinishShape: () => void;
+	onCancelShape: () => void;
 	onClose: () => void;
+	/** Absent when tables can't be added (no editing rights): Copy shows instead. */
+	onTables?: (input: CountTablesInput) => void;
+	onRemoveTables?: (resultId: number) => void;
 }): React.JSX.Element {
-	const { t, result } = props;
+	const { t, result, onTables, onRemoveTables } = props;
 	const [phases, setPhases] = React.useState<1 | 3>(readCircuitPhases);
 	const [scheme, setScheme] = React.useState<CircuitColorScheme | 'off'>(readCircuitScheme);
 	const [dedicated, setDedicated] = React.useState<ReadonlySet<string>>(() => new Set());
+	const [tablesOn, setTablesOn] = React.useState(true);
 	const [copied, setCopied] = React.useState(false);
 	const colors: CircuitColors | null = scheme === 'off' ? null : { scheme, phases };
 
@@ -60,31 +68,43 @@ export function CircuitCountCard(props: {
 		});
 	};
 
-	const circuits = result.status === 'done' ? result.circuits : [];
-	const lines = React.useMemo(() => groupNeutrals(circuits, phases, dedicated).map(formatNeutralGroup), [circuits, dedicated, phases]);
+	const done = result?.status === 'done' ? result : null;
+	const circuits = React.useMemo(() => done?.circuits ?? [], [done]);
+	const groups = React.useMemo(() => groupNeutrals(circuits, phases, dedicated), [circuits, dedicated, phases]);
+	const lines = React.useMemo(() => groups.map(formatNeutralGroup), [groups]);
+	const tables = React.useMemo(() => circuitTables(groups), [groups]);
 
-	// Plain text for a markup text or callout (which colours it again from the scheme it saves),
-	// and coloured HTML alongside for Word, email and anything else that keeps colour.
-	const copy = (): void => {
-		const plain = lines.join('\n');
-		const html = lines.map((line) => circuitLineSegments(line, colors)
-			.map((segment) => (segment.color ? `<span style="color:${segment.color}">${escapeHtml(segment.text)}</span>` : escapeHtml(segment.text)))
-			.join('')).join('<br>');
-		const done = (): void => setCopied(true);
-		const clipboard = navigator.clipboard;
-		if (!clipboard) return;
-		if (typeof ClipboardItem !== 'undefined' && clipboard.write) {
-			clipboard.write([new ClipboardItem({
-				'text/plain': new Blob([plain], { type: 'text/plain' }),
-				'text/html': new Blob([html], { type: 'text/html' }),
-			})]).then(done, () => clipboard.writeText(plain).then(done, () => undefined));
+	// The tables on the sheet follow the card: added, changed, or taken away.
+	const resultId = done?.id ?? null;
+	const page = done?.page ?? 0;
+	const bounds = done?.bounds ?? null;
+	const colorScheme = colors?.scheme ?? null;
+	React.useEffect(() => {
+		if (resultId === null || !bounds || !onTables) return;
+		if (!tablesOn || tables.length === 0) {
+			onRemoveTables?.(resultId);
 			return;
 		}
-		clipboard.writeText(plain).then(done, () => undefined);
+		onTables({ resultId, page, bounds, tables, colors: colorScheme ? { scheme: colorScheme, phases } : null });
+	}, [bounds, colorScheme, onRemoveTables, onTables, page, phases, resultId, tables, tablesOn]);
+
+	const copy = (): void => {
+		void navigator.clipboard?.writeText(lines.join('\n')).then(() => setCopied(true), () => undefined);
 	};
 
 	let body: React.ReactNode;
-	if (result.status === 'reading') {
+	// A shape being tapped out takes over the card until it's finished or cancelled.
+	if (!result || props.shapePoints > 0) {
+		body = (
+			<>
+				<p className={styles.note}>{t('documents.circuitCountShape').replace('{count}', String(props.shapePoints))}</p>
+				<div className={styles.phases}>
+					<button type="button" className={styles.phase} onClick={props.onCancelShape}>{t('documents.circuitCountShapeCancel')}</button>
+					<button type="button" className={styles.copy} disabled={props.shapePoints < 3} onClick={props.onFinishShape}>{t('documents.circuitCountShapeDone')}</button>
+				</div>
+			</>
+		);
+	} else if (result.status === 'reading') {
 		body = <p className={styles.note}>{t('documents.circuitCountReading')}</p>;
 	} else if (!result.hasText) {
 		body = <p className={styles.note}>{t('documents.circuitCountNoText')}</p>;
@@ -140,9 +160,15 @@ export function CircuitCountCard(props: {
 						</button>
 					))}
 				</div>
-				<button type="button" className={styles.copy} onClick={copy}>
-					{copied ? t('documents.circuitCountCopied') : t('documents.circuitCountCopy')}
-				</button>
+				{onTables ? (
+					<button type="button" className={styles.copy} aria-pressed={tablesOn} onClick={() => setTablesOn((on) => !on)}>
+						{tablesOn ? t('documents.circuitCountRemoveTables') : t('documents.circuitCountAddTables')}
+					</button>
+				) : (
+					<button type="button" className={styles.copy} onClick={copy}>
+						{copied ? t('documents.circuitCountCopied') : t('documents.circuitCountCopy')}
+					</button>
+				)}
 			</>
 		);
 	}
@@ -156,6 +182,7 @@ export function CircuitCountCard(props: {
 				</button>
 			</header>
 			{body}
+			<p className={styles.hint}>{t('documents.circuitCountHowTo')}</p>
 		</section>
 	);
 }

@@ -67,8 +67,8 @@ import {
 import { fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlays';
 import { useOverlayAlign, type OverlayAlignMarks as OverlayAlignMarksData } from './markup/useOverlayAlign';
 import { OverlayAlignGuide } from './markup/OverlayAlignGuide';
-import { CircuitCountCard } from './markup/CircuitCountCard';
-import { currentCircuitColors, hasCircuitLines } from './markup/circuitColors';
+import { CircuitCountCard, type CountTablesInput } from './markup/CircuitCountCard';
+import { countTableSize, currentCircuitColors, hasCircuitLines } from './markup/circuitColors';
 import { useCircuitCount } from './markup/useCircuitCount';
 import { OverlayAlignMarks } from './markup/OverlayAlignMarks';
 import { useSymbolPlacement } from './markup/useSymbolPlacement';
@@ -1330,7 +1330,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		// A circuit line pasted from the Count card ("PP-101:2, 4, 6, N") keeps its phase colours:
 		// the text saves the scheme it was written with, so everyone sees the same thing.
 		if (next.kind === 'text' || next.kind === 'callout') {
-			const colors = hasCircuitLines(text) ? currentCircuitColors() : null;
+			// A table's rows have no panel on them ("9, 11, N" under "2M"), so it keeps the colours it has.
+			const colors = next.kind === 'text' && next.table ? next.circuitColors ?? null : hasCircuitLines(text) ? currentCircuitColors() : null;
 			if (colors) next.circuitColors = colors;
 			else delete next.circuitColors;
 		}
@@ -2287,6 +2288,73 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		return pageText;
 	}, [load]);
 	const circuitCount = useCircuitCount({ scrollerRef, active: load.status === 'ready' && markupTool === 'count', readPageText: readCountPageText });
+	// The Count card's tables: one text markup per power source, flagged as a table, beside the
+	// area it counted. They follow the card while it's open (same ids, so one table changes rather
+	// than piling up) and stay put once moved. A new area gets new tables; the old ones stay.
+	const countTablesRef = React.useRef<{ resultId: number; ids: Map<string, string> } | null>(null);
+	const removeCountTables = React.useCallback((resultId: number): void => {
+		const current = countTablesRef.current;
+		if (!current || current.resultId !== resultId || current.ids.size === 0) return;
+		removeMarkups(Array.from(current.ids.values()));
+		current.ids.clear();
+	}, [removeMarkups]);
+	const placeCountTables = React.useCallback((input: CountTablesInput): void => {
+		const size = sheetSizeByPage.get(input.page);
+		if (!size) return;
+		if (!countTablesRef.current || countTablesRef.current.resultId !== input.resultId) countTablesRef.current = { resultId: input.resultId, ids: new Map() };
+		const { ids } = countTablesRef.current;
+		const wanted = new Set(input.tables.map((table) => table.panel));
+		const gone = Array.from(ids).filter(([panel]) => !wanted.has(panel));
+		if (gone.length > 0) {
+			removeMarkups(gone.map(([, id]) => id));
+			for (const [panel] of gone) ids.delete(panel);
+		}
+		const existing = new Map(markupItemsRef.current.map((item) => [item.id, item]));
+		const fontSize = markupPrefs.textSize;
+		const gap = fontSize;
+		const measured = input.tables.map((table) => {
+			const rows = [table.panel, ...table.rows];
+			return { table, text: rows.join('\n'), ...countTableSize(rows, fontSize) };
+		});
+		// Beside the area, to the right, or to the left when the right runs off the sheet.
+		const total = measured.reduce((sum, entry) => sum + entry.w + gap, 0);
+		let x = input.bounds.right * size.width + gap;
+		if (x + total > size.width) x = Math.max(0, input.bounds.left * size.width - gap - total);
+		const y = Math.max(0, Math.min(input.bounds.top * size.height, size.height - Math.max(...measured.map((entry) => entry.h))));
+		const now = Date.now();
+		const changes: Markup[] = [];
+		for (const entry of measured) {
+			const id = ids.get(entry.table.panel) ?? createMarkupId();
+			ids.set(entry.table.panel, id);
+			const before = existing.get(id);
+			const previous = before && before.kind === 'text' ? before : null;
+			const colors = input.colors ?? undefined;
+			const unchanged = previous && previous.text === entry.text && previous.circuitColors?.scheme === colors?.scheme && previous.circuitColors?.phases === colors?.phases;
+			if (!unchanged) {
+				changes.push({
+					id,
+					kind: 'text',
+					page: input.page,
+					color: previous?.color ?? markupPrefs.textColor,
+					width: 0,
+					fontSize: previous?.fontSize ?? fontSize,
+					x: previous?.x ?? roundUnit(x),
+					y: previous?.y ?? roundUnit(y),
+					w: roundUnit(entry.w),
+					h: roundUnit(entry.h),
+					text: entry.text,
+					background: true,
+					table: true,
+					...(colors ? { circuitColors: colors } : {}),
+					createdAt: previous?.createdAt ?? now,
+					updatedAt: now,
+					...(previous?.layerId ? { layerId: previous.layerId } : {}),
+				});
+			}
+			x += entry.w + gap;
+		}
+		if (changes.length > 0) putMarkups(changes);
+	}, [markupPrefs.textColor, markupPrefs.textSize, putMarkups, removeMarkups, sheetSizeByPage]);
 
 	// Symbols: the preview under the mouse and which way round the next one goes (markup/useSymbolPlacement.ts).
 	const rotateDragRef = React.useRef<(() => boolean) | null>(null);
@@ -3659,7 +3727,19 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 						{errorMessage ? <p className={styles.status}>{errorMessage}</p> : null}
 					</div>
 					{overlayAlignGuide}
-					{circuitCount.result ? <CircuitCountCard key={circuitCount.result.id} t={t} result={circuitCount.result} onClose={circuitCount.close} /> : null}
+					{circuitCount.result || circuitCount.shapePoints > 0 ? (
+						<CircuitCountCard
+							key={circuitCount.result?.id ?? 'shape'}
+							t={t}
+							result={circuitCount.result}
+							shapePoints={circuitCount.shapePoints}
+							onFinishShape={circuitCount.finishShape}
+							onCancelShape={circuitCount.cancelShape}
+							onClose={circuitCount.close}
+							onTables={canMarkup ? placeCountTables : undefined}
+							onRemoveTables={canMarkup ? removeCountTables : undefined}
+						/>
+					) : null}
 					{!isCoarsePointer ? markupPanel : null}
 					{/* Phones: page number and zoom live in a small pill over the page instead of squeezing the
 					    title out of the header. Tap the page count for the page panel; the zoom part only shows

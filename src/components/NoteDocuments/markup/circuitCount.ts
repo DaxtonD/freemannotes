@@ -66,12 +66,13 @@ function separatedText(page: PdfPageText): { text: string; toPage: number[] } {
 
 const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-/** Every circuit label whose middle is inside the box. */
-export function countCircuitsInBox(page: PdfPageText, box: PageBox): CircuitCount {
+/** One circuit label on the page: what it says, its box, and its middle. Page fractions. */
+export type CircuitLabel = { key: string; panel: string; numbers: readonly number[]; rect: PdfHighlightRect; x: number; y: number };
+
+/** Every circuit label on the page. */
+export function findCircuitLabels(page: PdfPageText): CircuitLabel[] {
 	const { text, toPage } = separatedText(page);
-	const byKey = new Map<string, CountedCircuit>();
-	const rects: PdfHighlightRect[] = [];
-	let labels = 0;
+	const labels: CircuitLabel[] = [];
 	for (const match of text.matchAll(LABEL)) {
 		const start = toPage[match.index ?? 0];
 		const end = toPage[(match.index ?? 0) + match[0].length - 1] + 1;
@@ -81,22 +82,54 @@ export function countCircuitsInBox(page: PdfPageText, box: PageBox): CircuitCoun
 		const top = Math.min(...parts.map((rect) => rect.top));
 		const right = Math.max(...parts.map((rect) => rect.left + rect.width));
 		const bottom = Math.max(...parts.map((rect) => rect.top + rect.height));
-		const middleX = (left + right) / 2;
-		const middleY = (top + bottom) / 2;
-		if (middleX < box.left || middleX > box.right || middleY < box.top || middleY > box.bottom) continue;
 		const panel = match[1].toUpperCase();
 		const numbers = match[2].split(',').map(Number);
-		const key = `${panel}:${numbers.join(',')}`;
-		const existing = byKey.get(key);
-		if (existing) existing.count += 1;
-		else byKey.set(key, { key, panel, numbers, count: 1 });
-		rects.push({ left, top, width: right - left, height: bottom - top });
-		labels += 1;
+		labels.push({
+			key: `${panel}:${numbers.join(',')}`,
+			panel,
+			numbers,
+			rect: { left, top, width: right - left, height: bottom - top },
+			x: (left + right) / 2,
+			y: (top + bottom) / 2,
+		});
 	}
-	const circuits = Array.from(byKey.values()).sort((a, b) => (
+	return labels;
+}
+
+/** The labels as circuits: one each, sorted by panel then breaker, with how many labels name it. */
+export function tallyCircuits(labels: readonly CircuitLabel[]): CountedCircuit[] {
+	const byKey = new Map<string, CountedCircuit>();
+	for (const label of labels) {
+		const existing = byKey.get(label.key);
+		if (existing) existing.count += 1;
+		else byKey.set(label.key, { key: label.key, panel: label.panel, numbers: label.numbers, count: 1 });
+	}
+	return Array.from(byKey.values()).sort((a, b) => (
 		naturalOrder.compare(a.panel, b.panel) || a.numbers[0] - b.numbers[0] || a.numbers.length - b.numbers.length
 	));
-	return { circuits, rects, labels };
+}
+
+export type PagePoint = { x: number; y: number };
+
+/** Inside a polygon (page fractions), by ray casting. A box is a four-point polygon. */
+export function insidePolygon(x: number, y: number, polygon: readonly PagePoint[]): boolean {
+	let inside = false;
+	for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index, index += 1) {
+		const a = polygon[index];
+		const b = polygon[previous];
+		if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+	}
+	return inside;
+}
+
+export function boxPolygon(box: PageBox): PagePoint[] {
+	return [{ x: box.left, y: box.top }, { x: box.right, y: box.top }, { x: box.right, y: box.bottom }, { x: box.left, y: box.bottom }];
+}
+
+/** Every circuit label whose middle is inside the box. */
+export function countCircuitsInBox(page: PdfPageText, box: PageBox): CircuitCount {
+	const inside = findCircuitLabels(page).filter((label) => label.x >= box.left && label.x <= box.right && label.y >= box.top && label.y <= box.bottom);
+	return { circuits: tallyCircuits(inside), rects: inside.map((label) => label.rect), labels: inside.length };
 }
 
 /**
@@ -149,6 +182,24 @@ export function groupNeutrals(circuits: readonly CountedCircuit[], phases: 1 | 3
  * "32,34" so it reads as one circuit, not two: "PP-111:32,34", or "PP-111:32,34, N" with one.
  */
 export function formatNeutralGroup(group: NeutralGroup): string {
-	if (group.multiPole) return `${group.panel}:${group.numbers.join(',')}${group.neutral ? ', N' : ''}`;
-	return `${group.panel}:${group.numbers.join(', ')}, N`;
+	return `${group.panel}:${formatNeutralRow(group)}`;
+}
+
+/** A group without its panel, for a row under the panel's name in a table: "9, 11, 13, N". */
+export function formatNeutralRow(group: NeutralGroup): string {
+	if (group.multiPole) return `${group.numbers.join(',')}${group.neutral ? ', N' : ''}`;
+	return `${group.numbers.join(', ')}, N`;
+}
+
+/** One table per panel (each power source on its own), its rows the neutral groups. */
+export type CircuitTable = { panel: string; rows: string[] };
+
+export function circuitTables(groups: readonly NeutralGroup[]): CircuitTable[] {
+	const tables: CircuitTable[] = [];
+	for (const group of groups) {
+		const last = tables[tables.length - 1];
+		if (last && last.panel === group.panel) last.rows.push(formatNeutralRow(group));
+		else tables.push({ panel: group.panel, rows: [formatNeutralRow(group)] });
+	}
+	return tables;
 }

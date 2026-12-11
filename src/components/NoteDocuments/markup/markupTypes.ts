@@ -82,6 +82,8 @@ export type TextMarkup = MarkupBase & {
 	background?: boolean;
 	/** Circuit lines in it get phase colours (circuitColors.ts). Absent: plain text. */
 	circuitColors?: CircuitColors;
+	/** Drawn as a table, a row per line, the first a header (the Count card's tables). Older apps show plain text. */
+	table?: boolean;
 };
 
 export type CircuitColorScheme = 'ca' | 'us208' | 'us480' | 'iec';

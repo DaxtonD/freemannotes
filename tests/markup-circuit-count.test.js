@@ -10,7 +10,7 @@ require('ts-node/register/transpile-only');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildOcrPageText } = require('../src/components/NoteDocuments/pdfTextSearch.ts');
-const { countCircuitsInBox, groupNeutrals, formatNeutralGroup } = require('../src/components/NoteDocuments/markup/circuitCount.ts');
+const { countCircuitsInBox, groupNeutrals, formatNeutralGroup, insidePolygon, circuitTables, tallyCircuits } = require('../src/components/NoteDocuments/markup/circuitCount.ts');
 
 const { circuitNumberColor, circuitLineSegments, hasCircuitLines, CIRCUIT_COLOR_SCHEMES } = require('../src/components/NoteDocuments/markup/circuitColors.ts');
 
@@ -83,6 +83,27 @@ describe('countCircuitsInBox', () => {
 			pageHeight: 1000,
 		};
 		assert.deepEqual(countCircuitsInBox(page, WHOLE).circuits.map((c) => c.key), ['PP-101:33']);
+	});
+});
+
+describe('odd-shaped areas and tables per source', () => {
+	it('an L-shaped room keeps its notch out', () => {
+		const room = [{ x: 0, y: 0 }, { x: 0.6, y: 0 }, { x: 0.6, y: 0.3 }, { x: 0.3, y: 0.3 }, { x: 0.3, y: 0.6 }, { x: 0, y: 0.6 }];
+		assert.equal(insidePolygon(0.1, 0.5, room), true);
+		assert.equal(insidePolygon(0.5, 0.1, room), true);
+		assert.equal(insidePolygon(0.5, 0.5, room), false);
+	});
+
+	it('splits the groups into a table per power source (his 2M and PP-111 example)', () => {
+		const labels = ['2M:8', '2M:9', '2M:11', '2M:13', 'PP-111:1,3,5', 'PP-111:2'].map((key) => {
+			const [panel, numbers] = key.split(':');
+			return { key, panel, numbers: numbers.split(',').map(Number) };
+		});
+		const tables = circuitTables(groupNeutrals(tallyCircuits(labels), 3, new Set()));
+		assert.deepEqual(tables, [
+			{ panel: '2M', rows: ['8, N', '9, 11, 13, N'] },
+			{ panel: 'PP-111', rows: ['1,3,5', '2, N'] },
+		]);
 	});
 });
 

@@ -74,6 +74,32 @@
 	box-shadow: 0 0 0 calc(var(--markup-scale, 1) * 0.75px) rgba(0, 0, 0, 0.22);
 }
 
+/* A text drawn as a table (the Count card's): a row per line, the first a header. Row height and
+   padding match TABLE_ROW_EM / TABLE_PAD_EM in circuitColors.ts, which size it and export it. */
+.textTable {
+	padding: 0;
+	white-space: pre;
+	overflow-wrap: normal;
+	border-radius: 0;
+	border: calc(var(--markup-scale, 1) * 1px) solid currentColor;
+	background: #ffffff;
+}
+
+.tableHead,
+.tableRow {
+	padding: 0.15em 0.35em;
+	line-height: 1.25;
+}
+
+.tableHead {
+	font-weight: 800;
+	background: color-mix(in srgb, currentColor 10%, #ffffff);
+}
+
+.tableRow {
+	border-top: calc(var(--markup-scale, 1) * 0.5px) solid color-mix(in srgb, currentColor 40%, transparent);
+}
+
 .textEditor {
 	z-index: 6;
 	display: block;

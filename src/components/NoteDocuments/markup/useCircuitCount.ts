@@ -1,50 +1,158 @@
 import React from 'react';
-import type { PdfPageText } from '../pdfTextSearch';
-import { countCircuitsInBox, type CircuitCount, type PageBox } from './circuitCount';
+import { EMPTY_PDF_PAGE_TEXT, type PdfPageText } from '../pdfTextSearch';
+import { boxPolygon, findCircuitLabels, insidePolygon, tallyCircuits, type CircuitLabel, type CountedCircuit, type PageBox, type PagePoint } from './circuitCount';
 import styles from './CircuitCount.module.css';
 
-// The Count tool's drag: a box pulled out over a page, then the circuit labels inside it
-// (circuitCount.ts). Mouse, pen or one finger. The box and an outline round every label it found
-// stay on the sheet while the result is open, so a label it missed is easy to spot.
+// The Count tool's selection (circuitCount.ts does the reading). A congested electrical plan
+// needs more than one box (his ask, 2026-12-10), so:
+//   - drag: a box;
+//   - tap, tap, tap: a shape of any outline, closed by tapping its first point, a double-click
+//     or Enter;
+//   - Shift with either: added to what's already picked, instead of starting over;
+//   - tap a label: in or out by hand, whatever the areas say.
+// Every circuit label on the sheet gets a faint outline while counting, so it's clear what can be
+// tapped; picked ones are solid, ones taken out by hand are dashed red.
 //
-// The outlines are plain elements added to the page while the card is up, not markup. They're
-// never saved, and they're gone when the card closes, the tool changes, or a new box is drawn.
+// It's all drawn in one SVG laid over the page: never markup, never saved, gone with the card.
 
 export type CircuitCountResult =
 	| { id: number; page: number; status: 'reading' }
-	| ({ id: number; page: number; status: 'done'; hasText: boolean } & CircuitCount);
+	| { id: number; page: number; status: 'done'; hasText: boolean; circuits: CountedCircuit[]; labels: number; bounds: PageBox };
 
-/** Smaller than this either way is a tap or a wobble, not a box. */
-const MIN_BOX_PX = 8;
+/** Further than this between press and release is a drag, not a tap. */
+const TAP_SLOP_PX = 6;
+/** A tap this close to a shape's first point closes it. */
+const CLOSE_PX = 14;
+/** A tap this close to a label's box counts as on it. */
+const LABEL_REACH_PX = 4;
 
-const clamp = (value: number): number => Math.min(1, Math.max(0, value));
+type Session = {
+	/** Identifies the current result: a new area that replaces the old gets a new one. */
+	id: number;
+	page: number;
+	host: HTMLElement;
+	mark: HTMLElement;
+	svg: SVGSVGElement;
+	text: PdfPageText | null;
+	labels: CircuitLabel[];
+	areas: PagePoint[][];
+	/** Labels put in (true) or taken out (false) by hand, by index into `labels`. */
+	manual: Map<number, boolean>;
+	shape: { points: PagePoint[]; add: boolean } | null;
+	hover: PagePoint | null;
+	band: PagePoint[] | null;
+};
 
-function place(element: HTMLElement, box: PageBox): void {
-	element.style.left = `${box.left * 100}%`;
-	element.style.top = `${box.top * 100}%`;
-	element.style.width = `${(box.right - box.left) * 100}%`;
-	element.style.height = `${(box.bottom - box.top) * 100}%`;
-}
+const pointsAttr = (points: readonly PagePoint[]): string => points.map((point) => `${point.x},${point.y}`).join(' ');
 
 export function useCircuitCount(options: {
 	scrollerRef: React.RefObject<HTMLElement | null>;
 	active: boolean;
 	readPageText: (page: number) => Promise<PdfPageText>;
-}): { result: CircuitCountResult | null; close: () => void } {
+}): { result: CircuitCountResult | null; shapePoints: number; close: () => void; finishShape: () => void; cancelShape: () => void } {
 	const { scrollerRef, active } = options;
 	const readRef = React.useRef(options.readPageText);
 	readRef.current = options.readPageText;
 	const [result, setResult] = React.useState<CircuitCountResult | null>(null);
-	const markRef = React.useRef<HTMLElement | null>(null);
-	// Bumped by every new box and every close, so a slow read can't land on a newer one.
-	const requestRef = React.useRef(0);
+	const [shapePoints, setShapePoints] = React.useState(0);
+	const sessionRef = React.useRef<Session | null>(null);
+	const nextIdRef = React.useRef(0);
+	const textsRef = React.useRef(new Map<number, Promise<PdfPageText>>());
+
+	const picked = (session: Session): boolean[] => session.labels.map((label, index) => (
+		session.manual.get(index) ?? session.areas.some((area) => insidePolygon(label.x, label.y, area))
+	));
+
+	const draw = React.useCallback((session: Session, flags: readonly boolean[] = picked(session)): void => {
+		const rect = session.host.getBoundingClientRect();
+		const parts: string[] = [];
+		for (const area of session.areas) parts.push(`<polygon class="${styles.area}" points="${pointsAttr(area)}" vector-effect="non-scaling-stroke"/>`);
+		if (session.band) parts.push(`<polygon class="${styles.area}" points="${pointsAttr(session.band)}" vector-effect="non-scaling-stroke"/>`);
+		session.labels.forEach((label, index) => {
+			const className = flags[index] ? styles.picked : session.manual.get(index) === false ? styles.dropped : styles.open;
+			const { left, top, width, height } = label.rect;
+			parts.push(`<rect class="${className}" x="${left}" y="${top}" width="${width}" height="${height}" vector-effect="non-scaling-stroke"/>`);
+		});
+		if (session.shape) {
+			const line = session.hover ? [...session.shape.points, session.hover] : session.shape.points;
+			parts.push(`<polyline class="${styles.shape}" points="${pointsAttr(line)}" vector-effect="non-scaling-stroke"/>`);
+			// The first point, as a little square: tap it to close the shape.
+			const first = session.shape.points[0];
+			const w = rect.width > 0 ? 10 / rect.width : 0;
+			const h = rect.height > 0 ? 10 / rect.height : 0;
+			parts.push(`<rect class="${styles.shapeStart}" x="${first.x - w / 2}" y="${first.y - h / 2}" width="${w}" height="${h}" vector-effect="non-scaling-stroke"/>`);
+		}
+		session.svg.innerHTML = parts.join('');
+	}, []);
+
+	const publish = React.useCallback((session: Session): void => {
+		if (sessionRef.current !== session) return;
+		const hasPick = session.areas.length > 0 || session.manual.size > 0;
+		if (!session.text) {
+			draw(session, []);
+			setResult(hasPick ? { id: session.id, page: session.page, status: 'reading' } : null);
+			return;
+		}
+		const flags = picked(session);
+		draw(session, flags);
+		if (!hasPick) {
+			setResult(null);
+			return;
+		}
+		const chosen = session.labels.filter((_, index) => flags[index]);
+		const xs = [...session.areas.flat().map((point) => point.x), ...chosen.flatMap((label) => [label.rect.left, label.rect.left + label.rect.width])];
+		const ys = [...session.areas.flat().map((point) => point.y), ...chosen.flatMap((label) => [label.rect.top, label.rect.top + label.rect.height])];
+		setResult({
+			id: session.id,
+			page: session.page,
+			status: 'done',
+			hasText: session.text.hasText,
+			circuits: tallyCircuits(chosen),
+			labels: chosen.length,
+			bounds: { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) },
+		});
+	}, [draw]);
 
 	const close = React.useCallback((): void => {
-		requestRef.current += 1;
-		markRef.current?.remove();
-		markRef.current = null;
+		sessionRef.current?.mark.remove();
+		sessionRef.current = null;
 		setResult(null);
+		setShapePoints(0);
 	}, []);
+
+	const addArea = React.useCallback((session: Session, area: PagePoint[], add: boolean): void => {
+		if (!add) {
+			session.areas = [area];
+			session.manual.clear();
+			session.id = ++nextIdRef.current;
+		} else {
+			session.areas.push(area);
+		}
+		publish(session);
+	}, [publish]);
+
+	const cancelShape = React.useCallback((): void => {
+		const session = sessionRef.current;
+		if (!session?.shape) return;
+		session.shape = null;
+		session.hover = null;
+		setShapePoints(0);
+		draw(session);
+	}, [draw]);
+
+	const finishShape = React.useCallback((): void => {
+		const session = sessionRef.current;
+		if (!session?.shape) return;
+		const { points, add } = session.shape;
+		session.shape = null;
+		session.hover = null;
+		setShapePoints(0);
+		if (points.length < 3) {
+			draw(session);
+			return;
+		}
+		addArea(session, points, add);
+	}, [addArea, draw]);
 
 	React.useEffect(() => {
 		const scroller = scrollerRef.current;
@@ -53,27 +161,64 @@ export function useCircuitCount(options: {
 			return undefined;
 		}
 		scroller.dataset.circuitCounting = 'true';
-		let drag: { id: number; host: HTMLElement; page: number; x: number; y: number; box: HTMLElement } | null = null;
+		const texts = textsRef.current;
+		let press: { id: number; session: Session; x: number; y: number; clientX: number; clientY: number; shift: boolean; moved: boolean } | null = null;
+		let hoverFrame = 0;
 
-		const at = (host: HTMLElement, clientX: number, clientY: number): { x: number; y: number } => {
+		const at = (host: HTMLElement, clientX: number, clientY: number): PagePoint => {
 			const rect = host.getBoundingClientRect();
 			return {
-				x: clamp(rect.width > 0 ? (clientX - rect.left) / rect.width : 0),
-				y: clamp(rect.height > 0 ? (clientY - rect.top) / rect.height : 0),
+				x: Math.min(1, Math.max(0, rect.width > 0 ? (clientX - rect.left) / rect.width : 0)),
+				y: Math.min(1, Math.max(0, rect.height > 0 ? (clientY - rect.top) / rect.height : 0)),
 			};
 		};
-		const between = (a: { x: number; y: number }, b: { x: number; y: number }): PageBox => ({
-			left: Math.min(a.x, b.x),
-			top: Math.min(a.y, b.y),
-			right: Math.max(a.x, b.x),
-			bottom: Math.max(a.y, b.y),
-		});
+		const apartPx = (session: Session, a: PagePoint, b: PagePoint): number => {
+			const rect = session.host.getBoundingClientRect();
+			return Math.hypot((a.x - b.x) * rect.width, (a.y - b.y) * rect.height);
+		};
+		const labelAt = (session: Session, point: PagePoint): number => {
+			const rect = session.host.getBoundingClientRect();
+			const reachX = rect.width > 0 ? LABEL_REACH_PX / rect.width : 0;
+			const reachY = rect.height > 0 ? LABEL_REACH_PX / rect.height : 0;
+			return session.labels.findIndex(({ rect: box }) => (
+				point.x >= box.left - reachX && point.x <= box.left + box.width + reachX
+				&& point.y >= box.top - reachY && point.y <= box.top + box.height + reachY
+			));
+		};
+
+		// One counting session per page. Moving to another page starts over.
+		const begin = (host: HTMLElement, page: number): Session => {
+			const current = sessionRef.current;
+			if (current && current.page === page && current.host === host && host.isConnected) return current;
+			close();
+			const mark = document.createElement('div');
+			mark.className = styles.mark;
+			const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+			svg.setAttribute('viewBox', '0 0 1 1');
+			svg.setAttribute('preserveAspectRatio', 'none');
+			mark.appendChild(svg);
+			host.appendChild(mark);
+			const session: Session = {
+				id: ++nextIdRef.current, page, host, mark, svg, text: null, labels: [], areas: [], manual: new Map(), shape: null, hover: null, band: null,
+			};
+			sessionRef.current = session;
+			let text = texts.get(page);
+			if (!text) {
+				text = readRef.current(page).catch(() => EMPTY_PDF_PAGE_TEXT);
+				texts.set(page, text);
+			}
+			void text.then((loaded) => {
+				session.text = loaded;
+				session.labels = findCircuitLabels(loaded);
+				publish(session);
+			});
+			return session;
+		};
 
 		const onPointerDown = (event: PointerEvent): void => {
-			// A second finger is a pinch, not a corner of the box.
+			// A second finger is a pinch, not part of a pick.
 			if (!event.isPrimary) {
-				if (drag) close();
-				drag = null;
+				press = null;
 				return;
 			}
 			if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -81,77 +226,126 @@ export function useCircuitCount(options: {
 			if (!host) return;
 			event.preventDefault();
 			event.stopPropagation();
-			close();
-			const mark = document.createElement('div');
-			mark.className = styles.mark;
-			const box = document.createElement('div');
-			box.className = styles.box;
-			mark.appendChild(box);
-			host.appendChild(mark);
-			markRef.current = mark;
-			const start = at(host, event.clientX, event.clientY);
-			drag = { id: event.pointerId, host, page: Number(host.dataset.pdfPage), x: start.x, y: start.y, box };
-			place(box, between(start, start));
+			const session = begin(host, Number(host.dataset.pdfPage));
+			const point = at(host, event.clientX, event.clientY);
+			press = { id: event.pointerId, session, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, shift: event.shiftKey, moved: false };
 		};
 		const onPointerMove = (event: PointerEvent): void => {
-			if (!drag || event.pointerId !== drag.id) return;
-			event.preventDefault();
-			place(drag.box, between(drag, at(drag.host, event.clientX, event.clientY)));
-		};
-		const onPointerUp = (event: PointerEvent): void => {
-			if (!drag || event.pointerId !== drag.id) return;
-			const done = drag;
-			drag = null;
-			event.stopPropagation();
-			const box = between(done, at(done.host, event.clientX, event.clientY));
-			const rect = done.host.getBoundingClientRect();
-			if ((box.right - box.left) * rect.width < MIN_BOX_PX || (box.bottom - box.top) * rect.height < MIN_BOX_PX) {
-				close();
+			const session = sessionRef.current;
+			if (press && event.pointerId === press.id) {
+				event.preventDefault();
+				if (!press.moved && !press.session.shape && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > TAP_SLOP_PX) press.moved = true;
+				if (press.moved) {
+					const point = at(press.session.host, event.clientX, event.clientY);
+					press.session.band = boxPolygon({ left: Math.min(press.x, point.x), top: Math.min(press.y, point.y), right: Math.max(press.x, point.x), bottom: Math.max(press.y, point.y) });
+					draw(press.session);
+				}
 				return;
 			}
-			const id = ++requestRef.current;
-			setResult({ id, page: done.page, status: 'reading' });
-			const finish = (text: PdfPageText | null): void => {
-				if (id !== requestRef.current) return;
-				const count = text ? countCircuitsInBox(text, box) : { circuits: [], rects: [], labels: 0 };
-				const mark = markRef.current;
-				for (const found of count.rects) {
-					const outline = document.createElement('div');
-					outline.className = styles.label;
-					place(outline, { left: found.left, top: found.top, right: found.left + found.width, bottom: found.top + found.height });
-					mark?.appendChild(outline);
+			// With a mouse, the shape's next edge follows the pointer.
+			if (session?.shape && event.pointerType === 'mouse') {
+				session.hover = at(session.host, event.clientX, event.clientY);
+				if (!hoverFrame) {
+					hoverFrame = window.requestAnimationFrame(() => {
+						hoverFrame = 0;
+						if (sessionRef.current === session) draw(session);
+					});
 				}
-				setResult({ id, page: done.page, status: 'done', hasText: Boolean(text?.hasText), ...count });
-			};
-			readRef.current(done.page).then(finish, () => finish(null));
+			}
+		};
+		const onPointerUp = (event: PointerEvent): void => {
+			if (!press || event.pointerId !== press.id) return;
+			const from = press;
+			press = null;
+			event.stopPropagation();
+			const session = from.session;
+			if (sessionRef.current !== session) return;
+			const point = at(session.host, event.clientX, event.clientY);
+			if (from.moved) {
+				session.band = null;
+				const box = { left: Math.min(from.x, point.x), top: Math.min(from.y, point.y), right: Math.max(from.x, point.x), bottom: Math.max(from.y, point.y) };
+				if (apartPx(session, { x: box.left, y: box.top }, { x: box.right, y: box.bottom }) < TAP_SLOP_PX * 2) {
+					draw(session);
+					return;
+				}
+				addArea(session, boxPolygon(box), from.shift);
+				return;
+			}
+			if (session.shape) {
+				const { points } = session.shape;
+				if (points.length >= 3 && apartPx(session, points[0], point) <= CLOSE_PX) {
+					finishShape();
+					return;
+				}
+				points.push(point);
+				setShapePoints(points.length);
+				draw(session);
+				return;
+			}
+			const label = labelAt(session, point);
+			if (label >= 0) {
+				const flags = picked(session);
+				session.manual.set(label, !flags[label]);
+				publish(session);
+				return;
+			}
+			session.shape = { points: [point], add: from.shift };
+			setShapePoints(1);
+			draw(session);
 		};
 		const onPointerCancel = (event: PointerEvent): void => {
-			if (!drag || event.pointerId !== drag.id) return;
-			drag = null;
-			close();
+			if (!press || event.pointerId !== press.id) return;
+			press.session.band = null;
+			draw(press.session);
+			press = null;
+		};
+		const onDoubleClick = (event: MouseEvent): void => {
+			const session = sessionRef.current;
+			if (!session?.shape) return;
+			event.preventDefault();
+			event.stopPropagation();
+			// The double-click's two presses each added a point on the same spot: drop the extra.
+			const { points } = session.shape;
+			while (points.length >= 2 && apartPx(session, points[points.length - 1], points[points.length - 2]) <= CLOSE_PX) points.pop();
+			finishShape();
 		};
 		const onKeyDown = (event: KeyboardEvent): void => {
-			if (event.key !== 'Escape' || !markRef.current) return;
-			// Esc puts the count away first; the next one is the viewer's.
+			const session = sessionRef.current;
+			if (!session) return;
+			if (event.key === 'Enter' && session.shape) {
+				event.preventDefault();
+				event.stopPropagation();
+				finishShape();
+				return;
+			}
+			if (event.key !== 'Escape') return;
+			// Esc backs out one step: the shape being drawn, then the count. The next is the viewer's.
 			event.stopPropagation();
-			drag = null;
-			close();
+			press = null;
+			if (session.shape) cancelShape();
+			else close();
 		};
 
 		scroller.addEventListener('pointerdown', onPointerDown, true);
+		scroller.addEventListener('dblclick', onDoubleClick, true);
 		window.addEventListener('pointermove', onPointerMove, true);
 		window.addEventListener('pointerup', onPointerUp, true);
 		window.addEventListener('pointercancel', onPointerCancel, true);
 		window.addEventListener('keydown', onKeyDown, true);
 		return () => {
+			if (hoverFrame) window.cancelAnimationFrame(hoverFrame);
 			delete scroller.dataset.circuitCounting;
 			scroller.removeEventListener('pointerdown', onPointerDown, true);
+			scroller.removeEventListener('dblclick', onDoubleClick, true);
 			window.removeEventListener('pointermove', onPointerMove, true);
 			window.removeEventListener('pointerup', onPointerUp, true);
 			window.removeEventListener('pointercancel', onPointerCancel, true);
 			window.removeEventListener('keydown', onKeyDown, true);
 		};
-	}, [active, close, scrollerRef]);
+	}, [active, addArea, cancelShape, close, draw, finishShape, publish, scrollerRef]);
 
-	return { result, close };
+	// A different document reads differently: forget the page texts with it.
+	React.useEffect(() => () => textsRef.current.clear(), [options.readPageText]);
+
+	return { result, shapePoints, close, finishShape, cancelShape };
 }

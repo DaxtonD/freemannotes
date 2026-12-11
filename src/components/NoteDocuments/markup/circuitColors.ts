@@ -84,6 +84,25 @@ export function hasCircuitLines(text: string): boolean {
 	return WITH_PANEL.test(text);
 }
 
+// A table (a text markup with `table: true`, see the Count card): one row per line, the first the
+// header. The viewer's CSS (.textTable in Markup.module.css) and the PDF export both lay rows out
+// at this height, so the size worked out here is the size drawn.
+/** Row height in ems: a 1.25 line plus 0.15em above and below. */
+export const TABLE_ROW_EM = 1.55;
+/** Space either side of a row's text, in ems. */
+export const TABLE_PAD_EM = 0.35;
+/** Outer border, in page units. */
+export const TABLE_BORDER_UNITS = 1;
+
+/** Room for the rows at this size. Bold digits run about 0.62em wide; a little spare is cheaper than a clipped row. */
+export function countTableSize(rows: readonly string[], fontSize: number): { w: number; h: number } {
+	const longest = Math.max(1, ...rows.map((row) => row.length));
+	return {
+		w: (longest * 0.64 + TABLE_PAD_EM * 2) * fontSize + TABLE_BORDER_UNITS * 2,
+		h: rows.length * TABLE_ROW_EM * fontSize + TABLE_BORDER_UNITS * 2,
+	};
+}
+
 export type TextSegment = { text: string; color: string | null };
 
 /** One line cut into pieces, the breaker numbers in their phase colours; null keeps the text's own. */

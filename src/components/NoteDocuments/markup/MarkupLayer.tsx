@@ -299,6 +299,16 @@ function boxText(text: string, colors: CircuitColors | undefined): React.ReactNo
 /** Text is HTML rather than SVG so it wraps inside its box; positioned in page percentages like everything else. */
 export function MarkupTextBox(props: { markup: TextMarkup; pageWidth: number; pageHeight: number; opacity?: number }): React.JSX.Element {
 	const { markup } = props;
+	if (markup.table) {
+		// A row per line, the first the header (circuitColors.ts has the matching geometry).
+		return (
+			<div className={`${styles.textItem} ${styles.textTable}`} style={textBoxStyle(markup, props.pageWidth, props.pageHeight, props.opacity)} aria-hidden="true">
+				{markup.text.split('\n').map((row, index) => (
+					<div key={index} className={index === 0 ? styles.tableHead : styles.tableRow}>{boxText(row, markup.circuitColors)}</div>
+				))}
+			</div>
+		);
+	}
 	return (
 		<div
 			className={`${styles.textItem}${markup.background !== false ? ` ${styles.textItemBackground}` : ''}`}
