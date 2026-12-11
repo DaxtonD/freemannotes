@@ -36,6 +36,9 @@ export function CircuitCountCard(props: {
 	onFinishShape: () => void;
 	onCancelShape: () => void;
 	onClose: () => void;
+	/** Whether the sheets overlaid on the page are counted too; the switch only shows when there are some. */
+	includeOverlays: boolean;
+	onIncludeOverlays: (include: boolean) => void;
 	/** Absent when tables can't be added (no editing rights): Copy shows instead. */
 	onTables?: (input: CountTablesInput) => void;
 	onRemoveTables?: (resultId: number) => void;
@@ -181,6 +184,12 @@ export function CircuitCountCard(props: {
 					×
 				</button>
 			</header>
+			{done && done.overlays > 0 && props.shapePoints === 0 ? (
+				<label className={styles.overlays}>
+					<input type="checkbox" checked={props.includeOverlays} onChange={(event) => props.onIncludeOverlays(event.target.checked)} />
+					<span>{t('documents.circuitCountOverlays').replace('{count}', String(done.overlays))}</span>
+				</label>
+			) : null}
 			{body}
 			<p className={styles.hint}>{t('documents.circuitCountHowTo')}</p>
 		</section>

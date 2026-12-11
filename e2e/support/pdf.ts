@@ -17,9 +17,9 @@ const EDITOR_SAVE = '[class*="bottomDockRightActions"] button';
  * own bookmarks, one per page in order, the way a plan set exported from Revit or Bluebeam has a
  * "E-101 Lighting Plan" entry per sheet. Titles go in as PDF literal strings: no brackets or slashes.
  * `marks` puts small text at points on every page (PDF points, origin bottom left), like the
- * circuit tags beside receptacles on an electrical plan.
+ * circuit tags beside receptacles on an electrical plan. A mark with a `page` goes on that page only.
  */
-export function letterPdf(pages: number, label: string, outline: readonly string[] = [], marks: ReadonlyArray<{ text: string; x: number; y: number }> = []): Buffer {
+export function letterPdf(pages: number, label: string, outline: readonly string[] = [], marks: ReadonlyArray<{ text: string; x: number; y: number; page?: number }> = []): Buffer {
 	const objects: string[] = [];
 	const add = (body: string): number => {
 		objects.push(body);
@@ -30,7 +30,7 @@ export function letterPdf(pages: number, label: string, outline: readonly string
 	const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
 	const kids: number[] = [];
 	for (let index = 0; index < pages; index += 1) {
-		const content = `BT /F1 36 Tf 72 700 Td (${label} page ${index + 1}) Tj ET${marks.map((mark) => ` BT /F1 10 Tf ${mark.x} ${mark.y} Td (${mark.text}) Tj ET`).join('')}`;
+		const content = `BT /F1 36 Tf 72 700 Td (${label} page ${index + 1}) Tj ET${marks.filter((mark) => !mark.page || mark.page === index + 1).map((mark) => ` BT /F1 10 Tf ${mark.x} ${mark.y} Td (${mark.text}) Tj ET`).join('')}`;
 		const stream = add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
 		kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${stream} 0 R /Resources << /Font << /F1 ${font} 0 R >> >> >>`));
 	}

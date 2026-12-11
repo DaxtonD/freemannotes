@@ -89,3 +89,46 @@ test('picking an area lists its circuits, puts a table per panel on the sheet, a
 		await expect(card).toHaveCount(0);
 	});
 });
+
+test('a sheet overlaid on the page counts too, unless switched off', async ({ page, baseURL }) => {
+	test.setTimeout(300_000);
+	await serveWorkerLocally(page, new URL(baseURL ?? 'http://localhost:5173').origin);
+	await loginReusingSession(page);
+	const stamp = Date.now().toString(36);
+	await openFreshSavedNote(page, `[e2e] circuit count overlay ${stamp}`);
+	// Power on page 1, lighting on page 2. Both Letter, so the overlay starts exactly on top.
+	const marks = [{ text: 'PP-101:2', x: 150, y: 600, page: 1 }, { text: 'LP-1:7', x: 220, y: 610, page: 2 }];
+	const viewer = await uploadAndOpenPdf(page, `circuit-overlay-${stamp}.pdf`, letterPdf(2, `Overlay count ${stamp}`, [], marks));
+	const sheet = viewer.locator('[data-pdf-page="1"]');
+	await viewer.getByRole('button', { name: /^Comments/ }).click();
+	await viewer.getByRole('button', { name: 'Layers', exact: true }).click();
+	await viewer.getByLabel('Page to overlay').selectOption('2');
+	await expect(sheet.locator('[data-overlay-id] canvas')).toHaveCount(1, { timeout: 30_000 });
+	await viewer.locator('[data-overlay-setup]').getByRole('button', { name: 'Add to layers' }).click();
+	await expect(viewer.locator('[data-overlay-row]')).toHaveCount(1);
+
+	await viewer.getByRole('button', { name: 'Markup', exact: true }).click();
+	await viewer.getByRole('button', { name: 'Count circuits', exact: true }).first().click();
+	const box = await sheet.boundingBox();
+	const onScreen = (x: number, y: number) => ({
+		x: box!.x + (x / LETTER.width) * box!.width,
+		y: box!.y + ((LETTER.height - y) / LETTER.height) * box!.height,
+	});
+	const card = viewer.getByRole('region', { name: 'Circuits in this area' });
+	const from = onScreen(100, 650);
+	const to = onScreen(330, 570);
+	await page.mouse.move(from.x, from.y);
+	await page.mouse.down();
+	await page.mouse.move(to.x, to.y);
+	await page.mouse.up();
+	await expect(card).toContainText('2 circuits from 2 labels');
+	await expect(card.locator('li')).toHaveText(['LP-1:7, N', 'PP-101:2, N']);
+	const switchOverlays = card.getByRole('checkbox', { name: /Count the overlaid sheets too/ });
+	await expect(switchOverlays).toBeChecked();
+	await switchOverlays.uncheck();
+	await expect(card).toContainText('1 circuits from 1 labels');
+	await expect(card.locator('li')).toHaveText(['PP-101:2, N']);
+	// Back on for whoever counts next on this device.
+	await switchOverlays.check();
+	await expect(card).toContainText('2 circuits from 2 labels');
+});

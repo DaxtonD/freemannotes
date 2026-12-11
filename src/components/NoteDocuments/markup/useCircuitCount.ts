@@ -1,6 +1,5 @@
 import React from 'react';
-import { EMPTY_PDF_PAGE_TEXT, type PdfPageText } from '../pdfTextSearch';
-import { boxPolygon, findCircuitLabels, insidePolygon, tallyCircuits, type CircuitLabel, type CountedCircuit, type PageBox, type PagePoint } from './circuitCount';
+import { boxPolygon, insidePolygon, tallyCircuits, type CircuitLabel, type CountedCircuit, type PageBox, type PagePoint } from './circuitCount';
 import styles from './CircuitCount.module.css';
 
 // The Count tool's selection (circuitCount.ts does the reading). A congested electrical plan
@@ -17,7 +16,20 @@ import styles from './CircuitCount.module.css';
 
 export type CircuitCountResult =
 	| { id: number; page: number; status: 'reading' }
-	| { id: number; page: number; status: 'done'; hasText: boolean; circuits: CountedCircuit[]; labels: number; bounds: PageBox };
+	| { id: number; page: number; status: 'done'; hasText: boolean; circuits: CountedCircuit[]; labels: number; bounds: PageBox; overlays: number };
+
+/** A page's circuit labels, its own plus (when asked) those of the sheets overlaid on it, and how many overlays it has showing. */
+export type CountPageLabels = { hasText: boolean; labels: CircuitLabel[]; overlays: number };
+
+const OVERLAYS_KEY = 'freemannotes.circuitCountOverlays.v1';
+
+function readIncludeOverlays(): boolean {
+	try {
+		return window.localStorage.getItem(OVERLAYS_KEY) !== '0';
+	} catch {
+		return true;
+	}
+}
 
 /** Further than this between press and release is a drag, not a tap. */
 const TAP_SLOP_PX = 6;
@@ -33,7 +45,10 @@ type Session = {
 	host: HTMLElement;
 	mark: HTMLElement;
 	svg: SVGSVGElement;
-	text: PdfPageText | null;
+	loaded: boolean;
+	hasText: boolean;
+	/** Overlays showing on the page when it was read. */
+	overlays: number;
 	labels: CircuitLabel[];
 	areas: PagePoint[][];
 	/** Labels put in (true) or taken out (false) by hand, by index into `labels`. */
@@ -48,16 +63,27 @@ const pointsAttr = (points: readonly PagePoint[]): string => points.map((point) 
 export function useCircuitCount(options: {
 	scrollerRef: React.RefObject<HTMLElement | null>;
 	active: boolean;
-	readPageText: (page: number) => Promise<PdfPageText>;
-}): { result: CircuitCountResult | null; shapePoints: number; close: () => void; finishShape: () => void; cancelShape: () => void } {
+	readPageLabels: (page: number, withOverlays: boolean) => Promise<CountPageLabels>;
+}): {
+	result: CircuitCountResult | null;
+	shapePoints: number;
+	includeOverlays: boolean;
+	setIncludeOverlays: (include: boolean) => void;
+	close: () => void;
+	finishShape: () => void;
+	cancelShape: () => void;
+} {
 	const { scrollerRef, active } = options;
-	const readRef = React.useRef(options.readPageText);
-	readRef.current = options.readPageText;
+	const readRef = React.useRef(options.readPageLabels);
+	readRef.current = options.readPageLabels;
+	// Count the sheets overlaid on the page too (lighting over power, his ask). On unless turned off on this device.
+	const [includeOverlays, setIncludeOverlaysState] = React.useState(readIncludeOverlays);
+	const includeOverlaysRef = React.useRef(includeOverlays);
+	includeOverlaysRef.current = includeOverlays;
 	const [result, setResult] = React.useState<CircuitCountResult | null>(null);
 	const [shapePoints, setShapePoints] = React.useState(0);
 	const sessionRef = React.useRef<Session | null>(null);
 	const nextIdRef = React.useRef(0);
-	const textsRef = React.useRef(new Map<number, Promise<PdfPageText>>());
 
 	const picked = (session: Session): boolean[] => session.labels.map((label, index) => (
 		session.manual.get(index) ?? session.areas.some((area) => insidePolygon(label.x, label.y, area))
@@ -88,7 +114,7 @@ export function useCircuitCount(options: {
 	const publish = React.useCallback((session: Session): void => {
 		if (sessionRef.current !== session) return;
 		const hasPick = session.areas.length > 0 || session.manual.size > 0;
-		if (!session.text) {
+		if (!session.loaded) {
 			draw(session, []);
 			setResult(hasPick ? { id: session.id, page: session.page, status: 'reading' } : null);
 			return;
@@ -106,10 +132,11 @@ export function useCircuitCount(options: {
 			id: session.id,
 			page: session.page,
 			status: 'done',
-			hasText: session.text.hasText,
+			hasText: session.hasText,
 			circuits: tallyCircuits(chosen),
 			labels: chosen.length,
 			bounds: { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) },
+			overlays: session.overlays,
 		});
 	}, [draw]);
 
@@ -119,6 +146,32 @@ export function useCircuitCount(options: {
 		setResult(null);
 		setShapePoints(0);
 	}, []);
+
+	// Reads the page's labels into the session. Hand picks are by label index, so a re-read drops them.
+	const load = React.useCallback((session: Session): void => {
+		const empty: CountPageLabels = { hasText: false, labels: [], overlays: 0 };
+		readRef.current(session.page, includeOverlaysRef.current).catch(() => empty).then((read) => {
+			if (sessionRef.current !== session) return;
+			session.loaded = true;
+			session.hasText = read.hasText;
+			session.labels = read.labels;
+			session.overlays = read.overlays;
+			session.manual.clear();
+			publish(session);
+		});
+	}, [publish]);
+
+	const setIncludeOverlays = React.useCallback((include: boolean): void => {
+		setIncludeOverlaysState(include);
+		includeOverlaysRef.current = include;
+		try {
+			window.localStorage.setItem(OVERLAYS_KEY, include ? '1' : '0');
+		} catch {
+			// Storage blocked: it still holds for now.
+		}
+		const session = sessionRef.current;
+		if (session) load(session);
+	}, [load]);
 
 	const addArea = React.useCallback((session: Session, area: PagePoint[], add: boolean): void => {
 		if (!add) {
@@ -161,7 +214,6 @@ export function useCircuitCount(options: {
 			return undefined;
 		}
 		scroller.dataset.circuitCounting = 'true';
-		const texts = textsRef.current;
 		let press: { id: number; session: Session; x: number; y: number; clientX: number; clientY: number; shift: boolean; moved: boolean } | null = null;
 		let hoverFrame = 0;
 
@@ -199,19 +251,10 @@ export function useCircuitCount(options: {
 			mark.appendChild(svg);
 			host.appendChild(mark);
 			const session: Session = {
-				id: ++nextIdRef.current, page, host, mark, svg, text: null, labels: [], areas: [], manual: new Map(), shape: null, hover: null, band: null,
+				id: ++nextIdRef.current, page, host, mark, svg, loaded: false, hasText: false, overlays: 0, labels: [], areas: [], manual: new Map(), shape: null, hover: null, band: null,
 			};
 			sessionRef.current = session;
-			let text = texts.get(page);
-			if (!text) {
-				text = readRef.current(page).catch(() => EMPTY_PDF_PAGE_TEXT);
-				texts.set(page, text);
-			}
-			void text.then((loaded) => {
-				session.text = loaded;
-				session.labels = findCircuitLabels(loaded);
-				publish(session);
-			});
+			load(session);
 			return session;
 		};
 
@@ -342,10 +385,8 @@ export function useCircuitCount(options: {
 			window.removeEventListener('pointercancel', onPointerCancel, true);
 			window.removeEventListener('keydown', onKeyDown, true);
 		};
-	}, [active, addArea, cancelShape, close, draw, finishShape, publish, scrollerRef]);
+	}, [active, addArea, cancelShape, close, draw, finishShape, load, publish, scrollerRef]);
 
-	// A different document reads differently: forget the page texts with it.
-	React.useEffect(() => () => textsRef.current.clear(), [options.readPageText]);
 
-	return { result, shapePoints, close, finishShape, cancelShape };
+	return { result, shapePoints, includeOverlays, setIncludeOverlays, close, finishShape, cancelShape };
 }

@@ -753,6 +753,7 @@
     "circuitCountCopy": "Copy",
     "circuitCountCopied": "Copied",
     "circuitCountClose": "Close",
+    "circuitCountOverlays": "Count the overlaid sheets too ({count} showing)",
     "circuitCountShape": "Shape: {count} points. Tap the first point again, double-click or press Enter to finish.",
     "circuitCountShapeCancel": "Cancel",
     "circuitCountShapeDone": "Done",

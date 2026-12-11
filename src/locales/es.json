@@ -753,6 +753,7 @@
     "circuitCountCopy": "Copiar",
     "circuitCountCopied": "Copiado",
     "circuitCountClose": "Cerrar",
+    "circuitCountOverlays": "Contar también las hojas superpuestas ({count} visibles)",
     "circuitCountShape": "Forma: {count} puntos. Vuelve a tocar el primer punto, haz doble clic o pulsa Intro para terminar.",
     "circuitCountShapeCancel": "Cancelar",
     "circuitCountShapeDone": "Listo",

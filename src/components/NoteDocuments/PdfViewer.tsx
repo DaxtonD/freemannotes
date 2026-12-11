@@ -64,12 +64,13 @@ import {
 	type BlankPaper,
 	type Sheet,
 } from './markup/markupSheets';
-import { fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlays';
+import { applyMatrix, fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlays';
 import { useOverlayAlign, type OverlayAlignMarks as OverlayAlignMarksData } from './markup/useOverlayAlign';
 import { OverlayAlignGuide } from './markup/OverlayAlignGuide';
 import { CircuitCountCard, type CountTablesInput } from './markup/CircuitCountCard';
 import { countTableSize, currentCircuitColors, hasCircuitLines } from './markup/circuitColors';
-import { useCircuitCount } from './markup/useCircuitCount';
+import { useCircuitCount, type CountPageLabels } from './markup/useCircuitCount';
+import { findCircuitLabels } from './markup/circuitCount';
 import { OverlayAlignMarks } from './markup/OverlayAlignMarks';
 import { useSymbolPlacement } from './markup/useSymbolPlacement';
 import { overlaySourceLabel, SheetOverlayRows } from './markup/SheetOverlayRows';
@@ -2287,7 +2288,44 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		}
 		return pageText;
 	}, [load]);
-	const circuitCount = useCircuitCount({ scrollerRef, active: load.status === 'ready' && markupTool === 'count', readPageText: readCountPageText });
+	// The Count tool's labels: the page's own, plus (unless turned off on the card) those of every
+	// sheet overlaid on it and showing, put through the overlay's placement so they land where they
+	// appear. Lighting overlaid on the power plan counts with it (his ask).
+	const visibleOverlaysRef = React.useRef<ReadonlyMap<number, readonly VisibleOverlay[]>>(new Map());
+	const readCountLabels = React.useCallback(async (pageNumber: number, withOverlays: boolean): Promise<CountPageLabels> => {
+		const own = await readCountPageText(pageNumber);
+		const labels = findCircuitLabels(own);
+		const overlays = visibleOverlaysRef.current.get(pageNumber) ?? [];
+		const size = sheetSizeByPage.get(pageNumber);
+		let hasText = own.hasText;
+		if (withOverlays && size) {
+			for (const { overlay, sourceSize } of overlays) {
+				const text = await readCountPageText(overlay.sourcePage);
+				hasText = hasText || text.hasText;
+				const onSheet = (x: number, y: number): { x: number; y: number } => {
+					const point = applyMatrix(overlay.matrix, { x: x * sourceSize.width, y: y * sourceSize.height });
+					return { x: point.x / size.width, y: point.y / size.height };
+				};
+				for (const label of findCircuitLabels(text)) {
+					const middle = onSheet(label.x, label.y);
+					// Hanging off the sheet: nothing anyone could pick.
+					if (middle.x < 0 || middle.x > 1 || middle.y < 0 || middle.y > 1) continue;
+					const { left, top, width, height } = label.rect;
+					const corners = [onSheet(left, top), onSheet(left + width, top), onSheet(left + width, top + height), onSheet(left, top + height)];
+					const xs = corners.map((corner) => corner.x);
+					const ys = corners.map((corner) => corner.y);
+					labels.push({
+						...label,
+						rect: { left: Math.min(...xs), top: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) },
+						x: middle.x,
+						y: middle.y,
+					});
+				}
+			}
+		}
+		return { hasText, labels, overlays: overlays.length };
+	}, [readCountPageText, sheetSizeByPage]);
+	const circuitCount = useCircuitCount({ scrollerRef, active: load.status === 'ready' && markupTool === 'count', readPageLabels: readCountLabels });
 	// The Count card's tables: one text markup per power source, flagged as a table, beside the
 	// area it counted. They follow the card while it's open (same ids, so one table changes rather
 	// than piling up) and stay put once moved. A new area gets new tables; the old ones stay.
@@ -2455,6 +2493,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		}
 		return grouped;
 	}, [load, overlaySetup.displayed, overlayView.view, setupDraft?.id]);
+	visibleOverlaysRef.current = visibleOverlaysByPage;
 
 	const markupsByPage = React.useMemo(() => {
 		const grouped = new Map<number, Markup[]>();
@@ -3736,6 +3775,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 							onFinishShape={circuitCount.finishShape}
 							onCancelShape={circuitCount.cancelShape}
 							onClose={circuitCount.close}
+							includeOverlays={circuitCount.includeOverlays}
+							onIncludeOverlays={circuitCount.setIncludeOverlays}
 							onTables={canMarkup ? placeCountTables : undefined}
 							onRemoveTables={canMarkup ? removeCountTables : undefined}
 						/>

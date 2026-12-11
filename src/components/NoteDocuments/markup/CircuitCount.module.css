@@ -158,6 +158,22 @@
 	user-select: text;
 }
 
+/* "Count the overlaid sheets too": only there when the page has overlays showing. */
+.overlays {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	font-size: 13px;
+	cursor: pointer;
+}
+
+.overlays input {
+	width: 18px;
+	height: 18px;
+	accent-color: var(--color-accent);
+}
+
 .scheme {
 	display: flex;
 	align-items: center;
