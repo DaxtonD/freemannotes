@@ -748,7 +748,7 @@
     "circuitCountPhases": "Fases del tablero",
     "circuitCountSinglePhase": "Monofásico",
     "circuitCountThreePhase": "Trifásico",
-    "circuitCountDedicatedHint": "Toca un circuito que necesite su propio neutro.",
+    "circuitCountDedicatedHint": "Toca un circuito para darle su propio neutro. Los circuitos multipolares como 32,34 empiezan sin neutro: tócalo para añadirlo.",
     "circuitCountOwnNeutral": "N propio",
     "circuitCountCopy": "Copiar",
     "circuitCountCopied": "Copiado",

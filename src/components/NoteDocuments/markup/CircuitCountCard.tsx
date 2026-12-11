@@ -129,7 +129,6 @@ export function CircuitCountCard(props: {
 							type="button"
 							className={styles.chip}
 							aria-pressed={dedicated.has(circuit.key)}
-							disabled={circuit.numbers.length > 1}
 							onClick={() => toggleDedicated(circuit.key)}
 						>
 							{colors ? circuit.numbers.map((number) => (

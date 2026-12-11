@@ -748,7 +748,7 @@
     "circuitCountPhases": "Panel phases",
     "circuitCountSinglePhase": "Single phase",
     "circuitCountThreePhase": "Three phase",
-    "circuitCountDedicatedHint": "Tap a circuit that needs its own neutral.",
+    "circuitCountDedicatedHint": "Tap a circuit to give it its own neutral. Multi-pole circuits like 32,34 start without one: tap to add it.",
     "circuitCountOwnNeutral": "own N",
     "circuitCountCopy": "Copy",
     "circuitCountCopied": "Copied",

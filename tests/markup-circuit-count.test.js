@@ -114,4 +114,18 @@ describe('groupNeutrals', () => {
 		];
 		assert.deepEqual(groupNeutrals(list, 3, new Set()).map(formatNeutralGroup), ['PP-101:2, N', 'PP-101:8, N', 'PP-101:17,19']);
 	});
+
+	it('a multi-pole circuit gets a neutral only when marked (his PP-111:32,34 catch)', () => {
+		// The label can't say: straight 208 V needs none, a 120/208 V load or a split receptacle does.
+		const list = [
+			{ key: 'PP-111:32,34', panel: 'PP-111', numbers: [32, 34], count: 1 },
+			{ key: 'PP-111:31,33,35', panel: 'PP-111', numbers: [31, 33, 35], count: 1 },
+		];
+		assert.deepEqual(groupNeutrals(list, 3, new Set()).map(formatNeutralGroup), ['PP-111:31,33,35', 'PP-111:32,34']);
+		assert.deepEqual(
+			groupNeutrals(list, 3, new Set(['PP-111:32,34', 'PP-111:31,33,35'])).map(formatNeutralGroup),
+			['PP-111:31,33,35, N', 'PP-111:32,34, N'],
+		);
+		assert.deepEqual(circuitLineSegments('PP-111:32,34, N', { scheme: 'ca', phases: 3 }).filter((s) => s.color).map((s) => s.text), ['32', '34']);
+	});
 });

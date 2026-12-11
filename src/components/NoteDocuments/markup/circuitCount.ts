@@ -18,7 +18,7 @@ export type CountedCircuit = {
 	count: number;
 };
 
-export type NeutralGroup = { panel: string; numbers: readonly number[]; neutral: boolean };
+export type NeutralGroup = { panel: string; numbers: readonly number[]; neutral: boolean; multiPole: boolean };
 
 export type CircuitCount = {
 	circuits: CountedCircuit[];
@@ -102,9 +102,11 @@ export function countCircuitsInBox(page: PdfPageText, box: PageBox): CircuitCoun
 /**
  * Which circuits can share a neutral. Down one side of a panel, consecutive breakers (2, 4, 6)
  * sit on different phases, so on a three-phase panel three of them can share one neutral, and on
- * single phase two can. A circuit marked as needing its own neutral stands alone, and a
- * multi-pole circuit is listed as it is, without one: whether a 240 V load needs a neutral is
- * the load's business.
+ * single phase two can. A circuit marked in `dedicated` gets a neutral of its own.
+ *
+ * A multi-pole circuit ("PP-111:32,34") is listed whole, and has a neutral only when it's marked.
+ * The label can't say: a straight 208/240 V load needs none, while a 120/208 V load or a split
+ * 120 V receptacle on the same two breakers needs one (his catch, on a real print).
  */
 export function groupNeutrals(circuits: readonly CountedCircuit[], phases: 1 | 3, dedicated: ReadonlySet<string>): NeutralGroup[] {
 	const groups: NeutralGroup[] = [];
@@ -114,12 +116,12 @@ export function groupNeutrals(circuits: readonly CountedCircuit[], phases: 1 | 3
 		const onPanel = circuits.filter((circuit) => circuit.panel === panel);
 		const panelGroups: NeutralGroup[] = [];
 		for (const circuit of onPanel) {
-			if (circuit.numbers.length > 1) panelGroups.push({ panel, numbers: circuit.numbers, neutral: false });
+			if (circuit.numbers.length > 1) panelGroups.push({ panel, numbers: circuit.numbers, neutral: dedicated.has(circuit.key), multiPole: true });
 		}
 		for (const side of [1, 0]) {
 			let current: number[] = [];
 			const flush = (): void => {
-				if (current.length > 0) panelGroups.push({ panel, numbers: current, neutral: true });
+				if (current.length > 0) panelGroups.push({ panel, numbers: current, neutral: true, multiPole: false });
 				current = [];
 			};
 			for (const circuit of onPanel) {
@@ -127,7 +129,7 @@ export function groupNeutrals(circuits: readonly CountedCircuit[], phases: 1 | 3
 				const number = circuit.numbers[0];
 				if (dedicated.has(circuit.key)) {
 					flush();
-					panelGroups.push({ panel, numbers: [number], neutral: true });
+					panelGroups.push({ panel, numbers: [number], neutral: true, multiPole: false });
 					continue;
 				}
 				const last = current[current.length - 1];
@@ -142,7 +144,11 @@ export function groupNeutrals(circuits: readonly CountedCircuit[], phases: 1 | 3
 	return groups;
 }
 
-/** "PP-101:2, 4, 6, N", or "2M:17,19" for a multi-pole circuit. */
+/**
+ * "PP-101:2, 4, 6, N" for breakers sharing a neutral. A multi-pole circuit keeps its label's
+ * "32,34" so it reads as one circuit, not two: "PP-111:32,34", or "PP-111:32,34, N" with one.
+ */
 export function formatNeutralGroup(group: NeutralGroup): string {
-	return group.neutral ? `${group.panel}:${group.numbers.join(', ')}, N` : `${group.panel}:${group.numbers.join(',')}`;
+	if (group.multiPole) return `${group.panel}:${group.numbers.join(',')}${group.neutral ? ', N' : ''}`;
+	return `${group.panel}:${group.numbers.join(', ')}, N`;
 }
