@@ -130,10 +130,16 @@ export function prepareMarkupPaste(args: {
 	targetScale: PageScale | null;
 	/** The target page's size, so a paste can't land outside it. Omitted only if it isn't known. */
 	targetSize?: { width: number; height: number } | null;
+	/**
+	 * Where the middle of the paste goes, in target page units: the middle of the screen. Copy a box
+	 * zoomed in, pan somewhere else, paste, and it's in front of you instead of back where it came
+	 * from, off screen (his ask). Omitted: where it was copied from, nudged on its own page.
+	 */
+	center?: { x: number; y: number } | null;
 }): PreparedPaste {
-	const { clipboard, targetPage, targetScale, targetSize } = args;
+	const { clipboard, targetPage, targetScale, targetSize, center } = args;
 	const samePage = targetPage === clipboard.sourcePage;
-	const offset = samePage ? SAME_PAGE_PASTE_OFFSET_UNITS : 0;
+	const offset = !center && samePage ? SAME_PAGE_PASTE_OFFSET_UNITS : 0;
 	const scaleMatches = sameScale(clipboard.sourceScale, targetScale);
 	const now = Date.now();
 
@@ -146,6 +152,15 @@ export function prepareMarkupPaste(args: {
 		}
 		const moved = offset === 0 ? source : translateMarkup(source, offset, offset);
 		markups.push({ ...moved, id: createMarkupId(), page: targetPage, createdAt: now, updatedAt: now });
+	}
+	if (center && markups.length > 0) {
+		const box = markupsBounds(markups);
+		if (box) {
+			// As one group, so a pasted arrangement keeps its layout.
+			const dx = center.x - (box.x + box.w / 2);
+			const dy = center.y - (box.y + box.h / 2);
+			markups.splice(0, markups.length, ...markups.map((item) => translateMarkup(item, dx, dy)));
+		}
 	}
 
 	// Pasting near an edge — or onto a smaller sheet than the one it was copied from — would

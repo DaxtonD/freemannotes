@@ -1434,14 +1434,38 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (!canMarkup) return;
 		const clipboard = readMarkupClipboard();
 		if (!clipboard) return;
-		// Onto the page you're looking at, which is where you expect it. Pasting back onto the page
-		// it came from nudges it so the copy doesn't sit invisibly on top of the original.
-		const targetPage = currentPageRef.current;
+		// In the middle of the screen, on the page that's there: where you're looking, not back where
+		// it was copied from (his ask: copy zoomed in, pan away, paste, and it was off screen). When the
+		// middle falls in the gap between pages, the current page's nearest point. The paste is
+		// still trimmed to stay on the sheet.
+		let targetPage = currentPageRef.current;
+		let center: { x: number; y: number } | null = null;
+		const scroller = scrollerRef.current;
+		if (scroller) {
+			const view = scroller.getBoundingClientRect();
+			const middleX = view.left + view.width / 2;
+			const middleY = view.top + view.height / 2;
+			const hosts = Array.from(scroller.querySelectorAll<HTMLElement>('[data-pdf-page]'));
+			const under = hosts.find((host) => {
+				const rect = host.getBoundingClientRect();
+				return middleX >= rect.left && middleX <= rect.right && middleY >= rect.top && middleY <= rect.bottom;
+			});
+			const host = under ?? hosts.find((candidate) => Number(candidate.dataset.pdfPage) === targetPage);
+			const size = host ? pageSizesRef.current.get(Number(host.dataset.pdfPage)) : undefined;
+			if (host && size) {
+				targetPage = Number(host.dataset.pdfPage);
+				const rect = host.getBoundingClientRect();
+				const fractionX = rect.width > 0 ? Math.min(1, Math.max(0, (middleX - rect.left) / rect.width)) : 0.5;
+				const fractionY = rect.height > 0 ? Math.min(1, Math.max(0, (middleY - rect.top) / rect.height)) : 0.5;
+				center = { x: fractionX * size.width, y: fractionY * size.height };
+			}
+		}
 		const { markups, skippedMeasurements } = prepareMarkupPaste({
 			clipboard,
 			targetPage,
 			targetScale: markupPageScalesRef.current.get(targetPage) ?? null,
 			targetSize: pageSizesRef.current.get(targetPage) ?? null,
+			center,
 		});
 		if (markups.length > 0) {
 			// Onto the layer being drawn on, wherever they were copied from: copied markup still names
