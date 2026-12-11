@@ -2,6 +2,23 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.34.0 - 2026-12-10
+
+The electrician's release, round three: written while an actual lab fit-out was open on the other monitor, which is the best kind of spec.
+
+### Added
+
+- **Count circuits.** A new tool in the Measure group (U on a keyboard). Drag a box over a room on an electrical plan and it lists every circuit label inside it (PP-101:2, PP-101:4…), sorted, counted, and outlined on the sheet so you can see it didn't skip one. It also groups the circuits that can share a neutral, because that's what you're actually working out when you plan conduit to a room: neighbouring breakers on one side of a panel sit on different phases, so three share a neutral on a three-phase panel and two on single phase. Tap any circuit that needs a neutral of its own and the groups rework themselves. Copy puts the list on the clipboard, ready for a text, a callout or a schedule. It reads the PDF's own text (or the OCR of a scan). A print whose text was exported as lines, which AutoCAD's SHX fonts love doing, has nothing to read, and the card says so instead of pretending the room is empty.
+- **Phase colours.** The circuit numbers come in the colour of their phase: Canada (red, black, blue), USA 120/208 V (black, red, blue), USA 277/480 V (brown, orange, yellow) or IEC (brown, black, grey). Breaker 1 and 2 are A, 3 and 4 are B, 5 and 6 are C, round and round. Paste a list into a text or a callout and the numbers keep their colours. The text remembers the scheme it was written with, so everyone on the document sees the same thing, and so does the exported PDF. Copy also carries the colours into Word or an email.
+- **Ctrl+click jumps to a markup's layer** (Cmd+click on a Mac), whatever tool you're holding. Layers can be any colour now, so eight red lines can sit on three different red layers, and finding out which one you wanted used to be a guessing game. Photoshop has done this since forever; we're just catching up.
+- **The welcome note explains the PDF markup properly**: layers, symbols, boxes and strut, overlays, blank pages and graph paper, the Count tool, and every keyboard shortcut. It had been describing about a third of what the viewer can do. New accounts get the new version; your existing welcome note stays as it was.
+
+### Infrastructure
+
+- `tests/markup-circuit-count.test.js` pins the label reading and both of his neutral examples (2, 4, 6 / 16, 18, 20 / 39, 41, and the version with dedicated neutrals), plus the phase colours. `e2e/pdf-circuit-count.spec.ts` drags a real box over a real PDF; `letterPdf()` in `e2e/support/pdf.ts` can now place text labels on the page.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.33.1 - 2026-12-08
 
 ### Changed

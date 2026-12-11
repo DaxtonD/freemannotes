@@ -1077,6 +1077,17 @@ A note nobody gave a banner shows one anyway (`src/core/noteBannerDefaults.ts`).
 - **A card with no banner** (defaults off, or "No banner" picked) gets `.headerPlain` in `NoteCard.module.css`: the bar fades from the header shade into the card colour, note colour included. Keep anything added there paint-only. The grid measures card heights, and a plain card that grows when its banner state changes moves everything under it.
 - **Banner cards get the same fade, always at the top of the card** (his rule): on `.headerBannerTitleRow` when the title is above the banner, on `.headerBannerMedia::after` when it's below, chosen by the header's `data-banner-title`. Both draw from `currentColor` (the row's readable text colour), so there's no per-banner colour table to keep in step.
 
+## PDF Markup: Count Circuits, Phase Colours, Ctrl+Click
+
+**Count circuits** is a `MarkupTool` (`'count'`) that never draws: `drawingTool` is null while it's out, and `markup/useCircuitCount.ts` owns the drag with capture-phase listeners, the same pattern as `useOverlayAlign`. The box and the outline round each label found are plain DOM appended to the page host, never markup and never saved; they go when the card closes. The page's text comes from Find's cache, or `readPdfPageText`, or the OCR layout, in that order.
+- `markup/circuitCount.ts` does the reading and grouping and is pure. Labels are matched on the folded page text, with a space put back wherever two text runs only touch in the string: pdf.js joins runs with nothing between them unless it saw a line break, and "+1000" above "PP-101:33" would otherwise read as panel "1000PP-101". Runs that continue each other along the baseline stay joined, because some PDF printers draw a label one letter at a time.
+- Neutral sharing: consecutive same-side breakers (n, n+2) are different phases, so up to 3 share on a three-phase panel and 2 on single phase. A multi-pole circuit (`2M:17,19`) is listed without one.
+- Pinned by `tests/markup-circuit-count.test.js`, with his examples. `e2e/pdf-circuit-count.spec.ts` drags a real box.
+
+**Phase colours** (`markup/circuitColors.ts`): the phase is the breaker number's row, `floor((n - 1) / 2) % 3` (`% 2` single phase). A text or callout committed with a circuit line in it saves `circuitColors: { scheme, phases }` from this device's choice (`commitTextEdit`). The viewer (`boxText` in `MarkupLayer.tsx`) and the export (`drawBoxLine`) both colour from that saved field, never from the device setting, so collaborators and the PDF agree. Older clients ignore the field and show plain text.
+
+**Ctrl+click** (Cmd on a Mac) at the top of `onPointerDown` in `useMarkupDrawing.ts` hit-tests `pickableItems` (every visible layer, not just the active one) and calls `focusLayerOf`. Mouse only. A miss falls through to the tool.
+
 ## PDF Markup: Custom Colours and Placing Symbols
 
 **Colours are any `#rrggbb`**, not just the palette (`markup/markupCustomColor.ts`, `isMarkupColor`). The palettes in `markupTypes.ts` are what the swatches offer; nothing else should treat them as an allow-list. The saved prefs and the "layer becomes active, so the pen switches to its colour" path both used to, and quietly reset custom colours to red. `CustomColorSwatch` is the one custom slot per row: it remembers the last custom colour per row on this device (`freemannotes.markupCustomColors.v1`), and applies the picker's colour on the native `change` event, not React's `onChange` (`input`). Otherwise every drag inside the picker is a shared edit and an undo step.
