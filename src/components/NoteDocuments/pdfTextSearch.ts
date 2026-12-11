@@ -289,6 +289,9 @@ function rectsForRange(page: PdfPageText, start: number, end: number): PdfHighli
 	return rects;
 }
 
+// The circuit count (markup/circuitCount.ts) finds its own matches and boxes them the same way.
+export { rectsForRange as rectsForTextRange };
+
 /** Appends up to `limit` matches for an already-folded needle to `into`. */
 export function findMatchesOnPage(page: PdfPageText, pageIndex: number, needle: string, limit: number, into: PdfSearchMatch[]): void {
 	if (!needle || limit <= 0) return;

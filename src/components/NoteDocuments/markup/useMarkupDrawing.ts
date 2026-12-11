@@ -245,6 +245,15 @@ type UseMarkupDrawingOptions = {
 	 * as long as you need it. Mouse and pen always marquee (space-drag still pans, as before).
 	 */
 	marqueeEnabled: boolean;
+	/**
+	 * Everything on a layer you can see, every layer, not just the active one. Only Ctrl+click
+	 * (Cmd on a Mac) reads it: click a line and you're switched to whatever layer it's on, the way
+	 * Photoshop's Ctrl+click picks a layer. Eight red lines on three red layers are otherwise
+	 * impossible to tell apart.
+	 */
+	pickableItems: readonly Markup[];
+	/** Ctrl+click found a markup: make its layer the active one. */
+	onPickLayerOf: (markup: Markup) => void;
 	editingText: boolean;
 	draftStore: MarkupDraftStore;
 	spaceHeldRef: React.MutableRefObject<boolean>;
@@ -990,6 +999,19 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				return;
 			}
 			const point = locate(event);
+			// Ctrl+click (Cmd+click on a Mac) jumps to the clicked markup's layer, whatever tool is
+			// out, and with the select tool also picks it. A miss falls through to the tool as usual.
+			// Mouse only: a phone has no Ctrl key, and the layer menu covers it there.
+			if (point && event.pointerType === 'mouse' && (event.ctrlKey || event.metaKey)) {
+				const onPage = latest.current.pickableItems.filter((item) => item.page === point.page && item.kind !== 'comment');
+				const hit = pickMarkup(onPage, point.x, point.y, SELECT_TOLERANCE_PX * point.unitsPerPx);
+				if (hit) {
+					event.preventDefault();
+					latest.current.onPickLayerOf(hit);
+					if (tool === 'select') latest.current.onSelect(hit.id);
+					return;
+				}
+			}
 			if (tool === 'select') {
 				onSelectPointerDown(event, point);
 				return;

@@ -1,0 +1,148 @@
+import { rectsForTextRange, type PdfHighlightRect, type PdfPageText } from '../pdfTextSearch';
+
+// Circuit quick count: drag a box over part of an electrical plan and get every circuit label in
+// it ("PP-101:20"), sorted and counted, plus which circuits can share a neutral. Planning conduit
+// to a room used to mean reading every receptacle tag off the sheet by hand (his request,
+// 2026-12-10, on a lab fit-out).
+//
+// It reads the PDF's own text, the same text Find searches (or the OCR of a scanned sheet). A
+// print whose text was exported as lines (AutoCAD SHX fonts do this) has nothing to read; the card
+// says so rather than claiming the room is empty.
+
+/** One circuit as it appears in the box, and how many labels name it. */
+export type CountedCircuit = {
+	key: string;
+	panel: string;
+	/** More than one number is a multi-pole circuit ("2M:17,19"), kept together. */
+	numbers: readonly number[];
+	count: number;
+};
+
+export type NeutralGroup = { panel: string; numbers: readonly number[]; neutral: boolean };
+
+export type CircuitCount = {
+	circuits: CountedCircuit[];
+	/** Every label found, for outlining on the sheet. Page fractions. */
+	rects: PdfHighlightRect[];
+	labels: number;
+};
+
+/** A box on the page, as fractions of its width and height. */
+export type PageBox = { left: number; top: number; right: number; bottom: number };
+
+// Panel, colon, circuit number(s): "pp-101:20", "2m:17,19", "lp1:5". The text is folded to lower
+// case. The panel needs a letter somewhere, so "1:50" (a scale) and "10:30" (a time) don't count.
+const LABEL = /((?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*):(\d{1,3}(?:,\d{1,3})*)(?![0-9])/g;
+
+/**
+ * Page text with a space wherever two text runs only touch in the string. pdf.js strings runs
+ * together with nothing between them unless it saw a line break, so "+1000" sitting above
+ * "PP-101:33" can read "+1000pp-101:33", and the panel would come out as "1000PP-101". Runs that
+ * really continue each other (a label drawn one letter at a time, which some PDF printers do)
+ * start where the last one ended, and those stay joined.
+ */
+function separatedText(page: PdfPageText): { text: string; toPage: number[] } {
+	let text = '';
+	const toPage: number[] = [];
+	for (let index = 0; index < page.text.length; index += 1) {
+		const run = page.runOfChar[index];
+		const previous = index > 0 ? page.runOfChar[index - 1] : run;
+		if (run !== previous && page.text[index] !== ' ' && page.text[index - 1] !== ' ') {
+			const a = page.runs[previous];
+			const b = page.runs[run];
+			const endX = a.originX + a.alongX * a.advance;
+			const endY = a.originY + a.alongY * a.advance;
+			const gap = Math.hypot(b.originX - endX, b.originY - endY);
+			if (gap > 0.6 * Math.max(a.fontHeight, b.fontHeight)) {
+				text += ' ';
+				toPage.push(index);
+			}
+		}
+		text += page.text[index];
+		toPage.push(index);
+	}
+	return { text, toPage };
+}
+
+const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/** Every circuit label whose middle is inside the box. */
+export function countCircuitsInBox(page: PdfPageText, box: PageBox): CircuitCount {
+	const { text, toPage } = separatedText(page);
+	const byKey = new Map<string, CountedCircuit>();
+	const rects: PdfHighlightRect[] = [];
+	let labels = 0;
+	for (const match of text.matchAll(LABEL)) {
+		const start = toPage[match.index ?? 0];
+		const end = toPage[(match.index ?? 0) + match[0].length - 1] + 1;
+		const parts = rectsForTextRange(page, start, end);
+		if (parts.length === 0) continue;
+		const left = Math.min(...parts.map((rect) => rect.left));
+		const top = Math.min(...parts.map((rect) => rect.top));
+		const right = Math.max(...parts.map((rect) => rect.left + rect.width));
+		const bottom = Math.max(...parts.map((rect) => rect.top + rect.height));
+		const middleX = (left + right) / 2;
+		const middleY = (top + bottom) / 2;
+		if (middleX < box.left || middleX > box.right || middleY < box.top || middleY > box.bottom) continue;
+		const panel = match[1].toUpperCase();
+		const numbers = match[2].split(',').map(Number);
+		const key = `${panel}:${numbers.join(',')}`;
+		const existing = byKey.get(key);
+		if (existing) existing.count += 1;
+		else byKey.set(key, { key, panel, numbers, count: 1 });
+		rects.push({ left, top, width: right - left, height: bottom - top });
+		labels += 1;
+	}
+	const circuits = Array.from(byKey.values()).sort((a, b) => (
+		naturalOrder.compare(a.panel, b.panel) || a.numbers[0] - b.numbers[0] || a.numbers.length - b.numbers.length
+	));
+	return { circuits, rects, labels };
+}
+
+/**
+ * Which circuits can share a neutral. Down one side of a panel, consecutive breakers (2, 4, 6)
+ * sit on different phases, so on a three-phase panel three of them can share one neutral, and on
+ * single phase two can. A circuit marked as needing its own neutral stands alone, and a
+ * multi-pole circuit is listed as it is, without one: whether a 240 V load needs a neutral is
+ * the load's business.
+ */
+export function groupNeutrals(circuits: readonly CountedCircuit[], phases: 1 | 3, dedicated: ReadonlySet<string>): NeutralGroup[] {
+	const groups: NeutralGroup[] = [];
+	const maxShared = phases === 3 ? 3 : 2;
+	const panels = Array.from(new Set(circuits.map((circuit) => circuit.panel)));
+	for (const panel of panels) {
+		const onPanel = circuits.filter((circuit) => circuit.panel === panel);
+		const panelGroups: NeutralGroup[] = [];
+		for (const circuit of onPanel) {
+			if (circuit.numbers.length > 1) panelGroups.push({ panel, numbers: circuit.numbers, neutral: false });
+		}
+		for (const side of [1, 0]) {
+			let current: number[] = [];
+			const flush = (): void => {
+				if (current.length > 0) panelGroups.push({ panel, numbers: current, neutral: true });
+				current = [];
+			};
+			for (const circuit of onPanel) {
+				if (circuit.numbers.length !== 1 || circuit.numbers[0] % 2 !== side) continue;
+				const number = circuit.numbers[0];
+				if (dedicated.has(circuit.key)) {
+					flush();
+					panelGroups.push({ panel, numbers: [number], neutral: true });
+					continue;
+				}
+				const last = current[current.length - 1];
+				if (current.length > 0 && (number !== last + 2 || current.length >= maxShared)) flush();
+				current.push(number);
+			}
+			flush();
+		}
+		panelGroups.sort((a, b) => a.numbers[0] - b.numbers[0]);
+		groups.push(...panelGroups);
+	}
+	return groups;
+}
+
+/** "PP-101:2, 4, 6, N", or "2M:17,19" for a multi-pole circuit. */
+export function formatNeutralGroup(group: NeutralGroup): string {
+	return group.neutral ? `${group.panel}:${group.numbers.join(', ')}, N` : `${group.panel}:${group.numbers.join(',')}`;
+}

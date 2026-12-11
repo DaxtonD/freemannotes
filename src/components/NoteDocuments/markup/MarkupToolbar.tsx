@@ -2,6 +2,7 @@ import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
 	faArrowPointer,
+	faListOl,
 	faCheck,
 	faCommentDots,
 	faDeleteLeft,
@@ -118,6 +119,7 @@ const TOOLS: readonly ToolEntry[] = [
 	{ tool: 'length', labelKey: 'documents.markupLength', shortcut: 'D', icon: <ShapeIcon kind="measureLength" /> },
 	{ tool: 'path', labelKey: 'documents.markupPath', shortcut: 'W', icon: <ShapeIcon kind="measurePath" /> },
 	{ tool: 'area', labelKey: 'documents.markupArea', shortcut: 'Q', icon: <ShapeIcon kind="measureArea" /> },
+	{ tool: 'count', labelKey: 'documents.markupCount', shortcut: 'U', icon: <FontAwesomeIcon icon={faListOl} /> },
 ];
 
 // Phones: related tools share one button, and the choices inside the group show in the options
@@ -126,7 +128,7 @@ const TOOL_GROUPS: ReadonlyArray<{ id: string; tools: readonly MarkupTool[] }> =
 	{ id: 'select', tools: ['select'] },
 	{ id: 'draw', tools: ['pen', 'highlighter', 'eraser'] },
 	{ id: 'shapes', tools: ['line', 'arrow', 'rect', 'ellipse', 'cloud', 'move'] },
-	{ id: 'measure', tools: ['length', 'path', 'area'] },
+	{ id: 'measure', tools: ['length', 'path', 'area', 'count'] },
 	{ id: 'notes', tools: ['text', 'callout', 'comment'] },
 	{ id: 'stamp', tools: ['stamp'] },
 	{ id: 'symbol', tools: ['symbol'] },

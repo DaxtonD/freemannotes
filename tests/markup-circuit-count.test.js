@@ -1,0 +1,88 @@
+'use strict';
+
+// Tests for NoteDocuments/markup/circuitCount.ts: the circuit quick count. Drag a box over a room
+// on an electrical plan, get its circuit labels sorted and counted, and see which can share a
+// neutral. Page text is built with buildOcrPageText (one run per line, boxes as page fractions),
+// which is the same structure a pdf.js text layer produces.
+
+require('ts-node/register/transpile-only');
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { buildOcrPageText } = require('../src/components/NoteDocuments/pdfTextSearch.ts');
+const { countCircuitsInBox, groupNeutrals, formatNeutralGroup } = require('../src/components/NoteDocuments/markup/circuitCount.ts');
+
+const line = (t, left, top) => ({ t, b: [left, top, 0.08, 0.01] });
+const WHOLE = { left: 0, top: 0, right: 1, bottom: 1 };
+
+describe('countCircuitsInBox', () => {
+	it('lists each circuit once, sorted, with how many labels name it', () => {
+		const page = buildOcrPageText([
+			line('PP-101:20', 0.5, 0.1), line('PP-101:4', 0.5, 0.2), line('PP-101:20', 0.5, 0.3),
+			line('PP-101:2', 0.5, 0.4), line('PP-101:20', 0.5, 0.5), line('PP-101:41', 0.5, 0.6),
+		]);
+		const result = countCircuitsInBox(page, WHOLE);
+		assert.deepEqual(result.circuits.map((c) => [c.key, c.count]), [['PP-101:2', 1], ['PP-101:4', 1], ['PP-101:20', 3], ['PP-101:41', 1]]);
+		assert.equal(result.labels, 6);
+		assert.equal(result.rects.length, 6);
+	});
+
+	it('only counts labels whose middle is inside the box', () => {
+		const page = buildOcrPageText([line('PP-101:6', 0.1, 0.1), line('PP-101:18', 0.7, 0.7)]);
+		const result = countCircuitsInBox(page, { left: 0.5, top: 0.5, right: 1, bottom: 1 });
+		assert.deepEqual(result.circuits.map((c) => c.key), ['PP-101:18']);
+	});
+
+	it('keeps multi-pole circuits together and ignores scales and times', () => {
+		const page = buildOcrPageText([line('2M:17,19', 0.1, 0.1), line('SCALE 1:50', 0.1, 0.2), line('10:30', 0.1, 0.3)]);
+		const result = countCircuitsInBox(page, WHOLE);
+		assert.deepEqual(result.circuits.map((c) => [c.panel, c.numbers]), [['2M', [17, 19]]]);
+	});
+
+	it('splits a label from text it only touches in the string', () => {
+		// "+1000" sits above "PP-101:33". pdf.js can string them together with nothing between.
+		const page = {
+			text: '+1000pp-101:33',
+			hasText: true,
+			runOfChar: Int32Array.from([0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+			offsetOfChar: Int32Array.from([0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 5, 6, 7, 8]),
+			runs: [
+				{ originX: 100, originY: 100, alongX: 1, alongY: 0, upX: 0, upY: -1, advance: 30, fontHeight: 10, length: 5 },
+				{ originX: 100, originY: 120, alongX: 1, alongY: 0, upX: 0, upY: -1, advance: 60, fontHeight: 10, length: 9 },
+			],
+			pageWidth: 1000,
+			pageHeight: 1000,
+		};
+		assert.deepEqual(countCircuitsInBox(page, WHOLE).circuits.map((c) => c.key), ['PP-101:33']);
+	});
+});
+
+describe('groupNeutrals', () => {
+	const circuits = ['PP-101:2', 'PP-101:4', 'PP-101:6', 'PP-101:16', 'PP-101:18', 'PP-101:20', 'PP-101:39', 'PP-101:41'].map((key) => ({
+		key, panel: 'PP-101', numbers: [Number(key.split(':')[1])], count: 1,
+	}));
+
+	it('three-phase: up to three neighbouring breakers share a neutral (his example)', () => {
+		const lines = groupNeutrals(circuits, 3, new Set()).map(formatNeutralGroup);
+		assert.deepEqual(lines, ['PP-101:2, 4, 6, N', 'PP-101:16, 18, 20, N', 'PP-101:39, 41, N']);
+	});
+
+	it('a circuit that needs its own neutral stands alone (his second example)', () => {
+		const lines = groupNeutrals(circuits, 3, new Set(['PP-101:6', 'PP-101:39', 'PP-101:41'])).map(formatNeutralGroup);
+		assert.deepEqual(lines, ['PP-101:2, 4, N', 'PP-101:6, N', 'PP-101:16, 18, 20, N', 'PP-101:39, N', 'PP-101:41, N']);
+	});
+
+	it('single phase: pairs', () => {
+		const lines = groupNeutrals(circuits.slice(0, 3), 1, new Set()).map(formatNeutralGroup);
+		assert.deepEqual(lines, ['PP-101:2, 4, N', 'PP-101:6, N']);
+	});
+
+	it('a gap in the numbering starts a new group, and multi-pole circuits get no neutral', () => {
+		const list = [
+			{ key: 'PP-101:2', panel: 'PP-101', numbers: [2], count: 1 },
+			{ key: 'PP-101:8', panel: 'PP-101', numbers: [8], count: 1 },
+			{ key: 'PP-101:17,19', panel: 'PP-101', numbers: [17, 19], count: 1 },
+		];
+		assert.deepEqual(groupNeutrals(list, 3, new Set()).map(formatNeutralGroup), ['PP-101:2, N', 'PP-101:8, N', 'PP-101:17,19']);
+	});
+});

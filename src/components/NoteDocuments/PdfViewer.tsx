@@ -67,6 +67,8 @@ import {
 import { fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlays';
 import { useOverlayAlign, type OverlayAlignMarks as OverlayAlignMarksData } from './markup/useOverlayAlign';
 import { OverlayAlignGuide } from './markup/OverlayAlignGuide';
+import { CircuitCountCard } from './markup/CircuitCountCard';
+import { useCircuitCount } from './markup/useCircuitCount';
 import { OverlayAlignMarks } from './markup/OverlayAlignMarks';
 import { useSymbolPlacement } from './markup/useSymbolPlacement';
 import { overlaySourceLabel, SheetOverlayRows } from './markup/SheetOverlayRows';
@@ -182,6 +184,7 @@ function graphPaperStyle(cssWidth: number, pageWidth: number): React.CSSProperti
 // Desktop tool shortcuts while marking up (shown in the tool tooltips).
 const MARKUP_TOOL_KEYS: Record<string, MarkupTool | undefined> = {
 	v: 'select',
+	u: 'count',
 	p: 'pen',
 	h: 'highlighter',
 	e: 'eraser',
@@ -2259,7 +2262,22 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const overlayAligning = overlayAlign.alignment !== null;
 	// Put away while lining up an overlay: a tap there is a pick, and with a pen out one finger
 	// draws instead of scrolling, which is no way to get to the spot you want to pick.
-	const drawingTool = load.status === 'ready' && canMarkup && !overlayAligning ? markupTool : null;
+	const drawingTool = load.status === 'ready' && canMarkup && !overlayAligning && markupTool !== 'count' ? markupTool : null;
+	// The Count tool reads one page's text: Find's copy if it already read it, else straight from the
+	// file, with the OCR as the fallback on a scanned page, the same order Find uses. An added blank
+	// page isn't in the file, so it has nothing to read.
+	const readCountPageText = React.useCallback(async (pageNumber: number): Promise<PdfPageText> => {
+		if (load.status !== 'ready' || pageNumber < 1 || pageNumber > load.pageSizes.length) return EMPTY_PDF_PAGE_TEXT;
+		const cached = pageTextsRef.current[pageNumber - 1];
+		if (cached) return cached;
+		let pageText = await readPdfPageText(load.pdf, pageNumber);
+		if (!pageText.hasText) {
+			const ocrLines = ocrLayoutRef.current?.pages?.[String(pageNumber)];
+			if (ocrLines && ocrLines.length > 0) pageText = buildOcrPageText(ocrLines);
+		}
+		return pageText;
+	}, [load]);
+	const circuitCount = useCircuitCount({ scrollerRef, active: load.status === 'ready' && markupTool === 'count', readPageText: readCountPageText });
 
 	// Symbols: the preview under the mouse and which way round the next one goes (markup/useSymbolPlacement.ts).
 	const rotateDragRef = React.useRef<(() => boolean) | null>(null);
@@ -2276,6 +2294,12 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		onRotateSelection: rotateSelectedMarkup,
 	});
 
+	// What Ctrl+click can land on to switch layers: every layer you can see, not just the active one.
+	const { isHiddenMarkup } = markupLayers;
+	const pickableMarkupItems = React.useMemo(
+		() => markup.items.filter((item) => !isHiddenMarkup(item)),
+		[isHiddenMarkup, markup.items],
+	);
 	useMarkupDrawing({
 		scrollerRef,
 		tool: drawingTool,
@@ -2297,6 +2321,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		selectedId: selectedMarkupId,
 		selectedIds: selectedMarkupIds,
 		marqueeEnabled,
+		pickableItems: pickableMarkupItems,
+		onPickLayerOf: markupLayers.focusLayerOf,
 		editingText: textEdit !== null,
 		draftStore: markupDraftStore,
 		spaceHeldRef,
@@ -3624,6 +3650,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 						{errorMessage ? <p className={styles.status}>{errorMessage}</p> : null}
 					</div>
 					{overlayAlignGuide}
+					{circuitCount.result ? <CircuitCountCard key={circuitCount.result.id} t={t} result={circuitCount.result} onClose={circuitCount.close} /> : null}
 					{!isCoarsePointer ? markupPanel : null}
 					{/* Phones: page number and zoom live in a small pill over the page instead of squeezing the
 					    title out of the header. Tap the page count for the page panel; the zoom part only shows

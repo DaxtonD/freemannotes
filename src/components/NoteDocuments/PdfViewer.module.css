@@ -233,6 +233,15 @@
 	touch-action: none;
 }
 
+/* The Count tool drags a box, so one finger draws it here too (useCircuitCount.ts). */
+.scroller[data-circuit-counting] {
+	touch-action: none;
+}
+
+.scroller[data-circuit-counting] [data-pdf-page] {
+	cursor: crosshair;
+}
+
 /* Width, padding and gap are set inline from the zoom (--pdf-pages-width is the same width).
    Wider than the screen, the scroller scrolls sideways.
    Narrower, it's centred on the whole viewer, not on whatever a side panel leaves of it: opening
