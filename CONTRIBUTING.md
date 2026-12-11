@@ -1086,6 +1086,13 @@ A note nobody gave a banner shows one anyway (`src/core/noteBannerDefaults.ts`).
 
 **Phase colours** (`markup/circuitColors.ts`): the phase is the breaker number's row, `floor((n - 1) / 2) % 3` (`% 2` single phase). A text or callout committed with a circuit line in it saves `circuitColors: { scheme, phases }` from this device's choice (`commitTextEdit`). The viewer (`boxText` in `MarkupLayer.tsx`) and the export (`drawBoxLine`) both colour from that saved field, never from the device setting, so collaborators and the PDF agree. Older clients ignore the field and show plain text.
 
+**Picking and tables.**
+- `useCircuitCount` keeps one session per page: the areas (a box is a four-point polygon, a tapped shape any polygon, tested with `insidePolygon`), and hand overrides per label index. A label is picked if overridden in, else if its middle is inside any area.
+- A tap on a label toggles it; a tap elsewhere starts a shape; Shift adds instead of replacing. Replacing gives the result a new `id`, and the card is keyed on it.
+- The card turns its groups into one table per panel (`circuitTables`) and calls `onTables`. PdfViewer's `placeCountTables` writes them as text markups with `table: true`, keeping one id per panel per result, so a change edits a table rather than adding one. It skips unchanged tables, so toggles don't spam undo, and never moves one that's been moved.
+- `table: true` draws a row per line with the first as the header (`.textTable`, and `drawTextBox` in the export). Both use the geometry in `circuitColors.ts` (`TABLE_ROW_EM`, `countTableSize`).
+- A table's rows carry no panel prefix, so `commitTextEdit` keeps a table's saved `circuitColors` instead of re-detecting.
+
 **Ctrl+click** (Cmd on a Mac) at the top of `onPointerDown` in `useMarkupDrawing.ts` hit-tests `pickableItems` (every visible layer, not just the active one) and calls `focusLayerOf`. Mouse only. A miss falls through to the tool.
 
 ## PDF Markup: Custom Colours and Placing Symbols

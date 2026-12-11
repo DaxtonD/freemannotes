@@ -2,6 +2,21 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.35.0 - 2026-12-10
+
+Count circuits met a real lab fit-out and came back with notes. Fair notes.
+
+### Added
+
+- **Pick exactly what you mean, on a print where everything touches everything.** Drag for a box like before, or tap point by point for a shape of any outline (tap the first point again, double-click or press Enter to close it). Hold Shift with either to add to what you've already got. While you're counting, every circuit label on the sheet gets a faint outline, and tapping one puts it in or takes it out by hand: picked ones are solid, ones you took out are dashed red so you can tap them back in. On a phone the card shows Done and Cancel while you draw.
+- **A table per power source, right on the sheet.** The Copy button is gone. The count now drops a table beside the area for each panel it found (2M in one, PP-111 in the other), with the panel name on top and its neutral groups underneath, numbers in their phase colours. The tables follow the card while it's open, stay wherever you drag them, print in the exported PDF, and "Remove the tables" takes them back off if you picked the wrong room. Under the hood they're text markups drawn as tables, so older versions of the app just show the text.
+
+### Fixed
+
+- **A two-pole circuit couldn't have a neutral.** PP-111:32,34 came out with no neutral and its chip ignored taps. The label honestly can't say which it is: a straight 208/240 V load needs no neutral, but a 120/208 V load or a split receptacle on the same two breakers does. Multi-pole circuits now start without one, and a tap adds it.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.34.0 - 2026-12-10
 
 The electrician's release, round three: written while an actual lab fit-out was open on the other monitor, which is the best kind of spec.
