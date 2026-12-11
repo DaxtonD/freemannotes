@@ -26,6 +26,8 @@ import {
 } from './markupMeasure';
 import type { MarkupDraftStore, MarkupGroupDraftStore } from './markupStore';
 import { SymbolParts, symbolById } from './markupSymbols';
+import { circuitLineSegments } from './circuitColors';
+import type { CircuitColors } from './markupTypes';
 import {
 	HIGHLIGHTER_OPACITY,
 	stampDefinition,
@@ -281,6 +283,19 @@ function calloutBoxStyle(markup: CalloutMarkup, pageWidth: number, pageHeight: n
 	};
 }
 
+/** A text's words, with circuit numbers in their phase colours if it carries a scheme (circuitColors.ts). */
+function boxText(text: string, colors: CircuitColors | undefined): React.ReactNode {
+	if (!colors) return text;
+	return text.split('\n').map((line, index) => (
+		<React.Fragment key={index}>
+			{index > 0 ? '\n' : null}
+			{circuitLineSegments(line, colors).map((segment, part) => (
+				<React.Fragment key={part}>{segment.color ? <span style={{ color: segment.color }}>{segment.text}</span> : segment.text}</React.Fragment>
+			))}
+		</React.Fragment>
+	));
+}
+
 /** Text is HTML rather than SVG so it wraps inside its box; positioned in page percentages like everything else. */
 export function MarkupTextBox(props: { markup: TextMarkup; pageWidth: number; pageHeight: number; opacity?: number }): React.JSX.Element {
 	const { markup } = props;
@@ -290,7 +305,7 @@ export function MarkupTextBox(props: { markup: TextMarkup; pageWidth: number; pa
 			style={textBoxStyle(markup, props.pageWidth, props.pageHeight, props.opacity)}
 			aria-hidden="true"
 		>
-			{markup.text}
+			{boxText(markup.text, markup.circuitColors)}
 		</div>
 	);
 }
@@ -299,7 +314,7 @@ export function MarkupCalloutBox(props: { markup: CalloutMarkup; pageWidth: numb
 	const { markup } = props;
 	return (
 		<div className={`${styles.textItem} ${styles.calloutBox}`} style={calloutBoxStyle(markup, props.pageWidth, props.pageHeight, props.opacity)} aria-hidden="true">
-			<div className={styles.calloutText}>{markup.text}</div>
+			<div className={styles.calloutText}>{boxText(markup.text, markup.circuitColors)}</div>
 			<div className={styles.markupFooter}>{markupFooterText(markup.author, markup.createdAt)}</div>
 		</div>
 	);

@@ -12,7 +12,36 @@ const assert = require('node:assert/strict');
 const { buildOcrPageText } = require('../src/components/NoteDocuments/pdfTextSearch.ts');
 const { countCircuitsInBox, groupNeutrals, formatNeutralGroup } = require('../src/components/NoteDocuments/markup/circuitCount.ts');
 
+const { circuitNumberColor, circuitLineSegments, hasCircuitLines, CIRCUIT_COLOR_SCHEMES } = require('../src/components/NoteDocuments/markup/circuitColors.ts');
+
 const line = (t, left, top) => ({ t, b: [left, top, 0.08, 0.01] });
+
+describe('circuit phase colours', () => {
+	const [red, black, blue] = CIRCUIT_COLOR_SCHEMES.ca;
+	const canada3 = { scheme: 'ca', phases: 3 };
+
+	it('breakers 1-2 are A, 3-4 B, 5-6 C, then round again (Canada: red, black, blue)', () => {
+		assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => circuitNumberColor(n, canada3)), [red, red, black, black, blue, blue, red, red]);
+	});
+
+	it('the USA swaps A and B; single phase alternates two legs', () => {
+		assert.equal(circuitNumberColor(1, { scheme: 'us208', phases: 3 }), CIRCUIT_COLOR_SCHEMES.us208[0]);
+		assert.deepEqual([2, 4, 6].map((n) => circuitNumberColor(n, { scheme: 'ca', phases: 1 })), [red, black, red]);
+	});
+
+	it('colours only the numbers of a circuit line, never the panel or the N', () => {
+		const segments = circuitLineSegments('PP-101:2, 4, 6, N', canada3);
+		assert.deepEqual(segments.map((s) => s.text).join(''), 'PP-101:2, 4, 6, N');
+		assert.deepEqual(segments.filter((s) => s.color).map((s) => [s.text, s.color]), [['2', red], ['4', black], ['6', blue]]);
+		assert.deepEqual(circuitLineSegments('Call the electrician at 3', canada3), [{ text: 'Call the electrician at 3', color: null }]);
+		assert.deepEqual(circuitLineSegments('PP-101:2, 4, N', undefined), [{ text: 'PP-101:2, 4, N', color: null }]);
+	});
+
+	it('knows a text with a circuit line in it', () => {
+		assert.equal(hasCircuitLines('Room 107\nPP-101:16, 18, 20, N'), true);
+		assert.equal(hasCircuitLines('Meet at 10:30'), false);
+	});
+});
 const WHOLE = { left: 0, top: 0, right: 1, bottom: 1 };
 
 describe('countCircuitsInBox', () => {

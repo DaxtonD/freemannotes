@@ -68,6 +68,7 @@ import { fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlay
 import { useOverlayAlign, type OverlayAlignMarks as OverlayAlignMarksData } from './markup/useOverlayAlign';
 import { OverlayAlignGuide } from './markup/OverlayAlignGuide';
 import { CircuitCountCard } from './markup/CircuitCountCard';
+import { currentCircuitColors, hasCircuitLines } from './markup/circuitColors';
 import { useCircuitCount } from './markup/useCircuitCount';
 import { OverlayAlignMarks } from './markup/OverlayAlignMarks';
 import { useSymbolPlacement } from './markup/useSymbolPlacement';
@@ -1325,7 +1326,15 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		const scale = size && size.width > 0 ? layoutRef.current.pageWidth / size.width : 0;
 		const element = textEditorElementRef.current;
 		const measured = element && scale > 0 ? element.offsetHeight / scale : target.h;
-		putMarkup({ ...target, text, h: roundUnit(Math.max(measured, target.fontSize)), updatedAt: Date.now() });
+		const next = { ...target, text, h: roundUnit(Math.max(measured, target.fontSize)), updatedAt: Date.now() };
+		// A circuit line pasted from the Count card ("PP-101:2, 4, 6, N") keeps its phase colours:
+		// the text saves the scheme it was written with, so everyone sees the same thing.
+		if (next.kind === 'text' || next.kind === 'callout') {
+			const colors = hasCircuitLines(text) ? currentCircuitColors() : null;
+			if (colors) next.circuitColors = colors;
+			else delete next.circuitColors;
+		}
+		putMarkup(next);
 	}, [putMarkup, removeMarkups]);
 	commitTextEditRef.current = commitTextEdit;
 

@@ -157,13 +157,39 @@ function buildWelcomeContentEn(fragment) {
 		para(t('Pinch to zoom, double-tap to zoom in, and use the page panel to jump around a 200-page set without losing your mind. There\'s search inside the PDF (Ctrl+F on desktop), it remembers where you left off, and on desktop you can grab the page and drag it around. Office files open as PDFs when the server has the optional document converter set up; otherwise they open as plain text.')),
 
 		h3('Markup'),
-		para(t('Tap '), b('Markup'), t(' in the viewer and draw right on the page: pen, highlighter, eraser, lines, arrows, boxes, circles, text, revision clouds, callouts that point at things, move markers (from here to there), and stamps: RFI with your own number, Approved, Revise & Resubmit and friends. The Select tool moves and resizes anything you\'ve drawn. Callouts and stamps are signed with your name and the date. I built it for blueprints and electrical plans, but it works on any PDF.')),
+		para(t('Tap '), b('Markup'), t(' in the viewer and draw right on the page: pen, highlighter, eraser, lines, arrows, boxes, circles, text, revision clouds, callouts that point at things, move markers (from here to there), and stamps: RFI with your own number, Approved, Revise & Resubmit and friends. The Select tool moves and resizes anything you\'ve drawn. Callouts and stamps are signed with your name and the date. Every colour row ends in a custom slot, for when only bright yellow will do. I built it for blueprints and electrical plans, but it works on any PDF.')),
+
+		h3('Layers'),
+		para(t('Put each system on its own layer (Power, Lighting, Data, Fire Alarm), or add a whole trade\'s set of layers in one go. Each layer has its own colour, and you can hide, fade or solo layers to look at one system at a time. The layers are shared with everyone on the document; what you hide and fade is just yours. Lost track of which layer something is on? '), b('Ctrl+click'), t(' it (Cmd+click on a Mac) and you\'re on its layer.')),
 
 		h3('Measuring'),
 		para(t('Give each sheet its scale (pick a standard one like 1/4" = 1\'-0" or 1:100, or calibrate by drawing over a dimension you know), then measure lengths, runs and areas right on the plan in feet and inches or metric. Zoom in as far as you need to line the ends up exactly.')),
 
-		h3('Comments, symbols & sharing'),
-		para(t('Drop numbered comment pins and reply to them, and the Comments list shows every open question on a set without scrolling through it. There\'s a symbol library with electrical, plumbing, HVAC, IT, fire and general symbols. Markup syncs live between collaborators and devices, and anything you mark up with no signal merges in when you reconnect. When you\'re done, download or share the PDF with the markup drawn in.')),
+		h3('Symbols, boxes & strut'),
+		para(t('The symbol library has electrical, plumbing, HVAC, IT, fire and general symbols. The one you\'ve picked rides under the mouse until you click it down; tap '), b('Space'), t(' to turn it 90° first (phones get a Turn button). Junction boxes from 4x4 up to 16x16 go down at their real size on a scaled sheet, and strut is dragged out to length, with the length of every run in the markup list.')),
+
+		h3('Overlays, blank pages & graph paper'),
+		para(t('Lay another sheet of the same PDF over the one you\'re on, like tracing paper: the mechanical plan over the electrical, tinted so you can tell them apart. Line it up by tapping two matching points on each, then nudge it the rest of the way. Need room to sketch? Add a blank page or quarter-inch graph paper anywhere in the set.')),
+
+		h3('Counting circuits'),
+		para(t('Working an electrical plan? The '), b('Count circuits'), t(' tool (in the Measure group) saves you reading tags off the sheet. Drag a box over a room and it lists every circuit label inside it, PP-101:2 and friends, sorted and counted, and outlines each one so you can see it didn\'t miss any. It also groups the circuits that can share a neutral: three to a neutral on a three-phase panel, two on single phase. Tap any circuit that needs its own. Pick your phase colours (Canada, USA 120/208 V or 277/480 V, IEC), hit Copy, and paste into a text or callout: the circuit numbers stay colour-coded. It reads the PDF\'s own text, so it works on drawings exported with real text.')),
+
+		h3('Comments & sharing'),
+		para(t('Drop numbered comment pins and reply to them, and the Comments list shows every open question on a set without scrolling through it. Markup syncs live between collaborators and devices, and anything you mark up with no signal merges in when you reconnect. When you\'re done, download or share the PDF with the markup drawn in.')),
+
+		h3('Keyboard shortcuts (desktop)'),
+		ul(
+			[b('Tools: '), t('V Select · P Pen · H Highlighter · E Eraser · L Line · A Arrow · R Rectangle · O Ellipse · C Cloud · T Text · K Callout · N Comment · M Move marker · S Stamp · Y Symbol · D Length · W Path · Q Area · U Count circuits')],
+			[b('Ctrl+Z'), t(' undo, '), b('Ctrl+Y'), t(' or '), b('Ctrl+Shift+Z'), t(' redo')],
+			[b('Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V'), t(': select all, copy, cut and paste markup, with the Select tool')],
+			[b('Delete'), t(' removes what\'s selected; the '), b('arrow keys'), t(' nudge it, with '), b('Shift'), t(' for ten times the step')],
+			[b('Space'), t(': hold and drag to pan the page, or tap it to turn the symbol you\'re placing')],
+			[b('Shift'), t(' while drawing a line snaps its angle')],
+			[b('Ctrl+click'), t(' any markup to switch to its layer')],
+			[b('Ctrl+F'), t(' searches the PDF, '), b('F3'), t(' jumps to the next match')],
+			[b('Esc'), t(' backs out of whatever you\'re in the middle of')],
+			t('On a Mac, use Cmd wherever it says Ctrl.'),
+		),
 
 		h3('Coming before beta'),
 		ul(
@@ -281,13 +307,39 @@ function buildWelcomeContentEs(fragment) {
 		para(t('Pellizca para hacer zoom, toca dos veces para acercar y usa el panel de páginas para moverte por un juego de 200 páginas sin volverte loco. Tiene búsqueda dentro del PDF (Ctrl+F en escritorio), recuerda dónde te quedaste y en escritorio puedes agarrar la página y arrastrarla. Los archivos de Office se abren como PDF si el servidor tiene configurado el conversor de documentos opcional; si no, se abren como texto.')),
 
 		h3('Marcado'),
-		para(t('Toca '), b('Marcado'), t(' en el visor y dibuja directamente sobre la página: bolígrafo, resaltador, borrador, líneas, flechas, rectángulos, elipses, texto, nubes de revisión, llamadas que señalan cosas, marcadores de traslado (de aquí a allá) y sellos: RFI con tu propio número, Aprobado, Corregir y reenviar y compañía. La herramienta Seleccionar mueve y redimensiona todo lo que hayas dibujado. Las llamadas y los sellos llevan tu nombre y la fecha. Lo hice pensando en planos y esquemas eléctricos, pero funciona con cualquier PDF.')),
+		para(t('Toca '), b('Marcado'), t(' en el visor y dibuja directamente sobre la página: bolígrafo, resaltador, borrador, líneas, flechas, rectángulos, elipses, texto, nubes de revisión, llamadas que señalan cosas, marcadores de traslado (de aquí a allá) y sellos: RFI con tu propio número, Aprobado, Corregir y reenviar y compañía. La herramienta Seleccionar mueve y redimensiona todo lo que hayas dibujado. Las llamadas y los sellos llevan tu nombre y la fecha. Cada fila de colores termina en un color personalizado, para cuando solo sirve el amarillo chillón. Lo hice pensando en planos y esquemas eléctricos, pero funciona con cualquier PDF.')),
+
+		h3('Capas'),
+		para(t('Pon cada sistema en su propia capa (Fuerza, Alumbrado, Datos, Alarma de incendios), o añade de una vez todas las capas de un oficio. Cada capa tiene su color, y puedes ocultarlas, atenuarlas o ver solo una para mirar un sistema a la vez. Las capas se comparten con todos en el documento; lo que ocultas y atenúas es solo tuyo. ¿No sabes en qué capa está algo? '), b('Ctrl+clic'), t(' sobre ello (Cmd+clic en Mac) y pasas a su capa.')),
 
 		h3('Medición'),
 		para(t('Dale a cada plano su escala (elige una estándar como 1/4" = 1\'-0" o 1:100, o calíbrala dibujando sobre una medida conocida) y mide longitudes, recorridos y áreas directamente sobre el plano, en pies y pulgadas o en sistema métrico. Acerca todo lo que haga falta para ajustar los extremos con precisión.')),
 
-		h3('Comentarios, símbolos y compartir'),
-		para(t('Coloca chinchetas de comentarios numeradas y respóndelas, y la lista de Comentarios muestra todas las dudas abiertas de un juego de planos sin tener que recorrerlo. Hay una biblioteca de símbolos: electricidad, fontanería, climatización, redes, incendios y generales. El marcado se sincroniza en tiempo real entre colaboradores y dispositivos, y lo que marques sin señal se fusiona al reconectar. Cuando termines, descarga o comparte el PDF con el marcado incluido.')),
+		h3('Símbolos, cajas y perfil'),
+		para(t('La biblioteca de símbolos tiene electricidad, fontanería, climatización, redes, incendios y generales. El que elijas va bajo el ratón hasta que haces clic; toca '), b('Espacio'), t(' para girarlo 90° antes (en el teléfono hay un botón Girar). Las cajas de registro, de 4x4 a 16x16, se colocan a su tamaño real en un plano con escala, y el perfil se arrastra a su longitud, con la longitud de cada tramo en la lista de marcado.')),
+
+		h3('Superposiciones, páginas en blanco y papel cuadriculado'),
+		para(t('Pon otra hoja del mismo PDF encima de la que estás viendo, como papel de calco: el plano mecánico sobre el eléctrico, teñido para distinguirlos. Alinéala tocando dos puntos que coincidan en cada una y ajústala a mano el resto. ¿Necesitas espacio para bocetar? Añade una página en blanco o papel cuadriculado de un cuarto de pulgada en cualquier punto del juego.')),
+
+		h3('Contar circuitos'),
+		para(t('¿Trabajas con un plano eléctrico? La herramienta '), b('Contar circuitos'), t(' (en el grupo Medir) te ahorra leer etiquetas una a una. Arrastra un recuadro sobre una sala y lista todas las etiquetas de circuito que hay dentro, como PP-101:2, ordenadas y contadas, y marca cada una para que veas que no se dejó ninguna. También agrupa los circuitos que pueden compartir neutro: tres por neutro en un tablero trifásico, dos en monofásico. Toca el circuito que necesite su propio neutro. Elige tus colores de fase (Canadá, EE. UU. 120/208 V o 277/480 V, IEC), pulsa Copiar y pega en un texto o una llamada: los números de circuito conservan sus colores. Lee el texto propio del PDF, así que funciona con planos exportados con texto real.')),
+
+		h3('Comentarios y compartir'),
+		para(t('Coloca chinchetas de comentarios numeradas y respóndelas, y la lista de Comentarios muestra todas las dudas abiertas de un juego de planos sin tener que recorrerlo. El marcado se sincroniza en tiempo real entre colaboradores y dispositivos, y lo que marques sin señal se fusiona al reconectar. Cuando termines, descarga o comparte el PDF con el marcado incluido.')),
+
+		h3('Atajos de teclado (escritorio)'),
+		ul(
+			[b('Herramientas: '), t('V Seleccionar · P Bolígrafo · H Resaltador · E Borrador · L Línea · A Flecha · R Rectángulo · O Elipse · C Nube · T Texto · K Llamada · N Comentario · M Traslado · S Sello · Y Símbolo · D Longitud · W Recorrido · Q Área · U Contar circuitos')],
+			[b('Ctrl+Z'), t(' deshace, '), b('Ctrl+Y'), t(' o '), b('Ctrl+Mayús+Z'), t(' rehace')],
+			[b('Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V'), t(': seleccionar todo, copiar, cortar y pegar marcado, con la herramienta Seleccionar')],
+			[b('Supr'), t(' borra lo seleccionado; las '), b('flechas'), t(' lo desplazan, con '), b('Mayús'), t(' diez veces más')],
+			[b('Espacio'), t(': mantén y arrastra para mover la página, o tócalo para girar el símbolo que vas a colocar')],
+			[b('Mayús'), t(' mientras dibujas una línea ajusta su ángulo')],
+			[b('Ctrl+clic'), t(' sobre cualquier marcado para pasar a su capa')],
+			[b('Ctrl+F'), t(' busca en el PDF, '), b('F3'), t(' salta a la siguiente coincidencia')],
+			[b('Esc'), t(' te saca de lo que estés haciendo')],
+			t('En Mac, usa Cmd donde dice Ctrl.'),
+		),
 
 		h3('Llega antes de la beta'),
 		ul(

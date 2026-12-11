@@ -80,7 +80,14 @@ export type TextMarkup = MarkupBase & {
 	fontSize: number;
 	/** White backing so text stays readable over busy linework. On unless turned off. */
 	background?: boolean;
+	/** Circuit lines in it get phase colours (circuitColors.ts). Absent: plain text. */
+	circuitColors?: CircuitColors;
 };
+
+export type CircuitColorScheme = 'ca' | 'us208' | 'us480' | 'iec';
+
+/** The wire colour scheme and panel phases a text's circuit numbers were coloured with. */
+export type CircuitColors = { scheme: CircuitColorScheme; phases: 1 | 3 };
 
 /** A boxed note with a leader arrow pointing at the thing it's about. */
 export type CalloutMarkup = MarkupBase & {
@@ -96,6 +103,8 @@ export type CalloutMarkup = MarkupBase & {
 	text: string;
 	fontSize: number;
 	author?: MarkupAuthor;
+	/** Circuit lines in it get phase colours (circuitColors.ts). Absent: plain text. */
+	circuitColors?: CircuitColors;
 };
 
 export type StampPreset =
