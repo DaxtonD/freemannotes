@@ -23,6 +23,10 @@
 	border-radius: 18px 18px 0 0;
 	box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.28);
 	animation: sheetUp 180ms ease-out;
+	/* Kept on its own compositing layer. Without this, Android Chrome lifts the sheet onto a layer
+	   for the slide and drops it the moment the slide ends, and on some phones that hand-back
+	   paints one blank frame: the sheet slid up, vanished, and came back (his report, 2026-12-11). */
+	will-change: transform;
 }
 
 @keyframes sheetUp {

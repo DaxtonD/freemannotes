@@ -1,5 +1,7 @@
 import React from 'react';
-import { isMarkupColor, readCustomMarkupColor, rememberCustomMarkupColor, type CustomColorSlot } from './markupCustomColor';
+import { createPortal } from 'react-dom';
+import { ColorPicker } from '../../ColorPicker/ColorPicker';
+import { readCustomMarkupColor, rememberCustomMarkupColor, isMarkupColor, type CustomColorSlot } from './markupCustomColor';
 import styles from './CustomColorSwatch.module.css';
 
 // The custom slot at the end of a row of colour swatches (markupCustomColor.ts). It shows the last
@@ -8,9 +10,11 @@ import styles from './CustomColorSwatch.module.css';
 // change it, the way the "custom colour" well in most paint programs works. One extra swatch, so
 // the phone's tool bar doesn't get any wider than it has to.
 //
-// The picker's colour is applied when it's closed (`change`), not on every drag inside it
-// (`input`, which is what React's onChange listens to): on a selected markup or a layer each of
-// those would be its own shared edit and its own undo step.
+// The picker is the app's own (components/ColorPicker), in a card over the viewer, the same one
+// the highlighter and Bubble view use. It used to be the browser's native colour dialog, which
+// looks different on every system, speaks the system's language instead of the app's, and on a
+// phone is a poor fit (his ask). Nothing changes until Apply, so a drag across the picker is one
+// shared edit and one undo step, not hundreds.
 
 type Translate = (key: string) => string;
 
@@ -29,40 +33,30 @@ type CustomColorSwatchProps = {
 
 export function CustomColorSwatch(props: CustomColorSwatchProps): React.JSX.Element {
 	const { t, slot } = props;
-	const inputRef = React.useRef<HTMLInputElement | null>(null);
 	const [remembered, setRemembered] = React.useState<string | null>(() => readCustomMarkupColor(slot));
+	const [pickerOpen, setPickerOpen] = React.useState(false);
 	const value = isMarkupColor(props.value) ? props.value.toLowerCase() : null;
 	const active = value !== null && !props.palette.some((color) => color.toLowerCase() === value);
 	const shown = active ? value : remembered;
-	const onPickRef = React.useRef(props.onPick);
-	onPickRef.current = props.onPick;
 
 	React.useEffect(() => {
-		const input = inputRef.current;
-		if (!input) return undefined;
-		const onChange = (): void => {
-			const color = rememberCustomMarkupColor(slot, input.value);
-			if (!color) return;
-			setRemembered(color);
-			onPickRef.current(color);
+		if (!pickerOpen) return undefined;
+		const onKeyDown = (event: KeyboardEvent): void => {
+			if (event.key !== 'Escape') return;
+			// The picker first; the viewer's own Esc handling gets the next one.
+			event.stopPropagation();
+			setPickerOpen(false);
 		};
-		input.addEventListener('change', onChange);
-		return () => input.removeEventListener('change', onChange);
-	}, [slot]);
+		window.addEventListener('keydown', onKeyDown, true);
+		return () => window.removeEventListener('keydown', onKeyDown, true);
+	}, [pickerOpen]);
 
-	const openPicker = (): void => {
-		const input = inputRef.current;
-		if (!input) return;
-		input.value = shown ?? '#ffd400';
-		try {
-			if (typeof input.showPicker === 'function') {
-				input.showPicker();
-				return;
-			}
-		} catch {
-			// Not allowed here (some browsers refuse showPicker on a hidden input): click it instead.
-		}
-		input.click();
+	const apply = (hex: string): void => {
+		setPickerOpen(false);
+		const color = rememberCustomMarkupColor(slot, hex);
+		if (!color) return;
+		setRemembered(color);
+		props.onPick(color);
 	};
 
 	const label = !shown ? t('documents.markupColorCustomPick') : active ? t('documents.markupColorCustomChange') : t('documents.markupColorCustom');
@@ -74,12 +68,29 @@ export function CustomColorSwatch(props: CustomColorSwatchProps): React.JSX.Elem
 				aria-checked={active}
 				className={`${props.className} ${styles.custom}${shown ? '' : ` ${styles.rainbow}`}${active ? ` ${props.activeClassName}` : ''}`}
 				style={shown ? { background: shown } : undefined}
-				onClick={() => (shown && !active ? props.onPick(shown) : openPicker())}
+				onClick={() => (shown && !active ? props.onPick(shown) : setPickerOpen(true))}
 				aria-label={label}
 				title={label}
 				data-custom-color={slot}
 			/>
-			<input ref={inputRef} type="color" className={styles.input} tabIndex={-1} aria-hidden="true" />
+			{pickerOpen && typeof document !== 'undefined'
+				? createPortal(
+					<div
+						className={styles.backdrop}
+						onClick={(event) => {
+							if (event.target === event.currentTarget) setPickerOpen(false);
+						}}
+					>
+						<div className={styles.card} role="dialog" aria-label={label} data-markup-color-picker={slot}>
+							<ColorPicker initialColor={shown ?? '#ffd400'} allowHexInput applyLabel={t('colorPicker.apply')} onApply={apply} />
+							<button type="button" className={styles.close} onClick={() => setPickerOpen(false)}>
+								{t('common.close')}
+							</button>
+						</div>
+					</div>,
+					document.body,
+				)
+				: null}
 		</span>
 	);
 }

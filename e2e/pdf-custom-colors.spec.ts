@@ -5,16 +5,19 @@ import { letterPdf, openFreshSavedNote, serveWorkerLocally, uploadAndOpenPdf } f
 
 /**
  * Custom colours in the markup tool bar and on layers (his ask, 2026-12-08: "Some people are
- * picky - they need bright yellow for lighting"). The native colour picker can't be driven from
- * here, so the hidden input behind the custom swatch is set and its `change` fired, which is
- * exactly what the picker does when it closes.
+ * picky - they need bright yellow for lighting"). The custom slot opens the app's own colour
+ * picker (since 2026-12-11, not the browser's native dialog): type the hex, press Apply.
  */
 
 async function pickCustom(swatch: Locator, color: string): Promise<void> {
-	await swatch.locator('xpath=following-sibling::input[@type="color"]').evaluate((input, value) => {
-		(input as HTMLInputElement).value = value;
-		input.dispatchEvent(new Event('change', { bubbles: true }));
-	}, color);
+	const page = swatch.page();
+	const slot = await swatch.getAttribute('data-custom-color');
+	const picker = page.locator(`[data-markup-color-picker="${slot}"]`);
+	if (!(await picker.isVisible())) await swatch.click();
+	await expect(picker).toBeVisible();
+	await picker.getByLabel('Hex color').fill(color);
+	await picker.getByRole('button', { name: 'Apply' }).click();
+	await expect(picker).toHaveCount(0);
 }
 
 test('the pen and a layer take a custom colour, and the slot remembers it', async ({ page, baseURL }) => {

@@ -33,6 +33,8 @@
 	border-radius: 18px 18px 0 0;
 	box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.28);
 	animation: sheetUp 180ms ease-out;
+	/* Stays on its own layer so the end of the slide doesn't flash (see MarkupPanel.module.css .sheet). */
+	will-change: transform;
 }
 
 @keyframes sheetUp {
