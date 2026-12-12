@@ -1117,7 +1117,10 @@ Space is already the hold-to-pan key in markup mode (`spaceHeldRef`), so **a Spa
 
 **Leaving the render window keeps the canvas** (`renderer.keep`) instead of releasing it, and the page's markup layers stay mounted while it does (`showContent`). The keeper lets go of the page left longest ago once over its pixel budget. A page coming back checks `drawnForRef` (document, width, redraw and context-lost tokens) and skips the render when nothing changed. `page.cleanup()` still runs on leaving the window: the kept picture doesn't need the parsed instructions, and on a heavy plan those are far bigger than the picture.
 
-**Budgets:** the per-canvas cap is pdf.js's own phone figure (5,242,880 px) on iPhones and 8 MP elsewhere. Kept pages may use 12 / 24 / 48 MP (iPhone / other touch / desktop). The iPhone numbers stay low because WebKit caps total canvas memory and a canvas it refuses comes out white.
+**Budgets:** the per-canvas cap is pdf.js's own phone figure (5,242,880 px) on iPhones and 8 MP elsewhere.
+
+**Measured page budget:** a whole-page canvas is also sized to what this device draws in about a second (`pageCanvasPixels`), learned from real renders. Only active drawing time counts: the clock stops while a render is paused. Only renders pdf.js finished count, so `attach(task, pixels)` must get the canvas size. The floor is 2 MP and the ceiling is the cap above. A page drawn under its wanted size sets `drawnSoft`, which turns on the sharp on-screen redraw. Samples go to the debug log as `pdf-draw`. Pinned by `tests/pdf-render-budget.test.js`.
+ Kept pages may use 12 / 24 / 48 MP (iPhone / other touch / desktop). The iPhone numbers stay low because WebKit caps total canvas memory and a canvas it refuses comes out white.
 
 **The sharp redraw only redraws when the screen has left what it already covers** (`regionCovers`). It's drawn with a margin, so small pans shouldn't cost a full page of drawing.
 

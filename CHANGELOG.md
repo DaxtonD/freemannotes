@@ -2,6 +2,21 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.37.0 - 2026-12-11
+
+### Changed
+
+- **PDFs on slow computers stop making you wait on every zoom.** A 45 MB, 59-page construction print on an old jobsite laptop drew each zoom as a full 8 MP page, most of it off screen, and the laptop took its sweet time about it. The viewer now times how fast this device actually draws this document (drawing only, not waiting in line) and sizes each whole page to come in within about a second, never below 2 MP. The part you're looking at still gets drawn sharp on top of it, same as before. A fast desktop measures well above the old cap and doesn't change at all. If a machine is still slow, the drawing times land in the Preferences debug log, so the next fix can come from numbers instead of guesses.
+- **Ctrl+mouse wheel zooms in steps you can actually use.** One notch went from 100% to 272%, the next to 739%. Each wheel event was multiplying by e, which is a fine number for compound interest and a terrible one for zoom. A notch is now a 15% step (100, 115, 132, 152…), and trackpad pinches feel the same as they did.
+- **The custom colour in the PDF tools uses the app's own colour picker** (the highlighter's), not the browser's native dialog, which looked different on every system, ignored the app's language and was clumsy on a phone.
+
+### Fixed
+
+- **The phone sidebar slid open over the FAB menu.** With the + menu's actions showing, a swipe from the left edge still opened the sidebar underneath everything. An open FAB menu now blocks it.
+- **The Layers and Bookmarks sheets flashed on Android.** They slid up, vanished for a frame, and came back. The slide runs on its own graphics layer, and Chrome dropped that layer the instant the slide ended; on some phones the hand-back painted a blank frame. The sheets now keep their layer. (That's the best explanation for a one-frame flash, and it fits; the phone gets the final word.)
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.36.1 - 2026-12-10
 
 ### Changed
