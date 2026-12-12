@@ -1629,6 +1629,10 @@ export function App(): React.JSX.Element {
 	const [emptyTrashBusy, setEmptyTrashBusy] = React.useState(false);
 	const [isMobileSearchOpen, setIsMobileSearchOpen] = React.useState(_restoredOverlay?.isMobileSearchOpen ?? false);
 	const [isFabOpen, setIsFabOpen] = React.useState(_restoredOverlay?.isFabOpen ?? false);
+	// For the sidebar's edge-swipe gesture, which lives in a long-lived listener: an open FAB menu
+	// owns the screen, so a swipe from the edge must not slide the sidebar in over it.
+	const isFabOpenRef = React.useRef(isFabOpen);
+	isFabOpenRef.current = isFabOpen;
 	// Lives here rather than in NoteGrid (where the picker itself lives) purely so
 	// isFabBlockedByOverlay below can see it. Deliberately NOT part of the overlay history
 	// snapshot: the picker manages its own {__noteBannerPicker} dismiss-layer entry, and this is
@@ -9545,6 +9549,7 @@ export function App(): React.JSX.Element {
 			if (!gridReadyRef.current && !splashGoneRef.current) return false;
 			if (editorModeRef.current !== 'none' || selectedNoteIdRef.current !== null) return false;
 			if (isMobileSidebarOpenRef.current) return false;
+			if (isFabOpenRef.current) return false;
 			// The image viewer is a full-screen overlay stacked above everything via z-index,
 			// not reflected in editorMode/selectedNoteId above — without this check, a
 			// left-edge swipe used to navigate between images also satisfies this gesture's
