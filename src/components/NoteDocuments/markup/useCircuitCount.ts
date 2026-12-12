@@ -33,10 +33,12 @@ function readIncludeOverlays(): boolean {
 
 /** Further than this between press and release is a drag, not a tap. */
 const TAP_SLOP_PX = 6;
-/** A tap this close to a shape's first point closes it. */
+/** A tap this close to a shape's first point closes it: a mouse, then a finger. */
 const CLOSE_PX = 14;
-/** A tap this close to a label's box counts as on it. */
+const CLOSE_TOUCH_PX = 26;
+/** A tap this close to a label's box counts as on it: a mouse, then a finger, which is a lot less exact. */
 const LABEL_REACH_PX = 4;
+const LABEL_REACH_TOUCH_PX = 12;
 
 type Session = {
 	/** Identifies the current result: a new area that replaces the old gets a new one. */
@@ -69,6 +71,9 @@ export function useCircuitCount(options: {
 	shapePoints: number;
 	includeOverlays: boolean;
 	setIncludeOverlays: (include: boolean) => void;
+	/** New areas add to what's picked instead of starting over, like holding Shift. A phone has no Shift. */
+	addMode: boolean;
+	setAddMode: (add: boolean) => void;
 	close: () => void;
 	finishShape: () => void;
 	cancelShape: () => void;
@@ -82,6 +87,13 @@ export function useCircuitCount(options: {
 	includeOverlaysRef.current = includeOverlays;
 	const [result, setResult] = React.useState<CircuitCountResult | null>(null);
 	const [shapePoints, setShapePoints] = React.useState(0);
+	const [addMode, setAddModeState] = React.useState(false);
+	const addModeRef = React.useRef(addMode);
+	addModeRef.current = addMode;
+	const setAddMode = React.useCallback((add: boolean): void => {
+		addModeRef.current = add;
+		setAddModeState(add);
+	}, []);
 	const sessionRef = React.useRef<Session | null>(null);
 	const nextIdRef = React.useRef(0);
 
@@ -145,7 +157,8 @@ export function useCircuitCount(options: {
 		sessionRef.current = null;
 		setResult(null);
 		setShapePoints(0);
-	}, []);
+		setAddMode(false);
+	}, [setAddMode]);
 
 	// Reads the page's labels into the session. Hand picks are by label index, so a re-read drops them.
 	const load = React.useCallback((session: Session): void => {
@@ -214,7 +227,7 @@ export function useCircuitCount(options: {
 			return undefined;
 		}
 		scroller.dataset.circuitCounting = 'true';
-		let press: { id: number; session: Session; x: number; y: number; clientX: number; clientY: number; shift: boolean; moved: boolean } | null = null;
+		let press: { id: number; session: Session; x: number; y: number; clientX: number; clientY: number; shift: boolean; touch: boolean; moved: boolean } | null = null;
 		let hoverFrame = 0;
 
 		const at = (host: HTMLElement, clientX: number, clientY: number): PagePoint => {
@@ -228,10 +241,11 @@ export function useCircuitCount(options: {
 			const rect = session.host.getBoundingClientRect();
 			return Math.hypot((a.x - b.x) * rect.width, (a.y - b.y) * rect.height);
 		};
-		const labelAt = (session: Session, point: PagePoint): number => {
+		const labelAt = (session: Session, point: PagePoint, touch: boolean): number => {
 			const rect = session.host.getBoundingClientRect();
-			const reachX = rect.width > 0 ? LABEL_REACH_PX / rect.width : 0;
-			const reachY = rect.height > 0 ? LABEL_REACH_PX / rect.height : 0;
+			const reach = touch ? LABEL_REACH_TOUCH_PX : LABEL_REACH_PX;
+			const reachX = rect.width > 0 ? reach / rect.width : 0;
+			const reachY = rect.height > 0 ? reach / rect.height : 0;
 			return session.labels.findIndex(({ rect: box }) => (
 				point.x >= box.left - reachX && point.x <= box.left + box.width + reachX
 				&& point.y >= box.top - reachY && point.y <= box.top + box.height + reachY
@@ -259,8 +273,12 @@ export function useCircuitCount(options: {
 		};
 
 		const onPointerDown = (event: PointerEvent): void => {
-			// A second finger is a pinch, not part of a pick.
+			// A second finger is a pinch, not part of a pick: drop the half-drawn box.
 			if (!event.isPrimary) {
+				if (press?.session.band) {
+					press.session.band = null;
+					draw(press.session);
+				}
 				press = null;
 				return;
 			}
@@ -271,7 +289,7 @@ export function useCircuitCount(options: {
 			event.stopPropagation();
 			const session = begin(host, Number(host.dataset.pdfPage));
 			const point = at(host, event.clientX, event.clientY);
-			press = { id: event.pointerId, session, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, shift: event.shiftKey, moved: false };
+			press = { id: event.pointerId, session, x: point.x, y: point.y, clientX: event.clientX, clientY: event.clientY, shift: event.shiftKey || addModeRef.current, touch: event.pointerType !== 'mouse', moved: false };
 		};
 		const onPointerMove = (event: PointerEvent): void => {
 			const session = sessionRef.current;
@@ -316,7 +334,7 @@ export function useCircuitCount(options: {
 			}
 			if (session.shape) {
 				const { points } = session.shape;
-				if (points.length >= 3 && apartPx(session, points[0], point) <= CLOSE_PX) {
+				if (points.length >= 3 && apartPx(session, points[0], point) <= (from.touch ? CLOSE_TOUCH_PX : CLOSE_PX)) {
 					finishShape();
 					return;
 				}
@@ -325,7 +343,7 @@ export function useCircuitCount(options: {
 				draw(session);
 				return;
 			}
-			const label = labelAt(session, point);
+			const label = labelAt(session, point, from.touch);
 			if (label >= 0) {
 				const flags = picked(session);
 				session.manual.set(label, !flags[label]);
@@ -388,5 +406,5 @@ export function useCircuitCount(options: {
 	}, [active, addArea, cancelShape, close, draw, finishShape, load, publish, scrollerRef]);
 
 
-	return { result, shapePoints, includeOverlays, setIncludeOverlays, close, finishShape, cancelShape };
+	return { result, shapePoints, includeOverlays, setIncludeOverlays, addMode, setAddMode, close, finishShape, cancelShape };
 }

@@ -38,6 +38,9 @@ export function CircuitCountCard(props: {
 	onClose: () => void;
 	/** Whether the sheets overlaid on the page are counted too; the switch only shows when there are some. */
 	includeOverlays: boolean;
+	/** New areas add to what's picked (Shift does the same with a keyboard). */
+	addMode: boolean;
+	onAddMode: (add: boolean) => void;
 	onIncludeOverlays: (include: boolean) => void;
 	/** Absent when tables can't be added (no editing rights): Copy shows instead. */
 	onTables?: (input: CountTablesInput) => void;
@@ -49,6 +52,7 @@ export function CircuitCountCard(props: {
 	const [dedicated, setDedicated] = React.useState<ReadonlySet<string>>(() => new Set());
 	const [tablesOn, setTablesOn] = React.useState(true);
 	const [copied, setCopied] = React.useState(false);
+	const [collapsed, setCollapsed] = React.useState(false);
 	const colors: CircuitColors | null = scheme === 'off' ? null : { scheme, phases };
 
 	const choosePhases = (next: 1 | 3): void => {
@@ -180,18 +184,37 @@ export function CircuitCountCard(props: {
 		<section className={styles.card} aria-label={t('documents.circuitCountTitle')}>
 			<header className={styles.header}>
 				<h2 className={styles.title}>{t('documents.circuitCountTitle')}</h2>
+				{/* Folds the card down to its title, so it stops covering the sheet on a phone. */}
+				<button
+					type="button"
+					className={styles.close}
+					aria-expanded={!collapsed}
+					aria-label={collapsed ? t('documents.circuitCountExpand') : t('documents.circuitCountCollapse')}
+					onClick={() => setCollapsed((value) => !value)}
+				>
+					{collapsed ? '▴' : '▾'}
+				</button>
 				<button type="button" className={styles.close} aria-label={t('documents.circuitCountClose')} onClick={props.onClose}>
 					×
 				</button>
 			</header>
-			{done && done.overlays > 0 && props.shapePoints === 0 ? (
-				<label className={styles.overlays}>
-					<input type="checkbox" checked={props.includeOverlays} onChange={(event) => props.onIncludeOverlays(event.target.checked)} />
-					<span>{t('documents.circuitCountOverlays').replace('{count}', String(done.overlays))}</span>
-				</label>
-			) : null}
-			{body}
-			<p className={styles.hint}>{t('documents.circuitCountHowTo')}</p>
+			{collapsed ? null : (
+				<>
+					{done && props.shapePoints === 0 ? (
+						<button type="button" className={styles.phase} aria-pressed={props.addMode} onClick={() => props.onAddMode(!props.addMode)}>
+							{t('documents.circuitCountAddMode')}
+						</button>
+					) : null}
+					{done && done.overlays > 0 && props.shapePoints === 0 ? (
+						<label className={styles.overlays}>
+							<input type="checkbox" checked={props.includeOverlays} onChange={(event) => props.onIncludeOverlays(event.target.checked)} />
+							<span>{t('documents.circuitCountOverlays').replace('{count}', String(done.overlays))}</span>
+						</label>
+					) : null}
+					{body}
+					<p className={styles.hint}>{t('documents.circuitCountHowTo')}</p>
+				</>
+			)}
 		</section>
 	);
 }

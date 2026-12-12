@@ -84,7 +84,22 @@ test('picking an area lists its circuits, puts a table per panel on the sheet, a
 		await expect(card.locator('li')).toHaveText(['PP-101:30, N']);
 	});
 
-	await test.step('Esc puts the count away', async () => {
+	await test.step('"Add more areas" adds a box to what is picked, no Shift needed (phones have none)', async () => {
+		await card.getByRole('button', { name: 'Add more areas' }).click();
+		const from = onScreen(90, 520);
+		const to = onScreen(330, 380);
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		await page.mouse.move(to.x, to.y);
+		await page.mouse.up();
+		await expect(card).toContainText('5 circuits from 6 labels');
+	});
+
+	await test.step('the card folds down to its title, and Esc puts the count away', async () => {
+		await card.getByRole('button', { name: 'Fold the card down' }).click();
+		await expect(card.locator('li')).toHaveCount(0);
+		await card.getByRole('button', { name: 'Open the card' }).click();
+		await expect(card.locator('li')).not.toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(card).toHaveCount(0);
 	});

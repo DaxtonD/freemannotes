@@ -3815,6 +3815,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 							onClose={circuitCount.close}
 							includeOverlays={circuitCount.includeOverlays}
 							onIncludeOverlays={circuitCount.setIncludeOverlays}
+							addMode={circuitCount.addMode}
+							onAddMode={circuitCount.setAddMode}
 							onTables={canMarkup ? placeCountTables : undefined}
 							onRemoveTables={canMarkup ? removeCountTables : undefined}
 						/>

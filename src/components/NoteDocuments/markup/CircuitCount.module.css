@@ -250,3 +250,10 @@
 	border-color: var(--color-accent);
 	color: var(--color-surface);
 }
+
+/* A phone's screen is mostly sheet: keep the card short, and it folds down to its title. */
+@media (pointer: coarse) {
+	.card {
+		max-height: 45vh;
+	}
+}
