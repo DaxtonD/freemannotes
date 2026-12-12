@@ -22,6 +22,7 @@
 //   Coming back to it is instant, for as many pages as the device's budget holds.
 
 import type { PDFPageProxy } from 'pdfjs-dist';
+import { debugLog } from '../../core/debugLog';
 
 export type PdfRenderTask = ReturnType<PDFPageProxy['render']>;
 
@@ -32,13 +33,22 @@ export type PdfRenderJob = {
 	/** The page's element. How much of it is on screen decides what runs first. */
 	host: HTMLElement;
 	kind: PdfRenderKind;
-	/** Does the drawing. Every pdf.js render task it starts goes through `attach`, so the queue can pause it. */
-	run: (attach: (task: PdfRenderTask) => void) => Promise<void>;
+	/**
+	 * Does the drawing. Every pdf.js render task it starts goes through `attach`, so the queue can
+	 * pause it, with the canvas's pixel count, so the queue learns how fast this device draws.
+	 */
+	run: (attach: (task: PdfRenderTask, pixels: number) => void) => Promise<void>;
 };
 
 export type PdfPageRenderer = {
 	/** The most pixels one page canvas may have on this device. Past it a page is drawn a little softer. */
 	maxCanvasPixels: number;
+	/**
+	 * The most pixels a whole-page canvas should have right now: what this device draws in about
+	 * a second, as measured on this document's own pages, within [a floor, maxCanvasPixels].
+	 * Past it, the on-screen part of the page is redrawn sharp on its own (the 'detail' render).
+	 */
+	pageCanvasPixels: () => number;
 	/** Queue a render. Call what comes back to take it out again (it's fine to call it after it ran). */
 	schedule: (job: PdfRenderJob) => () => void;
 	/** True while a pinch or zoom is moving: renders pause at their next step until it lands. */
@@ -91,7 +101,25 @@ type Entry = {
 	resume: (() => void) | null;
 	/** Finished, failed or taken out. */
 	done: boolean;
+	/** Time spent actually drawing, not paused or waiting its turn. */
+	activeMs: number;
+	runningSince: number | null;
+	/** The canvas size it's drawing, and whether pdf.js finished it (not cancelled). */
+	pixels: number;
+	drawn: boolean;
 };
+
+// How fast this device draws this document, in pixels a millisecond, learned from real renders.
+// A construction print on a jobsite laptop (his report, 2026-12-11) drew so slowly that every
+// zoom meant a long wait for a full 8 MP page, most of it off screen. A whole page is now sized
+// to draw in about a second; the part on screen still gets drawn sharp on its own. A fast
+// desktop measures well over 8 MP a second, so it stays at the cap and nothing changes there.
+/** About how long a whole page may take to draw: a human-scale wait, not a network one. */
+const PAGE_DRAW_TARGET_MS = 1000;
+/** Never below this, so a slow device's pages aren't mush before the sharp redraw lands. */
+const MIN_PAGE_CANVAS_PIXELS = 2_000_000;
+/** Renders this short say more about overhead than drawing speed. */
+const MIN_SAMPLE_MS = 40;
 
 export function createPdfPageRenderer(options: { getView: () => DOMRect | null; budget: PdfRenderBudget }): PdfPageRenderer {
 	const { getView, budget } = options;
@@ -99,6 +127,20 @@ export function createPdfPageRenderer(options: { getView: () => DOMRect | null; 
 	let running: Entry | null = null;
 	let held = false;
 	let pumpQueued = false;
+	let pixelsPerMs: number | null = null;
+
+	const startClock = (entry: Entry): void => {
+		entry.runningSince = performance.now();
+	};
+	const stopClock = (entry: Entry): void => {
+		if (entry.runningSince === null) return;
+		entry.activeMs += performance.now() - entry.runningSince;
+		entry.runningSince = null;
+	};
+	const pageCanvasPixels = (): number => {
+		if (pixelsPerMs === null) return budget.maxCanvasPixels;
+		return Math.round(Math.min(budget.maxCanvasPixels, Math.max(MIN_PAGE_CANVAS_PIXELS, pixelsPerMs * PAGE_DRAW_TARGET_MS)));
+	};
 
 	const tierOf = (entry: Entry, view: DOMRect | null): { tier: number; within: number } => {
 		const rect = entry.job.host.getBoundingClientRect();
@@ -141,6 +183,7 @@ export function createPdfPageRenderer(options: { getView: () => DOMRect | null; 
 		if (!next) return;
 		waiting.delete(next);
 		running = next;
+		startClock(next);
 		if (next.resume) {
 			const resume = next.resume;
 			next.resume = null;
@@ -149,7 +192,7 @@ export function createPdfPageRenderer(options: { getView: () => DOMRect | null; 
 		}
 		const entry = next;
 		void entry.job
-			.run((task) => attach(entry, task))
+			.run((task, pixels) => attach(entry, task, pixels))
 			.catch(() => undefined)
 			.finally(() => finish(entry));
 	};
@@ -164,6 +207,19 @@ export function createPdfPageRenderer(options: { getView: () => DOMRect | null; 
 	};
 
 	const finish = (entry: Entry): void => {
+		stopClock(entry);
+		if (!entry.done && entry.drawn && entry.pixels > 0 && entry.activeMs >= MIN_SAMPLE_MS) {
+			const sample = entry.pixels / entry.activeMs;
+			// Weighted toward what came before, so one unusually busy or empty page doesn't swing it.
+			pixelsPerMs = pixelsPerMs === null ? sample : pixelsPerMs * 0.7 + sample * 0.3;
+			debugLog('pdf-draw', {
+				kind: entry.job.kind,
+				megapixels: Math.round(entry.pixels / 1e4) / 100,
+				ms: Math.round(entry.activeMs),
+				megapixelsPerSecond: Math.round(sample * 100) / 100,
+				pageBudgetMegapixels: Math.round(pageCanvasPixels() / 1e4) / 100,
+			});
+		}
 		entry.done = true;
 		entry.resume = null;
 		waiting.delete(entry);
@@ -173,7 +229,14 @@ export function createPdfPageRenderer(options: { getView: () => DOMRect | null; 
 		}
 	};
 
-	const attach = (entry: Entry, task: PdfRenderTask): void => {
+	const attach = (entry: Entry, task: PdfRenderTask, pixels: number): void => {
+		entry.pixels = pixels;
+		// Only a render pdf.js finished teaches the queue anything; a cancelled one says nothing.
+		if (task.promise) {
+			task.promise.then(() => {
+				entry.drawn = true;
+			}, () => undefined);
+		}
 		// pdf.js calls this between slices of drawing, handing over the function that does the next
 		// slice. Call it now to carry on, or hold on to it to pause.
 		task.onContinue = (proceed: () => void): void => {
@@ -182,6 +245,7 @@ export function createPdfPageRenderer(options: { getView: () => DOMRect | null; 
 				return;
 			}
 			entry.resume = proceed;
+			stopClock(entry);
 			if (running === entry) running = null;
 			waiting.add(entry);
 			pumpSoon();
@@ -200,8 +264,9 @@ export function createPdfPageRenderer(options: { getView: () => DOMRect | null; 
 
 	return {
 		maxCanvasPixels: budget.maxCanvasPixels,
+		pageCanvasPixels,
 		schedule: (job) => {
-			const entry: Entry = { job, resume: null, done: false };
+			const entry: Entry = { job, resume: null, done: false, activeMs: 0, runningSince: null, pixels: 0, drawn: false };
 			waiting.add(entry);
 			pumpSoon();
 			return () => {

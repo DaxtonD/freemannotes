@@ -80,7 +80,7 @@ function OverlayCanvas(props: OverlayCanvasProps): React.JSX.Element {
 					pending.width = Math.floor(viewport.width);
 					pending.height = Math.floor(viewport.height);
 					task = page.render({ canvas: pending, viewport });
-					attach(task);
+					attach(task, pending.width * pending.height);
 					await task.promise;
 					if (cancelled) return;
 					if (overlay.tint) {

@@ -132,6 +132,8 @@ const DOUBLE_TAP_WINDOW_MS = 300;
 const TAP_SLOP_PX = 24;
 const ZOOM_ANIMATION_MS = 180;
 const WHEEL_ZOOM_COMMIT_DELAY_MS = 160;
+/** The most one wheel event can zoom: a mouse notch is one 15% step. */
+const WHEEL_ZOOM_MAX_STEP = 1.15;
 const ARROW_KEY_SCROLL_PX = 60;
 const POSITION_SAVE_DELAY_MS = 500;
 // Each page's backing canvas is capped (renderer.maxCanvasPixels, pdfPageRenderer.ts): canvas
@@ -338,6 +340,9 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 	// Chrome fires contextlost on a 2D canvas when it reclaims the backing store, which is the
 	// precise signal where it exists. The resume token above is the portable fallback.
 	const [contextLostToken, setContextLostToken] = React.useState(0);
+	// The page's own canvas came out softer than the screen (over the device's page budget, see
+	// pageCanvasPixels in pdfPageRenderer.ts), so the part on screen gets drawn sharp on top.
+	const [drawnSoft, setDrawnSoft] = React.useState(false);
 	const releaseCanvas = React.useCallback((): void => {
 		drawnForRef.current = null;
 		const canvas = canvasRef.current;
@@ -396,7 +401,10 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 					const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
 					let scale = (cssWidth / base.width) * pixelRatio;
 					const pixels = base.width * scale * base.height * scale;
-					if (pixels > renderer.maxCanvasPixels) scale *= Math.sqrt(renderer.maxCanvasPixels / pixels);
+					// What this device draws in about a second, measured; at most the hard cap.
+					const budget = renderer.pageCanvasPixels();
+					if (pixels > budget) scale *= Math.sqrt(budget / pixels);
+					const soft = pixels > budget * 1.1;
 					const viewport = page.getViewport({ scale });
 					// Draw the new size into a fresh canvas and only swap it in once it's finished.
 					// Until then the old canvas stays up, stretched to the new size by CSS: briefly
@@ -408,7 +416,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 					nextCanvas.width = Math.floor(viewport.width);
 					nextCanvas.height = Math.floor(viewport.height);
 					task = page.render({ canvas: nextCanvas, viewport });
-					attach(task);
+					attach(task, nextCanvas.width * nextCanvas.height);
 					await task.promise;
 					if (cancelled) return;
 					releaseCanvas();
@@ -417,6 +425,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 					nextCanvas = null;
 					drawnForRef.current = { pdf, cssWidth, redrawToken, contextLostToken };
 					setDrawn(true);
+					setDrawnSoft(soft);
 				} catch (error) {
 					// Scrolling a page out of range (or zooming again) cancels its render; that's not a failure.
 					if ((error as { name?: string } | null)?.name === 'RenderingCancelledException') return;
@@ -461,7 +470,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 		const scroller = scrollerRef.current;
 		const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
 		const fullWidthPx = cssWidth * pixelRatio;
-		const capped = pageWidth > 0 && fullWidthPx * fullWidthPx * (pageHeight / pageWidth) > renderer.maxCanvasPixels * 1.1;
+		const capped = drawnSoft || (pageWidth > 0 && fullWidthPx * fullWidthPx * (pageHeight / pageWidth) > renderer.maxCanvasPixels * 1.1);
 		if (pdfPage === null || !shouldRender || !capped || !host || !scroller) {
 			releaseDetail();
 			return;
@@ -488,7 +497,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			drawingRegion = null;
 		};
 
-		const drawRegion = async (attach: (task: PdfRenderTask) => void, mine: number): Promise<void> => {
+		const drawRegion = async (attach: (task: PdfRenderTask, pixels: number) => void, mine: number): Promise<void> => {
 			// A pinch in progress moves the whole page stack with a transform; wait until it lands.
 			if (host.parentElement?.style.transform) {
 				settle();
@@ -521,7 +530,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 				// Shift the drawing so the canvas holds just this piece of the page.
 				const renderTask = page.render({ canvas, viewport, transform: [1, 0, 0, 1, -x, -y] });
 				task = renderTask;
-				attach(renderTask);
+				attach(renderTask, canvas.width * canvas.height);
 				await renderTask.promise;
 				if (task === renderTask) task = null;
 				if (cancelled || mine !== generation) return;
@@ -581,7 +590,7 @@ const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Elem
 			stopDrawing();
 			scroller.removeEventListener('scroll', settle);
 		};
-	}, [contextLostToken, cssWidth, pageHeight, pageNumber, pageWidth, pdf, pdfPage, redrawToken, releaseDetail, renderer, scrollerRef, shouldRender]);
+	}, [contextLostToken, cssWidth, drawnSoft, pageHeight, pageNumber, pageWidth, pdf, pdfPage, redrawToken, releaseDetail, renderer, scrollerRef, shouldRender]);
 
 	React.useEffect(() => releaseDetail, [releaseDetail]);
 
@@ -2200,7 +2209,12 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 				wheelScale = 1;
 				beginZoomGesture(point.x, point.y);
 			}
-			wheelScale *= Math.exp(-event.deltaY * 0.01);
+			// A trackpad pinch sends lots of small deltas and keeps its smooth feel. A mouse wheel
+			// sends about 100 per notch, which was e^1: one notch went 100% to 272% (his report). Each
+			// event is capped at 15%, so a notch is a step: 100, 115, 132, 152%. Firefox counts lines
+			// (deltaMode 1) where the others count pixels.
+			const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
+			wheelScale *= Math.min(WHEEL_ZOOM_MAX_STEP, Math.max(1 / WHEEL_ZOOM_MAX_STEP, Math.exp(-delta * 0.01)));
 			updateZoomGesture(wheelScale, point.x, point.y);
 			window.clearTimeout(wheelCommitTimer);
 			wheelCommitTimer = window.setTimeout(() => {
