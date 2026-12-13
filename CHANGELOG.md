@@ -2,6 +2,34 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Changed
+
+- **Drawings are rebuilt on the PDF markup tools, and Excalidraw is gone.** Marking up PDFs turned out to be a better drawing tool than the drawing tool, so drawings now run on the same engine with no PDF behind them, just white pages. Open a new drawing and the pen is already out on a blank page: drag and you're drawing. Undo and redo float in the corner where they never move. The page pill in the bottom corner adds pages and bookmarks them. This first version is the Simple set: select, pen, highlighter, eraser, line, arrow, rectangle, ellipse and text. The title, colour, reminders, collaborators and the ⋯ menu all work as before.
+- **Drawing cards show the drawing, cropped to what's drawn.** The thumbnail is drawn straight from the markup instead of booting all of Excalidraw just to paint a card, so a grid full of drawings loads faster.
+- **A drawing exports as a PDF**, one page per page, through the same writer that exports marked-up documents.
+- **The app got a lot lighter.** Excalidraw took about 5.8 MB of JavaScript, a stylesheet loaded on every start, and 234 font files (209 of them slices of one Chinese font) that every phone downloaded on install. That's 14 MB less for a jobsite hotspot to choke on. The drawing libraries and the server code behind them went too.
+
+### Added
+
+These came for drawings, but the engine is shared, so PDF markup gets them too.
+
+- **Filled shapes.** Rectangles and ellipses can be filled from the new Fill row. A filled shape picks and erases from anywhere inside it, not just its outline, and the fill shows on the card thumbnail and in exported PDFs.
+- **Bring to front and send to back**, as buttons beside Cut and Copy, or Ctrl+Shift+] and Ctrl+Shift+[. A group keeps its own order when it moves, and a pasted copy lands on top.
+- **Turn anything boxy to any angle.** Rectangles, ellipses, text and symbols get a rotate handle on a stalk above the selection: drag it round like a clock hand. It sticks to upright and sideways when you're close, and Shift turns in 15° steps. Space still does a quick quarter turn, and now that works on boxes and text too, not just symbols. Turned things resize from the corner you'd expect (the opposite one stays put), turned text can still be typed into where it sits, and the card thumbnail and the PDF export both draw it turned.
+
+### Fixed
+
+- **A turned symbol came out squashed in exported PDFs.** A non-square symbol turned 90° swapped its width and height in the PDF, a leftover from when turning a symbol used to swap its box too. The viewer stopped doing that ages ago; the export never got the memo.
+
+### Heads up
+
+- **Old Excalidraw drawings open empty.** Nobody had drawings worth keeping, so there's no conversion: the old scene is cleared the first time a drawing is opened, and the old Excalidraw thumbnails are cleared from each device.
+- **Symbols turned to an angle that isn't a quarter turn don't show on older versions of the app** until they update. Everything else new (fill, order, turned boxes and text) just draws plain (unfilled, upright) on an older app rather than disappearing.
+
+For Docker and Unraid: a migration (`20261212120000_drop_drawing_library`) drops the saved Excalidraw library data. It runs by itself on startup like every other migration; there's nothing to set.
+
 ## 1.38.0 - 2026-12-12
 
 ### Changed

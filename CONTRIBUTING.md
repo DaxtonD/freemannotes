@@ -34,7 +34,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
 - [Switching Workspaces One-Handed](#switching-workspaces-one-handed)
 - [Opening a Note: the Card-to-Editor Grow](#opening-a-note-the-card-to-editor-grow)
 - [Notifications, the Inbox and the Bell](#notifications-the-inbox-and-the-bell)
-- [Custom Drawing Libraries](#custom-drawing-libraries)
+- [Drawings](#drawings)
 - [Reporting a Layout Bug](#reporting-a-layout-bug)
 - [Changes From Other People Are Held, Not Applied](#changes-from-other-people-are-held-not-applied)
 - [PWA Version Changes](#pwa-version-changes)
@@ -736,7 +736,6 @@ A few `console.debug` / `console.log` calls in the codebase have no enable/disab
 
 | Log prefix | File | Why it's unconditional |
 |---|---|---|
-| `[drawing-binding-debug]` | `src/components/Editors/DrawingEditor.tsx` | **Temporary.** Diagnosing an unresolved real-time drawing-sync issue for VIEWER-role collaborators. Fires on every drawing note open and on every remote Yjs update while one is open. Remove once that investigation closes — do not treat as a permanent system. |
 | `[Import]` | `src/core/import/ImportPipeline.ts` | Only fires during an actual workspace import (a rare, deliberate action), so it was left unconditional rather than gated behind a flag. |
 | `[InboxView.onOpenNote]` | `src/App.tsx` | Single low-frequency line — only fires when opening a note from the Inbox view. |
 
@@ -1327,6 +1326,30 @@ retired in 2026-12; the plan and its decisions live in the gitignored `drawings-
   files, so a drawing goes in there as its markup JSON.
 - **Old Excalidraw scenes** (`elements`, `assets`) are emptied the first time an editor opens the
   note. Nothing reads them.
+
+### What drawings added to the shared markup engine
+
+All three reach PDF markup too, since it's the same engine. Older apps ignore the new fields rather
+than dropping the markup, with the one exception noted under rotation.
+
+- **Fill** (`BoxMarkup.fill`, read through `markupFill()`): rectangles and ellipses only. A filled
+  box is solid for picking and erasing; the PDF export draws the fill under the outline.
+- **Stacking order** (`order`, sorted by `compareMarkupStack`, falling back to `createdAt`): Bring to
+  front / Send to back. **Anything that draws markup must sort with `compareMarkupStack`** (the
+  store, the thumbnail and the PDF export do). A pasted copy drops its `order` and lands on top.
+- **Free rotation** (`rotation`, degrees clockwise, read through `markupRotation()`): rectangles,
+  ellipses, text and symbols (`isRotatable`). The stored box stays the **upright** one and turns
+  about its centre at draw time, the same model symbols always used. Everything that touches the box
+  reads it turned: picking goes through `toBoxFrame`, handles through `fromBoxFrame`, the page box
+  (`markupBounds`) is round the turned corners, and resizing keeps the opposite corner fixed on the
+  page (`resizeBoxFromAnchor`). Two traps:
+  - **Text is HTML**, so its turn is a CSS transform with an explicit `transform-origin` at the
+    centre of the **stored** box, not the laid-out one: a browser's line heights differ a little from
+    the stored `h`, and the turn has to pivot where the handles and the PDF do. Typing grows it
+    downwards from its top-left corner, so saving a re-measured height goes through
+    `withHeightKeepingTopLeft`, or the box jumps sideways the moment typing stops.
+  - **Symbols:** apps from before free rotation only accept 0/90/180/270 and leave out a symbol at
+    any other angle until they update.
 
 ---
 
