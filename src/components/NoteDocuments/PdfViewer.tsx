@@ -16,7 +16,6 @@ import { PdfPageNavigator, type PdfThumbnailCache } from './PdfPageNavigator';
 import { createPdfPageRenderer, pdfRenderBudget } from './pdfPageRenderer';
 import { PdfBookmarksPanel } from './PdfBookmarksPanel';
 import { outlineTitlesByPage, readPdfOutline, withOutlineTitles, type PdfOutlineEntry } from './pdfOutline';
-import { defaultBookmarkName, type PdfBookmark } from './markup/markupBookmarks';
 import {
 	EMPTY_PDF_PAGE_TEXT,
 	buildOcrPageText,
@@ -63,6 +62,7 @@ import { resolveKnownUserById } from '../../core/userIdentityCache';
 import { useDocumentManager } from '../../core/DocumentManagerContext';
 import { SheetPage } from './sheet/SheetPage';
 import { useSheetViewport } from './sheet/useSheetViewport';
+import { useSheetBookmarks } from './sheet/useSheetBookmarks';
 import {
 	findLastAtOrBefore,
 	MIN_ZOOM,
@@ -1016,42 +1016,16 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 
 	// ── Bookmarks ───────────────────────────────────────────────────────────
 
-	const { putBookmark, removeBookmark } = markup;
-	const addBookmark = React.useCallback((): PdfBookmark | null => {
-		const view = captureBookmarkView();
-		if (!view) return null;
-		const now = Date.now();
-		const bookmark: PdfBookmark = {
-			id: createMarkupId(),
-			name: defaultBookmarkName(view.page, shownPageNames.get(view.page), t('documents.pageLabel')),
-			...view,
-			createdAt: now,
-			updatedAt: now,
-			...(markupAuthor ? { author: markupAuthor } : {}),
-		};
-		putBookmark(bookmark);
-		return bookmark;
-	}, [captureBookmarkView, markupAuthor, shownPageNames, putBookmark, t]);
-
-	const renameBookmark = React.useCallback((bookmark: PdfBookmark, name: string): void => {
-		putBookmark({ ...bookmark, name, updatedAt: Date.now() });
-	}, [putBookmark]);
-
-	const deleteBookmark = React.useCallback((bookmark: PdfBookmark): void => {
-		removeBookmark(bookmark.id);
-	}, [removeBookmark]);
-
-	const closeBookmarks = React.useCallback((): void => setBookmarksOpen(false), []);
-
-	const openBookmark = React.useCallback((bookmark: PdfBookmark): void => {
-		goToView(bookmark);
-		setBookmarksOpen(false);
-	}, [goToView]);
-
-	const openOutlinePage = React.useCallback((pageNumber: number): void => {
-		goToPage(pageNumber);
-		setBookmarksOpen(false);
-	}, [goToPage]);
+	const { addBookmark, renameBookmark, deleteBookmark, closeBookmarks, openBookmark, openOutlinePage } = useSheetBookmarks({
+		markup,
+		captureBookmarkView,
+		goToView,
+		goToPage,
+		pageNames: shownPageNames,
+		author: markupAuthor,
+		t,
+		setBookmarksOpen,
+	});
 
 	// Lining an overlay up by two points (markup/useOverlayAlign.ts): the picking, the marks on the
 	// page and the walk-through card's state.
