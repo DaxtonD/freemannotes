@@ -2,6 +2,14 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.38.0 - 2026-12-12
+
+### Changed
+
+- **Count circuits works properly on a phone.** It was built at a desk, with a mouse and a Shift key, and it showed. Phones have no Shift key, so the card now has an **Add more areas** toggle that adds the next box or shape to what's already picked. Fingers aren't mouse pointers either, so tapping a label in or out, and the tap that closes a shape, both reach further. The card folds down to its title so you can actually see the sheet you're counting, and it's shorter on a phone to begin with. And a second finger landing mid-drag (you were pinching to zoom, not drawing) drops the half-drawn box instead of leaving a stray area behind.
+
+Nothing for Docker or Unraid to do: no new settings, no migration.
+
 ## 1.37.0 - 2026-12-11
 
 ### Changed
