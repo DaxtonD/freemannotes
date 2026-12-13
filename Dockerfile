@@ -6,9 +6,9 @@ COPY prisma ./prisma/
 # `npm ci` runs postinstall, which now calls scripts/prisma-generate-if-needed.cjs.
 # Copy that helper before install so Docker builds do not fail on a missing file.
 COPY scripts/prisma-generate-if-needed.cjs ./scripts/prisma-generate-if-needed.cjs
-# The current lockfile contains a known peer-dependency mismatch in the
-# Excalidraw adapter stack, so Docker must install from lock without trying to
-# re-resolve peers under npm 10.
+# The lockfile carries known peer-dependency mismatches (@atlaskit's drag-and-drop
+# flourish packages still declare React 18), so Docker must install from lock
+# without trying to re-resolve peers under npm 10.
 RUN npm ci --legacy-peer-deps
 # Generate Prisma client after npm ci (reads prisma/schema.prisma).
 RUN ./node_modules/.bin/prisma generate
@@ -46,13 +46,6 @@ COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/server.js ./server.js
 COPY --from=build --chown=node:node /app/server ./server
 COPY --from=build --chown=node:node /app/prisma ./prisma
-# Custom Excalidraw libraries are read from this directory at request time
-# (readCustomExcalidrawLibraryDefinitions in server/apiRouter.js). It wasn't copied
-# into the runtime image, so the directory simply didn't exist in a container and the
-# scan returned nothing — the feature was quietly dead in the recommended install, with
-# no error to explain it. Copying it means a library committed to the repo actually
-# ships; operators adding their own still bind-mount over this path (see CONTRIBUTING).
-COPY --from=build --chown=node:node /app/third-party ./third-party
 COPY --chown=node:node docker-entrypoint.sh ./docker-entrypoint.sh
 
 RUN chmod +x /app/docker-entrypoint.sh

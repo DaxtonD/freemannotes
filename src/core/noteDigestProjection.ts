@@ -168,8 +168,8 @@ export function digestEntryToSnapshotNote(entry: NoteDigestEntry): WorkspaceRend
  * "Untitled", and because a shell existed it never got a shimmer either. Worse than the skeleton
  * it replaced.
  *
- * A drawing always answers no: its card body IS its Excalidraw scene, which lives in that note's
- * own doc and is never part of the digest.
+ * A drawing always answers no: its card body IS its drawing (the markup in that note's own doc),
+ * which is never part of the digest.
  */
 export function digestShellCanRender(shell: WorkspaceRenderSnapshotNote): boolean {
 	if (shell.type === 'drawing') return false;

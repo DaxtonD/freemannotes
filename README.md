@@ -320,8 +320,8 @@ Requires **Node 20+**, **PostgreSQL 14+**, and Docker if you want the database i
 git clone https://github.com/DaxtonD/freemannotes.git
 cd freemannotes
 
-# --legacy-peer-deps is required, not optional: y-excalidraw pins an older
-# @excalidraw/excalidraw than this project uses, and a plain `npm install` aborts.
+# --legacy-peer-deps is required, not optional: @atlaskit's drag-and-drop flourish
+# packages still declare React 18, and a plain `npm install` aborts on that.
 npm ci --legacy-peer-deps
 
 # A throwaway database matching the defaults in .env.example. The Compose

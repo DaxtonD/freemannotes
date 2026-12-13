@@ -76,7 +76,7 @@ needed.
 
 ## Third-party components
 
-Freeman Notes depends on a lot of other people's work — React, Yjs, Prisma, Excalidraw, pdf.js,
+Freeman Notes depends on a lot of other people's work — React, Yjs, Prisma, pdf.js, pdf-lib,
 TipTap and many more — each under its own licence, and each retaining its own copyright. Their
 terms govern their code, not this licence. `npm ci` will fetch them; their licences ship inside
 `node_modules`, and the container image includes them too.

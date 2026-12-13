@@ -283,16 +283,23 @@ async function handleWorkspaceExport(req, res, prisma, workspaceId) {
 				}
 				files.push({ name: `${sanitizeFilename(title)}.md`, content: lines.join('\n') });
 			} else if (type === 'drawing') {
-				const elements = doc.getArray('elements').toArray().map((m) => {
-					const obj = {};
-					if (m && typeof m.forEach === 'function') m.forEach((v, k) => { obj[k] = v; });
-					return obj;
-				});
-				const filesMap = {};
-				doc.getMap('assets').forEach((v, k) => { filesMap[k] = v; });
+				// A drawing is markup on blank pages (src/components/NoteDocuments/markup/drawingPages.ts).
+				// This export is all text files, so it goes in as that markup; a single drawing
+				// exported from its card comes out as a PDF instead. No pages stored means just the
+				// implied first page (Letter landscape).
+				const valuesOf = (name) => Array.from(doc.getMap(name).values());
 				files.push({
-					name: `${sanitizeFilename(title)}.excalidraw`,
-					content: JSON.stringify({ type: 'excalidraw', version: 2, source: 'freemannotes', elements, appState: {}, files: filesMap }, null, 2),
+					name: `${sanitizeFilename(title)}.drawing.json`,
+					content: JSON.stringify({
+						type: 'freemannotes-drawing',
+						version: 1,
+						title,
+						pages: valuesOf('blankPages'),
+						pageNames: Object.fromEntries(doc.getMap('pageNames').entries()),
+						layers: valuesOf('layers'),
+						bookmarks: valuesOf('bookmarks'),
+						markups: valuesOf('markups'),
+					}, null, 2),
 				});
 			}
 		} catch { /* skip broken notes */ }

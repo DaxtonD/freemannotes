@@ -395,15 +395,16 @@ export function removeCompletedChecklistItems(doc: Y.Doc): void {
 }
 
 /**
- * Initialize a Y.Doc as a **drawing note** backed by Excalidraw/Yjs.
+ * Initialize a Y.Doc as a **drawing note**.
  *
  * Canonical drawing docs use the same title/metadata fields as other notes, plus:
- *   - `elements`   (Y.Array<Y.Map<any>>) – collaborative Excalidraw scene elements
- *   - `assets`     (Y.Map<any>)          – collaborative Excalidraw file/assets map
- *   - `drawingIds` (Y.Array<string>)     – linked drawing note ids for attachments
+ *   - `drawingIds` (Y.Array<string>) – linked drawing note ids for attachments
+ *   - the PDF markup engine's maps (`markups`, `blankPages`, `layers`, `bookmarks`, `pageNames`…),
+ *     created on first write by markup/markupStore.ts (useDocMarkup). A drawing is markup on blank
+ *     pages, the first page implied until a second is added (markup/drawingPages.ts).
  *
- * `elements` and `assets` match the shape expected by `y-excalidraw`, so the
- * editor can attach directly to the live note doc without an extra scene layer.
+ * Until 2026-12 drawings were Excalidraw scenes in `elements` and `assets`; the drawing editor
+ * empties those the first time it opens an old drawing.
  */
 export function initDrawingNoteDoc(doc: Y.Doc, title: string): void {
 	const now = Date.now();
@@ -413,8 +414,6 @@ export function initDrawingNoteDoc(doc: Y.Doc, title: string): void {
 		yTitle.delete(0, yTitle.length);
 		yTitle.insert(0, title);
 
-		doc.getArray<Y.Map<any>>('elements');
-		doc.getMap<any>('assets');
 		const drawingIds = doc.getArray<string>('drawingIds');
 		if (drawingIds.length > 0) {
 			drawingIds.delete(0, drawingIds.length);

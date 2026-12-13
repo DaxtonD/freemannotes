@@ -224,12 +224,10 @@ export function encodeNoteToYjs(note: ParsedNote, labelIdsByName: Map<string, st
 				yChecklist.push([m]);
 			}
 
-		} else if (note.type === 'drawing') {
-			// Drawings can't be imported without Excalidraw scene data; create an
-			// empty drawing doc so the title/metadata are at least preserved.
-			doc.getArray('elements');
-			doc.getMap('assets');
 		}
+		// A drawing needs nothing more: it's markup on blank pages, and a doc with none is an empty
+		// drawing with its first page implied (markup/drawingPages.ts). Imports carry no drawing data,
+		// so the title and metadata are what's kept.
 	});
 
 	// Write the rich XmlFragment outside the main transaction. replaceRichFragmentFromJson
