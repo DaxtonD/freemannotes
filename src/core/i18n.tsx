@@ -621,6 +621,8 @@ const FALLBACK_MESSAGES: Dictionary = {
 		markupColorCustom: 'Custom color',
 		markupFill: 'Fill',
 		markupNoFill: 'No fill',
+		markupBringToFront: 'Bring to front',
+		markupSendToBack: 'Send to back',
 		markupColorCustomPick: 'Pick a custom color',
 		markupColorCustomChange: 'Change the custom color',
 		markupWidth: 'Line width',

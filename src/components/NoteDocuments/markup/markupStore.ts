@@ -10,7 +10,7 @@ import {
 	setMarkupUnsynced,
 	subscribeMarkupRegistry,
 } from '../../../core/markupSync';
-import { createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupReply, type PageScale } from './markupTypes';
+import { compareMarkupStack, createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupReply, type PageScale } from './markupTypes';
 import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
 import { isPdfBookmark, MAX_BOOKMARK_NAME_LENGTH, sameBookmarks, sortBookmarks, type PdfBookmark } from './markupBookmarks';
 import { isBlankPage, newBlankPageNumber, type BlankPage, type BlankPaper } from './markupSheets';
@@ -377,9 +377,10 @@ function sameBlankPages(left: readonly BlankPage[], right: readonly BlankPage[])
 }
 
 function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string>; layers: MarkupLayerDef[]; bookmarks: PdfBookmark[]; blankPages: BlankPage[]; overlays: SheetOverlay[] } {
+	// Bottom of the stack first: the page draws in this order and picks from the end.
 	const items = Array.from(handle.items.values())
 		.filter(isMarkup)
-		.sort((left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : 1));
+		.sort(compareMarkupStack);
 	const replies = Array.from(handle.replies.values())
 		.filter(isMarkupReply)
 		.sort((left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : 1));

@@ -50,6 +50,18 @@ type IconKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'cloudRect' | 'cloudFree
 const CLOUD_RECT_ICON = cloudPath(rectCloudPoints({ x: 2.5, y: 3.5, w: 11, h: 9 }), 3.2);
 const CLOUD_FREEFORM_ICON = cloudPath([3, 9.5, 5, 3.5, 11, 3, 13.5, 8, 9.5, 13, 4, 12.5], 3.2);
 
+/** Two overlapping squares, the solid one on top (front) or underneath (back). */
+function StackIcon(props: { front: boolean }): React.JSX.Element {
+	const back = <rect x="2" y="2" width="8.5" height="8.5" rx="1.2" fill={props.front ? 'none' : 'currentColor'} />;
+	const front = <rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.2" fill={props.front ? 'currentColor' : 'none'} />;
+	return (
+		<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+			{back}
+			{front}
+		</svg>
+	);
+}
+
 function ShapeIcon(props: { kind: IconKind }): React.JSX.Element {
 	const { kind } = props;
 	return (
@@ -203,6 +215,8 @@ type MarkupToolbarProps = {
 	/** A floating panel shown next to the bar (the scale settings). */
 	panel?: React.ReactNode;
 	onDeleteSelection: () => void;
+	/** Bring to front / Send to back for the selection. Left out, the two buttons don't show. */
+	onRestack?: (direction: 'front' | 'back') => void;
 	/** Touch only: blank-page drags marquee instead of scrolling while this is on. */
 	marqueeEnabled: boolean;
 	onMarqueeEnabledChange: (enabled: boolean) => void;
@@ -577,6 +591,16 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 							</button>
 							<button type="button" className={styles.tool} onClick={props.onCopy} aria-label={t('documents.markupCopy')} title={label('documents.markupCopy', 'Ctrl+C')}>
 								<FontAwesomeIcon icon={faCopy} />
+							</button>
+						</>
+					) : null}
+					{props.canCopy && props.onRestack ? (
+						<>
+							<button type="button" className={styles.tool} onClick={() => props.onRestack?.('front')} aria-label={t('documents.markupBringToFront')} title={label('documents.markupBringToFront', 'Ctrl+Shift+]')}>
+								<StackIcon front />
+							</button>
+							<button type="button" className={styles.tool} onClick={() => props.onRestack?.('back')} aria-label={t('documents.markupSendToBack')} title={label('documents.markupSendToBack', 'Ctrl+Shift+[')}>
+								<StackIcon front={false} />
 							</button>
 						</>
 					) : null}

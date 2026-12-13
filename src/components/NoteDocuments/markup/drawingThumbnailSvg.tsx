@@ -6,7 +6,7 @@ import { MarkupShape } from './MarkupLayer';
 import { markupsBounds } from './markupGeometry';
 import { buildSheets, isBlankPage, type BlankPage } from './markupSheets';
 import { drawingBlankPages, drawingMarkups } from './drawingPages';
-import type { Markup, TextMarkup } from './markupTypes';
+import { compareMarkupStack, type Markup, type TextMarkup } from './markupTypes';
 
 // A drawing note's card thumbnail: what's drawn on its first page, cropped to the drawing (not the
 // whole sheet), on white. Loaded lazily by core/drawingThumbnails.ts, so the note grid doesn't
@@ -88,7 +88,7 @@ export function drawingThumbnailSvg(doc: Y.Doc): string | null {
 	const page = drawingThumbnailPage(doc);
 	const items = drawingMarkups(doc)
 		.filter((item) => item.page === page && item.kind !== 'comment')
-		.sort((left, right) => left.createdAt - right.createdAt);
+		.sort(compareMarkupStack);
 	const bounds = markupsBounds(items);
 	if (!bounds || items.length === 0) return null;
 	const padding = Math.max(MIN_PADDING_UNITS, Math.max(bounds.w, bounds.h) * PADDING_SHARE);

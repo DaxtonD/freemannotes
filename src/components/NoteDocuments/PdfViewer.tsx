@@ -661,6 +661,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		nudgeSelectedMarkup,
 		pasteMarkup,
 		previewMarkupId,
+		restackSelection,
 		rotateSelectedMarkup,
 		selectAllOnCurrentPage,
 		selectManyMarkups,
@@ -1498,6 +1499,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 				paste: pasteMarkup,
 				deleteSelection: deleteSelectedMarkup,
 				nudge: nudgeSelectedMarkup,
+				restack: restackSelection,
 				selectTool: selectMarkupTool,
 				toolKeys: MARKUP_TOOL_KEYS,
 			})) return;
@@ -1555,7 +1557,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		};
 		window.addEventListener('keydown', onKeyDown);
 		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [closeNavigator, closeSearch, copySelectedMarkup, cutSelectedMarkup, deleteSelectedMarkup, goToPage, markupRedo, markupUndo, nudgeSelectedMarkup, openSearch, pasteMarkup, requestClose, selectAllOnCurrentPage, selectMarkupTool, selectOnlyMarkup, stepMatch]);
+	}, [closeNavigator, closeSearch, copySelectedMarkup, cutSelectedMarkup, deleteSelectedMarkup, goToPage, markupRedo, markupUndo, nudgeSelectedMarkup, openSearch, pasteMarkup, requestClose, restackSelection, selectAllOnCurrentPage, selectMarkupTool, selectOnlyMarkup, stepMatch]);
 
 	const searchTotal = search.matches.length;
 	const readingText = textWanted && pageTextsRead < pdfPageCount;
@@ -1875,6 +1877,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			})}
 			canRotate={markupTool === 'select' && selectedMarkup?.kind === 'symbol'}
 			onRotateSelection={rotateSelectedMarkup}
+			onRestack={restackSelection}
 			hasSelection={markupTool === 'select' && selectedMarkupIds.size > 0}
 			// A lone comment pin is selectable but not copyable, so Cut and Copy stay hidden rather
 			// than sitting there doing nothing when you tap them.

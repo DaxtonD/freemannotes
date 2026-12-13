@@ -85,7 +85,22 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await canvas.getByRole('radio', { name: 'Fill 1', exact: true }).click();
 		await drag(page, firstSheet, [0.15, 0.55], [0.35, 0.75]);
 		await expect(firstSheet.locator('svg[class*="_layer_"] > g > rect[fill="#dcebd9"]')).toHaveCount(1);
-		// Back to the pen, and the pen still draws a plain stroke.
+	});
+
+	await test.step('the filled box picks from its middle, goes to the back, and comes to the front again', async () => {
+		const shapes = firstSheet.locator('svg[class*="_layer_"] > g > *');
+		const tags = async (): Promise<string[]> => shapes.evaluateAll((elements) => elements.map((element) => element.tagName.toLowerCase()));
+		// Drawn after the stroke, so it starts on top.
+		await expect.poll(tags).toEqual(['path', 'rect']);
+		await canvas.getByRole('button', { name: 'Select', exact: true }).first().click();
+		const box = await firstSheet.boundingBox();
+		await page.mouse.click(box!.x + box!.width * 0.25, box!.y + box!.height * 0.65);
+		await canvas.getByRole('button', { name: 'Send to back', exact: true }).click();
+		await expect.poll(tags).toEqual(['rect', 'path']);
+		await page.keyboard.press('Control+Shift+BracketRight');
+		await expect.poll(tags).toEqual(['path', 'rect']);
+		await page.keyboard.press('Escape');
+		// Back to the pen for the rest of the journey.
 		await canvas.getByRole('button', { name: 'Pen', exact: true }).first().click();
 	});
 

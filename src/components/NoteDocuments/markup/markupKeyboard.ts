@@ -64,6 +64,8 @@ export type MarkupKeyContext = {
 	paste: () => void;
 	deleteSelection: () => void;
 	nudge: (dx: number, dy: number) => void;
+	/** Bring to front / Send to back (Ctrl+Shift+] / Ctrl+Shift+[). */
+	restack: (direction: 'front' | 'back') => void;
 	selectTool: (tool: MarkupTool) => void;
 	/** Letter -> tool, for the tools this surface offers. */
 	toolKeys: Record<string, MarkupTool | undefined>;
@@ -103,6 +105,13 @@ export function handleMarkupKeyDown(event: KeyboardEvent, ctx: MarkupKeyContext)
 		event.preventDefault();
 		if (key === 'y' || event.shiftKey) ctx.redo();
 		else ctx.undo();
+		return true;
+	}
+	// By the physical key: Shift turns ] into } on a US keyboard, and into other things elsewhere.
+	if (!typing && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && ctx.selectionSize > 0
+		&& (event.code === 'BracketRight' || event.code === 'BracketLeft')) {
+		event.preventDefault();
+		ctx.restack(event.code === 'BracketRight' ? 'front' : 'back');
 		return true;
 	}
 	if (!typing && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {

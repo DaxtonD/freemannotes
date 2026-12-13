@@ -170,6 +170,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		nudgeSelectedMarkup,
 		pasteMarkup,
 		previewMarkupId,
+		restackSelection,
 		rotateSelectedMarkup,
 		selectAllOnCurrentPage,
 		selectManyMarkups,
@@ -356,13 +357,14 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 				paste: pasteMarkup,
 				deleteSelection: deleteSelectedMarkup,
 				nudge: nudgeSelectedMarkup,
+				restack: restackSelection,
 				selectTool: selectMarkupTool,
 				toolKeys: SIMPLE_TOOL_KEYS,
 			});
 		};
 		window.addEventListener('keydown', onKeyDown);
 		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [commitTextEditRef, copySelectedMarkup, cutSelectedMarkup, deleteSelectedMarkup, markupRedo, markupUndo, nudgeSelectedMarkup, pasteMarkup, selectAllOnCurrentPage, selectMarkupTool, selectOnlyMarkup, selectedMarkupIdRef, selectedMarkupIdsRef, textEditRef]);
+	}, [commitTextEditRef, copySelectedMarkup, cutSelectedMarkup, deleteSelectedMarkup, markupRedo, markupUndo, nudgeSelectedMarkup, pasteMarkup, restackSelection, selectAllOnCurrentPage, selectMarkupTool, selectOnlyMarkup, selectedMarkupIdRef, selectedMarkupIdsRef, textEditRef]);
 
 	// ── Render ──────────────────────────────────────────────────────────────
 
@@ -395,6 +397,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			onSymbolChange={(symbolId) => updateMarkupPrefs({ symbolId })}
 			canRotate={false}
 			onRotateSelection={rotateSelectedMarkup}
+			onRestack={restackSelection}
 			hasSelection={markupTool === 'select' && selectedMarkupIds.size > 0}
 			canCopy={markupTool === 'select' && selectionHasCopyable}
 			canUndo={markup.canUndo}

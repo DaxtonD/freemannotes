@@ -2,6 +2,7 @@ import type * as Y from 'yjs';
 import { drawingBlankPages, drawingMarkups } from './drawingPages';
 import { orderedLayers, sortByLayer } from './markupLayers';
 import { isBlankPage, type BlankPage } from './markupSheets';
+import { compareMarkupStack } from './markupTypes';
 
 // A drawing note as a PDF: its pages, with what's drawn on them, through the same writer that marks
 // up a document's PDF (exportMarkupPdf.ts). A drawing has no PDF of its own, so the writer gets an
@@ -19,7 +20,7 @@ export async function buildDrawingPdf(doc: Y.Doc, fileName: string): Promise<Uin
 		// Only ever asked for a real page of the source PDF, and the empty one has none.
 		pages: { getPage: () => Promise.reject(new Error('a drawing has no PDF pages')) },
 		// Bottom layer first, so a top layer prints on top, as in the document export.
-		items: sortByLayer(drawingMarkups(doc).filter((item) => item.kind !== 'comment'), layers),
+		items: sortByLayer(drawingMarkups(doc).filter((item) => item.kind !== 'comment').sort(compareMarkupStack), layers),
 		replies: [],
 		includeResolved: false,
 		fileName,

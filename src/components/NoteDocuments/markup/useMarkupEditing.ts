@@ -7,7 +7,7 @@ import { clampMoveToPage, fitStampWidth, markupsBounds, rotateSymbol, roundUnit,
 import { layerOf, withLayer } from './markupLayers';
 import type { MarkupTextEditorHandlers } from './MarkupLayer';
 import { createMarkupGroupDraftStore, type PdfMarkup } from './markupStore';
-import { stampDefinition, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
+import { restackOrders, stampDefinition, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
 import type { MarqueeRect } from './useMarkupDrawing';
 import type { useMarkupLayers } from './useMarkupLayers';
 
@@ -305,6 +305,18 @@ export function useMarkupEditing(options: MarkupEditingOptions) {
 		putMarkups(targets.map((item) => ({ ...translateMarkup(item, moved.dx, moved.dy), updatedAt })));
 	}, [putMarkups]);
 
+	// Bring to front / Send to back: the selection moves to the top or bottom of the stack as a group,
+	// keeping its own order. Comment pins aren't drawn in the stack, so they're left alone.
+	const restackSelection = React.useCallback((direction: 'front' | 'back'): void => {
+		const ids = selectedMarkupIdsRef.current;
+		if (ids.size === 0) return;
+		const items = markupItemsRef.current.filter((item) => item.kind !== 'comment');
+		const orders = restackOrders(items, ids, direction);
+		if (orders.size === 0) return;
+		const updatedAt = Date.now();
+		putMarkups(items.filter((item) => orders.has(item.id)).map((item) => ({ ...item, order: orders.get(item.id), updatedAt })));
+	}, [putMarkups]);
+
 	const rotateSelectedMarkup = React.useCallback((): void => {
 		const id = selectedMarkupIdRef.current;
 		const target = id ? markupItemsRef.current.find((item) => item.id === id) : undefined;
@@ -427,6 +439,7 @@ export function useMarkupEditing(options: MarkupEditingOptions) {
 		nudgeSelectedMarkup,
 		pasteMarkup,
 		previewMarkupId,
+		restackSelection,
 		rotateSelectedMarkup,
 		selectAllOnCurrentPage,
 		selectManyMarkups,
