@@ -13,7 +13,7 @@ import {
 	pickMarkup,
 	rectCloudPoints,
 	resizeMarkup,
-	rotateSymbol,
+	turnQuarter,
 	roundUnit,
 	simplifyPoints,
 	snapSegmentEnd,
@@ -30,6 +30,7 @@ import type { MarkupDraftStore } from './markupStore';
 import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSymbols';
 import {
 	createMarkupId,
+	isRotatable,
 	stampDefinition,
 	TEXT_PADDING_UNITS,
 	type CalloutMarkup,
@@ -226,7 +227,7 @@ type UseMarkupDrawingOptions = {
 	symbolId: string;
 	/** Which way round the next symbol goes down (useSymbolPlacement: Space, or the tool bar's turn button). */
 	symbolRotation?: SymbolMarkup['rotation'];
-	/** Set here while a gesture is live: turns a symbol being dragged 90°, true if there was one. */
+	/** Set here while a gesture is live: turns a shape, text or symbol being dragged 90°, true if there was one. */
 	rotateDragRef?: React.MutableRefObject<(() => boolean) | null>;
 	/** Each page's scale, so boxes and strut go down at their real size where there is one. */
 	pageScales: ReadonlyMap<number, PageScale>;
@@ -1370,14 +1371,14 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			delete scroller.dataset.spacePan;
 		};
 
-		// "Pick it up, turn it, put it down": a Space tap while dragging a symbol turns it 90°
-		// (useSymbolPlacement decides it was a tap and calls this). A press that hasn't moved yet still
-		// counts: the turned copy becomes the preview, and letting go saves it.
+		// "Pick it up, turn it, put it down": a Space tap while dragging a symbol (or a box, or text)
+		// turns it 90° (useSymbolPlacement decides it was a tap and calls this). A press that hasn't
+		// moved yet still counts: the turned copy becomes the preview, and letting go saves it.
 		const rotateDrag = (): boolean => {
-			if (!edit || edit.group || edit.handle !== null || edit.original.kind !== 'symbol') return false;
-			edit.original = rotateSymbol(edit.original);
-			if (edit.preview?.kind === 'symbol') {
-				edit.preview = rotateSymbol(edit.preview);
+			if (!edit || edit.group || edit.handle !== null || !isRotatable(edit.original)) return false;
+			edit.original = turnQuarter(edit.original);
+			if (edit.preview && isRotatable(edit.preview)) {
+				edit.preview = turnQuarter(edit.preview);
 			} else {
 				latest.current.onPreview(edit.original.id);
 				edit.preview = edit.original;

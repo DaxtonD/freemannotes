@@ -3,16 +3,16 @@ import type { useI18n } from '../../../core/i18n';
 import type { PageLayout } from '../sheet/sheetLayout';
 import { currentCircuitColors, hasCircuitLines } from './circuitColors';
 import { copyableMarkups, prepareMarkupPaste, readMarkupClipboard, writeMarkupClipboard } from './markupClipboard';
-import { clampMoveToPage, fitStampWidth, markupsBounds, rotateSymbol, roundUnit, translateMarkup } from './markupGeometry';
+import { clampMoveToPage, fitStampWidth, markupsBounds, roundUnit, translateMarkup, turnQuarter, withHeightKeepingTopLeft } from './markupGeometry';
 import { layerOf, withLayer } from './markupLayers';
 import type { MarkupTextEditorHandlers } from './MarkupLayer';
 import { createMarkupGroupDraftStore, type PdfMarkup } from './markupStore';
-import { restackOrders, stampDefinition, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
+import { isRotatable, restackOrders, stampDefinition, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
 import type { MarqueeRect } from './useMarkupDrawing';
 import type { useMarkupLayers } from './useMarkupLayers';
 
 // Everything you do to markup once it is on the page, apart from drawing it: what is picked, the
-// note being typed, cut/copy/paste, nudging, turning a symbol, moving to another layer, and the
+// note being typed, cut/copy/paste, nudging, a quarter turn, moving to another layer, and the
 // per-page lists the pages draw from (with whatever is mid-drag or mid-edit left out). Lifted out
 // of PdfViewer.tsx as it was, so the drawing editor edits its markup the same way.
 
@@ -146,7 +146,9 @@ export function useMarkupEditing(options: MarkupEditingOptions) {
 		const scale = size && size.width > 0 ? layoutRef.current.pageWidth / size.width : 0;
 		const element = textEditorElementRef.current;
 		const measured = element && scale > 0 ? element.offsetHeight / scale : target.h;
-		const next = { ...target, text, h: roundUnit(Math.max(measured, target.fontSize)), updatedAt: Date.now() };
+		const h = roundUnit(Math.max(measured, target.fontSize));
+		// Turned text grew from its top-left corner while it was typed; keep that corner where it was.
+		const next = target.kind === 'text' ? { ...withHeightKeepingTopLeft(target, h), text, updatedAt: Date.now() } : { ...target, text, h, updatedAt: Date.now() };
 		// A circuit line pasted from the Count card ("PP-101:2, 4, 6, N") keeps its phase colours:
 		// the text saves the scheme it was written with, so everyone sees the same thing.
 		if (next.kind === 'text' || next.kind === 'callout') {
@@ -320,8 +322,8 @@ export function useMarkupEditing(options: MarkupEditingOptions) {
 	const rotateSelectedMarkup = React.useCallback((): void => {
 		const id = selectedMarkupIdRef.current;
 		const target = id ? markupItemsRef.current.find((item) => item.id === id) : undefined;
-		if (target?.kind !== 'symbol') return;
-		putMarkup({ ...rotateSymbol(target), updatedAt: Date.now() });
+		if (!target || !isRotatable(target)) return;
+		putMarkup({ ...turnQuarter(target), updatedAt: Date.now() });
 	}, [putMarkup]);
 
 	// "Move to layer": the selection goes, and with it the selection itself — it's no longer on the

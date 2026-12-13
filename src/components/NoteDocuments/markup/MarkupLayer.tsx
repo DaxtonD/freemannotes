@@ -9,11 +9,13 @@ import {
 	markupHandles,
 	markupsBounds,
 	moveMarkerRadius,
+	rotateHandleStalk,
 	roundUnit,
 	STAMP_LAYOUT,
 	stampMainText,
 	stampWidestLine,
 	strutOutline,
+	turnedBox,
 } from './markupGeometry';
 import {
 	formatMeasure,
@@ -30,7 +32,9 @@ import { circuitLineSegments } from './circuitColors';
 import type { CircuitColors } from './markupTypes';
 import {
 	HIGHLIGHTER_OPACITY,
+	isRotatable,
 	markupFill,
+	markupRotation,
 	stampDefinition,
 	type CalloutMarkup,
 	type CommentMarkup,
@@ -42,6 +46,13 @@ import {
 import styles from './Markup.module.css';
 
 const percent = (value: number): string => `${value * 100}%`;
+
+/** The SVG transform that turns a box about its centre, or nothing when it's upright. */
+export function turnTransform(markup: Markup): string | undefined {
+	const turn = markupRotation(markup);
+	if (!turn || !isRotatable(markup)) return undefined;
+	return `rotate(${turn} ${markup.x + markup.w / 2} ${markup.y + markup.h / 2})`;
+}
 // Font sizes are page units; --markup-scale (set on the page) turns them into screen pixels.
 const scaledPx = (units: number): string => `calc(var(--markup-scale, 1) * ${units}px)`;
 const MARKUP_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";
@@ -164,9 +175,9 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 			);
 		}
 		case 'rect':
-			return <rect x={markup.x} y={markup.y} width={markup.w} height={markup.h} {...stroke} fill={markupFill(markup) ?? 'none'} />;
+			return <rect x={markup.x} y={markup.y} width={markup.w} height={markup.h} {...stroke} fill={markupFill(markup) ?? 'none'} transform={turnTransform(markup)} />;
 		case 'ellipse':
-			return <ellipse cx={markup.x + markup.w / 2} cy={markup.y + markup.h / 2} rx={markup.w / 2} ry={markup.h / 2} {...stroke} fill={markupFill(markup) ?? 'none'} />;
+			return <ellipse cx={markup.x + markup.w / 2} cy={markup.y + markup.h / 2} rx={markup.w / 2} ry={markup.h / 2} {...stroke} fill={markupFill(markup) ?? 'none'} transform={turnTransform(markup)} />;
 		case 'cloud':
 			return <path d={cloudPath(markup.points, markup.arc)} {...stroke} />;
 		case 'callout': {
@@ -227,10 +238,8 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 			// Drawn upright in its own unrotated box, then turned about its centre — the box itself
 			// never changes shape for a rotation, see SymbolMarkup's own comment.
 			const definition = symbolById(markup.symbol);
-			const centreX = markup.x + markup.w / 2;
-			const centreY = markup.y + markup.h / 2;
 			return (
-				<g transform={markup.rotation ? `rotate(${markup.rotation} ${centreX} ${centreY})` : undefined}>
+				<g transform={turnTransform(markup)}>
 					<svg
 						x={markup.x}
 						y={markup.y}
@@ -261,6 +270,7 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 const fade = (opacity: number | undefined): number | undefined => (opacity !== undefined && opacity < 1 ? opacity : undefined);
 
 function textBoxStyle(markup: TextMarkup, pageWidth: number, pageHeight: number, opacity?: number): React.CSSProperties {
+	const turn = markupRotation(markup);
 	return {
 		left: percent(markup.x / pageWidth),
 		top: percent(markup.y / pageHeight),
@@ -268,6 +278,11 @@ function textBoxStyle(markup: TextMarkup, pageWidth: number, pageHeight: number,
 		color: markup.color,
 		fontSize: scaledPx(markup.fontSize),
 		opacity: fade(opacity),
+		// Turned about the centre of its STORED box, not of whatever height the browser lays it out
+		// at: that's the point the handles, hit-testing and the PDF turn it about. While it's being
+		// typed in it grows downwards, so its top-left corner stays put (useMarkupEditing keeps it
+		// there when the new height is saved).
+		...(turn ? { transform: `rotate(${turn}deg)`, transformOrigin: `${scaledPx(markup.w / 2)} ${scaledPx(markup.h / 2)}` } : {}),
 	};
 }
 
@@ -512,17 +527,17 @@ export function MarkupSelectionLayer(props: { markup: Markup; pageWidth: number;
 	// A selected pin shows as highlighted in the pin layer instead.
 	if (markup.kind === 'comment') return null;
 	const unitsPerPx = props.pageWidth / Math.max(1, props.cssWidth);
-	const bounds = markupBounds(markup);
 	const pad = 4 * unitsPerPx;
 	const radius = 5.5 * unitsPerPx;
 	const segment = markup.kind === 'line' || markup.kind === 'arrow' || markup.kind === 'move' || markup.kind === 'strut';
-	// Handle positions come back already turned to match a rotated symbol (see markupHandles) — the
-	// dashed outline has to turn with them, or the box would visibly disagree with its own handles.
-	const rotation = markup.kind === 'symbol' ? markup.rotation : 0;
+	// Handle positions come back already turned with the box (see markupHandles), so a turnable box's
+	// dashed outline is its own upright box, turned the same way: otherwise it would visibly
+	// disagree with its own handles.
+	const turned = turnedBox(markup);
+	const bounds = turned ? turned.box : markupBounds(markup);
+	const rotation = turned?.rotation ?? 0;
 	const handles = markupHandles(markup, unitsPerPx);
-	const rotateHandle = handles.find((handle) => handle.handle === 'rotate');
-	const topLeft = handles.find((handle) => handle.handle === 'nw');
-	const topRight = handles.find((handle) => handle.handle === 'ne');
+	const stalk = isRotatable(markup) ? rotateHandleStalk(markup, unitsPerPx, pad) : null;
 	return (
 		<svg className={`${styles.layer} ${styles.layerSelection}`} viewBox={`0 0 ${props.pageWidth} ${props.pageHeight}`} preserveAspectRatio="none" aria-hidden="true">
 			{segment ? (
@@ -540,12 +555,12 @@ export function MarkupSelectionLayer(props: { markup: Markup; pageWidth: number;
 					transform={rotation ? `rotate(${rotation} ${bounds.x + bounds.w / 2} ${bounds.y + bounds.h / 2})` : undefined}
 				/>
 			)}
-			{rotateHandle && topLeft && topRight ? (
+			{stalk ? (
 				<line
-					x1={(topLeft.x + topRight.x) / 2}
-					y1={(topLeft.y + topRight.y) / 2}
-					x2={rotateHandle.x}
-					y2={rotateHandle.y}
+					x1={stalk.from.x}
+					y1={stalk.from.y}
+					x2={stalk.to.x}
+					y2={stalk.to.y}
 					className={styles.selectionOutline}
 					vectorEffect="non-scaling-stroke"
 				/>
@@ -772,7 +787,8 @@ export function MarkupGroupSelectionLayer(props: { items: readonly Markup[]; pag
 	return (
 		<svg className={`${styles.layer} ${styles.layerSelection}`} viewBox={`0 0 ${props.pageWidth} ${props.pageHeight}`} preserveAspectRatio="none" aria-hidden="true">
 			{props.items.map((item) => {
-				const bounds = markupBounds(item);
+				// A turned member is outlined round itself, turned, rather than round its page box.
+				const bounds = turnedBox(item)?.box ?? markupBounds(item);
 				return (
 					<rect
 						key={item.id}
@@ -782,6 +798,7 @@ export function MarkupGroupSelectionLayer(props: { items: readonly Markup[]; pag
 						height={bounds.h + pad}
 						className={styles.groupMemberOutline}
 						vectorEffect="non-scaling-stroke"
+						transform={turnTransform(item)}
 					/>
 				);
 			})}

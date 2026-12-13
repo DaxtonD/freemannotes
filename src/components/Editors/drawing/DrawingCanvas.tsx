@@ -14,8 +14,9 @@ import { changeMarkupStyle, markupStyleControls } from '../../NoteDocuments/mark
 import { styleForTool, useMarkupPrefs } from '../../NoteDocuments/markup/markupPrefs';
 import { createMarkupDraftStore, useDocMarkup } from '../../NoteDocuments/markup/markupStore';
 import { buildSheets, type BlankPaper, type Sheet } from '../../NoteDocuments/markup/markupSheets';
-import { stampDefinition, type Markup, type MarkupAuthor, type MarkupTool } from '../../NoteDocuments/markup/markupTypes';
+import { isRotatable, stampDefinition, type Markup, type MarkupAuthor, type MarkupTool } from '../../NoteDocuments/markup/markupTypes';
 import { useMarkupDrawing, type MarkupStampChoice, type PolyControls } from '../../NoteDocuments/markup/useMarkupDrawing';
+import { useSymbolPlacement } from '../../NoteDocuments/markup/useSymbolPlacement';
 import { useMarkupEditing } from '../../NoteDocuments/markup/useMarkupEditing';
 import { handleMarkupKeyDown, MARKUP_TOOL_KEYS } from '../../NoteDocuments/markup/markupKeyboard';
 import { drawingBlankPages, drawingPageInsert } from '../../NoteDocuments/markup/drawingPages';
@@ -274,6 +275,21 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		polyControlsRef,
 	});
 
+	// A Space tap with the select tool turns what's selected (or being dragged) a quarter turn, the
+	// same as in PDF markup. Drawings place no symbols, so the hook's placing preview never runs.
+	useSymbolPlacement({
+		scrollerRef,
+		tool: drawingTool,
+		symbolId: markupPrefs.symbolId,
+		color: markupPrefs.penColor,
+		items: markup.items,
+		pageScales: markup.pageScales,
+		pageSizesRef,
+		spaceHeldRef,
+		rotateDragRef,
+		onRotateSelection: rotateSelectedMarkup,
+	});
+
 	const closeNavigator = React.useCallback((): void => setNavigatorOpen(false), []);
 
 	// ── Pages ───────────────────────────────────────────────────────────────
@@ -395,7 +411,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			symbolRotation={0}
 			onRotateSymbol={null}
 			onSymbolChange={(symbolId) => updateMarkupPrefs({ symbolId })}
-			canRotate={false}
+			canRotate={markupTool === 'select' && Boolean(selectedMarkup && isRotatable(selectedMarkup))}
 			onRotateSelection={rotateSelectedMarkup}
 			onRestack={restackSelection}
 			hasSelection={markupTool === 'select' && selectedMarkupIds.size > 0}

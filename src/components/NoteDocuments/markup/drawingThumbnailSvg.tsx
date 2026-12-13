@@ -2,7 +2,7 @@ import React from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type * as Y from 'yjs';
-import { MarkupShape } from './MarkupLayer';
+import { MarkupShape, turnTransform } from './MarkupLayer';
 import { markupsBounds } from './markupGeometry';
 import { buildSheets, isBlankPage, type BlankPage } from './markupSheets';
 import { drawingBlankPages, drawingMarkups } from './drawingPages';
@@ -70,7 +70,7 @@ function ThumbnailText(props: { markup: TextMarkup }): React.JSX.Element {
 	// First baseline: the top padding plus most of a line (the font's ascent sits about 0.8em down).
 	const top = markup.y + TEXT_PADDING_UNITS + (lineHeight - markup.fontSize) / 2 + markup.fontSize * 0.8;
 	return (
-		<g>
+		<g transform={turnTransform(markup)}>
 			{markup.background !== false ? (
 				<rect x={markup.x} y={markup.y} width={markup.w} height={Math.max(markup.h, lines.length * lineHeight + TEXT_PADDING_UNITS * 2)} rx={2} fill="#ffffff" />
 			) : null}

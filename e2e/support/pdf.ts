@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { ensureWritableWorkspace } from './app';
 import { expect } from './fixtures';
 
 // Shared by the PDF viewer specs: a real PDF built in memory, the pdf.js worker served so it runs
@@ -79,6 +80,7 @@ export async function serveWorkerLocally(page: Page, localOrigin: string): Promi
 }
 
 export async function openFreshSavedNote(page: Page, title: string): Promise<void> {
+	await ensureWritableWorkspace(page);
 	await page.locator('.top-action-primary').click();
 	await expect(page.locator(EDITOR_OPEN)).toBeVisible();
 	await page.locator(EDITOR_TITLE).fill(title);

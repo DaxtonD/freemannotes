@@ -74,6 +74,11 @@ export type BoxMarkup = MarkupBase & {
 	 * fill ignore it and draw the outline, so nothing is lost on them, just not filled.
 	 */
 	fill?: string;
+	/**
+	 * Turned this many degrees clockwise about the centre of its box (x/y/w/h stay the unturned
+	 * box, exactly like a symbol's). Absent is upright. Apps from before rotation draw it upright.
+	 */
+	rotation?: number;
 };
 
 /** A revision cloud: a closed outline (four corners for a rectangle cloud) drawn with scallops. */
@@ -101,6 +106,8 @@ export type TextMarkup = MarkupBase & {
 	circuitColors?: CircuitColors;
 	/** Drawn as a table, a row per line, the first a header (the Count card's tables). Older apps show plain text. */
 	table?: boolean;
+	/** Turned clockwise about the centre of its box, like a rectangle's (BoxMarkup.rotation). */
+	rotation?: number;
 };
 
 export type CircuitColorScheme = 'ca' | 'us208' | 'us480' | 'iec';
@@ -153,7 +160,7 @@ export type StampMarkup = MarkupBase & {
 	author?: MarkupAuthor;
 };
 
-/** A symbol from the library (markupSymbols.tsx), placed as a box and turned in quarter steps. */
+/** A symbol from the library (markupSymbols.tsx), placed as a box and turned to any angle. */
 export type SymbolMarkup = MarkupBase & {
 	kind: 'symbol';
 	/**
@@ -168,7 +175,12 @@ export type SymbolMarkup = MarkupBase & {
 	h: number;
 	/** Library id. One this version doesn't know shows as a placeholder rather than vanishing. */
 	symbol: string;
-	rotation: 0 | 90 | 180 | 270;
+	/**
+	 * Degrees clockwise. Space and the Rotate button still turn it in quarter steps; the rotate
+	 * handle turns it to any angle. Apps from before free rotation only accept 0/90/180/270 and
+	 * leave out a symbol at any other angle until they update (pre-beta, so that's fine).
+	 */
+	rotation: number;
 };
 
 /**
@@ -336,6 +348,27 @@ export function restackOrders(items: readonly Markup[], ids: ReadonlySet<string>
  * A box's fill, or null for none. Anything that isn't a plain #rrggbb (a newer app's idea of a
  * fill, or junk) draws as no fill rather than failing the markup: the outline still shows.
  */
+/** Markup that turns about the centre of its own box: rectangles, ellipses, text and symbols. */
+export type RotatableMarkup = BoxMarkup | TextMarkup | SymbolMarkup;
+
+export function isRotatable(markup: Markup): markup is RotatableMarkup {
+	return markup.kind === 'rect' || markup.kind === 'ellipse' || markup.kind === 'text' || markup.kind === 'symbol';
+}
+
+/** An angle the way it's stored: degrees clockwise, from 0 up to (not including) 360, to a tenth. */
+export function normalizeRotation(degrees: number): number {
+	if (!Number.isFinite(degrees)) return 0;
+	const tenths = Math.round(degrees * 10) % 3600;
+	// `+ 0` turns a -0 into a plain 0, so "upright" never stores as something that isn't falsy.
+	return (tenths < 0 ? tenths + 3600 : tenths) / 10 + 0;
+}
+
+/** How far it's turned, in degrees clockwise. 0 for anything that doesn't turn, or a value that makes no sense. */
+export function markupRotation(markup: Markup): number {
+	if (!isRotatable(markup)) return 0;
+	return typeof markup.rotation === 'number' ? normalizeRotation(markup.rotation) : 0;
+}
+
 export function markupFill(markup: Markup): string | null {
 	if (markup.kind !== 'rect' && markup.kind !== 'ellipse') return null;
 	return typeof markup.fill === 'string' && /^#[0-9a-f]{6}$/i.test(markup.fill) ? markup.fill : null;
@@ -391,7 +424,7 @@ export function isMarkup(value: unknown): value is Markup {
 				&& [symbol.x, symbol.y, symbol.w, symbol.h].every(isNumber)
 				&& symbol.w > 0
 				&& symbol.h > 0
-				&& [0, 90, 180, 270].includes(symbol.rotation);
+				&& isNumber(symbol.rotation);
 		}
 		case 'strut': {
 			const strut = candidate as StrutMarkup;

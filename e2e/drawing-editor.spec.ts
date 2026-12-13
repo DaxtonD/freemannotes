@@ -1,6 +1,6 @@
 import { test, expect } from './support/fixtures';
 import type { Locator, Page } from '@playwright/test';
-import { loginReusingSession } from './support/app';
+import { ensureWritableWorkspace, loginReusingSession } from './support/app';
 
 /**
  * A drawing note on the markup engine (drawings-on-markup-plan.md, release 1): open a new drawing
@@ -17,23 +17,6 @@ const EDITOR_OPEN = '.test-harness-root.editor-open';
 /** Pen strokes on a sheet (not the dashed selection outline: nothing is selected when counted). */
 function strokes(sheet: Locator): Locator {
 	return sheet.locator('svg[class*="_layer_"] > g > path');
-}
-
-/**
- * Startup preloads the other workspace by activating it on the server and then restoring this one,
- * and now and then the account is left in Shared With Me, where nothing can be created (the
- * workspace journey waits this out for the same reason). Wait for it to settle, and if we're there,
- * switch to the workspace that isn't it.
- */
-async function ensureWritableWorkspace(page: Page): Promise<void> {
-	await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
-	if (await page.locator('.top-actions-cluster').isVisible()) return;
-	const entry = page.locator('[data-sidebar-entry="workspaces"]');
-	const shell = entry.locator(':scope > .sidebar-submenu-shell');
-	const isOpen = await shell.evaluate((element) => element.classList.contains('is-open')).catch(() => false);
-	if (!isOpen) await entry.locator(':scope > button.app-sidebar-link').click();
-	await entry.locator('.sidebar-workspace-menu .sidebar-workspace-item:not(.is-active)').first().click();
-	await expect(page.locator('.top-actions-cluster')).toBeVisible({ timeout: 30_000 });
 }
 
 async function drag(page: Page, sheet: Locator, from: [number, number], to: [number, number]): Promise<void> {
@@ -99,6 +82,23 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await expect.poll(tags).toEqual(['rect', 'path']);
 		await page.keyboard.press('Control+Shift+BracketRight');
 		await expect.poll(tags).toEqual(['path', 'rect']);
+	});
+
+	await test.step('the box turns: Space a quarter turn, the rotate handle to any angle', async () => {
+		const filled = firstSheet.locator('svg[class*="_layer_"] > g > rect[fill="#dcebd9"]');
+		// Still selected from the last step.
+		await page.keyboard.press('Space');
+		await expect(filled).toHaveAttribute('transform', /^rotate\(90 /);
+		// Drag the handle down and to the right of the box's centre: 135° clockwise from straight up.
+		// (A turned box's screen box is still centred on it.)
+		const handle = await firstSheet.locator('circle[class*="rotateHandle"]').boundingBox();
+		const drawn = await filled.boundingBox();
+		const centre = { x: drawn!.x + drawn!.width / 2, y: drawn!.y + drawn!.height / 2 };
+		await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(centre.x + 80, centre.y + 80, { steps: 8 });
+		await page.mouse.up();
+		await expect(filled).toHaveAttribute('transform', /^rotate\(135 /);
 		await page.keyboard.press('Escape');
 		// Back to the pen for the rest of the journey.
 		await canvas.getByRole('button', { name: 'Pen', exact: true }).first().click();
