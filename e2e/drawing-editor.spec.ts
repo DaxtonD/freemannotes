@@ -94,6 +94,12 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await expect(page.locator(EDITOR_OPEN)).toHaveCount(0);
 		const card = page.locator('[class*="_card_"]').filter({ hasText: title });
 		await expect(card).toBeVisible({ timeout: 30_000 });
+		// The card's picture is the drawing itself (a PNG made from the markup), not the placeholder
+		// (an SVG) and not the empty skeleton.
+		await expect.poll(
+			async () => (await card.locator('img[class*="drawingThumbnail"]').getAttribute('src').catch(() => null))?.slice(0, 15) ?? null,
+			{ timeout: 30_000 },
+		).toBe('data:image/png;');
 		await card.click();
 		await expect(page.locator(EDITOR_OPEN)).toBeVisible();
 		await expect(canvas.locator('[data-pdf-page]')).toHaveCount(2);

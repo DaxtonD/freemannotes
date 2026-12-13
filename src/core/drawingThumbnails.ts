@@ -1,14 +1,11 @@
-import * as Y from 'yjs';
-import { DEFAULT_DRAWING_BACKGROUND, readDrawingBackgroundColorFromMetadata } from './drawingBackground';
+import type * as Y from 'yjs';
+import { drawingContentKey } from '../components/NoteDocuments/markup/drawingPages';
 import {
 	readLatestStoredDrawingThumbnail,
 	readLatestStoredDrawingThumbnailSnapshot,
 	readStoredDrawingThumbnail,
 	writeStoredDrawingThumbnail,
 } from './drawingThumbnailStore';
-
-type ExcalidrawModule = typeof import('@excalidraw/excalidraw');
-type YExcalidrawModule = typeof import('y-excalidraw');
 
 type DrawingPlaceholderPalette = {
 	background: string;
@@ -197,14 +194,16 @@ export async function buildDrawingPlaceholderDataUrl(title: string, options?: Dr
 	}
 }
 
+/**
+ * Changes whenever the picture would: anything drawn (drawingContentKey), the pages (removing the
+ * first changes which page the thumbnail shows), and the title (the placeholder shows it).
+ */
 export function getDrawingThumbnailVersion(doc: Y.Doc): string {
 	const metadata = doc.getMap<any>('metadata');
 	const updatedAt = Number(metadata.get('updatedAt') ?? 0);
-	const drawingBackgroundColor = readDrawingBackgroundColorFromMetadata(metadata);
 	const title = doc.getText('title').toString().trim();
-	const elementCount = doc.getArray<Y.Map<any>>('elements').length;
-	const assetCount = doc.getMap<any>('assets').size;
-	return `${updatedAt}|${elementCount}|${assetCount}|${drawingBackgroundColor}|${title}`;
+	const pageCount = doc.getMap('blankPages').size;
+	return `${updatedAt}|${drawingContentKey(doc)}|${pageCount}|${title}`;
 }
 
 function getPlaceholderPaletteKey(options?: DrawingPlaceholderOptions): string {
@@ -314,36 +313,27 @@ export async function renderDrawingThumbnail(
 
 	const renderPromise = (async () => {
 		try {
-			const [{ exportToCanvas }, { yjsToExcalidraw }]: [ExcalidrawModule, YExcalidrawModule] = await Promise.all([
-				import('@excalidraw/excalidraw'),
-				import('y-excalidraw'),
-			]);
-			const drawingBackgroundColor = readDrawingBackgroundColorFromMetadata(drawingDoc.getMap<any>('metadata'));
-			const yElements = drawingDoc.getArray<Y.Map<any>>('elements');
-			const elements = yjsToExcalidraw(yElements).filter((element) => !element.isDeleted);
-			if (elements.length === 0) {
-				const latestPreview = peekLatestDrawingThumbnail(drawingId);
+			// Lazy, so the note grid only loads the markup renderer once a drawing card needs a picture.
+			const { renderDrawingThumbnailDataUrl } = await import('../components/NoteDocuments/markup/drawingThumbnailSvg');
+			const dataUrl = await renderDrawingThumbnailDataUrl(drawingDoc);
+			if (!dataUrl) {
+				// Nothing drawn on the first page. Either the doc hasn't loaded on this device yet (show
+				// the last picture this device had of it, from the v2 store, so never an Excalidraw one),
+				// or it's loaded and really empty, say everything was erased (show the placeholder, not
+				// the drawing that used to be there). A loaded note always has its metadata; one that
+				// hasn't arrived has none, so the doc itself says which, no timing involved.
+				const loaded = drawingDoc.getMap('metadata').size > 0;
+				const latestPreview = loaded ? null : peekLatestDrawingThumbnail(drawingId);
 				if (latestPreview) {
 					return persistThumbnail(latestPreview);
 				}
-				const latestCachedThumbnail = await readLatestCachedDrawingThumbnail(drawingId);
+				const latestCachedThumbnail = loaded ? null : await readLatestCachedDrawingThumbnail(drawingId);
 				if (latestCachedThumbnail) {
 					return persistThumbnail(latestCachedThumbnail);
 				}
 				return cacheInMemoryOnly(await buildDrawingPlaceholderDataUrl(fallbackTitle, { ...placeholderOptions, seed: placeholderOptions?.seed || drawingId }));
 			}
-			const files = Object.fromEntries(drawingDoc.getMap<any>('assets').entries());
-			const canvas = await exportToCanvas({
-				elements,
-				files,
-				maxWidthOrHeight: 720,
-				exportPadding: 24,
-				appState: {
-					exportBackground: true,
-					viewBackgroundColor: drawingBackgroundColor || DEFAULT_DRAWING_BACKGROUND,
-				},
-			});
-			return persistThumbnail(canvas.toDataURL('image/png'));
+			return persistThumbnail(dataUrl);
 		} catch {
 			return cacheInMemoryOnly(await buildDrawingPlaceholderDataUrl(fallbackTitle, { ...placeholderOptions, seed: placeholderOptions?.seed || drawingId }));
 		}

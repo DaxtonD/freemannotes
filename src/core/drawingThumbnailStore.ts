@@ -6,11 +6,27 @@ export type StoredDrawingThumbnailRow = {
 	updatedAt: string;
 };
 
-const DB_NAME = 'freemannotes.drawing-thumbnails.v1';
+// v2: drawings moved off Excalidraw onto the markup engine (drawings-on-markup-plan.md). The v1
+// store is full of Excalidraw pictures, and an emptied drawing falls back to its latest stored
+// thumbnail, so keeping v1 would show the old drawing on a card that no longer has it. v1 is
+// deleted the first time v2 is opened, which frees the space too.
+const DB_NAME = 'freemannotes.drawing-thumbnails.v2';
 const DB_VERSION = 1;
 const STORE_NAME = 'drawing_thumbnails';
-const LATEST_DRAWING_THUMBNAILS_STORAGE_KEY = 'freemannotes.latest-drawing-thumbnails.v1';
+const LATEST_DRAWING_THUMBNAILS_STORAGE_KEY = 'freemannotes.latest-drawing-thumbnails.v2';
+const LEGACY_DB_NAME = 'freemannotes.drawing-thumbnails.v1';
+const LEGACY_STORAGE_KEY = 'freemannotes.latest-drawing-thumbnails.v1';
 const MAX_LATEST_DRAWING_THUMBNAILS = 24;
+
+let legacyDropped = false;
+
+/** Deletes the Excalidraw-era thumbnails (v1), once per page load. Deleting what's already gone is a no-op. */
+function dropLegacyThumbnails(): void {
+	if (legacyDropped) return;
+	legacyDropped = true;
+	try { window.localStorage.removeItem(LEGACY_STORAGE_KEY); } catch { /* ignore */ }
+	try { indexedDB.deleteDatabase(LEGACY_DB_NAME); } catch { /* ignore */ }
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 let latestThumbnailSnapshotCache: Record<string, StoredDrawingThumbnailRow> | null = null;
@@ -35,6 +51,7 @@ async function openDb(): Promise<IDBDatabase> {
 		throw new Error('IndexedDB is unavailable');
 	}
 	if (!dbPromise) {
+		dropLegacyThumbnails();
 		dbPromise = new Promise((resolve, reject) => {
 			const request = indexedDB.open(DB_NAME, DB_VERSION);
 			request.onupgradeneeded = () => {
@@ -57,6 +74,7 @@ function loadLatestThumbnailSnapshot(): Record<string, StoredDrawingThumbnailRow
 		latestThumbnailSnapshotCache = {};
 		return latestThumbnailSnapshotCache;
 	}
+	dropLegacyThumbnails();
 	try {
 		const raw = window.localStorage.getItem(LATEST_DRAWING_THUMBNAILS_STORAGE_KEY);
 		if (!raw) {
@@ -152,4 +170,5 @@ export async function writeStoredDrawingThumbnail(row: StoredDrawingThumbnailRow
 export function clearDrawingThumbnailLocalCache(): void {
 	latestThumbnailSnapshotCache = null;
 	try { window.localStorage.removeItem(LATEST_DRAWING_THUMBNAILS_STORAGE_KEY); } catch { /* ignore */ }
+	try { window.localStorage.removeItem(LEGACY_STORAGE_KEY); } catch { /* ignore */ }
 }
