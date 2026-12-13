@@ -57,6 +57,7 @@ import { useOverlayView } from './markup/useOverlayView';
 import { createMarkupId, stampDefinition, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupTool, type TypedMarkup } from './markup/markupTypes';
 import { useMarkupDrawing, type MarkupStampChoice, type MarqueeRect, type PolyControls } from './markup/useMarkupDrawing';
 import { useMarkupEditing } from './markup/useMarkupEditing';
+import { handleMarkupKeyDown, MARKUP_TOOL_KEYS } from './markup/markupKeyboard';
 import { resolveKnownUserById } from '../../core/userIdentityCache';
 import { useDocumentManager } from '../../core/DocumentManagerContext';
 import { SheetPage } from './sheet/SheetPage';
@@ -123,36 +124,8 @@ const NO_MARKUPS: readonly Markup[] = [];
 const NO_SHEETS: readonly Sheet[] = [];
 const NO_OVERLAYS: readonly VisibleOverlay[] = [];
 
-// Desktop tool shortcuts while marking up (shown in the tool tooltips).
-const MARKUP_TOOL_KEYS: Record<string, MarkupTool | undefined> = {
-	v: 'select',
-	u: 'count',
-	p: 'pen',
-	h: 'highlighter',
-	e: 'eraser',
-	l: 'line',
-	a: 'arrow',
-	r: 'rect',
-	o: 'ellipse',
-	t: 'text',
-	c: 'cloud',
-	k: 'callout',
-	m: 'move',
-	s: 'stamp',
-	y: 'symbol',
-	n: 'comment',
-	d: 'length',
-	w: 'path',
-	q: 'area',
-};
 // The tools that show the page's scale in the options row.
 const MEASURE_TOOLS: ReadonlySet<MarkupTool> = new Set<MarkupTool>(['length', 'path', 'area', 'calibrate']);
-const MARKUP_NUDGE: Record<string, [number, number] | undefined> = {
-	ArrowLeft: [-1, 0],
-	ArrowRight: [1, 0],
-	ArrowUp: [0, -1],
-	ArrowDown: [0, 1],
-};
 
 export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const { t } = useI18n();
@@ -1526,86 +1499,33 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	React.useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent): void => {
 			const key = event.key.toLowerCase();
-			if (markupToolRef.current) {
-				const typing = event.target instanceof HTMLElement && (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA' || event.target.isContentEditable);
-				// A path or area in progress: Enter finishes it, Backspace takes back a point, Escape drops it.
-				const poly = polyControlsRef.current;
-				if (poly && poly.count() > 0 && !typing) {
-					if (event.key === 'Escape' || event.key === 'Enter' || event.key === 'Backspace' || event.key === 'Delete') {
-						event.preventDefault();
-						if (event.key === 'Escape') poly.cancel();
-						else if (event.key === 'Enter') poly.finish();
-						else poly.undoPoint();
-						return;
-					}
-				}
-				if (event.key === 'Escape' && markupToolRef.current === 'calibrate') {
-					event.preventDefault();
-					closeScalePanelRef.current();
-					return;
-				}
-				// Escape peels one layer at a time: finish the text being typed, then drop the
-				// selection, then leave markup mode, all before it does anything else.
-				if (event.key === 'Escape') {
-					event.preventDefault();
-					if (textEditRef.current) commitTextEditRef.current();
-					else if (selectedMarkupIdsRef.current.size > 0) selectOnlyMarkup(null);
-					else if (markupPanelOpenRef.current) closeMarkupPanelRef.current();
-					else setMarkupTool(null);
-					return;
-				}
-				if (!typing && (event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
-					event.preventDefault();
-					if (key === 'y' || event.shiftKey) markupRedo();
-					else markupUndo();
-					return;
-				}
-				if (!typing && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
-					// Cut/copy/paste only mean the markup clipboard while the select tool is active and
-					// nothing is being typed — otherwise they stay the browser's, so copying text out of
-					// a comment still works.
-					if (key === 'a' && markupToolRef.current === 'select') {
-						event.preventDefault();
-						selectAllOnCurrentPage();
-						return;
-					}
-					if (key === 'c' && selectedMarkupIdsRef.current.size > 0) {
-						event.preventDefault();
-						copySelectedMarkup();
-						return;
-					}
-					if (key === 'x' && selectedMarkupIdsRef.current.size > 0) {
-						event.preventDefault();
-						cutSelectedMarkup();
-						return;
-					}
-					if (key === 'v' && markupToolRef.current === 'select') {
-						event.preventDefault();
-						pasteMarkup();
-						return;
-					}
-				}
-				if (!typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
-					if ((event.key === 'Delete' || event.key === 'Backspace') && selectedMarkupIdRef.current) {
-						event.preventDefault();
-						deleteSelectedMarkup();
-						return;
-					}
-					const nudge = MARKUP_NUDGE[event.key];
-					if (nudge && selectedMarkupIdRef.current) {
-						event.preventDefault();
-						const step = event.shiftKey ? 10 : 1;
-						nudgeSelectedMarkup(nudge[0] * step, nudge[1] * step);
-						return;
-					}
-					const shortcutTool = MARKUP_TOOL_KEYS[key];
-					if (shortcutTool) {
-						event.preventDefault();
-						selectMarkupTool(shortcutTool);
-						return;
-					}
-				}
-			}
+			// The markup keys come first while a tool is out (markup/markupKeyboard.ts).
+			if (markupToolRef.current && handleMarkupKeyDown(event, {
+				tool: markupToolRef.current,
+				poly: polyControlsRef.current,
+				cancelCalibration: () => closeScalePanelRef.current(),
+				typingNote: Boolean(textEditRef.current),
+				commitText: () => commitTextEditRef.current(),
+				selectionSize: selectedMarkupIdsRef.current.size,
+				singleSelection: Boolean(selectedMarkupIdRef.current),
+				clearSelection: () => selectOnlyMarkup(null),
+				closePanel: () => {
+					if (!markupPanelOpenRef.current) return false;
+					closeMarkupPanelRef.current();
+					return true;
+				},
+				leaveMarkup: () => setMarkupTool(null),
+				undo: markupUndo,
+				redo: markupRedo,
+				selectAll: selectAllOnCurrentPage,
+				copy: copySelectedMarkup,
+				cut: cutSelectedMarkup,
+				paste: pasteMarkup,
+				deleteSelection: deleteSelectedMarkup,
+				nudge: nudgeSelectedMarkup,
+				selectTool: selectMarkupTool,
+				toolKeys: MARKUP_TOOL_KEYS,
+			})) return;
 			if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 'f') {
 				event.preventDefault();
 				openSearch();
