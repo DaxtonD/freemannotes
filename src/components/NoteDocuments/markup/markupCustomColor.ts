@@ -6,7 +6,7 @@ import { normalizeHexColor } from '../../../core/colorContrast';
 // Which custom colour each row last used is this device's (like the highlighter's recent colours in
 // core/highlightColors.ts), kept per row so a pale highlighter shade doesn't turn up as a pen colour.
 
-export type CustomColorSlot = 'pen' | 'highlighter' | 'layer';
+export type CustomColorSlot = 'pen' | 'highlighter' | 'layer' | 'fill';
 
 const STORAGE_KEY = 'freemannotes.markupCustomColors.v1';
 

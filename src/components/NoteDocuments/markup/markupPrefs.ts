@@ -35,6 +35,8 @@ export type MarkupPrefs = {
 	/** Most recent first. */
 	recentSymbols: string[];
 	commentColor: string;
+	/** What rectangles and ellipses are filled with; null for none (the outline only). */
+	boxFill: string | null;
 };
 
 /** PDF markup, or the drawing editor: each remembers its own tools and colours on this device. */
@@ -64,6 +66,8 @@ const DOCUMENT_DEFAULT_PREFS: MarkupPrefs = {
 	recentSymbols: [],
 	// Blue for notes, same as the palette's intent.
 	commentColor: MARKUP_PEN_COLORS[1],
+	// Outlines only until someone picks a fill: a filled box over a plan hides the plan.
+	boxFill: null,
 };
 
 // A drawing opens with the pen out, in black ink: red is a markup colour, for writing on someone
@@ -98,6 +102,8 @@ function readPrefs(scope: MarkupPrefsScope): MarkupPrefs {
 				? parsed.recentSymbols.filter((id): id is string => SYMBOL_IDS.includes(id as string)).slice(0, MAX_RECENT_SYMBOLS)
 				: [],
 			commentColor: pickColor(parsed.commentColor, DEFAULT_PREFS.commentColor),
+			// Anything but a colour is no fill (null, the default, is itself the "no fill" choice).
+			boxFill: isMarkupColor(parsed.boxFill) ? parsed.boxFill : DEFAULT_PREFS.boxFill,
 		};
 	} catch {
 		return DEFAULT_PREFS;
@@ -120,8 +126,13 @@ export function useMarkupPrefs(scope: MarkupPrefsScope = 'documents'): [MarkupPr
 	return [prefs, update];
 }
 
-export function styleForTool(prefs: MarkupPrefs, tool: MarkupTool | null): { color: string; width: number } {
-	return tool === 'highlighter'
-		? { color: prefs.highlighterColor, width: prefs.highlighterWidth }
-		: { color: prefs.penColor, width: prefs.penWidth };
+export function styleForTool(prefs: MarkupPrefs, tool: MarkupTool | null): { color: string; width: number; fill?: string | null } {
+	if (tool === 'highlighter') return { color: prefs.highlighterColor, width: prefs.highlighterWidth };
+	if (tool === 'rect' || tool === 'ellipse') return { color: prefs.penColor, width: prefs.penWidth, fill: prefs.boxFill };
+	return { color: prefs.penColor, width: prefs.penWidth };
+}
+
+/** The tools whose shapes can be filled. */
+export function isFillableKind(kind: string): kind is 'rect' | 'ellipse' {
+	return kind === 'rect' || kind === 'ellipse';
 }

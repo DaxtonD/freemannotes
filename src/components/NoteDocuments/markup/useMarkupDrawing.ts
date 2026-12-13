@@ -123,6 +123,8 @@ type Stroke = {
 	size: PageSize;
 	color: string;
 	width: number;
+	/** Rectangles and ellipses: what they're filled with (null: outline only). */
+	fill: string | null;
 	fontSize: number;
 	cloudShape: CloudShape;
 	startX: number;
@@ -215,7 +217,8 @@ type UseMarkupDrawingOptions = {
 	scrollerRef: React.RefObject<HTMLDivElement | null>;
 	/** null = markup mode off: nothing here listens. */
 	tool: MarkupTool | null;
-	style: { color: string; width: number };
+	/** fill: rectangles and ellipses only (styleForTool). */
+	style: { color: string; width: number; fill?: string | null };
 	textStyle: { color: string; fontSize: number };
 	cloudShape: CloudShape;
 	stamp: MarkupStampChoice;
@@ -344,7 +347,7 @@ function buildMarkup(stroke: Stroke, id: string, final: boolean, author: MarkupA
 		case 'rect':
 		case 'ellipse': {
 			const end = stroke.shift ? squareBoxEnd(stroke.startX, stroke.startY, stroke.lastX, stroke.lastY) : { x: stroke.lastX, y: stroke.lastY };
-			return { ...base, kind: stroke.tool, ...normalizeBox(stroke.startX, stroke.startY, end.x, end.y) };
+			return { ...base, kind: stroke.tool, ...normalizeBox(stroke.startX, stroke.startY, end.x, end.y), ...(stroke.fill ? { fill: stroke.fill } : {}) };
 		}
 		case 'cloud': {
 			const arc = roundUnit(Math.max(CLOUD_ARC_PX * stroke.unitsPerPx, stroke.width * 4));
@@ -1080,6 +1083,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				size: point.size,
 				color: tool === 'callout' ? textStyle.color : style.color,
 				width: style.width,
+				fill: style.fill ?? null,
 				fontSize: textStyle.fontSize,
 				cloudShape: latest.current.cloudShape,
 				startX: point.x,

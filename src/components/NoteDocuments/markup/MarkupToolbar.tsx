@@ -26,6 +26,7 @@ import {
 import { cloudPath, rectCloudPoints } from './markupGeometry';
 import type { CloudShape } from './markupPrefs';
 import {
+	MARKUP_FILL_COLORS,
 	MARKUP_HIGHLIGHTER_COLORS,
 	MARKUP_HIGHLIGHTER_WIDTHS,
 	MARKUP_PEN_COLORS,
@@ -155,7 +156,12 @@ export type MarkupStyleControls = {
 	color: string;
 	/** Stroke width, or font size for text. */
 	size: number;
+	/** Rectangles and ellipses: their fill (null: none). Left out, there's no Fill row. */
+	fill?: string | null;
 };
+
+/** A change from the colour, fill or size controls. fill: null takes the fill away. */
+export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null };
 
 /** Measuring tools' extras in the options row: the page's scale, and a path or area in progress. */
 export type MarkupMeasureControls = {
@@ -188,7 +194,7 @@ type MarkupToolbarProps = {
 	isCoarsePointer: boolean;
 	t: (key: string) => string;
 	onToolChange: (tool: MarkupTool) => void;
-	onStyleChange: (patch: { color?: string; size?: number }) => void;
+	onStyleChange: (patch: MarkupStylePatch) => void;
 	onCloudShapeChange: (shape: CloudShape) => void;
 	onStampPresetChange: (preset: StampPreset) => void;
 	onSymbolChange: (id: string) => void;
@@ -456,6 +462,46 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 				/>
 			</div>,
 		);
+		const fill = styleControls.fill;
+		if (fill !== undefined) {
+			addDivider();
+			options.push(
+				<div key="fill" className={styles.group} role="radiogroup" aria-label={t('documents.markupFill')}>
+					{isCoarsePointer ? null : <span className={styles.optionLabel} aria-hidden="true">{t('documents.markupFill')}</span>}
+					<button
+						type="button"
+						role="radio"
+						aria-checked={fill === null}
+						className={`${styles.swatch} ${styles.swatchNone}${fill === null ? ` ${styles.swatchActive}` : ''}`}
+						onClick={() => props.onStyleChange({ fill: null })}
+						aria-label={t('documents.markupNoFill')}
+						title={t('documents.markupNoFill')}
+					/>
+					{MARKUP_FILL_COLORS.map((color, index) => (
+						<button
+							key={color}
+							type="button"
+							role="radio"
+							aria-checked={fill === color}
+							className={`${styles.swatch}${fill === color ? ` ${styles.swatchActive}` : ''}`}
+							style={{ background: color }}
+							onClick={() => props.onStyleChange({ fill: color })}
+							aria-label={`${t('documents.markupFill')} ${index + 1}`}
+							title={`${t('documents.markupFill')} ${index + 1}`}
+						/>
+					))}
+					<CustomColorSwatch
+						t={t}
+						slot="fill"
+						value={fill ?? ''}
+						palette={MARKUP_FILL_COLORS}
+						onPick={(color) => props.onStyleChange({ fill: color })}
+						className={styles.swatch}
+						activeClassName={styles.swatchActive}
+					/>
+				</div>,
+			);
+		}
 		if (sizes.length > 0) {
 			addDivider();
 			options.push(

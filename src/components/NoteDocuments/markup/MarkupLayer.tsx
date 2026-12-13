@@ -30,6 +30,7 @@ import { circuitLineSegments } from './circuitColors';
 import type { CircuitColors } from './markupTypes';
 import {
 	HIGHLIGHTER_OPACITY,
+	markupFill,
 	stampDefinition,
 	type CalloutMarkup,
 	type CommentMarkup,
@@ -163,9 +164,9 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 			);
 		}
 		case 'rect':
-			return <rect x={markup.x} y={markup.y} width={markup.w} height={markup.h} {...stroke} />;
+			return <rect x={markup.x} y={markup.y} width={markup.w} height={markup.h} {...stroke} fill={markupFill(markup) ?? 'none'} />;
 		case 'ellipse':
-			return <ellipse cx={markup.x + markup.w / 2} cy={markup.y + markup.h / 2} rx={markup.w / 2} ry={markup.h / 2} {...stroke} />;
+			return <ellipse cx={markup.x + markup.w / 2} cy={markup.y + markup.h / 2} rx={markup.w / 2} ry={markup.h / 2} {...stroke} fill={markupFill(markup) ?? 'none'} />;
 		case 'cloud':
 			return <path d={cloudPath(markup.points, markup.arc)} {...stroke} />;
 		case 'callout': {

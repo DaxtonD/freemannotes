@@ -9,7 +9,7 @@ import { BOOKMARKS_TOGGLE_ATTRIBUTE, PdfBookmarksPanel } from '../../NoteDocumen
 import { createPdfPageRenderer, pdfRenderBudget } from '../../NoteDocuments/pdfPageRenderer';
 import { BASE_LAYER_ID } from '../../NoteDocuments/markup/markupLayers';
 import { useMarkupLayers } from '../../NoteDocuments/markup/useMarkupLayers';
-import { MarkupToolbar } from '../../NoteDocuments/markup/MarkupToolbar';
+import { MarkupToolbar, type MarkupStylePatch } from '../../NoteDocuments/markup/MarkupToolbar';
 import { changeMarkupStyle, markupStyleControls } from '../../NoteDocuments/markup/markupStyleControls';
 import { styleForTool, useMarkupPrefs } from '../../NoteDocuments/markup/markupPrefs';
 import { createMarkupDraftStore, useDocMarkup } from '../../NoteDocuments/markup/markupStore';
@@ -367,7 +367,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	// ── Render ──────────────────────────────────────────────────────────────
 
 	const styleControls = markupStyleControls({ tool: markupTool, selectedMarkup, textEdit, prefs: markupPrefs, pendingCommentColor: null });
-	const handleMarkupStyleChange = (patch: { color?: string; size?: number }): void => changeMarkupStyle(patch, {
+	const handleMarkupStyleChange = (patch: MarkupStylePatch): void => changeMarkupStyle(patch, {
 		tool: markupTool,
 		selectedMarkup,
 		putMarkup,

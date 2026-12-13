@@ -568,6 +568,8 @@
     "markupRedo": "Rehacer",
     "markupColor": "Color",
     "markupColorCustom": "Color personalizado",
+    "markupFill": "Relleno",
+    "markupNoFill": "Sin relleno",
     "markupColorCustomPick": "Elegir un color personalizado",
     "markupColorCustomChange": "Cambiar el color personalizado",
     "markupWidth": "Grosor de línea",

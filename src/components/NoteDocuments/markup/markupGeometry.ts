@@ -1,4 +1,4 @@
-import type { CalloutMarkup, CloudMarkup, Markup, MarkupAuthor, StampMarkup, StrutMarkup, SymbolMarkup } from './markupTypes';
+import { markupFill, type CalloutMarkup, type CloudMarkup, type Markup, type MarkupAuthor, type StampMarkup, type StrutMarkup, type SymbolMarkup } from './markupTypes';
 
 export type MarkupBounds = { x: number; y: number; w: number; h: number };
 /** `v0`, `v1`…: a point of a measurement, dragged on its own. */
@@ -378,6 +378,8 @@ export function hitTestMarkup(markup: Markup, px: number, py: number, tolerance:
 			return distanceToSegment(px, py, markup.x1, markup.y1, markup.x2, markup.y2) <= reach + markup.thickness / 2;
 		case 'rect': {
 			const { x, y, w, h } = markup;
+			// Filled, it's solid: anywhere inside counts, for picking it and for erasing it.
+			if (markupFill(markup) && insideBox(markup, px, py, 0)) return true;
 			return distanceToSegment(px, py, x, y, x + w, y) <= reach
 				|| distanceToSegment(px, py, x + w, y, x + w, y + h) <= reach
 				|| distanceToSegment(px, py, x + w, y + h, x, y + h) <= reach
@@ -391,6 +393,7 @@ export function hitTestMarkup(markup: Markup, px: number, py: number, tolerance:
 			if (rx <= 0 || ry <= 0) return distanceToSegment(px, py, markup.x, markup.y, markup.x + markup.w, markup.y + markup.h) <= reach;
 			// Close enough for an eraser: how far off the unit circle the point is, scaled back up.
 			const radial = Math.hypot((px - cx) / rx, (py - cy) / ry);
+			if (radial <= 1 && markupFill(markup)) return true;
 			return Math.abs(radial - 1) * Math.min(rx, ry) <= reach;
 		}
 		case 'cloud':

@@ -57,7 +57,18 @@ export type InkMarkup = MarkupBase & {
 /** Lines, arrows, and move markers (a dashed arrow from where a thing is to where it goes). */
 export type SegmentMarkup = MarkupBase & { kind: 'line' | 'arrow' | 'move'; x1: number; y1: number; x2: number; y2: number };
 
-export type BoxMarkup = MarkupBase & { kind: 'rect' | 'ellipse'; x: number; y: number; w: number; h: number };
+export type BoxMarkup = MarkupBase & {
+	kind: 'rect' | 'ellipse';
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+	/**
+	 * Filled with this colour (#rrggbb) under the outline; absent, outline only. Apps from before
+	 * fill ignore it and draw the outline, so nothing is lost on them, just not filled.
+	 */
+	fill?: string;
+};
 
 /** A revision cloud: a closed outline (four corners for a rectangle cloud) drawn with scallops. */
 export type CloudMarkup = MarkupBase & {
@@ -236,6 +247,8 @@ export type TypedMarkup = TextMarkup | CalloutMarkup | StampMarkup;
 // green for approved, orange, purple, and black.
 export const MARKUP_PEN_COLORS = ['#e02424', '#1c64f2', '#0e9f6e', '#ff8a00', '#9333ea', '#111827'] as const;
 export const MARKUP_HIGHLIGHTER_COLORS = ['#facc15', '#4ade80', '#f472b6', '#60a5fa', '#fb923c'] as const;
+/** Box fills: light, so a filled shape's outline and anything written on it still read. */
+export const MARKUP_FILL_COLORS = ['#dcebd9', '#d6e4f7', '#f7e7c2'] as const;
 export const MARKUP_PEN_WIDTHS = [1.5, 3, 6] as const;
 export const MARKUP_HIGHLIGHTER_WIDTHS = [10, 18, 28] as const;
 export const MARKUP_TEXT_SIZES = [10, 14, 20, 28] as const;
@@ -279,6 +292,15 @@ function isAuthor(value: unknown): boolean {
 }
 
 /** Anything read back from storage (and, later, from other devices) is checked before it's drawn. */
+/**
+ * A box's fill, or null for none. Anything that isn't a plain #rrggbb (a newer app's idea of a
+ * fill, or junk) draws as no fill rather than failing the markup: the outline still shows.
+ */
+export function markupFill(markup: Markup): string | null {
+	if (markup.kind !== 'rect' && markup.kind !== 'ellipse') return null;
+	return typeof markup.fill === 'string' && /^#[0-9a-f]{6}$/i.test(markup.fill) ? markup.fill : null;
+}
+
 export function isMarkup(value: unknown): value is Markup {
 	if (!value || typeof value !== 'object') return false;
 	const candidate = value as Partial<Markup>;

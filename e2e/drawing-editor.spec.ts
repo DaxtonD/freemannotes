@@ -80,6 +80,15 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await expect(strokes(firstSheet)).toHaveCount(1);
 	});
 
+	await test.step('a rectangle with a fill picked from the Fill row comes out filled', async () => {
+		await canvas.getByRole('button', { name: 'Rectangle', exact: true }).first().click();
+		await canvas.getByRole('radio', { name: 'Fill 1', exact: true }).click();
+		await drag(page, firstSheet, [0.15, 0.55], [0.35, 0.75]);
+		await expect(firstSheet.locator('svg[class*="_layer_"] > g > rect[fill="#dcebd9"]')).toHaveCount(1);
+		// Back to the pen, and the pen still draws a plain stroke.
+		await canvas.getByRole('button', { name: 'Pen', exact: true }).first().click();
+	});
+
 	await test.step('add a second page from the page pill', async () => {
 		await canvas.getByRole('button', { name: /^Pages: Page 1 \/ 1$/ }).click();
 		await canvas.getByRole('button', { name: 'Add a page after this one' }).first().click();

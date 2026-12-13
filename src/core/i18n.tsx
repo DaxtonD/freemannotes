@@ -619,6 +619,8 @@ const FALLBACK_MESSAGES: Dictionary = {
 		markupRedo: 'Redo',
 		markupColor: 'Color',
 		markupColorCustom: 'Custom color',
+		markupFill: 'Fill',
+		markupNoFill: 'No fill',
 		markupColorCustomPick: 'Pick a custom color',
 		markupColorCustomChange: 'Change the custom color',
 		markupWidth: 'Line width',

@@ -33,7 +33,7 @@ import { useMarkupLayers } from './markup/useMarkupLayers';
 import { MarkupLayersTab } from './markup/MarkupLayersTab';
 import { scaleLabel } from './markup/markupMeasure';
 import { MarkupScalePanel } from './markup/MarkupScalePanel';
-import { MarkupToolbar } from './markup/MarkupToolbar';
+import { MarkupToolbar, type MarkupStylePatch } from './markup/MarkupToolbar';
 import { changeMarkupStyle, markupStyleControls } from './markup/markupStyleControls';
 import { calloutStrokeWidth, clampMoveToPage, fitStampWidth, markupBounds, markupsBounds, rotateSymbol, roundUnit, translateMarkup } from './markup/markupGeometry';
 import { copyableMarkups, prepareMarkupPaste, readMarkupClipboard, writeMarkupClipboard } from './markup/markupClipboard';
@@ -1643,7 +1643,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		pendingCommentColor: pendingComment?.color ?? null,
 	});
 
-	const handleMarkupStyleChange = (patch: { color?: string; size?: number }): void => changeMarkupStyle(patch, {
+	const handleMarkupStyleChange = (patch: MarkupStylePatch): void => changeMarkupStyle(patch, {
 		tool: markupTool,
 		selectedMarkup,
 		putMarkup,

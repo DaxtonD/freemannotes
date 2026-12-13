@@ -1,7 +1,7 @@
 import { calloutStrokeWidth, roundUnit } from './markupGeometry';
-import { styleForTool, type MarkupPrefs } from './markupPrefs';
-import type { MarkupStyleControls } from './MarkupToolbar';
-import type { Markup, MarkupTool, TypedMarkup } from './markupTypes';
+import { isFillableKind, styleForTool, type MarkupPrefs } from './markupPrefs';
+import type { MarkupStyleControls, MarkupStylePatch } from './MarkupToolbar';
+import { markupFill, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
 
 // The toolbar's colour and size controls: what they show, and what changing them changes. The
 // selected markup when using Select, the note or callout being typed when using Text or Callout,
@@ -32,6 +32,7 @@ export function markupStyleControls(args: {
 					family: selectedMarkup.kind === 'ink' && selectedMarkup.highlighter ? 'highlighter' : 'pen',
 					color: selectedMarkup.color,
 					size: selectedMarkup.width,
+					...(isFillableKind(selectedMarkup.kind) ? { fill: markupFill(selectedMarkup) } : {}),
 				};
 			}
 		}
@@ -45,13 +46,18 @@ export function markupStyleControls(args: {
 		styleControls = { family: 'colors', color: markupPrefs.penColor, size: 0 };
 	} else if (markupTool && markupTool !== 'eraser' && markupTool !== 'stamp' && markupTool !== 'calibrate') {
 		const toolStyle = styleForTool(markupPrefs, markupTool);
-		styleControls = { family: markupTool === 'highlighter' ? 'highlighter' : 'pen', color: toolStyle.color, size: toolStyle.width };
+		styleControls = {
+			family: markupTool === 'highlighter' ? 'highlighter' : 'pen',
+			color: toolStyle.color,
+			size: toolStyle.width,
+			...(toolStyle.fill !== undefined ? { fill: toolStyle.fill } : {}),
+		};
 	}
 	return styleControls;
 }
 
 /** Applies a change from the colour or size controls to whatever they're showing. */
-export function changeMarkupStyle(patch: { color?: string; size?: number }, args: {
+export function changeMarkupStyle(patch: MarkupStylePatch, args: {
 	tool: MarkupTool | null;
 	selectedMarkup: Markup | null;
 	putMarkup: (markup: Markup) => void;
@@ -65,6 +71,11 @@ export function changeMarkupStyle(patch: { color?: string; size?: number }, args
 	if (markupTool === 'select' && selectedMarkup) {
 		const next = { ...selectedMarkup, updatedAt: Date.now() } as Markup;
 		if (patch.color) next.color = patch.color;
+		if (patch.fill !== undefined && (next.kind === 'rect' || next.kind === 'ellipse')) {
+			// No fill is no field at all, the same as a box drawn before fill existed.
+			if (patch.fill) next.fill = patch.fill;
+			else delete next.fill;
+		}
 		if (patch.size !== undefined) {
 			if ((next.kind === 'text' || next.kind === 'callout') && (selectedMarkup.kind === 'text' || selectedMarkup.kind === 'callout')) {
 				next.fontSize = patch.size;
@@ -120,5 +131,6 @@ export function changeMarkupStyle(patch: { color?: string; size?: number }, args
 	updateMarkupPrefs({
 		...(patch.color ? { penColor: patch.color } : {}),
 		...(patch.size !== undefined ? { penWidth: patch.size } : {}),
+		...(patch.fill !== undefined ? { boxFill: patch.fill } : {}),
 	});
 }
