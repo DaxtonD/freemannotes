@@ -465,6 +465,21 @@ export function syncMarkupVersionInBackground(versionId: string, websocketUrl: s
 	});
 }
 
+export type AddBlankPageArgs = {
+	after: number;
+	width: number;
+	height: number;
+	paper: BlankPaper;
+	/**
+	 * Its place among the pages after the same real page (buildSheets orders those by createdAt).
+	 * Left out: now, so it goes last. A drawing has no real pages, so every page is "after 0" and
+	 * this is the only way to put a new one in the middle.
+	 */
+	createdAt?: number;
+	/** Pages to store in the same transaction if they aren't yet (a drawing's implied first page). */
+	alsoStore?: readonly BlankPage[];
+};
+
 export type PdfMarkup = {
 	/** Stored markup has loaded (a blank page before this may just mean "not read yet"). */
 	ready: boolean;
@@ -487,7 +502,7 @@ export type PdfMarkup = {
 	/** Pages added to this version in its markup, in no particular order (buildSheets orders them). */
 	blankPages: readonly BlankPage[];
 	/** Adds a blank page after real page `after` (0: before the first). Returns its page number. Undoable. */
-	addBlankPage: (args: { after: number; width: number; height: number; paper: BlankPaper }) => number | null;
+	addBlankPage: (args: AddBlankPageArgs) => number | null;
 	/** Removes a blank page and everything drawn on it, as one undo step. */
 	removeBlankPage: (page: number) => void;
 	/** Other pages of this PDF laid over sheets, oldest first. */
@@ -784,10 +799,11 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		}, LOCAL_ORIGIN);
 	}, []);
 
-	const addBlankPage = React.useCallback((args: { after: number; width: number; height: number; paper: BlankPaper }): number | null => {
+	const addBlankPage = React.useCallback((args: AddBlankPageArgs): number | null => {
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed) return null;
 		const taken = new Set(Array.from(handle.blankPages.values()).map((blank) => blank?.page));
+		for (const extra of args.alsoStore ?? []) taken.add(extra.page);
 		let page = newBlankPageNumber();
 		while (taken.has(page)) page = newBlankPageNumber();
 		const blank: BlankPage = {
@@ -797,9 +813,15 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 			width: args.width,
 			height: args.height,
 			paper: args.paper,
-			createdAt: Date.now(),
+			createdAt: args.createdAt ?? Date.now(),
 		};
-		handle.doc.transact(() => handle.blankPages.set(blank.id, blank), LOCAL_ORIGIN);
+		// One transaction, so one Undo takes the new page and anything stored alongside it.
+		handle.doc.transact(() => {
+			for (const extra of args.alsoStore ?? []) {
+				if (!handle.blankPages.has(extra.id)) handle.blankPages.set(extra.id, extra);
+			}
+			handle.blankPages.set(blank.id, blank);
+		}, LOCAL_ORIGIN);
 		return page;
 	}, []);
 

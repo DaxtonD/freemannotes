@@ -37,6 +37,33 @@ export function isImpliedFirstPage(stored: readonly BlankPage[]): boolean {
 	return stored.length === 0;
 }
 
+/**
+ * Where a page added after `afterPage` goes, and what to store with it.
+ *
+ * Every drawing page is "after 0" (there's no PDF), so buildSheets orders them by createdAt alone.
+ * A new page in the middle takes the halfway point between its neighbours' createdAt; at the end,
+ * now (or just past the last page, if this device's clock is behind). Halving has a limit: about
+ * twenty pages squeezed into the same gap and the two ends meet, and the newest then sorts by id
+ * beside its neighbour instead of exactly after it. Nobody draws twenty pages into one gap.
+ *
+ * alsoStore: the implied first page, when nothing is stored yet (see DRAWING_FIRST_PAGE).
+ */
+export function drawingPageInsert(
+	stored: readonly BlankPage[],
+	afterPage: number,
+	now: number = Date.now(),
+): { createdAt: number; alsoStore: readonly BlankPage[] } {
+	const shown = [...drawingBlankPages(stored)].sort((left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+	const alsoStore = isImpliedFirstPage(stored) ? DRAWING_ONLY_FIRST_PAGE : NOTHING_TO_STORE;
+	const index = shown.findIndex((blank) => blank.page === afterPage);
+	const previous = shown[index >= 0 ? index : shown.length - 1];
+	const next = index >= 0 ? shown[index + 1] : undefined;
+	if (!previous) return { createdAt: now, alsoStore };
+	if (!next) return { createdAt: Math.max(now, previous.createdAt + 1), alsoStore };
+	return { createdAt: (previous.createdAt + next.createdAt) / 2, alsoStore };
+}
+const NOTHING_TO_STORE: readonly BlankPage[] = [];
+
 /** Everything drawn in a drawing note's doc, checked like the markup store checks it. */
 export function drawingMarkups(doc: Y.Doc): Markup[] {
 	return Array.from(doc.getMap<Markup>('markups').values()).filter(isMarkup);
