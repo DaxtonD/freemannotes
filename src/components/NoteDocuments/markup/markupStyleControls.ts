@@ -1,0 +1,124 @@
+import { calloutStrokeWidth, roundUnit } from './markupGeometry';
+import { styleForTool, type MarkupPrefs } from './markupPrefs';
+import type { MarkupStyleControls } from './MarkupToolbar';
+import type { Markup, MarkupTool, TypedMarkup } from './markupTypes';
+
+// The toolbar's colour and size controls: what they show, and what changing them changes. The
+// selected markup when using Select, the note or callout being typed when using Text or Callout,
+// otherwise the current tool's defaults (saved as this device's preferences). Lifted out of
+// PdfViewer.tsx as it was, so the drawing editor's toolbar behaves the same.
+
+type TextEditState = { markup: TypedMarkup; isNew: boolean };
+
+/** What the colour and size controls act on right now, or null for a tool that has none. */
+export function markupStyleControls(args: {
+	tool: MarkupTool | null;
+	selectedMarkup: Markup | null;
+	textEdit: TextEditState | null;
+	prefs: MarkupPrefs;
+	/** The colour of a comment being placed, if one is. */
+	pendingCommentColor: string | null;
+}): MarkupStyleControls | null {
+	const { tool: markupTool, selectedMarkup, textEdit, prefs: markupPrefs } = args;
+	let styleControls: MarkupStyleControls | null = null;
+	if (markupTool === 'select') {
+		if (selectedMarkup) {
+			if (selectedMarkup.kind === 'text' || selectedMarkup.kind === 'callout') {
+				styleControls = { family: 'text', color: selectedMarkup.color, size: selectedMarkup.fontSize };
+			} else if (selectedMarkup.kind === 'stamp' || selectedMarkup.kind === 'symbol' || selectedMarkup.kind === 'strut' || selectedMarkup.kind === 'comment') {
+				styleControls = { family: 'colors', color: selectedMarkup.color, size: 0 };
+			} else {
+				styleControls = {
+					family: selectedMarkup.kind === 'ink' && selectedMarkup.highlighter ? 'highlighter' : 'pen',
+					color: selectedMarkup.color,
+					size: selectedMarkup.width,
+				};
+			}
+		}
+	} else if (markupTool === 'text' || markupTool === 'callout') {
+		const typing = textEdit && textEdit.markup.kind !== 'stamp' ? textEdit.markup : null;
+		styleControls = { family: 'text', color: typing?.color ?? markupPrefs.textColor, size: typing?.fontSize ?? markupPrefs.textSize };
+	} else if (markupTool === 'comment') {
+		styleControls = { family: 'colors', color: args.pendingCommentColor ?? markupPrefs.commentColor, size: 0 };
+	} else if (markupTool === 'symbol') {
+		// Symbols are placed in the pen colour.
+		styleControls = { family: 'colors', color: markupPrefs.penColor, size: 0 };
+	} else if (markupTool && markupTool !== 'eraser' && markupTool !== 'stamp' && markupTool !== 'calibrate') {
+		const toolStyle = styleForTool(markupPrefs, markupTool);
+		styleControls = { family: markupTool === 'highlighter' ? 'highlighter' : 'pen', color: toolStyle.color, size: toolStyle.width };
+	}
+	return styleControls;
+}
+
+/** Applies a change from the colour or size controls to whatever they're showing. */
+export function changeMarkupStyle(patch: { color?: string; size?: number }, args: {
+	tool: MarkupTool | null;
+	selectedMarkup: Markup | null;
+	putMarkup: (markup: Markup) => void;
+	updatePrefs: (patch: Partial<MarkupPrefs>) => void;
+	textEditRef: { current: TextEditState | null };
+	setTextEdit: (next: TextEditState | null) => void;
+	/** A comment being placed takes the new colour too. */
+	onCommentColor?: (color: string) => void;
+}): void {
+	const { tool: markupTool, selectedMarkup, putMarkup, updatePrefs: updateMarkupPrefs, textEditRef, setTextEdit } = args;
+	if (markupTool === 'select' && selectedMarkup) {
+		const next = { ...selectedMarkup, updatedAt: Date.now() } as Markup;
+		if (patch.color) next.color = patch.color;
+		if (patch.size !== undefined) {
+			if ((next.kind === 'text' || next.kind === 'callout') && (selectedMarkup.kind === 'text' || selectedMarkup.kind === 'callout')) {
+				next.fontSize = patch.size;
+				// Keep the stored height roughly right until it's next edited and re-measured.
+				next.h = roundUnit((selectedMarkup.h * patch.size) / selectedMarkup.fontSize);
+				if (next.kind === 'callout') next.width = calloutStrokeWidth(patch.size);
+			} else if (next.kind !== 'text' && next.kind !== 'callout' && next.kind !== 'stamp' && next.kind !== 'symbol' && next.kind !== 'strut' && next.kind !== 'comment') {
+				next.width = patch.size;
+			}
+		}
+		putMarkup(next);
+		return;
+	}
+	if (markupTool === 'text' || markupTool === 'callout') {
+		updateMarkupPrefs({
+			...(patch.color ? { textColor: patch.color } : {}),
+			...(patch.size !== undefined ? { textSize: patch.size } : {}),
+		});
+		const current = textEditRef.current;
+		if (current && current.markup.kind !== 'stamp') {
+			const edited: TypedMarkup = current.markup.kind === 'callout'
+				? {
+					...current.markup,
+					...(patch.color ? { color: patch.color } : {}),
+					...(patch.size !== undefined ? { fontSize: patch.size, width: calloutStrokeWidth(patch.size) } : {}),
+				}
+				: {
+					...current.markup,
+					...(patch.color ? { color: patch.color } : {}),
+					...(patch.size !== undefined ? { fontSize: patch.size } : {}),
+				};
+			const next = { ...current, markup: edited };
+			textEditRef.current = next;
+			setTextEdit(next);
+		}
+		return;
+	}
+	if (markupTool === 'comment') {
+		const color = patch.color;
+		if (color) {
+			updateMarkupPrefs({ commentColor: color });
+			args.onCommentColor?.(color);
+		}
+		return;
+	}
+	if (markupTool === 'highlighter') {
+		updateMarkupPrefs({
+			...(patch.color ? { highlighterColor: patch.color } : {}),
+			...(patch.size !== undefined ? { highlighterWidth: patch.size } : {}),
+		});
+		return;
+	}
+	updateMarkupPrefs({
+		...(patch.color ? { penColor: patch.color } : {}),
+		...(patch.size !== undefined ? { penWidth: patch.size } : {}),
+	});
+}
