@@ -13,7 +13,7 @@ import { readPdfViewerPosition, writePdfViewerPosition } from '../../core/pdfVie
 import { useI18n } from '../../core/i18n';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { PdfPageNavigator, type PdfThumbnailCache } from './PdfPageNavigator';
-import { createPdfPageRenderer, pdfRenderBudget, type PdfPageRenderer, type PdfRenderTask } from './pdfPageRenderer';
+import { createPdfPageRenderer, pdfRenderBudget } from './pdfPageRenderer';
 import { PdfBookmarksPanel } from './PdfBookmarksPanel';
 import { outlineTitlesByPage, readPdfOutline, withOutlineTitles, type PdfOutlineEntry } from './pdfOutline';
 import { defaultBookmarkName, viewFromRects, zoomForView, type BookmarkView, type PdfBookmark } from './markup/markupBookmarks';
@@ -28,60 +28,63 @@ import {
 	type PdfSearchMatch,
 } from './pdfTextSearch';
 import { fetchNoteDocumentOcrLayout, type NoteDocumentOcrLayout } from '../../core/noteDocumentApi';
-import {
-	MarkupCalibrationLayer,
-	MarkupDraftLayer,
-	MarkupGroupPreviewLayer,
-	MarkupGroupSelectionLayer,
-	MarkupLayer,
-	MarkupMarqueeLayer,
-	MarkupPinLayer,
-	MarkupSelectionLayer,
-	MarkupTextEditor,
-	MarkupTextLayer,
-	type LayerPaint,
-	type MarkupTextEditorHandlers,
-} from './markup/MarkupLayer';
+import type { MarkupTextEditorHandlers } from './markup/MarkupLayer';
 import { BASE_LAYER_ID, layerOf, sortByLayer, withLayer } from './markup/markupLayers';
 import { useMarkupLayers } from './markup/useMarkupLayers';
 import { MarkupLayersTab } from './markup/MarkupLayersTab';
-import { scaleLabel, type MeasureContext } from './markup/markupMeasure';
+import { scaleLabel } from './markup/markupMeasure';
 import { MarkupScalePanel } from './markup/MarkupScalePanel';
 import { MarkupToolbar, type MarkupStyleControls } from './markup/MarkupToolbar';
 import { calloutStrokeWidth, clampMoveToPage, fitStampWidth, markupBounds, markupsBounds, rotateSymbol, roundUnit, translateMarkup } from './markup/markupGeometry';
 import { copyableMarkups, prepareMarkupPaste, readMarkupClipboard, writeMarkupClipboard } from './markup/markupClipboard';
 import { MarkupPanel, type MarkupPanelTab } from './markup/MarkupPanel';
 import { MAX_RECENT_SYMBOLS, styleForTool, useMarkupPrefs } from './markup/markupPrefs';
-import { createMarkupDraftStore, createMarkupGroupDraftStore, usePdfMarkup, type MarkupDraftStore, type MarkupGroupDraftStore } from './markup/markupStore';
-import {
-	buildSheets,
-	GRAPH_MAJOR_COLOR,
-	GRAPH_MAJOR_EVERY,
-	GRAPH_MAJOR_WIDTH,
-	GRAPH_MINOR_COLOR,
-	GRAPH_MINOR_WIDTH,
-	GRAPH_SQUARE_UNITS,
-	type BlankPaper,
-	type Sheet,
-} from './markup/markupSheets';
+import { createMarkupDraftStore, createMarkupGroupDraftStore, usePdfMarkup } from './markup/markupStore';
+import { buildSheets, type BlankPaper, type Sheet } from './markup/markupSheets';
 import { applyMatrix, fitMatrix, OVERLAY_TINTS, overlayOpacity } from './markup/markupOverlays';
-import { useOverlayAlign, type OverlayAlignMarks as OverlayAlignMarksData } from './markup/useOverlayAlign';
+import { useOverlayAlign } from './markup/useOverlayAlign';
 import { OverlayAlignGuide } from './markup/OverlayAlignGuide';
 import { CircuitCountCard, type CountTablesInput } from './markup/CircuitCountCard';
 import { countTableSize, currentCircuitColors, hasCircuitLines } from './markup/circuitColors';
 import { useCircuitCount, type CountPageLabels } from './markup/useCircuitCount';
 import { findCircuitLabels } from './markup/circuitCount';
-import { OverlayAlignMarks } from './markup/OverlayAlignMarks';
 import { useSymbolPlacement } from './markup/useSymbolPlacement';
 import { overlaySourceLabel, SheetOverlayRows } from './markup/SheetOverlayRows';
 import { OverlaySetupPanel } from './markup/OverlaySetupPanel';
 import { useOverlaySetup } from './markup/useOverlaySetup';
-import { SheetOverlayLayer, type VisibleOverlay } from './markup/SheetOverlayLayer';
+import type { VisibleOverlay } from './markup/SheetOverlayLayer';
 import { useOverlayView } from './markup/useOverlayView';
 import { createMarkupId, stampDefinition, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupTool, type TypedMarkup } from './markup/markupTypes';
 import { useMarkupDrawing, type MarkupStampChoice, type MarqueeRect, type PolyControls } from './markup/useMarkupDrawing';
 import { resolveKnownUserById } from '../../core/userIdentityCache';
 import { useDocumentManager } from '../../core/DocumentManagerContext';
+import { SheetPage } from './sheet/SheetPage';
+import {
+	anchorForScrollTop,
+	clampZoom,
+	DOUBLE_TAP_WINDOW_MS,
+	DOUBLE_TAP_ZOOM,
+	findLastAtOrBefore,
+	MAX_FIT_PX_PER_POINT,
+	MAX_ZOOM_LIMIT,
+	MAX_ZOOM_PX_PER_POINT,
+	MIN_MAX_ZOOM,
+	MIN_ZOOM,
+	PAGE_GAP_PX,
+	PAGE_PILL_CLEARANCE_PX,
+	PAGES_PADDING_PX,
+	scrollTopForAnchor,
+	TAP_SLOP_PX,
+	visiblePagesAt,
+	WHEEL_ZOOM_COMMIT_DELAY_MS,
+	WHEEL_ZOOM_MAX_STEP,
+	ZOOM_ANIMATION_MS,
+	ZOOM_BUTTON_STEP,
+	type PageAnchor,
+	type PageLayout,
+	type PendingZoomCommit,
+	type ZoomGesture,
+} from './sheet/sheetLayout';
 import styles from './PdfViewer.module.css';
 
 // This whole module is lazy-loaded from DocumentsPanel, so pdf.js (and its ~1 MB worker)
@@ -110,38 +113,8 @@ type LoadState =
 	| { status: 'ready'; pdf: PDFDocumentProxy; pageSizes: PageSize[] }
 	| { status: 'error'; reason: 'offline' | 'password' | 'failed' };
 
-// Gap and padding scale with the zoom, so the whole page stack scales as one piece. That's
-// what lets a pinch be an exact transform: every point on the stack moves by the same factor.
-const PAGE_GAP_PX = 12;
-const PAGES_PADDING_PX = 12;
-// Fit-to-width fills the viewer, but never past this many screen pixels per PDF point (about 150%
-// of printed size). A 36" plan fills a big monitor; a letter page stops at a comfortable reading
-// size instead of stretching to 2500px of giant text. Zooming in still goes as far as it ever did.
-const MAX_FIT_PX_PER_POINT = 2;
-// Phones: room under the last page so the floating page pill never sits on top of its bottom edge.
-const PAGE_PILL_CLEARANCE_PX = 56;
-const MIN_ZOOM = 1;
-// How far you can zoom in: at least 5×, and on a big sheet far enough that one PDF point (1/72")
-// is MAX_ZOOM_PX_PER_POINT screen pixels, so a 1" scale bar on a 36" plan can be picked out exactly.
-const MIN_MAX_ZOOM = 5;
-const MAX_ZOOM_LIMIT = 64;
-const MAX_ZOOM_PX_PER_POINT = 10;
-const ZOOM_BUTTON_STEP = 1.25;
-const DOUBLE_TAP_ZOOM = 2.5;
-const DOUBLE_TAP_WINDOW_MS = 300;
-const TAP_SLOP_PX = 24;
-const ZOOM_ANIMATION_MS = 180;
-const WHEEL_ZOOM_COMMIT_DELAY_MS = 160;
-/** The most one wheel event can zoom: a mouse notch is one 15% step. */
-const WHEEL_ZOOM_MAX_STEP = 1.15;
 const ARROW_KEY_SCROLL_PX = 60;
 const POSITION_SAVE_DELAY_MS = 500;
-// Each page's backing canvas is capped (renderer.maxCanvasPixels, pdfPageRenderer.ts): canvas
-// memory is 4 bytes a pixel, and mobile browsers kill the tab well before desktop ones would.
-// Zoomed in past that cap, the on-screen part of a page is redrawn sharp once scrolling has been
-// still this long, with this share of the view added on each side so small pans stay sharp.
-const DETAIL_SETTLE_MS = 150;
-const DETAIL_MARGIN = 0.25;
 // Shared with the photo viewer: the editor's attachment sheet ignores its own swipe gestures
 // while a full-screen viewer is open.
 const VIEWER_BODY_FLAG = 'freemannotesNoteImageViewerOpen';
@@ -168,23 +141,6 @@ const NO_MARKUPS: readonly Markup[] = [];
 const NO_SHEETS: readonly Sheet[] = [];
 const NO_OVERLAYS: readonly VisibleOverlay[] = [];
 
-/**
- * Graph paper for a blank page, as CSS: quarter-inch squares (in page units, so they zoom with the
- * page), every fourth line heavier. The PDF export draws the same grid (markupSheets.graphLines).
- */
-function graphPaperStyle(cssWidth: number, pageWidth: number): React.CSSProperties {
-	const pxPerUnit = pageWidth > 0 ? cssWidth / pageWidth : 1;
-	const square = GRAPH_SQUARE_UNITS * pxPerUnit;
-	const major = square * GRAPH_MAJOR_EVERY;
-	const thin = Math.max(0.5, GRAPH_MINOR_WIDTH * pxPerUnit);
-	const thick = Math.max(1, GRAPH_MAJOR_WIDTH * pxPerUnit);
-	const line = (direction: string, color: string, width: number): string => `linear-gradient(to ${direction}, ${color} ${width}px, transparent ${width}px)`;
-	return {
-		backgroundColor: '#ffffff',
-		backgroundImage: [line('right', GRAPH_MAJOR_COLOR, thick), line('bottom', GRAPH_MAJOR_COLOR, thick), line('right', GRAPH_MINOR_COLOR, thin), line('bottom', GRAPH_MINOR_COLOR, thin)].join(', '),
-		backgroundSize: `${major}px ${major}px, ${major}px ${major}px, ${square}px ${square}px, ${square}px ${square}px`,
-	};
-}
 // Desktop tool shortcuts while marking up (shown in the tool tooltips).
 const MARKUP_TOOL_KEYS: Record<string, MarkupTool | undefined> = {
 	v: 'select',
@@ -215,517 +171,6 @@ const MARKUP_NUDGE: Record<string, [number, number] | undefined> = {
 	ArrowUp: [0, -1],
 	ArrowDown: [0, 1],
 };
-
-function clampZoom(value: number, maxZoom: number): number {
-	return Math.min(maxZoom, Math.max(MIN_ZOOM, value));
-}
-
-/** A piece of a page, in fractions of its width and height, so it means the same at any zoom. */
-type PageRegion = { left: number; top: number; right: number; bottom: number };
-
-/** The part of a page inside the scroller's view, grown by `margin` (a share of the view) each side. Null when none of it is. */
-function regionOnScreen(host: HTMLElement, scroller: HTMLElement, margin: number): PageRegion | null {
-	const pageRect = host.getBoundingClientRect();
-	const viewRect = scroller.getBoundingClientRect();
-	if (pageRect.width <= 0 || pageRect.height <= 0) return null;
-	const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
-	const marginX = viewRect.width * margin;
-	const marginY = viewRect.height * margin;
-	const region = {
-		left: clamp01((viewRect.left - marginX - pageRect.left) / pageRect.width),
-		right: clamp01((viewRect.right + marginX - pageRect.left) / pageRect.width),
-		top: clamp01((viewRect.top - marginY - pageRect.top) / pageRect.height),
-		bottom: clamp01((viewRect.bottom + marginY - pageRect.top) / pageRect.height),
-	};
-	return region.right > region.left && region.bottom > region.top ? region : null;
-}
-
-function regionCovers(outer: PageRegion, inner: PageRegion): boolean {
-	return outer.left <= inner.left && outer.right >= inner.right && outer.top <= inner.top && outer.bottom >= inner.bottom;
-}
-
-type VisiblePages = { first: number; last: number; current: number };
-
-/** Which pages a scroll position shows (0-based first and last), and the page counter's page (1-based). */
-function visiblePagesAt(layout: PageLayout, top: number, height: number): VisiblePages {
-	if (layout.offsets.length === 0) return { first: 0, last: 0, current: 0 };
-	return {
-		first: findLastAtOrBefore(layout.offsets, top),
-		last: findLastAtOrBefore(layout.offsets, top + height),
-		// The page counter follows whichever page covers the upper part of the screen.
-		current: findLastAtOrBefore(layout.offsets, top + height * 0.35) + 1,
-	};
-}
-
-type PdfPageProps = {
-	pdf: PDFDocumentProxy;
-	/** Its page number in the markup (the PDF's page number, or a blank page's own). */
-	pageNumber: number;
-	/** The PDF page to draw on it; null for a blank page added in the markup. */
-	pdfPage: number | null;
-	/** A blank page's paper. */
-	paper: BlankPaper | null;
-	/** Other pages of this PDF laid over this one, that this device shows (markupOverlays.ts). */
-	overlays: readonly VisibleOverlay[];
-	/** Set on the one page an overlay is being lined up on: its picks so far (useOverlayAlign.ts). */
-	alignMarks: OverlayAlignMarksData | null;
-	cssWidth: number;
-	cssHeight: number;
-	shouldRender: boolean;
-	/**
-	 * Bumped when the app comes back to the foreground. A backgrounded tab can have its canvas
-	 * backing stores reclaimed by the OS — the element stays in the DOM at the right size and the
-	 * pixels are simply gone, which is how you come back to a blank page with your markup still
-	 * drawn on top of it (markup is SVG, so it survives). Nothing in this effect's other
-	 * dependencies changes on resume, so without this the page would never redraw itself.
-	 */
-	redrawToken: number;
-	/** Search hits on this page, in page fractions, so they stay put at any zoom. */
-	highlights?: readonly PdfPageHighlight[];
-	/** Index of the current hit if it's on this page, otherwise -1. */
-	activeHighlight: number;
-	/** The page's size in page units (pdf.js viewport at scale 1): the markup coordinate system. */
-	pageWidth: number;
-	pageHeight: number;
-	markups: readonly Markup[];
-	/** Which layer each markup is on, the layers' order and how faded each one is (markupLayers.ts). */
-	layerPaint: LayerPaint;
-	/** The layer being drawn on: the shape under the pointer is drawn at its opacity. */
-	activeLayerOpacity: number;
-	draftStore: MarkupDraftStore;
-	/** The symbol riding under the mouse before it's placed, drawn faint (useSymbolPlacement). */
-	ghostStore: MarkupDraftStore;
-	/** The selected markup, when it's on this page and it's the only one selected. */
-	selectedMarkup: Markup | null;
-	/** Several selected on this page: outlined as a group, with no resize handles. */
-	groupSelection: readonly Markup[];
-	/** Holds a group mid-move; the layer reads it directly so a drag doesn't re-render the page. */
-	groupDraftStore: MarkupGroupDraftStore;
-	/** The marquee rubber band, when it's being dragged on this page. */
-	marquee: { x: number; y: number; w: number; h: number } | null;
-	/** The text note, callout or stamp being typed, when it's on this page. */
-	textEdit: TypedMarkup | null;
-	textEditor: MarkupTextEditorHandlers;
-	/** A comment being written on this page, not saved yet. */
-	pendingComment: CommentMarkup | null;
-	/** The comment open in the markup panel, highlighted on its pin. */
-	activeCommentId: string | null;
-	/** This page's scale for measurement labels (null: not set). */
-	pageScale: MeasureContext['scale'];
-	noScaleLabel: string;
-	/** The calibration line while a scale is being calibrated (drawn on its own page). */
-	calibrationStore: MarkupDraftStore;
-	/** The viewer's scroll box, for working out which part of a zoomed-in page is on screen. */
-	scrollerRef: React.RefObject<HTMLDivElement | null>;
-	/** The viewer's render queue and memory budget (pdfPageRenderer.ts). The same object for the viewer's life. */
-	renderer: PdfPageRenderer;
-};
-
-/** What the canvas on a page was drawn for. Any of these changing means it needs drawing again. */
-type DrawnFor = { pdf: PDFDocumentProxy; cssWidth: number; redrawToken: number; contextLostToken: number };
-
-const PdfPage = React.memo(function PdfPage(props: PdfPageProps): React.JSX.Element {
-	const { pdf, pageNumber, cssWidth, shouldRender, redrawToken, renderer } = props;
-	// A blank page has nothing for pdf.js to draw: the page box is the sheet.
-	const pdfPage = props.pdfPage;
-	const hostRef = React.useRef<HTMLDivElement | null>(null);
-	const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-	const drawnForRef = React.useRef<DrawnFor | null>(null);
-	const [drawn, setDrawn] = React.useState(false);
-	const measure = React.useMemo<MeasureContext>(() => ({ scale: props.pageScale, noScale: props.noScaleLabel }), [props.noScaleLabel, props.pageScale]);
-	// A page just out of the drawing window can still have its picture (the renderer keeps a few),
-	// and then it keeps its markup too, so a fast fling or a pinch out never shows a bare page.
-	const showContent = shouldRender || drawn || (pdfPage === null && shouldRender);
-
-	// Chrome fires contextlost on a 2D canvas when it reclaims the backing store, which is the
-	// precise signal where it exists. The resume token above is the portable fallback.
-	const [contextLostToken, setContextLostToken] = React.useState(0);
-	// The page's own canvas came out softer than the screen (over the device's page budget, see
-	// pageCanvasPixels in pdfPageRenderer.ts), so the part on screen gets drawn sharp on top.
-	const [drawnSoft, setDrawnSoft] = React.useState(false);
-	const releaseCanvas = React.useCallback((): void => {
-		drawnForRef.current = null;
-		const canvas = canvasRef.current;
-		if (!canvas) return;
-		canvas.remove();
-		// Release the bitmap now instead of whenever the garbage collector gets round to it.
-		canvas.width = 0;
-		canvas.height = 0;
-		canvasRef.current = null;
-	}, []);
-
-	React.useEffect(() => {
-		if (pdfPage === null) return;
-		if (!shouldRender) {
-			// Out of the drawing window. This used to throw the picture away on the spot, so scrolling
-			// from page 3 to page 23 and back drew page 3 again from nothing. Now the renderer keeps
-			// it until its memory budget says otherwise, and coming back is instant.
-			const forget = (): void => {
-				releaseCanvas();
-				setDrawn(false);
-			};
-			const canvas = canvasRef.current;
-			if (canvas) renderer.keep(pageNumber, canvas.width * canvas.height, forget);
-			else forget();
-			// pdf.js's parsed drawing instructions for the page go now either way: on a busy plan
-			// they're far bigger than the picture, and the kept picture doesn't need them.
-			void pdf.getPage(pdfPage).then((page) => page.cleanup()).catch(() => undefined);
-			return;
-		}
-		renderer.unkeep(pageNumber);
-		const host = hostRef.current;
-		if (!host || cssWidth <= 0) return;
-		const drawnFor = drawnForRef.current;
-		if (
-			canvasRef.current
-			&& drawnFor
-			&& drawnFor.pdf === pdf
-			&& drawnFor.cssWidth === cssWidth
-			&& drawnFor.redrawToken === redrawToken
-			&& drawnFor.contextLostToken === contextLostToken
-		) {
-			// Kept from last time and still right for this size: nothing to draw.
-			return;
-		}
-		let cancelled = false;
-		let task: PdfRenderTask | null = null;
-		let nextCanvas: HTMLCanvasElement | null = null;
-		const unschedule = renderer.schedule({
-			host,
-			kind: 'page',
-			run: async (attach) => {
-				try {
-					const page = await pdf.getPage(pdfPage);
-					if (cancelled) return;
-					const base = page.getViewport({ scale: 1 });
-					const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
-					let scale = (cssWidth / base.width) * pixelRatio;
-					const pixels = base.width * scale * base.height * scale;
-					// What this device draws in about a second, measured; at most the hard cap.
-					const budget = renderer.pageCanvasPixels();
-					if (pixels > budget) scale *= Math.sqrt(budget / pixels);
-					const soft = pixels > budget * 1.1;
-					const viewport = page.getViewport({ scale });
-					// Draw the new size into a fresh canvas and only swap it in once it's finished.
-					// Until then the old canvas stays up, stretched to the new size by CSS: briefly
-					// soft after a zoom instead of a blank white page while it redraws.
-					nextCanvas = document.createElement('canvas');
-					nextCanvas.className = styles.canvas;
-					nextCanvas.setAttribute('aria-hidden', 'true');
-					nextCanvas.addEventListener('contextlost', () => setContextLostToken((value) => value + 1));
-					nextCanvas.width = Math.floor(viewport.width);
-					nextCanvas.height = Math.floor(viewport.height);
-					task = page.render({ canvas: nextCanvas, viewport });
-					attach(task, nextCanvas.width * nextCanvas.height);
-					await task.promise;
-					if (cancelled) return;
-					releaseCanvas();
-					host.appendChild(nextCanvas);
-					canvasRef.current = nextCanvas;
-					nextCanvas = null;
-					drawnForRef.current = { pdf, cssWidth, redrawToken, contextLostToken };
-					setDrawn(true);
-					setDrawnSoft(soft);
-				} catch (error) {
-					// Scrolling a page out of range (or zooming again) cancels its render; that's not a failure.
-					if ((error as { name?: string } | null)?.name === 'RenderingCancelledException') return;
-					console.error(`[pdf-viewer] failed to draw page ${pageNumber}`, error);
-				}
-			},
-		});
-		return () => {
-			cancelled = true;
-			unschedule();
-			task?.cancel();
-			// No page.cleanup() here. This runs on every zoom change too, and cleaning up threw away
-			// the parsed page, so each redraw after a pinch re-read every line of a busy plan first.
-			// The page is cleaned up when it scrolls out of range instead (above).
-			if (nextCanvas) {
-				nextCanvas.width = 0;
-				nextCanvas.height = 0;
-			}
-		};
-	}, [contextLostToken, cssWidth, pageNumber, pdf, pdfPage, redrawToken, releaseCanvas, renderer, shouldRender]);
-
-	React.useEffect(() => () => {
-		renderer.unkeep(pageNumber);
-		releaseCanvas();
-	}, [pageNumber, releaseCanvas, renderer]);
-
-	// Past the canvas cap the page's own canvas is softer than the screen: fine for reading,
-	// useless for picking out a 1" scale bar at 3000%. So when the cap is in play, the part of the
-	// page on screen is drawn again at full sharpness on top, whenever scrolling or zooming settles.
-	const detailRef = React.useRef<HTMLCanvasElement | null>(null);
-	const releaseDetail = React.useCallback((): void => {
-		const canvas = detailRef.current;
-		if (!canvas) return;
-		canvas.remove();
-		canvas.width = 0;
-		canvas.height = 0;
-		detailRef.current = null;
-	}, []);
-	const { scrollerRef, pageWidth, pageHeight } = props;
-	React.useEffect(() => {
-		const host = hostRef.current;
-		const scroller = scrollerRef.current;
-		const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
-		const fullWidthPx = cssWidth * pixelRatio;
-		const capped = drawnSoft || (pageWidth > 0 && fullWidthPx * fullWidthPx * (pageHeight / pageWidth) > renderer.maxCanvasPixels * 1.1);
-		if (pdfPage === null || !shouldRender || !capped || !host || !scroller) {
-			releaseDetail();
-			return;
-		}
-		let cancelled = false;
-		let timer = 0;
-		let generation = 0;
-		let unschedule: (() => void) | null = null;
-		let task: PdfRenderTask | null = null;
-		// The piece of the page (in page fractions) the sharp canvas on screen covers, and the piece
-		// being drawn right now. Both start empty on every run of this effect: a new size, document or
-		// redraw means whatever is up is the wrong resolution, even if it's in the right place.
-		let drawnRegion: PageRegion | null = null;
-		let drawingRegion: PageRegion | null = null;
-
-		const stopDrawing = (): void => {
-			// A draw still fetching its page sees the new generation and gives up before it starts
-			// rendering outside the queue's turn.
-			generation += 1;
-			unschedule?.();
-			unschedule = null;
-			task?.cancel();
-			task = null;
-			drawingRegion = null;
-		};
-
-		const drawRegion = async (attach: (task: PdfRenderTask, pixels: number) => void, mine: number): Promise<void> => {
-			// A pinch in progress moves the whole page stack with a transform; wait until it lands.
-			if (host.parentElement?.style.transform) {
-				settle();
-				return;
-			}
-			const region = regionOnScreen(host, scroller, DETAIL_MARGIN);
-			if (!region) {
-				releaseDetail();
-				drawnRegion = null;
-				return;
-			}
-			drawingRegion = region;
-			let pending: HTMLCanvasElement | null = null;
-			try {
-				const page = await pdf.getPage(pdfPage);
-				if (cancelled || mine !== generation) return;
-				const base = page.getViewport({ scale: 1 });
-				let scale = (cssWidth / base.width) * pixelRatio;
-				const regionPixels = (region.right - region.left) * base.width * scale * (region.bottom - region.top) * base.height * scale;
-				if (regionPixels > renderer.maxCanvasPixels) scale *= Math.sqrt(renderer.maxCanvasPixels / regionPixels);
-				const viewport = page.getViewport({ scale });
-				const x = Math.floor(region.left * viewport.width);
-				const y = Math.floor(region.top * viewport.height);
-				const canvas = document.createElement('canvas');
-				pending = canvas;
-				canvas.className = `${styles.canvas} ${styles.canvasDetail}`;
-				canvas.setAttribute('aria-hidden', 'true');
-				canvas.width = Math.max(1, Math.ceil(region.right * viewport.width) - x);
-				canvas.height = Math.max(1, Math.ceil(region.bottom * viewport.height) - y);
-				// Shift the drawing so the canvas holds just this piece of the page.
-				const renderTask = page.render({ canvas, viewport, transform: [1, 0, 0, 1, -x, -y] });
-				task = renderTask;
-				attach(renderTask, canvas.width * canvas.height);
-				await renderTask.promise;
-				if (task === renderTask) task = null;
-				if (cancelled || mine !== generation) return;
-				canvas.style.left = `${(x / viewport.width) * 100}%`;
-				canvas.style.top = `${(y / viewport.height) * 100}%`;
-				canvas.style.width = `${(canvas.width / viewport.width) * 100}%`;
-				canvas.style.height = `${(canvas.height / viewport.height) * 100}%`;
-				releaseDetail();
-				host.appendChild(canvas);
-				detailRef.current = canvas;
-				drawnRegion = region;
-				pending = null;
-			} catch (error) {
-				if ((error as { name?: string } | null)?.name === 'RenderingCancelledException') return;
-				console.error(`[pdf-viewer] failed to sharpen page ${pageNumber}`, error);
-			} finally {
-				if (mine === generation) drawingRegion = null;
-				if (pending && pending !== detailRef.current) {
-					pending.width = 0;
-					pending.height = 0;
-				}
-			}
-		};
-
-		const queueDraw = (): void => {
-			timer = 0;
-			// The sharp canvas is drawn with a margin all round, so a small pan stays inside it. This
-			// used to redraw anyway every time scrolling stopped, and on a heavy plan that's a whole
-			// page's worth of drawing work (pdf.js runs every instruction, then clips) for a picture
-			// that was already sharp. Only draw when the screen has actually moved off it.
-			const visible = regionOnScreen(host, scroller, 0);
-			if (!visible) {
-				// Still in the drawing window but off screen: not worth up to a whole canvas of memory.
-				stopDrawing();
-				releaseDetail();
-				drawnRegion = null;
-				return;
-			}
-			if (drawnRegion && regionCovers(drawnRegion, visible)) {
-				stopDrawing();
-				return;
-			}
-			if (drawingRegion && regionCovers(drawingRegion, visible)) return;
-			stopDrawing();
-			const mine = generation;
-			unschedule = renderer.schedule({ host, kind: 'detail', run: (attach) => drawRegion(attach, mine) });
-		};
-		const settle = (): void => {
-			if (timer) window.clearTimeout(timer);
-			timer = window.setTimeout(queueDraw, DETAIL_SETTLE_MS);
-		};
-		settle();
-		scroller.addEventListener('scroll', settle, { passive: true });
-		return () => {
-			cancelled = true;
-			if (timer) window.clearTimeout(timer);
-			stopDrawing();
-			scroller.removeEventListener('scroll', settle);
-		};
-	}, [contextLostToken, cssWidth, drawnSoft, pageHeight, pageNumber, pageWidth, pdf, pdfPage, redrawToken, releaseDetail, renderer, scrollerRef, shouldRender]);
-
-	React.useEffect(() => releaseDetail, [releaseDetail]);
-
-	return (
-		<div
-			ref={hostRef}
-			className={styles.page}
-			// --markup-scale: screen pixels per page unit, which text markup sizes itself with.
-			style={{
-				width: props.cssWidth,
-				height: props.cssHeight,
-				'--markup-scale': props.pageWidth > 0 ? props.cssWidth / props.pageWidth : 1,
-				...(props.paper === 'graph' ? graphPaperStyle(props.cssWidth, props.pageWidth) : {}),
-			} as React.CSSProperties}
-			data-pdf-page={pageNumber}
-			data-blank-page={pdfPage === null ? (props.paper ?? 'plain') : undefined}
-			data-align-target={props.alignMarks ? '' : undefined}
-		>
-			{!drawn && pdfPage !== null ? <span className={styles.pagePlaceholder}>{pdfPage}</span> : null}
-			<SheetOverlayLayer
-				pdf={pdf}
-				overlays={props.overlays}
-				cssWidth={cssWidth}
-				pageWidth={props.pageWidth}
-				shouldRender={shouldRender}
-				renderer={renderer}
-			/>
-			{showContent && props.highlights ? props.highlights.map((highlight) => highlight.rects.map((rect, rectIndex) => (
-				<span
-					key={`${highlight.index}:${rectIndex}`}
-					className={highlight.index === props.activeHighlight ? `${styles.highlight} ${styles.highlightActive}` : styles.highlight}
-					style={{ left: `${rect.left * 100}%`, top: `${rect.top * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }}
-					aria-hidden="true"
-				/>
-			))) : null}
-			{showContent ? <MarkupLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} paint={props.layerPaint} /> : null}
-			{showContent ? <MarkupTextLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} paint={props.layerPaint} /> : null}
-			{showContent ? (
-				<MarkupPinLayer items={props.markups} pending={props.pendingComment} activeId={props.activeCommentId} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
-			) : null}
-			{shouldRender ? (
-				<>
-					<MarkupDraftLayer store={props.draftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
-					<MarkupDraftLayer store={props.ghostStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} opacity={props.activeLayerOpacity * 0.5} />
-				</>
-			) : null}
-			{shouldRender ? (
-				<MarkupCalibrationLayer store={props.calibrationStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
-			) : null}
-			{shouldRender ? (
-				<MarkupGroupPreviewLayer store={props.groupDraftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
-			) : null}
-			{shouldRender && props.selectedMarkup ? (
-				<MarkupSelectionLayer markup={props.selectedMarkup} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
-			) : null}
-			{shouldRender && props.groupSelection.length > 0 ? (
-				<MarkupGroupSelectionLayer items={props.groupSelection} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
-			) : null}
-			{shouldRender && props.marquee ? (
-				<MarkupMarqueeLayer rect={props.marquee} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
-			) : null}
-			{props.textEdit ? (
-				<MarkupTextEditor key={props.textEdit.id} markup={props.textEdit} pageWidth={props.pageWidth} pageHeight={props.pageHeight} handlers={props.textEditor} />
-			) : null}
-			{props.alignMarks ? <OverlayAlignMarks marks={props.alignMarks} pageWidth={props.pageWidth} cssWidth={props.cssWidth} cssHeight={props.cssHeight} /> : null}
-		</div>
-	);
-});
-
-/** Index of the last offset that is <= value (offsets ascending). */
-function findLastAtOrBefore(offsets: readonly number[], value: number): number {
-	let low = 0;
-	let high = offsets.length - 1;
-	let result = 0;
-	while (low <= high) {
-		const middle = (low + high) >> 1;
-		if (offsets[middle] <= value) {
-			result = middle;
-			low = middle + 1;
-		} else {
-			high = middle - 1;
-		}
-	}
-	return result;
-}
-
-// A zoom in progress (pinch, double-tap animation, ctrl+wheel, zoom buttons).
-//
-// The two things that went wrong with pinch zoom before: it zoomed around a fixed point
-// instead of the spot between your fingers, and you couldn't move the page while pinching.
-// Both come from the same idea here. At the start we note which spot on the page stack is
-// under the focus point (`localX/localY`, in stack coordinates). Every frame after that we
-// position the stack so that same spot sits exactly under wherever the focus point is *now*.
-// Fingers spread: the spot stays put while the page grows around it. Fingers travel
-// together: the spot travels with them, which is panning. No separate pan mode needed.
-//
-// While the gesture runs, only a CSS transform changes (cheap, no re-layout, no redraw).
-// When it ends, the zoom is committed for real and the scroll position is set so the same
-// spot lands under the final focus point, then pages redraw sharp at the new size.
-type ZoomGesture = {
-	baseZoom: number;
-	originLeft: number;
-	originTop: number;
-	localX: number;
-	localY: number;
-	scale: number;
-	focusX: number;
-	focusY: number;
-};
-
-type PendingZoomCommit = {
-	localX: number;
-	localY: number;
-	scale: number;
-	focusX: number;
-	focusY: number;
-};
-
-type PageLayout = { heights: number[]; offsets: number[]; gap: number; pageWidth: number; padding: number };
-
-/** Reading position as "which page, and how far down it", so it survives zoom and width changes. */
-type PageAnchor = { index: number; fraction: number };
-
-function anchorForScrollTop(layout: PageLayout, scrollTop: number): PageAnchor | null {
-	if (layout.offsets.length === 0) return null;
-	const index = findLastAtOrBefore(layout.offsets, scrollTop);
-	const height = layout.heights[index] || 0;
-	const fraction = height > 0 ? Math.min(1, Math.max(0, (scrollTop - layout.offsets[index]) / height)) : 0;
-	return { index, fraction };
-}
-
-function scrollTopForAnchor(layout: PageLayout, anchor: PageAnchor): number {
-	const index = Math.min(layout.offsets.length - 1, Math.max(0, anchor.index));
-	return layout.offsets[index] + anchor.fraction * (layout.heights[index] || 0);
-}
 
 export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const { t } = useI18n();
@@ -2574,8 +2019,6 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		[markup.items, selectedMarkupIds],
 	);
 
-
-
 	// ── Layout ──────────────────────────────────────────────────────────────
 
 	const pageSizes = sheets;
@@ -3760,7 +3203,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 								} as React.CSSProperties}
 							>
 								{sheets.map((sheet, index) => (
-									<PdfPage
+									<SheetPage
 										key={sheet.page}
 										pdf={load.pdf}
 										pageNumber={sheet.page}
