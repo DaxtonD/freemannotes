@@ -1,0 +1,112 @@
+/* The drawing editor's page area. The page stack itself is PdfViewer.module.css's (.body, .scroller,
+   .pages), shared with the document viewer; this only frames it for drawing. */
+
+.root {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	overscroll-behavior: contain;
+	/* Solid: the tool bar is see-through by design (it floats over a PDF in the viewer), and here
+	   the only thing behind it would be the note grid. */
+	background: var(--color-surface);
+}
+
+/* The scroller plus what floats over it, so undo and the page pill sit over the page and never
+   over the desktop page panel beside it. */
+.stage {
+	position: relative;
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+}
+
+/* A plain white page with nothing round it: no grey document margins, no drop shadow. A hairline
+   keeps the page edges findable once zoomed out to several pages. Attribute selectors so these
+   beat the shared viewer rules without depending on stylesheet order. */
+.root [data-drawing-scroller] {
+	background: #ffffff;
+}
+
+.root [data-pdf-page] {
+	border-radius: 0;
+	box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
+/* Undo and redo, floating over the top-left of the page in both modes, so they never move when
+   the tool bar changes. */
+.history {
+	position: absolute;
+	top: 12px;
+	left: 12px;
+	z-index: 2;
+	display: flex;
+	gap: 8px;
+}
+
+.floatingButton {
+	width: 44px;
+	height: 44px;
+	border-radius: 999px;
+	border: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+	background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+	color: var(--color-text);
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+	backdrop-filter: blur(8px);
+	-webkit-backdrop-filter: blur(8px);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 16px;
+	cursor: pointer;
+}
+
+.floatingButton:disabled {
+	color: var(--color-text-muted);
+	opacity: 0.6;
+	cursor: default;
+}
+
+@media (pointer: fine) {
+	.floatingButton {
+		width: 38px;
+		height: 38px;
+		font-size: 15px;
+	}
+
+	.floatingButton:not(:disabled):hover {
+		background: var(--color-surface-2);
+	}
+}
+
+/* Pages and bookmarks, bottom right (the document viewer's pill sits bottom centre). */
+.pagePill {
+	position: absolute;
+	right: 12px;
+	bottom: 12px;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 3px;
+	border-radius: 999px;
+	border: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+	background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+	white-space: nowrap;
+}
+
+/* Desktop: the bookmarks dropdown hangs from the top-right corner of the page area. */
+.bookmarksAnchor {
+	position: absolute;
+	top: 6px;
+	right: 12px;
+	z-index: 3;
+	width: 0;
+	height: 0;
+}

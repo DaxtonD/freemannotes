@@ -314,6 +314,7 @@ import { BubbleZoomSlider } from './components/BubbleView/BubbleZoomSlider';
 import { InboxView } from './components/InboxView/InboxView';
 import { CrossWorkspaceNoteModal } from './components/BubbleView/CrossWorkspaceNoteModal';
 import { DrawingEditorErrorBoundary } from './components/Editors/DrawingEditorErrorBoundary';
+import { hasDrawingContent } from './components/NoteDocuments/markup/drawingPages';
 import { type EditorMode, type SidebarView, type CollaboratorModalState, type NoteAttachmentBrowserState, type OverlaySnapshot, OVERLAY_HISTORY_KEY, type OverlayHistoryState, EMPTY_OVERLAY_SNAPSHOT, stripRestoredOverlayToCurrentView, isOverlayHistoryState, SS_OVERLAY_KEY, isMoreMenuHistoryState, isNoteImageUploadHistoryState, isNoteImageViewerHistoryState, isNotePdfViewerHistoryState, isNoteEditorMediaDockHistoryState, isMobileDismissLayerHistoryState, hasOverlaySnapshotContent, shouldUseMobileOverlayHistory } from './core/overlayHistory';
 import { type GlobalUserRole, normalizeGlobalUserRole, readAuthCache, writeAuthCache, clearAuthCache, readAuthTimeoutRecoveryAttempted, markAuthTimeoutRecoveryAttempted, isOwnRequestTimeout } from './core/authCache';
 import { type SidebarCollaboratorEntry, type ToggleableSortMode, type SidebarFilterReminderMode, type SidebarFilterSortMode, SIDEBAR_COLLECTION_INDENT_CAP, isToggleableSortMode, isSidebarFilterReminderMode, isSidebarFilterSortMode, getSortDirectionMarker, buildWorkspaceCollaboratorEntries, getCompressedSidebarCollectionPrefix, scrollExpandedCollectionNodeIntoView, clampMobileSidebarProgress, getMobileSidebarWidth } from './components/Sidebar/sidebarHelpers';
@@ -3160,7 +3161,7 @@ export function App(): React.JSX.Element {
 			if (snapshot.type === 'checklist' && (snapshot.items ?? []).some((item) => String(item.text ?? '').trim().length > 0)) {
 				return { keep: true, type: snapshot.type };
 			}
-			if (snapshot.type === 'drawing' && doc.getArray<Y.Map<any>>('elements').length > 0) {
+			if (snapshot.type === 'drawing' && hasDrawingContent(doc)) {
 				return { keep: true, type: snapshot.type };
 			}
 			if (snapshot.collectionId || readReminderLookupValue(noteReminderByDocId, docId, noteId) || snapshot.labelIds.length > 0) {

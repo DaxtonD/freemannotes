@@ -1,0 +1,107 @@
+/* The drawing editor's frame: the header with the title and the note's actions. The page area is
+   DrawingCanvas.module.css. */
+
+/* section.: one notch above Editors.module.css's .fullscreenEditor, whatever order they load in. */
+section.editor {
+	padding: 0;
+	gap: 0;
+	overflow: hidden;
+	background: var(--color-editor-surface, var(--color-background));
+}
+
+/* Solid, never see-through: on desktop this bar sits over the app header, and a translucent one
+   let the app logo show through the drawing's name. */
+.header {
+	position: relative;
+	z-index: 3;
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 56px;
+	padding: 0 8px;
+	box-sizing: border-box;
+	background: var(--color-surface, #111);
+	color: var(--color-text);
+	border-bottom: 1px solid color-mix(in srgb, var(--color-border, #444) 72%, transparent);
+}
+
+.title {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	margin: 0 4px;
+	padding: 0;
+	font-size: 1.05rem;
+	color: inherit;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.iconButton {
+	flex: 0 0 auto;
+	width: 44px;
+	height: 44px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: inherit;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 17px;
+	cursor: pointer;
+}
+
+.iconButton:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.iconButton[aria-pressed='true'] {
+	color: var(--color-accent);
+}
+
+.textButton {
+	flex: 0 0 auto;
+	height: 36px;
+	padding: 0 12px;
+	border-radius: 999px;
+	border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.divider {
+	flex: 0 0 auto;
+	width: 1px;
+	height: 24px;
+	margin: 0 6px;
+	background: color-mix(in srgb, currentColor 20%, transparent);
+}
+
+@media (pointer: fine) {
+	.header {
+		padding: 0 12px;
+	}
+
+	.iconButton {
+		width: 38px;
+		height: 38px;
+		font-size: 16px;
+	}
+
+	.iconButton:not(:disabled):hover {
+		background: color-mix(in srgb, currentColor 10%, transparent);
+	}
+}
+
+/* Phones keep pin, reminders, collaborators and labels in the ⋯ menu: the title needs the room. */
+@media (pointer: coarse) {
+	.desktopOnly {
+		display: none;
+	}
+}
