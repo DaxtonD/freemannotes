@@ -82,6 +82,8 @@ type MarkupDocHandle = {
 	listeners: Set<() => void>;
 	renumberScheduled: boolean;
 	destroyed: boolean;
+	/** False for a drawing's markup: the doc is the note's, and DocumentManager closes it, not us. */
+	ownsDoc: boolean;
 };
 
 const handles = new Map<string, MarkupDocHandle>();
@@ -177,8 +179,29 @@ function destroyHandle(handle: MarkupDocHandle): void {
 	handle.provider = null;
 	handle.undo.destroy();
 	void handle.persistence?.destroy();
-	handle.doc.destroy();
+	if (handle.ownsDoc) handle.doc.destroy();
 	notify(handle);
+}
+
+/** The markup maps on a doc, and the undo stack over them. Same names in a version's doc and a drawing note's. */
+function markupMaps(doc: Y.Doc): Pick<MarkupDocHandle, 'items' | 'replies' | 'scales' | 'pageNames' | 'layers' | 'bookmarks' | 'blankPages' | 'overlays' | 'meta' | 'undo'> {
+	const items = doc.getMap<Markup>('markups');
+	const replies = doc.getMap<MarkupReply>('replies');
+	const scales = doc.getMap<PageScale>('scales');
+	const pageNames = doc.getMap<string>('pageNames');
+	const layers = doc.getMap<MarkupLayerDef>('layers');
+	const bookmarks = doc.getMap<PdfBookmark>('bookmarks');
+	const blankPages = doc.getMap<BlankPage>('blankPages');
+	const overlays = doc.getMap<SheetOverlay>('overlays');
+	const meta = doc.getMap<unknown>('meta');
+	// captureTimeout 0: every stroke is its own undo step, however quickly you draw the next one.
+	// The comment counter (meta) is deliberately not undoable: undoing a new comment must not hand
+	// its number to the next one. Layers are: deleting one takes its markup with it, and Undo has to
+	// bring both back together. Bookmarks aren't: the undo button belongs to the drawing, and Ctrl+Z
+	// after a stroke shouldn't quietly take away a bookmark made five minutes earlier.
+	// Blank pages are, like layers: deleting one takes what was drawn on it, and Undo brings both back.
+	const undo = new Y.UndoManager([items, replies, scales, pageNames, layers, blankPages, overlays], { trackedOrigins: new Set([LOCAL_ORIGIN]), captureTimeout: 0 });
+	return { items, replies, scales, pageNames, layers, bookmarks, blankPages, overlays, meta, undo };
 }
 
 function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | null; canEdit: boolean }): MarkupDocHandle {
@@ -197,22 +220,7 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 		return existing;
 	}
 	const doc = new Y.Doc();
-	const items = doc.getMap<Markup>('markups');
-	const replies = doc.getMap<MarkupReply>('replies');
-	const scales = doc.getMap<PageScale>('scales');
-	const pageNames = doc.getMap<string>('pageNames');
-	const layers = doc.getMap<MarkupLayerDef>('layers');
-	const bookmarks = doc.getMap<PdfBookmark>('bookmarks');
-	const blankPages = doc.getMap<BlankPage>('blankPages');
-	const overlays = doc.getMap<SheetOverlay>('overlays');
-	const meta = doc.getMap<unknown>('meta');
-	// captureTimeout 0: every stroke is its own undo step, however quickly you draw the next one.
-	// The comment counter (meta) is deliberately not undoable: undoing a new comment must not hand
-	// its number to the next one. Layers are: deleting one takes its markup with it, and Undo has to
-	// bring both back together. Bookmarks aren't: the undo button belongs to the drawing, and Ctrl+Z
-	// after a stroke shouldn't quietly take away a bookmark made five minutes earlier.
-	// Blank pages are, like layers: deleting one takes what was drawn on it, and Undo brings both back.
-	const undo = new Y.UndoManager([items, replies, scales, pageNames, layers, blankPages, overlays], { trackedOrigins: new Set([LOCAL_ORIGIN]), captureTimeout: 0 });
+	const { items, replies, scales, pageNames, layers, bookmarks, blankPages, overlays, meta, undo } = markupMaps(doc);
 	let persistence: IndexeddbPersistence | null = null;
 	try {
 		persistence = new IndexeddbPersistence(markupDatabaseName(versionId), doc);
@@ -244,6 +252,7 @@ function acquireMarkupDoc(versionId: string, options: { websocketUrl: string | n
 		listeners: new Set(),
 		renumberScheduled: false,
 		destroyed: false,
+		ownsDoc: true,
 	};
 	handles.set(versionId, handle);
 	rememberMarkupVersion(versionId);
@@ -287,6 +296,58 @@ function releaseMarkupDoc(versionId: string, canEdit: boolean): void {
 	handle.releaseTimer = setTimeout(() => {
 		if (handle.refs > 0) return;
 		if (handles.get(versionId) === handle) handles.delete(versionId);
+		destroyHandle(handle);
+	}, RELEASE_DELAY_MS);
+}
+
+// A drawing keeps its markup in the note's own doc, which DocumentManager already saves, syncs,
+// shares, moves and trashes like any note. So there's no room to join and no device copy to open
+// here: just the maps and an undo stack over them, one handle per doc for whatever shows it.
+const boundHandles = new WeakMap<Y.Doc, MarkupDocHandle>();
+
+function acquireBoundDoc(doc: Y.Doc, canEdit: boolean): MarkupDocHandle {
+	const existing = boundHandles.get(doc);
+	if (existing && !existing.destroyed) {
+		existing.refs += 1;
+		if (canEdit) existing.editors += 1;
+		if (existing.releaseTimer != null) {
+			clearTimeout(existing.releaseTimer);
+			existing.releaseTimer = null;
+		}
+		return existing;
+	}
+	const handle: MarkupDocHandle = {
+		versionId: '',
+		doc,
+		...markupMaps(doc),
+		persistence: null,
+		provider: null,
+		websocketUrl: null,
+		ready: true,
+		whenReady: Promise.resolve(),
+		refs: 1,
+		editors: canEdit ? 1 : 0,
+		releaseTimer: null,
+		syncState: 'local',
+		listeners: new Set(),
+		renumberScheduled: false,
+		destroyed: false,
+		ownsDoc: false,
+	};
+	boundHandles.set(doc, handle);
+	return handle;
+}
+
+function releaseBoundDoc(doc: Y.Doc, canEdit: boolean): void {
+	const handle = boundHandles.get(doc);
+	if (!handle || handle.destroyed) return;
+	handle.refs -= 1;
+	if (canEdit) handle.editors = Math.max(0, handle.editors - 1);
+	if (handle.refs > 0) return;
+	// The same grace period as a version's doc: a quick close and reopen keeps its undo stack.
+	handle.releaseTimer = setTimeout(() => {
+		if (handle.refs > 0) return;
+		if (boundHandles.get(doc) === handle) boundHandles.delete(doc);
 		destroyHandle(handle);
 	}, RELEASE_DELAY_MS);
 }
@@ -477,6 +538,10 @@ const NO_BLANK_PAGES: readonly BlankPage[] = [];
 const NO_OVERLAYS: readonly SheetOverlay[] = [];
 const EMPTY_SNAPSHOT: MarkupSnapshot = { ready: false, items: [], replies: [], canUndo: false, canRedo: false, syncState: 'local', unsynced: false, pageScales: NO_SCALES, pageNames: NO_PAGE_NAMES, layers: NO_LAYERS, bookmarks: NO_BOOKMARKS, blankPages: NO_BLANK_PAGES, overlays: NO_OVERLAYS };
 
+/** Where a hook's handle comes from and goes back to. unsyncedKey: the version whose waiting changes it reports. */
+type MarkupHandleSource = { acquire: () => MarkupDocHandle; release: () => void; unsyncedKey: string | null };
+
+/** A document version's markup: its own doc, saved on this device and synced through its markup room. */
 export function usePdfMarkup(
 	versionId: string | null,
 	options: {
@@ -487,16 +552,42 @@ export function usePdfMarkup(
 		activeLayerRef?: { readonly current: string };
 	},
 ): PdfMarkup {
+	const { websocketUrl, canEdit, activeLayerRef } = options;
+	const source = React.useMemo<MarkupHandleSource | null>(() => (versionId
+		? {
+			acquire: () => acquireMarkupDoc(versionId, { websocketUrl, canEdit }),
+			release: () => releaseMarkupDoc(versionId, canEdit),
+			unsyncedKey: versionId,
+		}
+		: null), [canEdit, versionId, websocketUrl]);
+	return useMarkupHandle(source, activeLayerRef);
+}
+
+/**
+ * A drawing note's markup: the same maps, kept in the note's own doc (which DocumentManager saves
+ * and syncs), so everything that works on a PDF's markup works on a drawing's unchanged.
+ */
+export function useDocMarkup(
+	doc: Y.Doc | null,
+	options: { canEdit: boolean; activeLayerRef?: { readonly current: string } },
+): PdfMarkup {
+	const { canEdit, activeLayerRef } = options;
+	const source = React.useMemo<MarkupHandleSource | null>(() => (doc
+		? { acquire: () => acquireBoundDoc(doc, canEdit), release: () => releaseBoundDoc(doc, canEdit), unsyncedKey: null }
+		: null), [canEdit, doc]);
+	return useMarkupHandle(source, activeLayerRef);
+}
+
+function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { readonly current: string }): PdfMarkup {
 	const [snapshot, setSnapshot] = React.useState<MarkupSnapshot>(EMPTY_SNAPSHOT);
 	const handleRef = React.useRef<MarkupDocHandle | null>(null);
-	const { websocketUrl, canEdit, activeLayerRef } = options;
 
 	React.useEffect(() => {
-		if (!versionId) {
+		if (!source) {
 			setSnapshot(EMPTY_SNAPSHOT);
 			return;
 		}
-		const handle = acquireMarkupDoc(versionId, { websocketUrl, canEdit });
+		const handle = source.acquire();
 		handleRef.current = handle;
 		let active = true;
 		const publish = (): void => {
@@ -519,7 +610,7 @@ export function usePdfMarkup(
 				canUndo: handle.undo.canUndo(),
 				canRedo: handle.undo.canRedo(),
 				syncState: handle.syncState,
-				unsynced: isMarkupUnsynced(versionId),
+				unsynced: source.unsyncedKey ? isMarkupUnsynced(source.unsyncedKey) : false,
 			}));
 		};
 		handle.items.observe(publish);
@@ -555,9 +646,9 @@ export function usePdfMarkup(
 			handle.listeners.delete(publish);
 			unsubscribeRegistry();
 			if (handleRef.current === handle) handleRef.current = null;
-			releaseMarkupDoc(versionId, canEdit);
+			source.release();
 		};
-	}, [canEdit, versionId, websocketUrl]);
+	}, [source]);
 
 	// Every save goes through here, so this is the one place that decides a markup's layer: new
 	// markup lands on the layer being drawn on, and an edit stays on the layer it's already on
