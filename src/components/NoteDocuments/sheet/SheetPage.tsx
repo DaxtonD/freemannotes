@@ -33,6 +33,8 @@ import { SheetOverlayLayer, type VisibleOverlay } from '../markup/SheetOverlayLa
 import type { CommentMarkup, Markup, TypedMarkup } from '../markup/markupTypes';
 import styles from '../PdfViewer.module.css';
 
+const NO_OVERLAYS: readonly VisibleOverlay[] = [];
+
 // One sheet in the page stack: the PDF page drawn on a canvas (or a blank page's paper), with
 // its markup, search hits and overlays stacked on top. Moved out of PdfViewer.tsx so the drawing
 // editor can stack the very same sheets; it still draws exactly what it always did.
@@ -87,7 +89,8 @@ function regionCovers(outer: PageRegion, inner: PageRegion): boolean {
 }
 
 export type SheetPageProps = {
-	pdf: PDFDocumentProxy;
+	/** Null in the drawing editor, where every sheet is a blank page. */
+	pdf: PDFDocumentProxy | null;
 	/** Its page number in the markup (the PDF's page number, or a blank page's own). */
 	pageNumber: number;
 	/** The PDF page to draw on it; null for a blank page added in the markup. */
@@ -95,9 +98,9 @@ export type SheetPageProps = {
 	/** A blank page's paper. */
 	paper: BlankPaper | null;
 	/** Other pages of this PDF laid over this one, that this device shows (markupOverlays.ts). */
-	overlays: readonly VisibleOverlay[];
+	overlays?: readonly VisibleOverlay[];
 	/** Set on the one page an overlay is being lined up on: its picks so far (useOverlayAlign.ts). */
-	alignMarks: OverlayAlignMarksData | null;
+	alignMarks?: OverlayAlignMarksData | null;
 	cssWidth: number;
 	cssHeight: number;
 	shouldRender: boolean;
@@ -112,7 +115,7 @@ export type SheetPageProps = {
 	/** Search hits on this page, in page fractions, so they stay put at any zoom. */
 	highlights?: readonly PdfPageHighlight[];
 	/** Index of the current hit if it's on this page, otherwise -1. */
-	activeHighlight: number;
+	activeHighlight?: number;
 	/** The page's size in page units (pdf.js viewport at scale 1): the markup coordinate system. */
 	pageWidth: number;
 	pageHeight: number;
@@ -123,7 +126,7 @@ export type SheetPageProps = {
 	activeLayerOpacity: number;
 	draftStore: MarkupDraftStore;
 	/** The symbol riding under the mouse before it's placed, drawn faint (useSymbolPlacement). */
-	ghostStore: MarkupDraftStore;
+	ghostStore?: MarkupDraftStore;
 	/** The selected markup, when it's on this page and it's the only one selected. */
 	selectedMarkup: Markup | null;
 	/** Several selected on this page: outlined as a group, with no resize handles. */
@@ -136,14 +139,14 @@ export type SheetPageProps = {
 	textEdit: TypedMarkup | null;
 	textEditor: MarkupTextEditorHandlers;
 	/** A comment being written on this page, not saved yet. */
-	pendingComment: CommentMarkup | null;
+	pendingComment?: CommentMarkup | null;
 	/** The comment open in the markup panel, highlighted on its pin. */
-	activeCommentId: string | null;
+	activeCommentId?: string | null;
 	/** This page's scale for measurement labels (null: not set). */
-	pageScale: MeasureContext['scale'];
-	noScaleLabel: string;
+	pageScale?: MeasureContext['scale'];
+	noScaleLabel?: string;
 	/** The calibration line while a scale is being calibrated (drawn on its own page). */
-	calibrationStore: MarkupDraftStore;
+	calibrationStore?: MarkupDraftStore;
 	/** The viewer's scroll box, for working out which part of a zoomed-in page is on screen. */
 	scrollerRef: React.RefObject<HTMLDivElement | null>;
 	/** The viewer's render queue and memory budget (pdfPageRenderer.ts). The same object for the viewer's life. */
@@ -161,7 +164,7 @@ export const SheetPage = React.memo(function SheetPage(props: SheetPageProps): R
 	const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
 	const drawnForRef = React.useRef<DrawnFor | null>(null);
 	const [drawn, setDrawn] = React.useState(false);
-	const measure = React.useMemo<MeasureContext>(() => ({ scale: props.pageScale, noScale: props.noScaleLabel }), [props.noScaleLabel, props.pageScale]);
+	const measure = React.useMemo<MeasureContext>(() => ({ scale: props.pageScale ?? null, noScale: props.noScaleLabel ?? '' }), [props.noScaleLabel, props.pageScale]);
 	// A page just out of the drawing window can still have its picture (the renderer keeps a few),
 	// and then it keeps its markup too, so a fast fling or a pinch out never shows a bare page.
 	const showContent = shouldRender || drawn || (pdfPage === null && shouldRender);
@@ -184,7 +187,7 @@ export const SheetPage = React.memo(function SheetPage(props: SheetPageProps): R
 	}, []);
 
 	React.useEffect(() => {
-		if (pdfPage === null) return;
+		if (pdfPage === null || !pdf) return;
 		if (!shouldRender) {
 			// Out of the drawing window. This used to throw the picture away on the spot, so scrolling
 			// from page 3 to page 23 and back drew page 3 again from nothing. Now the renderer keeps
@@ -300,7 +303,7 @@ export const SheetPage = React.memo(function SheetPage(props: SheetPageProps): R
 		const pixelRatio = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
 		const fullWidthPx = cssWidth * pixelRatio;
 		const capped = drawnSoft || (pageWidth > 0 && fullWidthPx * fullWidthPx * (pageHeight / pageWidth) > renderer.maxCanvasPixels * 1.1);
-		if (pdfPage === null || !shouldRender || !capped || !host || !scroller) {
+		if (pdfPage === null || !pdf || !shouldRender || !capped || !host || !scroller) {
 			releaseDetail();
 			return;
 		}
@@ -439,14 +442,16 @@ export const SheetPage = React.memo(function SheetPage(props: SheetPageProps): R
 			data-align-target={props.alignMarks ? '' : undefined}
 		>
 			{!drawn && pdfPage !== null ? <span className={styles.pagePlaceholder}>{pdfPage}</span> : null}
-			<SheetOverlayLayer
-				pdf={pdf}
-				overlays={props.overlays}
-				cssWidth={cssWidth}
-				pageWidth={props.pageWidth}
-				shouldRender={shouldRender}
-				renderer={renderer}
-			/>
+			{pdf ? (
+				<SheetOverlayLayer
+					pdf={pdf}
+					overlays={props.overlays ?? NO_OVERLAYS}
+					cssWidth={cssWidth}
+					pageWidth={props.pageWidth}
+					shouldRender={shouldRender}
+					renderer={renderer}
+				/>
+			) : null}
 			{showContent && props.highlights ? props.highlights.map((highlight) => highlight.rects.map((rect, rectIndex) => (
 				<span
 					key={`${highlight.index}:${rectIndex}`}
@@ -458,15 +463,15 @@ export const SheetPage = React.memo(function SheetPage(props: SheetPageProps): R
 			{showContent ? <MarkupLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} paint={props.layerPaint} /> : null}
 			{showContent ? <MarkupTextLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} paint={props.layerPaint} /> : null}
 			{showContent ? (
-				<MarkupPinLayer items={props.markups} pending={props.pendingComment} activeId={props.activeCommentId} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
+				<MarkupPinLayer items={props.markups} pending={props.pendingComment ?? null} activeId={props.activeCommentId ?? null} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />
 			) : null}
 			{shouldRender ? (
 				<>
 					<MarkupDraftLayer store={props.draftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
-					<MarkupDraftLayer store={props.ghostStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} opacity={props.activeLayerOpacity * 0.5} />
+					{props.ghostStore ? <MarkupDraftLayer store={props.ghostStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} opacity={props.activeLayerOpacity * 0.5} /> : null}
 				</>
 			) : null}
-			{shouldRender ? (
+			{shouldRender && props.calibrationStore ? (
 				<MarkupCalibrationLayer store={props.calibrationStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
 			) : null}
 			{shouldRender ? (

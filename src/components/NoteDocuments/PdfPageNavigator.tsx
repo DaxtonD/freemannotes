@@ -12,7 +12,8 @@ type Translate = (key: string) => string;
 export type PdfThumbnailCache = Map<number, string>;
 
 type PdfPageNavigatorProps = {
-	pdf: PDFDocumentProxy;
+	/** Null in the drawing editor: every sheet is a blank page, so there are no pictures to draw. */
+	pdf: PDFDocumentProxy | null;
 	/** Every sheet in reading order, blank pages added in the markup included (markupSheets.ts). */
 	sheets: readonly Sheet[];
 	/** Where you are, as a place in reading order (1-based). */
@@ -92,7 +93,7 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 
 	// One thumbnail at a time, so drawing them never competes much with the page you're reading.
 	const pumpQueue = React.useCallback(async (): Promise<void> => {
-		if (runningRef.current) return;
+		if (runningRef.current || !pdf) return;
 		runningRef.current = true;
 		try {
 			while (mountedRef.current && queueRef.current.length > 0) {

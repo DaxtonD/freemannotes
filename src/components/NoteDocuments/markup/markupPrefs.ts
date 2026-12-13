@@ -37,12 +37,17 @@ export type MarkupPrefs = {
 	commentColor: string;
 };
 
-const STORAGE_KEY = 'freemannotes.markupPrefs.v1';
+/** PDF markup, or the drawing editor: each remembers its own tools and colours on this device. */
+export type MarkupPrefsScope = 'documents' | 'drawings';
+const STORAGE_KEYS: Record<MarkupPrefsScope, string> = {
+	documents: 'freemannotes.markupPrefs.v1',
+	drawings: 'freemannotes.drawingPrefs.v1',
+};
 const TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'text', 'cloud', 'callout', 'move', 'stamp', 'symbol', 'comment', 'length', 'path', 'area'];
 const CLOUD_SHAPES: readonly CloudShape[] = ['rect', 'freeform'];
 const STAMP_PRESETS: readonly StampPreset[] = MARKUP_STAMPS.map((entry) => entry.preset);
 
-const DEFAULT_PREFS: MarkupPrefs = {
+const DOCUMENT_DEFAULT_PREFS: MarkupPrefs = {
 	// Select, not a drawing tool: opening markup for the first time (or on a device that
 	// hasn't saved a preference yet) should let you look around and pick things, not start
 	// inking on your first tap.
@@ -61,9 +66,19 @@ const DEFAULT_PREFS: MarkupPrefs = {
 	commentColor: MARKUP_PEN_COLORS[1],
 };
 
-function readPrefs(): MarkupPrefs {
+// A drawing opens with the pen out, in black ink: red is a markup colour, for writing on someone
+// else's print, and a blank page is yours.
+const DRAWING_DEFAULT_PREFS: MarkupPrefs = {
+	...DOCUMENT_DEFAULT_PREFS,
+	tool: 'pen',
+	penColor: '#111827',
+	textColor: '#111827',
+};
+
+function readPrefs(scope: MarkupPrefsScope): MarkupPrefs {
+	const DEFAULT_PREFS = scope === 'drawings' ? DRAWING_DEFAULT_PREFS : DOCUMENT_DEFAULT_PREFS;
 	try {
-		const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null') as Partial<MarkupPrefs> | null;
+		const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEYS[scope]) || 'null') as Partial<MarkupPrefs> | null;
 		if (!parsed || typeof parsed !== 'object') return DEFAULT_PREFS;
 		const pick = <T,>(value: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(value as T) ? (value as T) : fallback);
 		// Colours aren't held to the palettes any more: each row has a custom slot (markupCustomColor.ts).
@@ -89,19 +104,19 @@ function readPrefs(): MarkupPrefs {
 	}
 }
 
-export function useMarkupPrefs(): [MarkupPrefs, (patch: Partial<MarkupPrefs>) => void] {
-	const [prefs, setPrefs] = React.useState<MarkupPrefs>(readPrefs);
+export function useMarkupPrefs(scope: MarkupPrefsScope = 'documents'): [MarkupPrefs, (patch: Partial<MarkupPrefs>) => void] {
+	const [prefs, setPrefs] = React.useState<MarkupPrefs>(() => readPrefs(scope));
 	const update = React.useCallback((patch: Partial<MarkupPrefs>): void => {
 		setPrefs((current) => {
 			const next = { ...current, ...patch };
 			try {
-				window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+				window.localStorage.setItem(STORAGE_KEYS[scope], JSON.stringify(next));
 			} catch {
 				// Storage blocked: the choice still holds for this session.
 			}
 			return next;
 		});
-	}, []);
+	}, [scope]);
 	return [prefs, update];
 }
 

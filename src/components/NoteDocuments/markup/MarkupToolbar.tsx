@@ -209,7 +209,12 @@ type MarkupToolbarProps = {
 	onPaste: () => void;
 	onUndo: () => void;
 	onRedo: () => void;
-	onDone: () => void;
+	/** Leaves markup mode. Left out where the bar is always up (the drawing editor): no Done button. */
+	onDone?: () => void;
+	/** Only these tools, in the bar's usual order (the drawing editor's Simple mode). All of them if left out. */
+	tools?: readonly MarkupTool[];
+	/** Undo and redo live somewhere else on screen (the drawing editor floats them over the page). */
+	hideUndoRedo?: boolean;
 	/**
 	 * Layers: a chip naming the layer being drawn on, which opens the Layers tab (shown even when Base
 	 * is the only layer, so the tab is always one tap away), and "Move to layer" for a selection once
@@ -235,7 +240,12 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 	const lastInGroupRef = React.useRef<Record<string, MarkupTool>>({});
 	// Calibrating is part of measuring: its group is the measure group, showing Length.
 	const groupTool: MarkupTool = tool === 'calibrate' ? 'length' : tool;
-	const activeGroup = TOOL_GROUPS.find((group) => group.tools.includes(groupTool)) ?? TOOL_GROUPS[0];
+	const offered = props.tools;
+	const shownTools = React.useMemo(() => (offered ? TOOLS.filter((entry) => offered.includes(entry.tool)) : TOOLS), [offered]);
+	const shownGroups = React.useMemo(() => (offered
+		? TOOL_GROUPS.map((group) => ({ ...group, tools: group.tools.filter((entry) => offered.includes(entry)) })).filter((group) => group.tools.length > 0)
+		: TOOL_GROUPS), [offered]);
+	const activeGroup = shownGroups.find((group) => group.tools.includes(groupTool)) ?? shownGroups[0];
 	lastInGroupRef.current[activeGroup.id] = groupTool;
 	const [libraryOpen, setLibraryOpen] = React.useState(false);
 	React.useEffect(() => {
@@ -489,12 +499,12 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 		<div className={`${styles.bar}${bottom ? ` ${styles.barBottom}` : ''}`}>
 			<div className={styles.group}>
 				{isCoarsePointer
-					? TOOL_GROUPS.map((group) => {
+					? shownGroups.map((group) => {
 						const shown = group.tools.includes(tool) ? tool : lastInGroupRef.current[group.id] ?? group.tools[0];
 						const entry = toolEntry(shown);
 						return <React.Fragment key={group.id}>{toolButton(entry, group.id === activeGroup.id)}</React.Fragment>;
 					})
-					: TOOLS.map((entry) => toolButton(entry, entry.tool === groupTool))}
+					: shownTools.map((entry) => toolButton(entry, entry.tool === groupTool))}
 			</div>
 			{tool === 'select' && isCoarsePointer ? (
 				<>
@@ -552,19 +562,25 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 					<FontAwesomeIcon icon={faRotate} />
 				</button>
 			) : null}
-			<span className={styles.divider} aria-hidden="true" />
-			<div className={styles.group}>
-				<button type="button" className={styles.tool} onClick={props.onUndo} disabled={!props.canUndo} aria-label={t('documents.markupUndo')} title={label('documents.markupUndo', 'Ctrl+Z')}>
-					<FontAwesomeIcon icon={faRotateLeft} />
+			{!props.hideUndoRedo ? (
+				<>
+					<span className={styles.divider} aria-hidden="true" />
+					<div className={styles.group}>
+						<button type="button" className={styles.tool} onClick={props.onUndo} disabled={!props.canUndo} aria-label={t('documents.markupUndo')} title={label('documents.markupUndo', 'Ctrl+Z')}>
+							<FontAwesomeIcon icon={faRotateLeft} />
+						</button>
+						<button type="button" className={styles.tool} onClick={props.onRedo} disabled={!props.canRedo} aria-label={t('documents.markupRedo')} title={label('documents.markupRedo', 'Ctrl+Y')}>
+							<FontAwesomeIcon icon={faRotateRight} />
+						</button>
+					</div>
+				</>
+			) : null}
+			{props.onDone ? (
+				<button type="button" className={styles.done} onClick={props.onDone} aria-label={t('documents.markupDone')}>
+					<FontAwesomeIcon icon={faCheck} />
+					{!isCoarsePointer ? <span>{t('documents.markupDone')}</span> : null}
 				</button>
-				<button type="button" className={styles.tool} onClick={props.onRedo} disabled={!props.canRedo} aria-label={t('documents.markupRedo')} title={label('documents.markupRedo', 'Ctrl+Y')}>
-					<FontAwesomeIcon icon={faRotateRight} />
-				</button>
-			</div>
-			<button type="button" className={styles.done} onClick={props.onDone} aria-label={t('documents.markupDone')}>
-				<FontAwesomeIcon icon={faCheck} />
-				{!isCoarsePointer ? <span>{t('documents.markupDone')}</span> : null}
-			</button>
+			) : null}
 		</div>
 	);
 
