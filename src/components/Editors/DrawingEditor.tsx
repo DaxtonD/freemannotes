@@ -1,7 +1,7 @@
 import React, { useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowLeft, faBell, faEllipsisVertical, faPalette, faTag, faThumbtack, faUserPlus } from '@fortawesome/free-solid-svg-icons';
+import { faBell, faEllipsisVertical, faPalette, faTag, faThumbtack, faUserPlus } from '@fortawesome/free-solid-svg-icons';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { getDeviceId } from '../../core/deviceId';
@@ -19,6 +19,7 @@ import { NoteCardMoreMenu } from '../NoteCard/NoteCardMoreMenu';
 import { NoteColorPickerModal } from '../NoteCard/NoteColorPickerModal';
 import { NoteBannerPickerModal } from '../NoteCard/NoteBannerPickerModal';
 import { useDismissNoteMorph } from '../Motion/noteEditorMorph';
+import { hasDrawingContent } from '../NoteDocuments/markup/drawingPages';
 import { DrawingCanvas } from './drawing/DrawingCanvas';
 import editorStyles from './Editors.module.css';
 import styles from './drawing/DrawingEditor.module.css';
@@ -110,6 +111,17 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 		if (!readOnly) clearExcalidrawScene(props.doc);
 	}, [props.doc, readOnly]);
 
+	// Anything drawn yet? A new drawing's Done waits for it (or a title).
+	const markupsMap = useMemo(() => props.doc.getMap('markups'), [props.doc]);
+	const hasContent = useSyncExternalStore(
+		React.useCallback((onStoreChange: () => void) => {
+			markupsMap.observe(onStoreChange);
+			return () => markupsMap.unobserve(onStoreChange);
+		}, [markupsMap]),
+		() => hasDrawingContent(props.doc),
+		() => hasDrawingContent(props.doc),
+	);
+
 	const colorToken = useSyncExternalStore(
 		(onStoreChange) => {
 			const metadataObserver = (): void => onStoreChange();
@@ -152,14 +164,14 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 		setIsMoreMenuOpen(true);
 	};
 
-	// A new drawing has its own Save button, so the arrow is just Back there (it still keeps the drawing).
-	const primaryActionLabel = props.isPendingNew ? t('common.back') : t('common.done');
 	// The note's colour is the header's; the page has its own (the fill bucket's, DrawingCanvas).
+	// --note-editor-text is what the shared Cancel / Done buttons draw their words in.
 	const headerStyle: React.CSSProperties | undefined = resolvedNoteColor ? {
 		background: resolvedNoteColor.cardBackground,
 		color: resolvedNoteColor.textColor,
 		borderColor: resolvedNoteColor.borderColor,
-	} : undefined;
+		'--note-editor-text': resolvedNoteColor.textColor,
+	} as React.CSSProperties : undefined;
 
 	const iconButton = (label: string, icon: typeof faBell, onClick: (() => void) | undefined, extra?: { pressed?: boolean; desktopOnly?: boolean }): React.JSX.Element => (
 		<button
@@ -182,16 +194,6 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 				className={`${editorStyles.fullscreenEditor} ${styles.editor}`}
 			>
 				<header className={styles.header} style={headerStyle}>
-					{/* Back saves: a new drawing is kept (App drops it if nothing was drawn), an open one just closes. */}
-					<button
-						type="button"
-						className={styles.iconButton}
-						onClick={props.onSave}
-						aria-label={primaryActionLabel}
-						title={isCoarsePointer ? undefined : primaryActionLabel}
-					>
-						<FontAwesomeIcon icon={faArrowLeft} />
-					</button>
 					<input
 						type="text"
 						className={`${editorStyles.editorTitleInput} ${styles.title}`}
@@ -200,17 +202,25 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 						readOnly={readOnly}
 						onChange={(event) => setYTextValue(titleYText, event.target.value)}
 					/>
-					{/* A new drawing says Save out loud: Back saves too, but nobody reads an arrow as Save. */}
-					{props.isPendingNew ? (
-						<>
-							<button type="button" className={styles.textButton} onClick={props.onClose}>
+					{/* Cancel and Done, the same buttons as every note editor (NoteEditor's renderEditorActions):
+					    a new drawing can be cancelled (App throws it away) and offers Done once it has a title or
+					    anything drawn, which is App's own keep-or-drop rule. An open drawing saves as you go. */}
+					<div className={editorStyles.editorActions}>
+						{props.isPendingNew ? (
+							<button type="button" className={editorStyles.editorActionButton} onClick={props.onClose}>
 								{t('common.cancel')}
 							</button>
-							<button type="button" className={`${styles.textButton} ${styles.primaryButton}`} onClick={props.onSave}>
-								{t('common.save')}
+						) : null}
+						{!props.isPendingNew || title.trim().length > 0 || hasContent ? (
+							<button
+								type="button"
+								className={`${editorStyles.editorActionButton} ${editorStyles.editorActionButtonPrimary}`}
+								onClick={props.onSave}
+							>
+								{t('common.done')}
 							</button>
-						</>
-					) : null}
+						) : null}
+					</div>
 					{!isCoarsePointer ? <span className={styles.divider} aria-hidden="true" /> : null}
 					{iconButton(isPinned ? t('noteMenu.unpinNote') : t('noteMenu.pinNote'), faThumbtack, props.onTogglePin, { pressed: isPinned, desktopOnly: true })}
 					{iconButton(t('noteMenu.addReminder'), faBell, props.onAddReminder, { desktopOnly: true })}

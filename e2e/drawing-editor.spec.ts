@@ -40,13 +40,17 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 	const title = `[e2e] drawing ${stamp}`;
 	const canvas = page.locator(CANVAS);
 
-	await test.step('open a new drawing: a white page, the pen picked', async () => {
+	await test.step('open a new drawing: a white page, the pen picked, Cancel but no Done yet', async () => {
 		await page.locator('.top-actions-cluster').hover();
 		await page.getByRole('button', { name: 'Add a new drawing' }).click();
 		await expect(page.locator(EDITOR_OPEN)).toBeVisible();
 		await expect(canvas.locator('[data-pdf-page]')).toHaveCount(1);
 		await expect(canvas.getByRole('button', { name: 'Pen', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
+		// Nothing to keep yet: Cancel, and no Done until there's a title or a stroke.
+		await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Done', exact: true })).toHaveCount(0);
 		await page.locator('[class*="editorTitleInput"]').fill(title);
+		await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
 	});
 
 	const firstSheet = canvas.locator('[data-pdf-page]').first();
@@ -131,10 +135,10 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await canvas.getByRole('button', { name: 'Close pages' }).click();
 	});
 
-	await test.step('save from the Save button: the drawing is kept, and reopening it shows the stroke and the page colour', async () => {
-		// A new drawing says Save in words, beside Cancel (the arrow is Back).
+	await test.step('Done keeps it, and reopening it shows the stroke and the page colour', async () => {
+		// A new drawing has Cancel and, once something's drawn, Done: the same words as every note editor.
 		await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
-		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await page.getByRole('button', { name: 'Done', exact: true }).click();
 		await expect(page.locator(EDITOR_OPEN)).toHaveCount(0);
 		const card = page.locator('[class*="_card_"]').filter({ hasText: title });
 		await expect(card).toBeVisible({ timeout: 30_000 });

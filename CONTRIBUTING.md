@@ -1262,6 +1262,25 @@ its header before changing it. The rules that matter:
   grows from the centre. An editor that doesn't take part (drawings) must call `useDismissNoteMorph`,
   or a surface could be left on screen.
 
+### Closing a note: Cancel and Done
+
+Every editor closes the same way, in words, never icons (a ✕ and a floppy disk until 2026-12-14).
+Add a new editor and it follows these rules:
+
+- **A new note** shows **Cancel**, which throws it away (`finalizePendingNewNote(…, 'cancel')`), and
+  **Done** only once it has something App would keep. In NoteEditor that's `canSavePendingNew`; in
+  the drawing editor it's a title or anything drawn, App's own keep-or-drop rule.
+- **An open note** saves as you go, so it only shows **Done**. No Save button, ever.
+- **Where:** on a phone, bottom right in the dock (a drawing's go top right in its header, because
+  its bottom edge is the tool bar). On a desktop, at the right of the title row.
+- **One set of styles:** `.editorActions` / `.editorActionButton` / `.editorActionButtonPrimary` in
+  `Editors.module.css`, used by NoteEditor (`renderEditorActions`) and DrawingEditor alike. Done
+  is the filled one.
+- The e2e suite finds them as `[class*="editorActions"] button`: `.first()` is Cancel on a new note,
+  `.last()` is always Done. Their words are translated, so tests don't key on them.
+- A 360px phone only just fits five dock buttons plus Cancel and Done. The narrow-phone block at the
+  end of `Editors.module.css` tightens the spacing. Adding a sixth dock button needs a re-measure.
+
 ## Notifications, the Inbox and the Bell
 
 There are three places a user can be told something, and each one has exactly one job. An event that lands in two of them reads as duplicate notifications, which is the bug this split exists to prevent.

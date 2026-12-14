@@ -11,7 +11,7 @@ import { expect } from './fixtures';
 const EDITOR_OPEN = '.test-harness-root.editor-open';
 const EDITOR_TITLE = '[class*="editorTitleInput"]';
 const EDITOR_BODY = '.tiptap.ProseMirror';
-const EDITOR_SAVE = '[class*="bottomDockRightActions"] button';
+const EDITOR_SAVE = '[class*="editorActions"] button';
 
 /**
  * A real PDF of `pages` Letter pages, with a correct cross-reference table. `outline` gives it its

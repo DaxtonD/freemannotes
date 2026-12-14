@@ -327,36 +327,68 @@
 	gap: 10px;
 }
 
-.editorTopBar {
+/* The title, and on a desktop Cancel / Done beside it (NoteEditor's renderEditorActions). The
+   title takes what's left and wraps under its own width, never under the buttons. */
+.titleRow {
 	display: flex;
-	justify-content: flex-end;
-	align-items: center;
-	gap: 8px;
+	align-items: flex-start;
+	gap: 10px;
+	min-width: 0;
 }
 
-@media (pointer: coarse) {
-	/* Mobile checklist editor: reclaim space by removing the top-right close X. */
-	.editorTopBar {
-		display: none;
+.titleRow > .editorTitleInput {
+	flex: 1 1 auto;
+	min-width: 0;
+	width: auto;
+}
+
+/* Cancel and Done: words, not icons, in every editor (the drawing editor uses these too). Done is
+   the filled one; Cancel only ever appears on a new note. */
+.editorActions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 0 0 auto;
+}
+
+.editorActionButton {
+	flex: 0 0 auto;
+	height: 36px;
+	padding: 0 14px;
+	border-radius: 999px;
+	border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+	background: transparent;
+	color: var(--note-editor-text, var(--color-text));
+	font: inherit;
+	font-weight: 700;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.editorActionButtonPrimary {
+	border-color: var(--color-accent);
+	background: var(--color-accent);
+	color: var(--color-on-accent, #fff);
+}
+
+@media (pointer: fine) {
+	.editorActionButton:not(.editorActionButtonPrimary):hover {
+		background: color-mix(in srgb, currentColor 10%, transparent);
+	}
+
+	.editorActionButtonPrimary:hover {
+		filter: brightness(1.08);
 	}
 }
 
-.closeIconButton {
-	border: 0;
-	font-size: 22px;
-	line-height: 1;
-	padding: 0;
-	width: 32px;
-	height: 32px;
-	border-radius: 50%;
-	cursor: pointer;
-	background: transparent;
-	color: var(--note-editor-text, var(--color-text));
-}
-
-.closeIconButton:hover,
-.closeIconButton:focus-visible {
-	background: color-mix(in srgb, var(--note-editor-header, var(--color-surface-2)) 86%, transparent);
+@media (pointer: coarse) {
+	/* In the phone dock, beside the reminder / collaborator / image buttons and Attachments. */
+	.editorActionButton {
+		height: 34px;
+		padding: 0 12px;
+		font-size: 14px;
+	}
 }
 
 .noteNavBar {
@@ -4043,4 +4075,37 @@ Drag ghost:
 
 .mentionScrollHighlight {
 	animation: mentionScrollHighlightPulse 1s cubic-bezier(0.2, 0, 0.8, 1) forwards;
+}
+
+/* A narrow phone (360px is common on Android): five dock buttons plus Cancel and Done measured about
+   15px too wide, and Cancel slid over the image button. Tighter spacing here gets it to ~350px.
+   Last in the file on purpose, so it outranks the phone dock rules above. */
+@media (pointer: coarse) and (max-width: 389px) {
+	.bottomDock {
+		gap: 6px;
+		padding-left: 6px;
+		padding-right: 6px;
+	}
+
+	.bottomDockLeft {
+		gap: 4px;
+		padding-right: 0;
+	}
+
+	.bottomDockButton,
+	.bottomDockButtonCompact {
+		width: 36px;
+	}
+
+	.bottomDockRightActions {
+		margin-left: 0;
+	}
+
+	.editorActions {
+		gap: 6px;
+	}
+
+	.editorActionButton {
+		padding: 0 10px;
+	}
 }

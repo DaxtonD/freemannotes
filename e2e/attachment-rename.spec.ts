@@ -1,6 +1,6 @@
 import { test, expect } from './support/fixtures';
 import type { Page } from '@playwright/test';
-import { loginReusingSession } from './support/app';
+import { ensureWritableWorkspace, loginReusingSession } from './support/app';
 
 /**
  * Renaming an attached document and an attached image, then finding each by its new name.
@@ -25,7 +25,7 @@ const EDITOR_OPEN = '.test-harness-root.editor-open';
 const EDITOR_TITLE = '[class*="editorTitleInput"]';
 const EDITOR_BODY = '.tiptap.ProseMirror';
 /** New note: discard (X) then save; the last one is save (or close, on a saved note). See note-persistence.spec.ts. */
-const EDITOR_SAVE = '[class*="bottomDockRightActions"] button';
+const EDITOR_SAVE = '[class*="editorActions"] button';
 /** A 1x1 PNG: the smallest thing the server's image pipeline will accept. */
 const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
@@ -130,6 +130,7 @@ async function renameVia(page: Page, buttonName: string, newName: string): Promi
 test('rename an attached document and image, and find them by their new names', async ({ page }) => {
 	test.setTimeout(300_000);
 	await loginReusingSession(page);
+	await ensureWritableWorkspace(page);
 	const stamp = Date.now().toString(36);
 	const title = `[e2e] rename ${stamp}`;
 	const documentFile = `minutes-${stamp}.txt`;
@@ -204,6 +205,7 @@ test('rename an attached document and image, and find them by their new names', 
 test('a PDF open in the viewer takes a rename made elsewhere, without reloading', async ({ page }) => {
 	test.setTimeout(300_000);
 	await loginReusingSession(page);
+	await ensureWritableWorkspace(page);
 	const stamp = Date.now().toString(36);
 	const originalName = `document-${stamp}.pdf`;
 	const newName = `wiringplan-${stamp}`;

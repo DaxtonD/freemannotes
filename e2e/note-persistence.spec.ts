@@ -1,5 +1,5 @@
 import { test, expect } from './support/fixtures';
-import { login, waitForSplashToClear, dismissPwaInstallPromptIfPresent } from './support/app';
+import { ensureWritableWorkspace, login, waitForSplashToClear, dismissPwaInstallPromptIfPresent } from './support/app';
 
 /**
  * Journey 3: a note you type actually survives.
@@ -35,22 +35,23 @@ const EDITOR_OPEN = '.test-harness-root.editor-open';
 const EDITOR_TITLE = '[class*="editorTitleInput"]';
 const EDITOR_BODY = '.tiptap.ProseMirror';
 /**
- * The editor's bottom dock, right-hand side. For a new note this holds two
- * buttons — discard (✕) then save (floppy) — and for an existing note just the
- * one. They share the SAME CSS-module class (`bottomDockClose`, for both, which is
- * a slightly unfortunate name) and are distinguishable only by `aria-label`, which
- * is translated and therefore off-limits as a selector here.
+ * The editor's Cancel / Done group (`editorActions`): on the title row on a
+ * desktop, bottom right in the dock on a phone. For a new note it holds Cancel
+ * then Done (Done only once something's been typed), and for an existing note
+ * just Done. Their words are translated, and therefore off-limits as a selector
+ * here.
  *
- * So we take the last button in the group: that is save in both cases. Picking by
+ * So we take the last button in the group: that is Done in both cases. Picking by
  * position feels fragile until you consider the alternative, which is keying on the
  * English word "Save" and breaking the first time someone runs with a Spanish
  * locale.
  */
-const EDITOR_SAVE = '[class*="bottomDockRightActions"] button';
+const EDITOR_SAVE = '[class*="editorActions"] button';
 
 test.describe('note persistence', () => {
 	test('a typed note survives closing the editor and reloading', async ({ page }) => {
 		await login(page);
+		await ensureWritableWorkspace(page);
 
 		const title = uniqueTitle();
 		const body = `written by the e2e suite at ${Date.now()}`;

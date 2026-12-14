@@ -1,6 +1,6 @@
 import { test, expect } from './support/fixtures';
 import type { Locator, Page } from '@playwright/test';
-import { loginReusingSession } from './support/app';
+import { ensureWritableWorkspace, loginReusingSession } from './support/app';
 
 /**
  * Highlight colours in the note editor: the preset swatches, and the custom picker behind the
@@ -17,7 +17,7 @@ import { loginReusingSession } from './support/app';
 const EDITOR_OPEN = '.test-harness-root.editor-open';
 const EDITOR_BODY = '.tiptap.ProseMirror';
 /** New note: discard (X) then save; see note-persistence.spec.ts for why by position. */
-const EDITOR_DOCK_BUTTONS = '[class*="bottomDockRightActions"] button';
+const EDITOR_DOCK_BUTTONS = '[class*="editorActions"] button';
 
 async function openNoteWithSelectedText(page: Page, text: string): Promise<Locator> {
 	await page.locator('.top-action-primary').click();
@@ -63,6 +63,7 @@ test.describe('highlight colours', () => {
 
 	test('a preset highlight carries its own readable text colour', async ({ page }) => {
 		await loginReusingSession(page);
+		await ensureWritableWorkspace(page);
 		const body = await openNoteWithSelectedText(page, 'preset highlight text');
 		await openHighlightMenu(page);
 		await page.getByRole('button', { name: 'Yellow highlight' }).click();
@@ -77,6 +78,7 @@ test.describe('highlight colours', () => {
 
 	test('a custom colour from the picker applies exactly, reads, and is offered again next time', async ({ page }) => {
 		await loginReusingSession(page);
+		await ensureWritableWorkspace(page);
 		const body = await openNoteWithSelectedText(page, 'custom highlight text');
 		await openHighlightMenu(page);
 		await page.getByRole('button', { name: 'Custom color' }).click();
@@ -110,6 +112,7 @@ test.describe('highlight colours', () => {
 
 	test('typing a hex value and pressing Enter highlights the text that was selected', async ({ page }) => {
 		await loginReusingSession(page);
+		await ensureWritableWorkspace(page);
 		const body = await openNoteWithSelectedText(page, 'typed hex highlight');
 		await openHighlightMenu(page);
 		await page.getByRole('button', { name: 'Custom color' }).click();

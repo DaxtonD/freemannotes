@@ -3588,6 +3588,29 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		runCloseTimeUrlAutoLink();
 		void props.onSavePendingNew?.();
 	}, [finalizeRichHeadingWritingState, pruneEmptyChecklistRows, props, runCloseTimeUrlAutoLink]);
+	// Cancel and Done, in words, the same in every editor, drawings included (Dax, 2026-12-14: the
+	// old X and floppy-disk icons go). A new note can be cancelled (App throws it away), and offers
+	// Done once it has something worth keeping. An open note saves as you type, so it only needs
+	// Done. Phones put them bottom right in the dock; desktops on the title row.
+	const showDone = !props.isPendingNew || (canSavePendingNew && Boolean(props.onSavePendingNew));
+	const renderEditorActions = (): React.JSX.Element => (
+		<div className={styles.editorActions}>
+			{props.isPendingNew ? (
+				<button type="button" className={styles.editorActionButton} onClick={handleClose}>
+					{t('common.cancel')}
+				</button>
+			) : null}
+			{showDone ? (
+				<button
+					type="button"
+					className={`${styles.editorActionButton} ${styles.editorActionButtonPrimary}`}
+					onClick={props.isPendingNew ? handleSavePendingNew : handleClose}
+				>
+					{t('common.done')}
+				</button>
+			) : null}
+		</div>
+	);
 	React.useLayoutEffect(() => {
 		resizeTitleField();
 	}, [resizeTitleField, title]);
@@ -3702,11 +3725,6 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 					style={editorShellStyle}
 					onClick={(event) => event.stopPropagation()}
 				>
-					<header className={styles.editorTopBar}>
-						<button type="button" className={styles.closeIconButton} onClick={handleClose} aria-label={t('common.close')}>
-							✕
-						</button>
-					</header>
 					{type === 'checklist' ? (
 						// key={props.noteId}: this component isn't remounted on note switch
 						// (NoteEditor itself persists across notes) — forcing a fresh
@@ -3716,14 +3734,17 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 						// mountTimeRef comment).
 						<ChecklistProgressBar key={props.noteId} completed={completedItems.length} total={activeItems.length + completedItems.length} />
 					) : null}
-					<input
-						type="text"
-						className={styles.editorTitleInput}
-						ref={titleFieldRef}
-						value={title}
-						placeholder={t('editors.titlePlaceholder')}
-						readOnly
-					/>
+					<div className={styles.titleRow}>
+						<input
+							type="text"
+							className={styles.editorTitleInput}
+							ref={titleFieldRef}
+							value={title}
+							placeholder={t('editors.titlePlaceholder')}
+							readOnly
+						/>
+						{!isCoarsePointer ? renderEditorActions() : null}
+					</div>
 					{type === 'text' && richContentFragment ? (
 						<div className={styles.fullBodyFieldContainer}>
 							<RichTextEditor
@@ -3877,9 +3898,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 									{t('editors.mediaDockLabel')}
 								</button>
 							</div>
-							<button type="button" className={styles.bottomDockClose} onClick={handleClose} aria-label={t('common.close')} title={t('common.close')}>
-								<FontAwesomeIcon icon={byPrefixAndName.far.xmark} />
-							</button>
+							{isCoarsePointer ? <div className={styles.bottomDockRightActions}>{renderEditorActions()}</div> : null}
 						</nav>
 					</div>}
 				</section>
@@ -4080,6 +4099,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 					// See the other ChecklistProgressBar mount above for why key={props.noteId} is here.
 					<ChecklistProgressBar key={props.noteId} completed={completedItems.length} total={activeItems.length + completedItems.length} />
 				) : null}
+				<div className={styles.titleRow}>
 				{type === 'checklist' ? (
 					<textarea
 						name="note-title"
@@ -4134,6 +4154,8 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 						placeholder={t('editors.titlePlaceholder')}
 					/>
 				)}
+				{!isCoarsePointer ? renderEditorActions() : null}
+				</div>
 
 					{quickCreateCollectionOption ? (
 						<label className={styles.quickCreateCollectionOption}>
@@ -4615,34 +4637,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 								{t('editors.mediaDockLabel')}
 							</button>
 						</div>
-						<div className={styles.bottomDockRightActions}>
-							{props.isPendingNew ? (
-								<button type="button" className={styles.bottomDockClose} onClick={handleClose} aria-label={t('common.close')} title={t('common.close')}>
-									<FontAwesomeIcon icon={byPrefixAndName.far.xmark} />
-								</button>
-							) : null}
-							{props.isPendingNew && canSavePendingNew && props.onSavePendingNew ? (
-								<button
-									type="button"
-									className={styles.bottomDockClose}
-									onClick={handleSavePendingNew}
-									aria-label={t('common.save')}
-									title={t('common.save')}
-								>
-									<FontAwesomeIcon icon={byPrefixAndName.fas['floppy-disk']} />
-								</button>
-							) : !props.isPendingNew ? (
-								<button
-									type="button"
-									className={styles.bottomDockClose}
-									onClick={handleClose}
-									aria-label={t('common.save')}
-									title={t('common.save')}
-								>
-									<FontAwesomeIcon icon={byPrefixAndName.fas['floppy-disk']} />
-								</button>
-							) : null}
-						</div>
+						{isCoarsePointer ? <div className={styles.bottomDockRightActions}>{renderEditorActions()}</div> : null}
 					</nav>
 				</div>}
 				<div

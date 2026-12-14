@@ -1,6 +1,6 @@
 import { test, expect } from './support/fixtures';
 import type { Page } from '@playwright/test';
-import { loginReusingSession } from './support/app';
+import { ensureWritableWorkspace, loginReusingSession } from './support/app';
 
 /**
  * Markdown shortcuts in the note editor: typing the markdown for something turns it into that
@@ -16,7 +16,7 @@ import { loginReusingSession } from './support/app';
 const EDITOR_OPEN = '.test-harness-root.editor-open';
 const EDITOR_BODY = '.tiptap.ProseMirror';
 /** New note: discard (X) then save; see note-persistence.spec.ts for why by position. */
-const EDITOR_DOCK_BUTTONS = '[class*="bottomDockRightActions"] button';
+const EDITOR_DOCK_BUTTONS = '[class*="editorActions"] button';
 
 async function openNewNote(page: Page): Promise<void> {
 	await page.locator('.top-action-primary').click();
@@ -70,6 +70,7 @@ test.describe('markdown shortcuts while typing', () => {
 
 	test('block shortcuts turn into their blocks', async ({ page }) => {
 		await loginReusingSession(page);
+		await ensureWritableWorkspace(page);
 		await openNewNote(page);
 		const body = page.locator(EDITOR_BODY).first();
 		for (const testCase of BLOCK_CASES) {
@@ -92,6 +93,7 @@ test.describe('markdown shortcuts while typing', () => {
 
 	test('inline shortcuts turn into their formatting', async ({ page }) => {
 		await loginReusingSession(page);
+		await ensureWritableWorkspace(page);
 		await openNewNote(page);
 		const body = page.locator(EDITOR_BODY).first();
 		for (const testCase of INLINE_CASES) {
@@ -108,6 +110,7 @@ test.describe('markdown shortcuts while typing', () => {
 test.describe('pasting markdown', () => {
 	test('raw markdown pasted from anywhere arrives formatted', async ({ page }) => {
 		await loginReusingSession(page);
+		await ensureWritableWorkspace(page);
 		await openNewNote(page);
 		const body = page.locator(EDITOR_BODY).first();
 		// A real paste event carrying only plain text, which is what copying markdown out of a

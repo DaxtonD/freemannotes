@@ -1,5 +1,5 @@
-/* The drawing editor's frame: the header with the title and the note's actions. The page area is
-   DrawingCanvas.module.css. */
+/* The drawing editor's frame: the header with the title, Cancel / Done (Editors.module.css's
+   shared .editorAction* buttons) and the note's actions. The page area is DrawingCanvas.module.css. */
 
 /* section.: one notch above Editors.module.css's .fullscreenEditor, whatever order they load in. */
 section.editor {
@@ -30,7 +30,8 @@ section.editor {
 	flex: 1 1 auto;
 	min-width: 0;
 	min-height: 0;
-	margin: 0 4px;
+	/* First thing in the bar now there's no back arrow; Cancel / Done are on the right. */
+	margin: 0 4px 0 8px;
 	padding: 0;
 	font-size: 1.05rem;
 	color: inherit;
@@ -60,26 +61,6 @@ section.editor {
 
 .iconButton[aria-pressed='true'] {
 	color: var(--color-accent);
-}
-
-.textButton {
-	flex: 0 0 auto;
-	height: 36px;
-	padding: 0 12px;
-	border-radius: 999px;
-	border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	font-weight: 700;
-	cursor: pointer;
-}
-
-/* Save on a new drawing: the one thing the header is asking you to do, so it's the filled one. */
-.primaryButton {
-	border-color: var(--color-accent);
-	background: var(--color-accent);
-	color: var(--color-on-accent, #fff);
 }
 
 .divider {
