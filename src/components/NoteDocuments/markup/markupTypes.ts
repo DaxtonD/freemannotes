@@ -55,15 +55,23 @@ type MarkupBase = {
 /** Who made a callout or stamp. The name is a snapshot, so it still reads right if they leave. */
 export type MarkupAuthor = { id: string; name: string };
 
+/**
+ * A line's style other than solid. Absent is solid, and so is anything this app doesn't know:
+ * like layerId it's deliberately NOT checked by isMarkup (read it through markupDash), so a bad
+ * value can never make a markup vanish, and apps from before line styles simply draw it solid.
+ */
+export type LineStyle = 'dashed' | 'dotted';
+
 export type InkMarkup = MarkupBase & {
 	kind: 'ink';
 	/** Flat [x0, y0, x1, y1, …] in page units. */
 	points: number[];
 	highlighter?: boolean;
+	dash?: LineStyle;
 };
 
 /** Lines, arrows, and move markers (a dashed arrow from where a thing is to where it goes). */
-export type SegmentMarkup = MarkupBase & { kind: 'line' | 'arrow' | 'move'; x1: number; y1: number; x2: number; y2: number };
+export type SegmentMarkup = MarkupBase & { kind: 'line' | 'arrow' | 'move'; x1: number; y1: number; x2: number; y2: number; dash?: LineStyle };
 
 export type BoxMarkup = MarkupBase & {
 	kind: 'rect' | 'ellipse';
@@ -81,6 +89,7 @@ export type BoxMarkup = MarkupBase & {
 	 * box, exactly like a symbol's). Absent is upright. Apps from before rotation draw it upright.
 	 */
 	rotation?: number;
+	dash?: LineStyle;
 };
 
 /** A revision cloud: a closed outline (four corners for a rectangle cloud) drawn with scallops. */
@@ -374,6 +383,29 @@ export function markupRotation(markup: Markup): number {
 export function markupFill(markup: Markup): string | null {
 	if (markup.kind !== 'rect' && markup.kind !== 'ellipse') return null;
 	return typeof markup.fill === 'string' && /^#[0-9a-f]{6}$/i.test(markup.fill) ? markup.fill : null;
+}
+
+/** The kinds a line style applies to: pen strokes, lines, arrows, rectangles and ellipses. */
+export function isDashableKind(kind: string): kind is 'ink' | 'line' | 'arrow' | 'rect' | 'ellipse' {
+	return kind === 'ink' || kind === 'line' || kind === 'arrow' || kind === 'rect' || kind === 'ellipse';
+}
+
+/** Its line style, or null for solid (and for anything that has none: highlighter, clouds, symbols…). */
+export function markupDash(markup: Markup): LineStyle | null {
+	if (!isDashableKind(markup.kind) || (markup.kind === 'ink' && markup.highlighter)) return null;
+	const dash = (markup as { dash?: unknown }).dash;
+	return dash === 'dashed' || dash === 'dotted' ? dash : null;
+}
+
+/**
+ * The dash pattern for a line style at a stroke width, in page units, for the page, the thumbnail
+ * and the PDF alike. Caps are round, which adds half a width to each end of every dash: dashed
+ * reads as 4w on, 2w off, and dotted's zero-length dashes become round dots a width across.
+ */
+export function lineDashArray(style: LineStyle | null, width: number): number[] | null {
+	if (style === 'dashed') return [width * 3, width * 3];
+	if (style === 'dotted') return [0, width * 2.5];
+	return null;
 }
 
 export function isMarkup(value: unknown): value is Markup {

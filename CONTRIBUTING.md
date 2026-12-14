@@ -1356,7 +1356,7 @@ retired in 2026-12; the plan and its decisions live in the gitignored `drawings-
 
 ### What drawings added to the shared markup engine
 
-All three reach PDF markup too, since it's the same engine. Older apps ignore the new fields rather
+All of these reach PDF markup too, since it's the same engine. Older apps ignore the new fields rather
 than dropping the markup, with the one exception noted under rotation.
 
 - **Fill** (`BoxMarkup.fill`, read through `markupFill()`): rectangles and ellipses only. A filled
@@ -1377,6 +1377,13 @@ than dropping the markup, with the one exception noted under rotation.
     `withHeightKeepingTopLeft`, or the box jumps sideways the moment typing stops.
   - **Symbols:** apps from before free rotation only accept 0/90/180/270 and leave out a symbol at
     any other angle until they update.
+
+- **Line styles** (`dash?: 'dashed' | 'dotted'` on ink, line, arrow, rect and ellipse; read through
+  `markupDash()`, which also says no for the highlighter). Like `layerId` it is deliberately not
+  checked by `isMarkup`: an unknown value reads as solid instead of dropping the markup.
+  `lineDashArray(style, width)` is the one pattern the page, the thumbnail, the tool bar's icons
+  and the PDF export all use; round caps make the zero-length "dots" of dotted. The choice is
+  `lineDash` in the prefs, offered by `isDashableTool`.
 
 One thing is drawings-only:
 

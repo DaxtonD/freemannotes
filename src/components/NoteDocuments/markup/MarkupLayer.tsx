@@ -33,6 +33,8 @@ import type { CircuitColors } from './markupTypes';
 import {
 	HIGHLIGHTER_OPACITY,
 	isRotatable,
+	lineDashArray,
+	markupDash,
 	markupFill,
 	markupRotation,
 	stampDefinition,
@@ -119,12 +121,16 @@ function StampShape(props: { markup: StampMarkup; hideMainText?: boolean }): Rea
 export function MarkupShape(props: { markup: Markup; measure?: MeasureContext }): React.JSX.Element | null {
 	const { markup } = props;
 	if (markup.kind === 'text') return null;
+	// Dashed or dotted (markupDash: only the kinds that take a line style ever get one). Arrow heads
+	// are drawn on their own and stay solid.
+	const dashArray = lineDashArray(markupDash(markup), markup.width);
 	const stroke = {
 		stroke: markup.color,
 		strokeWidth: markup.width,
 		fill: 'none',
 		strokeLinecap: 'round' as const,
 		strokeLinejoin: 'round' as const,
+		...(dashArray ? { strokeDasharray: dashArray.join(' ') } : {}),
 	};
 	switch (markup.kind) {
 		case 'ink':

@@ -1,7 +1,7 @@
 import { calloutStrokeWidth, roundUnit } from './markupGeometry';
 import { isFillableKind, styleForTool, type MarkupPrefs } from './markupPrefs';
 import type { MarkupStyleControls, MarkupStylePatch } from './MarkupToolbar';
-import { markupFill, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
+import { isDashableKind, markupDash, markupFill, type LineStyle, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
 
 // The toolbar's colour and size controls: what they show, and what changing them changes. The
 // selected markup when using Select, the note or callout being typed when using Text or Callout,
@@ -28,11 +28,13 @@ export function markupStyleControls(args: {
 			} else if (selectedMarkup.kind === 'stamp' || selectedMarkup.kind === 'symbol' || selectedMarkup.kind === 'strut' || selectedMarkup.kind === 'comment') {
 				styleControls = { family: 'colors', color: selectedMarkup.color, size: 0 };
 			} else {
+				const isHighlight = selectedMarkup.kind === 'ink' && selectedMarkup.highlighter;
 				styleControls = {
-					family: selectedMarkup.kind === 'ink' && selectedMarkup.highlighter ? 'highlighter' : 'pen',
+					family: isHighlight ? 'highlighter' : 'pen',
 					color: selectedMarkup.color,
 					size: selectedMarkup.width,
 					...(isFillableKind(selectedMarkup.kind) ? { fill: markupFill(selectedMarkup) } : {}),
+					...(isDashableKind(selectedMarkup.kind) && !isHighlight ? { dash: markupDash(selectedMarkup) } : {}),
 				};
 			}
 		}
@@ -54,6 +56,7 @@ export function markupStyleControls(args: {
 			color: toolStyle.color,
 			size: toolStyle.width,
 			...(toolStyle.fill !== undefined ? { fill: toolStyle.fill } : {}),
+			...(toolStyle.dash !== undefined ? { dash: toolStyle.dash } : {}),
 		};
 	}
 	return styleControls;
@@ -78,6 +81,12 @@ export function changeMarkupStyle(patch: MarkupStylePatch, args: {
 			// No fill is no field at all, the same as a box drawn before fill existed.
 			if (patch.fill) next.fill = patch.fill;
 			else delete next.fill;
+		}
+		if (patch.dash !== undefined && isDashableKind(next.kind) && markupDash(selectedMarkup) !== patch.dash) {
+			// Solid is no field at all, like a line drawn before line styles.
+			const styled = next as Markup & { dash?: LineStyle };
+			if (patch.dash) styled.dash = patch.dash;
+			else delete styled.dash;
 		}
 		if (patch.size !== undefined) {
 			if ((next.kind === 'text' || next.kind === 'callout') && (selectedMarkup.kind === 'text' || selectedMarkup.kind === 'callout')) {
@@ -139,5 +148,6 @@ export function changeMarkupStyle(patch: MarkupStylePatch, args: {
 		...(patch.color ? { penColor: patch.color } : {}),
 		...(patch.size !== undefined ? { penWidth: patch.size } : {}),
 		...(patch.fill !== undefined ? { boxFill: patch.fill } : {}),
+		...(patch.dash !== undefined ? { lineDash: patch.dash } : {}),
 	});
 }

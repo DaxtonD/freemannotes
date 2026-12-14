@@ -40,6 +40,7 @@ import {
 	type CommentMarkup,
 	type Markup,
 	type MarkupAuthor,
+	type LineStyle,
 	type MeasureMarkup,
 	type MarkupTool,
 	type PageScale,
@@ -129,6 +130,8 @@ type Stroke = {
 	width: number;
 	/** Rectangles and ellipses: what they're filled with (null: outline only). */
 	fill: string | null;
+	/** Pen, line, arrow, rectangle and ellipse: dashed or dotted (null: solid). */
+	dash: LineStyle | null;
 	fontSize: number;
 	cloudShape: CloudShape;
 	startX: number;
@@ -222,7 +225,7 @@ type UseMarkupDrawingOptions = {
 	/** null = markup mode off: nothing here listens. */
 	tool: MarkupTool | null;
 	/** fill: rectangles and ellipses only (styleForTool). */
-	style: { color: string; width: number; fill?: string | null };
+	style: { color: string; width: number; fill?: string | null; dash?: LineStyle | null };
 	textStyle: { color: string; fontSize: number };
 	cloudShape: CloudShape;
 	stamp: MarkupStampChoice;
@@ -345,17 +348,19 @@ function placeCallout(stroke: Stroke, id: string, author: MarkupAuthor | null): 
 function buildMarkup(stroke: Stroke, id: string, final: boolean, author: MarkupAuthor | null): Markup {
 	const now = Date.now();
 	const base = { id, page: stroke.page, color: stroke.color, width: stroke.width, createdAt: now, updatedAt: now };
+	// Solid is no field at all, the same as a line drawn before line styles existed.
+	const dash = stroke.dash ? { dash: stroke.dash } : {};
 	switch (stroke.tool) {
 		case 'line':
 		case 'arrow':
 		case 'move': {
 			const end = stroke.shift ? snapSegmentEnd(stroke.startX, stroke.startY, stroke.lastX, stroke.lastY) : { x: stroke.lastX, y: stroke.lastY };
-			return { ...base, kind: stroke.tool, x1: stroke.startX, y1: stroke.startY, x2: end.x, y2: end.y };
+			return { ...base, kind: stroke.tool, x1: stroke.startX, y1: stroke.startY, x2: end.x, y2: end.y, ...(stroke.tool === 'move' ? {} : dash) };
 		}
 		case 'rect':
 		case 'ellipse': {
 			const end = stroke.shift ? squareBoxEnd(stroke.startX, stroke.startY, stroke.lastX, stroke.lastY) : { x: stroke.lastX, y: stroke.lastY };
-			return { ...base, kind: stroke.tool, ...normalizeBox(stroke.startX, stroke.startY, end.x, end.y), ...(stroke.fill ? { fill: stroke.fill } : {}) };
+			return { ...base, kind: stroke.tool, ...normalizeBox(stroke.startX, stroke.startY, end.x, end.y), ...(stroke.fill ? { fill: stroke.fill } : {}), ...dash };
 		}
 		case 'cloud': {
 			const arc = roundUnit(Math.max(CLOUD_ARC_PX * stroke.unitsPerPx, stroke.width * 4));
@@ -378,7 +383,8 @@ function buildMarkup(stroke: Stroke, id: string, final: boolean, author: MarkupA
 			if (stroke.strut) return buildStrut(stroke, stroke.strut, base, final);
 			return { ...base, kind: 'ink', points: stroke.points.slice() };
 		default:
-			return { ...base, kind: 'ink', points: stroke.points.slice(), highlighter: stroke.tool === 'highlighter' };
+			// The highlighter is always solid (its style is its transparency).
+			return { ...base, kind: 'ink', points: stroke.points.slice(), highlighter: stroke.tool === 'highlighter', ...(stroke.tool === 'pen' ? dash : {}) };
 	}
 }
 
@@ -1106,6 +1112,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				color: tool === 'callout' ? textStyle.color : style.color,
 				width: style.width,
 				fill: style.fill ?? null,
+				dash: style.dash ?? null,
 				fontSize: textStyle.fontSize,
 				cloudShape: latest.current.cloudShape,
 				startX: point.x,

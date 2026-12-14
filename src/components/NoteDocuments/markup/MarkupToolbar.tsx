@@ -34,6 +34,8 @@ import {
 	MARKUP_PEN_WIDTHS,
 	MARKUP_STAMPS,
 	MARKUP_TEXT_SIZES,
+	lineDashArray,
+	type LineStyle,
 	type MarkupTool,
 	type StampPreset,
 } from './markupTypes';
@@ -179,10 +181,28 @@ export type MarkupStyleControls = {
 	size: number;
 	/** Rectangles and ellipses: their fill (null: none). Left out, there's no Fill row. */
 	fill?: string | null;
+	/** Pen, lines, arrows, boxes: their line style (null: solid). Left out, there's no line-style row. */
+	dash?: LineStyle | null;
 };
 
-/** A change from the colour, fill or size controls. fill: null takes the fill away. */
-export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null };
+/** A change from the colour, fill, size or line-style controls. fill: null takes the fill away; dash: null is solid. */
+export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null; dash?: LineStyle | null };
+
+const LINE_STYLE_CHOICES: ReadonlyArray<{ dash: LineStyle | null; labelKey: string }> = [
+	{ dash: null, labelKey: 'documents.markupLineSolid' },
+	{ dash: 'dashed', labelKey: 'documents.markupLineDashed' },
+	{ dash: 'dotted', labelKey: 'documents.markupLineDotted' },
+];
+
+/** A short line in the bar's own colour, drawn the way the choice draws (lineDashArray). */
+function LineStyleIcon(props: { dash: LineStyle | null }): React.JSX.Element {
+	const dashArray = lineDashArray(props.dash, 2);
+	return (
+		<svg width="24" height="10" viewBox="0 0 24 10" aria-hidden="true">
+			<line x1="2" y1="5" x2="22" y2="5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={dashArray ? dashArray.join(' ') : undefined} />
+		</svg>
+	);
+}
 
 /** Measuring tools' extras in the options row: the page's scale, and a path or area in progress. */
 export type MarkupMeasureControls = {
@@ -556,6 +576,28 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 									}}
 								/>
 							)}
+						</button>
+					))}
+				</div>,
+			);
+		}
+		const dash = styleControls.dash;
+		if (dash !== undefined) {
+			addDivider();
+			options.push(
+				<div key="line-style" className={styles.group} role="radiogroup" aria-label={t('documents.markupLineStyle')}>
+					{LINE_STYLE_CHOICES.map((choice) => (
+						<button
+							key={choice.dash ?? 'solid'}
+							type="button"
+							role="radio"
+							aria-checked={dash === choice.dash}
+							className={`${styles.tool}${dash === choice.dash ? ` ${styles.toolActive}` : ''}`}
+							onClick={() => props.onStyleChange({ dash: choice.dash })}
+							aria-label={t(choice.labelKey)}
+							title={t(choice.labelKey)}
+						>
+							<LineStyleIcon dash={choice.dash} />
 						</button>
 					))}
 				</div>,

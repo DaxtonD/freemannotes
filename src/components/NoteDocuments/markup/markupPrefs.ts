@@ -7,6 +7,7 @@ import {
 	MARKUP_PEN_WIDTHS,
 	MARKUP_STAMPS,
 	MARKUP_TEXT_SIZES,
+	type LineStyle,
 	type MarkupTool,
 	type StampPreset,
 } from './markupTypes';
@@ -41,6 +42,8 @@ export type MarkupPrefs = {
 	/** What the fill bucket pours; null takes a fill away (and turns a page back to white). Its own
 	 *  choice, not boxFill: picking a bucket colour mustn't start filling every new rectangle. */
 	bucketFill: string | null;
+	/** Line style for the pen, lines, arrows, rectangles and ellipses; null is solid. */
+	lineDash: LineStyle | null;
 };
 
 /** PDF markup, or the drawing editor: each remembers its own tools and colours on this device. */
@@ -73,6 +76,7 @@ const DOCUMENT_DEFAULT_PREFS: MarkupPrefs = {
 	// Outlines only until someone picks a fill: a filled box over a plan hides the plan.
 	boxFill: null,
 	bucketFill: MARKUP_FILL_COLORS[0],
+	lineDash: null,
 };
 
 // A drawing opens with the pen out, in black ink: red is a markup colour, for writing on someone
@@ -111,6 +115,7 @@ function readPrefs(scope: MarkupPrefsScope): MarkupPrefs {
 			boxFill: isMarkupColor(parsed.boxFill) ? parsed.boxFill : DEFAULT_PREFS.boxFill,
 			// Saved null is a real choice ("no fill"); missing (an older save) is the default colour.
 			bucketFill: parsed.bucketFill === null ? null : isMarkupColor(parsed.bucketFill) ? parsed.bucketFill : DEFAULT_PREFS.bucketFill,
+			lineDash: parsed.lineDash === 'dashed' || parsed.lineDash === 'dotted' ? parsed.lineDash : null,
 		};
 	} catch {
 		return DEFAULT_PREFS;
@@ -133,9 +138,15 @@ export function useMarkupPrefs(scope: MarkupPrefsScope = 'documents'): [MarkupPr
 	return [prefs, update];
 }
 
-export function styleForTool(prefs: MarkupPrefs, tool: MarkupTool | null): { color: string; width: number; fill?: string | null } {
+/** The tools whose lines take a line style (markupTypes.isDashableKind is the markup side of it). */
+export function isDashableTool(tool: MarkupTool | null): boolean {
+	return tool === 'pen' || tool === 'line' || tool === 'arrow' || tool === 'rect' || tool === 'ellipse';
+}
+
+export function styleForTool(prefs: MarkupPrefs, tool: MarkupTool | null): { color: string; width: number; fill?: string | null; dash?: LineStyle | null } {
 	if (tool === 'highlighter') return { color: prefs.highlighterColor, width: prefs.highlighterWidth };
-	if (tool === 'rect' || tool === 'ellipse') return { color: prefs.penColor, width: prefs.penWidth, fill: prefs.boxFill };
+	if (tool === 'rect' || tool === 'ellipse') return { color: prefs.penColor, width: prefs.penWidth, fill: prefs.boxFill, dash: prefs.lineDash };
+	if (isDashableTool(tool)) return { color: prefs.penColor, width: prefs.penWidth, dash: prefs.lineDash };
 	return { color: prefs.penColor, width: prefs.penWidth };
 }
 

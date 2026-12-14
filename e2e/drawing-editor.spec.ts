@@ -122,6 +122,15 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await expect(firstSheet).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 		await canvas.getByRole('button', { name: 'Redo', exact: true }).click();
 		await expect(firstSheet).toHaveCSS('background-color', 'rgb(214, 228, 247)');
+	});
+
+	await test.step('a dashed line from the line-style row comes out dashed', async () => {
+		await canvas.getByRole('button', { name: 'Line', exact: true }).first().click();
+		await canvas.getByRole('radio', { name: 'Dashed line', exact: true }).click();
+		await drag(page, firstSheet, [0.65, 0.2], [0.9, 0.2]);
+		await expect(firstSheet.locator('svg[class*="_layer_"] > g > line[stroke-dasharray]')).toHaveCount(1);
+		// Back to solid, so the next line (and the next run) starts plain.
+		await canvas.getByRole('radio', { name: 'Solid line', exact: true }).click();
 		// Back to the pen for the rest of the journey.
 		await canvas.getByRole('button', { name: 'Pen', exact: true }).first().click();
 	});
