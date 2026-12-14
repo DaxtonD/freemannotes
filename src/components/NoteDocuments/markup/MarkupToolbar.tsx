@@ -543,14 +543,15 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 							title={`${t(sizeLabelKey)} ${index + 1}`}
 						>
 							{family === 'text' ? (
-								<span className={styles.sizeGlyph} style={{ fontSize: TEXT_GLYPHS[index], color: styleControls.color }}>A</span>
+								// The bar's own text colour, not the ink's: a size choice is about size (the swatches
+								// show the colour), and a drawing's near-black pen made these vanish on a dark theme.
+								<span className={styles.sizeGlyph} style={{ fontSize: TEXT_GLYPHS[index] }}>A</span>
 							) : (
 								<span
 									className={styles.widthDot}
 									style={{
 										width: (family === 'highlighter' ? HIGHLIGHTER_DOTS : PEN_DOTS)[index],
 										height: (family === 'highlighter' ? HIGHLIGHTER_DOTS : PEN_DOTS)[index],
-										background: styleControls.color,
 										opacity: family === 'highlighter' ? 0.7 : 1,
 									}}
 								/>

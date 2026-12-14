@@ -816,9 +816,11 @@
 	white-space: nowrap;
 }
 
+/* Painted in the bar's text colour (currentColor), never the ink's, so it shows on any theme. */
 .widthDot {
 	display: block;
 	border-radius: 50%;
+	background: currentColor;
 }
 
 .done {

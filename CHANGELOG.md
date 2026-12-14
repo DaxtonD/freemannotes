@@ -9,6 +9,7 @@ Every notable change to this project, logged here in more or less chronological 
 - **Drawings are rebuilt on the PDF markup tools, and Excalidraw is gone.** Marking up PDFs turned out to be a better drawing tool than the drawing tool, so drawings now run on the same engine with no PDF behind them, just white pages. Open a new drawing and the pen is already out on a blank page: drag and you're drawing. Undo and redo float in the corner where they never move. The page pill in the bottom corner adds pages and bookmarks them. This first version is the Simple set: select, pen, highlighter, eraser, line, arrow, rectangle, ellipse and text. The title, colour, reminders, collaborators and the ⋯ menu all work as before.
 - **Drawing cards show the drawing, cropped to what's drawn.** The thumbnail is drawn straight from the markup instead of booting all of Excalidraw just to paint a card, so a grid full of drawings loads faster.
 - **A drawing exports as a PDF**, one page per page, through the same writer that exports marked-up documents.
+- **Every editor says Cancel and Done, in words.** The ✕ and the floppy disk are gone. Nobody has seen a floppy disk since the last time someone defragmented, and a ✕ that sometimes meant "throw this away" and sometimes meant "close, it's saved" was a coin toss. Notes, checklists and drawings all work the same now. A **new** one has Cancel (throws it away) and, once there's something worth keeping, Done. An **open** one saves as you go, so it only has Done. On a phone they sit bottom right where the icons were (top right on a drawing, whose bottom edge is its tool bar); on a desktop they've moved up to the title row.
 - **The app got a lot lighter.** Excalidraw took about 5.8 MB of JavaScript, a stylesheet loaded on every start, and 234 font files (209 of them slices of one Chinese font) that every phone downloaded on install. That's 14 MB less for a jobsite hotspot to choke on. The drawing libraries and the server code behind them went too.
 
 ### Added
@@ -25,8 +26,9 @@ Drawings only (a paint bucket on someone else's print isn't a thing anyone needs
 
 ### Fixed
 
-- **A new drawing had no visible way to save it.** There was a Cancel button and... a back arrow, which quietly saved, and which nobody in the history of arrows has ever read as "Save". A new drawing now has a proper Save button beside Cancel. The arrow still keeps the drawing too.
+- **A new drawing had no visible way to save it.** There was a Cancel button and... a back arrow, which quietly saved, and which nobody in the history of arrows has ever read as "Save". It's Cancel and Done now, like everything else (see below).
 - **Phones lose the palette button in the drawing header.** It set the note's card colour, which isn't what anyone looking at a drawing reaches for, and the header needs the room for Cancel and Save. Desktop keeps it, and the card still sets its colour from the grid.
+- **The line-width dots vanished on dark themes.** They were painted in the ink's colour, and a drawing's pen starts near-black, so on a dark tool bar you were choosing between three invisible dots. They're drawn in the tool bar's own text colour now (the colour swatches right beside them already say what colour you're using), and so are the text-size A's. PDF markup gets this too.
 - **A turned symbol came out squashed in exported PDFs.** A non-square symbol turned 90° swapped its width and height in the PDF, a leftover from when turning a symbol used to swap its box too. The viewer stopped doing that ages ago; the export never got the memo.
 
 ### Heads up
