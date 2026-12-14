@@ -30,6 +30,7 @@ import { useSheetBookmarks } from '../../NoteDocuments/sheet/useSheetBookmarks';
 import { MIN_ZOOM, PAGE_PILL_CLEARANCE_PX } from '../../NoteDocuments/sheet/sheetLayout';
 import viewerStyles from '../../NoteDocuments/PdfViewer.module.css';
 import styles from './DrawingCanvas.module.css';
+import { useSheetBackEntry } from './useSheetBackEntry';
 
 // The page a drawing note is drawn on: the PDF markup engine on blank pages, with no PDF anywhere
 // (drawings-on-markup-plan.md). Everything here is the shared pieces PdfViewer.tsx was carved into,
@@ -44,7 +45,7 @@ import styles from './DrawingCanvas.module.css';
 const SIMPLE_TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'bucket', 'text'];
 /** Advanced: everything PDF markup has but callouts, comments, stamps and Count circuits
  *  (drawings-on-markup-plan.md), plus the bucket. Calibrating is reached from the scale panel. */
-const ADVANCED_TOOLS: readonly MarkupTool[] = [...SIMPLE_TOOLS, 'cloud', 'move', 'symbol', 'length', 'path', 'area'];
+const ADVANCED_TOOLS: readonly MarkupTool[] = [...SIMPLE_TOOLS, 'shape', 'cloud', 'move', 'symbol', 'length', 'path', 'area'];
 
 function toolKeysFor(tools: readonly MarkupTool[]): Record<string, MarkupTool | undefined> {
 	const offered = new Set<MarkupTool>(tools);
@@ -75,6 +76,16 @@ export type DrawingCanvasProps = {
 	isCoarsePointer: boolean;
 	/** Advanced mode's tools (drawingMode.ts); otherwise Simple's. */
 	advanced: boolean;
+	/** Filled in here for the header: its Layers button, and closing the drawing with a sheet up. */
+	controlsRef?: React.MutableRefObject<DrawingCanvasControls | null>;
+	/** The Layers panel opened or closed, so the header's Layers button can show it. */
+	onLayersOpenChange?: (open: boolean) => void;
+};
+
+export type DrawingCanvasControls = {
+	toggleLayers: () => void;
+	/** Runs `leave` (closing the drawing) once any phone sheet is closed and its Back entry gone (useSheetBackEntry). */
+	beforeLeave: (leave: () => void) => void;
 };
 
 export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
@@ -298,6 +309,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		style: styleForTool(markupPrefs, markupTool),
 		textStyle: { color: markupPrefs.textColor, fontSize: markupPrefs.textSize },
 		cloudShape: markupPrefs.cloudShape,
+		shapeKind: markupPrefs.shapeKind,
 		stamp: stampChoice,
 		symbolId: markupPrefs.symbolId,
 		pageScales: markup.pageScales,
@@ -456,6 +468,27 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		if (isCoarsePointer) setNavigatorOpen(false);
 		setLayersOpen(true);
 	};
+
+	// Phone Back closes whichever sheet is up (Layers, pages, bookmarks) instead of the drawing.
+	const sheetUp = navigatorOpen || bookmarksOpen || (advanced && layersOpen);
+	const sheetBack = useSheetBackEntry(isCoarsePointer, sheetUp, () => {
+		setLayersOpen(false);
+		setBookmarksOpen(false);
+		setNavigatorOpen(false);
+	});
+	const { onLayersOpenChange } = props;
+	React.useEffect(() => {
+		onLayersOpenChange?.(advanced && layersOpen);
+	}, [advanced, layersOpen, onLayersOpenChange]);
+	if (props.controlsRef) {
+		props.controlsRef.current = {
+			toggleLayers: () => {
+				if (layersOpenRef.current) setLayersOpen(false);
+				else openLayers();
+			},
+			beforeLeave: sheetBack.beforeLeave,
+		};
+	}
 	const toolbar = canEdit && markupTool ? (
 		<MarkupToolbar
 			measure={measureBits.measure}
@@ -468,6 +501,13 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			cloudShape={markupPrefs.cloudShape}
 			stampPreset={markupPrefs.stampPreset}
 			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
+			shapes={{
+				kind: markupPrefs.shapeKind,
+				onKindChange: (shapeKind) => updateMarkupPrefs({ shapeKind }),
+				polyPoints: measuring.polyPoints,
+				onFinishPoly: () => polyControlsRef.current?.finish(),
+				onUndoPolyPoint: () => polyControlsRef.current?.undoPoint(),
+			}}
 			onStampPresetChange={(stampPreset) => updateMarkupPrefs({ stampPreset })}
 			symbolId={markupPrefs.symbolId}
 			recentSymbols={markupPrefs.recentSymbols}

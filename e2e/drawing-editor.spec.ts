@@ -144,7 +144,7 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await canvas.getByRole('button', { name: 'Close pages' }).click();
 	});
 
-	await test.step('Advanced: symbols, Layers and graph paper; back in Simple what was drawn stays', async () => {
+	await test.step('Advanced: symbols, Layers, shapes and graph paper; back in Simple what was drawn stays', async () => {
 		const toggle = page.getByRole('button', { name: 'Advanced tools', exact: true });
 		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		// Simple offers no Symbol tool and no Layers chip.
@@ -161,15 +161,70 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await page.mouse.move(sheet!.x - 40, sheet!.y + 100);
 		const symbols = secondSheet.locator('svg[class*="_layer_"] > g > g > svg');
 		await expect(symbols).toHaveCount(1);
+		// The header's Layers button opens and closes the same Layers panel as the chip.
+		const layersButton = page.getByRole('button', { name: 'Layers', exact: true });
+		await layersButton.click();
+		await expect(layersButton).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByRole('region', { name: 'Layers' })).toBeVisible();
+		await layersButton.click();
+		await expect(page.getByRole('region', { name: 'Layers' })).toHaveCount(0);
 		// Adding a page now asks which paper.
 		await canvas.getByRole('button', { name: /^Pages: Page / }).click();
 		await canvas.getByRole('button', { name: 'Add a page after this one' }).first().click();
 		await expect(canvas.getByRole('button', { name: 'Graph paper' })).toBeVisible();
 		await canvas.getByRole('button', { name: 'Close pages' }).click();
-		// Back to Simple: the symbol stays put, and the Symbol tool hands back to the pen.
+
+		// The Shapes tool, on the second page so the first page's stroke count stays one.
+		const outlines = secondSheet.locator('svg[class*="_layer_"]:not([class*="Draft"]) > g > path');
+		const outlineAt = async (index: number): Promise<string> => (await outlines.nth(index).getAttribute('d')) ?? '';
+		// Across the sheet, and between 200 and 500 px below its top: the band the symbol went into,
+		// which is on screen (the page is far taller than the window).
+		const at = async (fx: number, fy: number): Promise<{ x: number; y: number }> => {
+			const now = await secondSheet.boundingBox();
+			return { x: now!.x + now!.width * fx, y: now!.y + 200 + fy * 300 };
+		};
+		await canvas.getByRole('button', { name: 'Shapes', exact: true }).first().click();
+		// A triangle is dragged out like a box: three corners, closed.
+		await canvas.getByRole('radio', { name: 'Triangle', exact: true }).click();
+		const triangleFrom = await at(0.1, 0.2);
+		const triangleTo = await at(0.3, 0.45);
+		await page.mouse.move(triangleFrom.x, triangleFrom.y);
+		await page.mouse.down();
+		await page.mouse.move(triangleTo.x, triangleTo.y, { steps: 8 });
+		await page.mouse.up();
+		await expect(outlines).toHaveCount(1);
+		expect(await outlineAt(0)).toMatch(/^M[\d.]+ [\d.]+(L[\d.]+ [\d.]+){2}Z$/);
+		// A polygon goes down a click per corner and closes on a click back at the first.
+		await canvas.getByRole('radio', { name: 'Polygon', exact: true }).click();
+		const corners = [await at(0.1, 0.6), await at(0.3, 0.6), await at(0.35, 0.8), await at(0.15, 0.85)];
+		for (const corner of corners) await page.mouse.click(corner.x, corner.y);
+		await page.mouse.click(corners[0].x, corners[0].y);
+		await expect(outlines).toHaveCount(2);
+		expect(await outlineAt(1)).toMatch(/^M[\d.]+ [\d.]+(L[\d.]+ [\d.]+){3}Z$/);
+		// Rounded corners is a rectangle's option: an outline with four corner arcs.
+		await canvas.getByRole('button', { name: 'Rectangle', exact: true }).first().click();
+		const rounded = canvas.getByRole('button', { name: 'Rounded corners', exact: true });
+		await rounded.click();
+		await expect(rounded).toHaveAttribute('aria-pressed', 'true');
+		const boxFrom = await at(0.5, 0.6);
+		const boxTo = await at(0.7, 0.8);
+		await page.mouse.move(boxFrom.x, boxFrom.y);
+		await page.mouse.down();
+		await page.mouse.move(boxTo.x, boxTo.y, { steps: 8 });
+		await page.mouse.up();
+		await expect(outlines).toHaveCount(3);
+		expect((await outlineAt(2)).match(/A/g)).toHaveLength(4);
+		// Square again, so the next run's rectangles start plain.
+		await rounded.click();
+		await expect(rounded).toHaveAttribute('aria-pressed', 'false');
+		// End on a tool Simple doesn't have, for the hand-back below.
+		await canvas.getByRole('button', { name: 'Shapes', exact: true }).first().click();
+
+		// Back to Simple: the symbol and shapes stay put, and the Shapes tool hands back to the pen.
 		await toggle.click();
 		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		await expect(symbols).toHaveCount(1);
+		await expect(outlines).toHaveCount(3);
 		await expect(canvas.getByRole('button', { name: 'Pen', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
 	});
 

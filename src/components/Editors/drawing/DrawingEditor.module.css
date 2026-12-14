@@ -59,8 +59,11 @@ section.editor {
 	cursor: default;
 }
 
+/* Pinned, or Layers open. The tint as well as the colour: in themes whose accent sits close to the
+   text colour (BMRF Lab's greens), the colour alone barely reads. */
 .iconButton[aria-pressed='true'] {
 	color: var(--color-accent);
+	background: color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
 /* Simple / Advanced: lit (the accent) when Advanced is on. Icon only on a phone. */

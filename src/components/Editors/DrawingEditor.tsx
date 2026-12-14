@@ -1,7 +1,7 @@
 import React, { useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faBell, faEllipsisVertical, faPalette, faSliders, faTag, faThumbtack, faUserPlus } from '@fortawesome/free-solid-svg-icons';
+import { faBell, faEllipsisVertical, faLayerGroup, faPalette, faSliders, faTag, faThumbtack, faUserPlus } from '@fortawesome/free-solid-svg-icons';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { getDeviceId } from '../../core/deviceId';
@@ -20,7 +20,7 @@ import { NoteColorPickerModal } from '../NoteCard/NoteColorPickerModal';
 import { NoteBannerPickerModal } from '../NoteCard/NoteBannerPickerModal';
 import { useDismissNoteMorph } from '../Motion/noteEditorMorph';
 import { hasDrawingContent } from '../NoteDocuments/markup/drawingPages';
-import { DrawingCanvas } from './drawing/DrawingCanvas';
+import { DrawingCanvas, type DrawingCanvasControls } from './drawing/DrawingCanvas';
 import { useDrawingMode } from './drawing/drawingMode';
 import editorStyles from './Editors.module.css';
 import styles from './drawing/DrawingEditor.module.css';
@@ -109,6 +109,18 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 	const [isBannerPickerOpen, setIsBannerPickerOpen] = React.useState(false);
 	const [drawingMode, setDrawingMode] = useDrawingMode(props.noteId);
 	const advanced = drawingMode === 'advanced';
+	// The canvas's Layers panel (for the header's Layers button), and closing with a phone sheet up.
+	const canvasControlsRef = React.useRef<DrawingCanvasControls | null>(null);
+	const [layersOpen, setLayersOpen] = React.useState(false);
+	// Done and Cancel close the drawing, but not over the top of a phone sheet's Back entry: the
+	// canvas takes the sheet and its entry away first (useSheetBackEntry.beforeLeave).
+	const leaveThen = (leave: () => void | Promise<void>) => (): void => {
+		const run = (): void => {
+			void leave();
+		};
+		if (canvasControlsRef.current) canvasControlsRef.current.beforeLeave(run);
+		else run();
+	};
 
 	React.useEffect(() => {
 		if (!readOnly) clearExcalidrawScene(props.doc);
@@ -220,12 +232,17 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 							{isCoarsePointer ? null : <span>{t('editors.drawingAdvanced')}</span>}
 						</button>
 					)}
+					{/* Advanced: Layers, the stacked-layers button the PDF viewer has in its top bar. The tool
+					    bar's layer chip opens the same panel. */}
+					{advanced && !readOnly
+						? iconButton(t('documents.markupTabLayers'), faLayerGroup, () => canvasControlsRef.current?.toggleLayers(), { pressed: layersOpen })
+						: null}
 					{/* Cancel and Done, the same buttons as every note editor (NoteEditor's renderEditorActions):
 					    a new drawing can be cancelled (App throws it away) and offers Done once it has a title or
 					    anything drawn, which is App's own keep-or-drop rule. An open drawing saves as you go. */}
 					<div className={editorStyles.editorActions}>
 						{props.isPendingNew ? (
-							<button type="button" className={editorStyles.editorActionButton} onClick={props.onClose}>
+							<button type="button" className={editorStyles.editorActionButton} onClick={leaveThen(props.onClose)}>
 								{t('common.cancel')}
 							</button>
 						) : null}
@@ -233,7 +250,7 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 							<button
 								type="button"
 								className={`${editorStyles.editorActionButton} ${editorStyles.editorActionButtonPrimary}`}
-								onClick={props.onSave}
+								onClick={leaveThen(props.onSave)}
 							>
 								{t('common.done')}
 							</button>
@@ -264,6 +281,8 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 					userId={props.userId ?? null}
 					isCoarsePointer={isCoarsePointer}
 					advanced={advanced}
+					controlsRef={canvasControlsRef}
+					onLayersOpenChange={setLayersOpen}
 				/>
 			</section>
 			{isMoreMenuOpen ? (

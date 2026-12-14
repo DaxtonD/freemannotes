@@ -1352,7 +1352,18 @@ retired in 2026-12; the plan and its decisions live in the gitignored `drawings-
   markup panel's frame with only the Layers tab) around `MarkupLayersTab` with
   `tradeSets={false}`, measuring and scale through `markup/useMarkupMeasure.tsx` (shared with
   PdfViewer), and graph paper in the page panel's add menu. Going back to Simple swaps a tool it
-  doesn't offer for the pen and closes Layers.
+  doesn't offer for the pen and closes Layers. Advanced also puts a Layers button in the header,
+  which reaches the canvas through `DrawingCanvas`'s `controlsRef`.
+- **Phone Back and the drawing's sheets** (`Editors/drawing/useSheetBackEntry.ts`). While Layers,
+  the page list or bookmarks is up on a phone, it has a history entry of its own, so Back closes the
+  sheet and not the drawing. The entry reuses the media sheet's `__noteEditorMediaDock` key, because
+  App already treats that key as "still in the editor" and App isn't getting new keys mid-carve.
+  The trap: **Done or Cancel with a sheet up.** With the sheet's entry on top, App can't step back
+  over the drawing's own entry, so it closes the drawing directly; the sheet's clean-up Back then
+  lands on the drawing's entry and App opens the drawing again. So Done and Cancel go through
+  `beforeLeave`, which closes the sheet, takes its entry off, and closes the drawing when that
+  popstate actually lands (an event, not a timer). Anything new that closes the drawing from inside
+  the editor needs the same.
 
 ### What drawings added to the shared markup engine
 
@@ -1384,6 +1395,28 @@ than dropping the markup, with the one exception noted under rotation.
   `lineDashArray(style, width)` is the one pattern the page, the thumbnail, the tool bar's icons
   and the PDF export all use; round caps make the zero-length "dots" of dotted. The choice is
   `lineDash` in the prefs, offered by `isDashableTool`.
+- **Shapes** (the `'shape'` tool, `X`; which shape is `prefs.shapeKind`). None of them is a new
+  kind, on purpose, so an app from before shapes still draws something:
+  - **Triangle and diamond** are a `rect` with `shape: 'triangle' | 'diamond'` (read through
+    `markupBoxShape()`). They keep everything a box has (fill, rotation, dash, corner handles), and
+    an older app draws the rectangle. Their outline is `boxShapePoints()` inside the unturned box,
+    and hit testing, `pickMarkup`'s inside test and `pickFillTarget` all use that outline, not the box.
+  - **Rounded corners** are `rounded: true` on a plain `rect` (`markupRounded()`, `isRoundable()`;
+    prefs `rectRounded`), radius a fifth of the shorter side (`roundedCornerRadius`). Hit testing
+    stays on the square: the corner is a few units in, inside an eraser's reach.
+  - `boxShapePath()` is the one outline for triangles, diamonds and rounded corners, used by the
+    page (`MarkupShape`, so the thumbnail too) and the PDF export. Null means "plain rectangle".
+  - **Polygon and polyline** are `ink` with `straight: true` (and `closed: true` for a polygon,
+    which also makes it fillable through `markupFill`). `inkMarkupPath()` draws straight ink point
+    to point and freehand ink smoothed; an older app draws a polygon as a smoothed open stroke. They
+    go down a tap per point through the same `poly` machinery as a measured path or area
+    (`PolyTool` in `useMarkupDrawing.ts`; polygon closes on the first point like an area), and the
+    point count reaches the tool bar through `useMarkupMeasure`'s `polyPoints`. Selected, straight
+    ink gets a handle per corner (`vertexHandles`/`moveVertex`, shared with measurements) instead of
+    freehand ink's stretch-by-corners. On touch, the scroller's `data-markup-tool` becomes
+    `shapePoints` for these two so one finger still scrolls (`PdfViewer.module.css`).
+  - **Type guards narrow to an intersection** (`isStraightInk(m): m is InkMarkup & { straight: true }`).
+    A bare `m is InkMarkup` makes TypeScript drop every pen stroke from the `else` branch.
 
 One thing is drawings-only:
 

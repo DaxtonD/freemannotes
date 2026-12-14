@@ -26,6 +26,9 @@ Drawings only (a paint bucket on someone else's print isn't a thing anyone needs
 
 - **Advanced mode.** A switch in the drawing's header (a sliders icon on a phone, "Advanced" on a desktop) turns on the rest of the PDF markup kit: symbols, revision clouds, move markers, measuring with a page scale, layers, and graph paper when you add a page. It's the same pop-up, Layers panel and scale panel you already know from prints, minus what a drawing has no use for (callouts, comments, stamps, Count circuits, trade sets). Each drawing remembers its mode on your device, and new ones start Simple. Switching back to Simple only hides the extra tools: everything you drew with them stays on the page.
 - **A fill bucket** (G, as in Photoshop). Tap a rectangle or ellipse to fill it with the bucket's colour, or tap empty page to colour the page itself. It fills the innermost shape you can actually see where you tapped, so a small box inside a big one gets the small one whichever was drawn first. The page colour is one colour for the whole drawing, every page, and it shows on the card thumbnail and in the exported PDF. Missed a shape and flooded the page? Undo takes it back like any stroke. "No fill" pours white back onto the page, or takes a shape's fill away.
+- **More shapes, under one Shapes button** (X). Pick Triangle, Diamond, Polygon or Polyline from its row. Triangles and diamonds drag out like a box and do everything a box does: fill, turn, dash, resize. Polygons and polylines go down a click (or tap) per corner. Click the first corner to close a polygon, or double-click, press Enter, or hit Finish. Backspace (or the button beside Finish) takes back the last corner. Select one later and every corner has its own handle. Polygons fill and bucket-fill like any other shape; a polyline is open, so it can't. PDF markup gets the Shapes button too, because a revision triangle is a thing on real prints.
+- **Rounded corners** for rectangles: an on/off button in the Rectangle tool's row, and on a selected rectangle.
+- **A Layers button in the drawing's header** in Advanced mode, the same stacked-layers button the PDF viewer has in its top bar. The tool bar's layer chip still opens it too.
 
 ### Fixed
 
@@ -33,11 +36,12 @@ Drawings only (a paint bucket on someone else's print isn't a thing anyone needs
 - **Phones lose the palette button in the drawing header.** It set the note's card colour, which isn't what anyone looking at a drawing reaches for, and the header needs the room for Cancel and Save. Desktop keeps it, and the card still sets its colour from the grid.
 - **The line-width dots vanished on dark themes.** They were painted in the ink's colour, and a drawing's pen starts near-black, so on a dark tool bar you were choosing between three invisible dots. They're drawn in the tool bar's own text colour now (the colour swatches right beside them already say what colour you're using), and so are the text-size A's. PDF markup gets this too.
 - **A turned symbol came out squashed in exported PDFs.** A non-square symbol turned 90° swapped its width and height in the PDF, a leftover from when turning a symbol used to swap its box too. The viewer stopped doing that ages ago; the export never got the memo.
+- **Phone Back closed the whole drawing when a sheet was up.** With Layers, the page list or bookmarks open, Back skipped straight past the sheet and closed the drawing underneath, which is the opposite of what anyone pressing Back wants. Back closes the sheet now, and the next Back closes the drawing. Tapping Done with a sheet still up closes both, and the drawing stays closed instead of popping back open.
 
 ### Heads up
 
 - **Old Excalidraw drawings open empty.** Nobody had drawings worth keeping, so there's no conversion: the old scene is cleared the first time a drawing is opened, and the old Excalidraw thumbnails are cleared from each device.
-- **Symbols turned to an angle that isn't a quarter turn don't show on older versions of the app** until they update. Everything else new (fill, order, turned boxes and text) just draws plain (unfilled, upright) on an older app rather than disappearing.
+- **Symbols turned to an angle that isn't a quarter turn don't show on older versions of the app** until they update. Everything else new (fill, order, turned boxes and text) just draws plain (unfilled, upright) on an older app rather than disappearing. So do the new shapes: an older app draws a triangle or diamond as its rectangle, rounded corners square, and a polygon as a slightly wobbly open pen stroke.
 
 For Docker and Unraid: a migration (`20261212120000_drop_drawing_library`) drops the saved Excalidraw library data. It runs by itself on startup like every other migration; there's nothing to set.
 
