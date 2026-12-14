@@ -31,8 +31,7 @@ import type { MarkupTextEditorHandlers } from './markup/MarkupLayer';
 import { BASE_LAYER_ID, layerOf, sortByLayer, withLayer } from './markup/markupLayers';
 import { useMarkupLayers } from './markup/useMarkupLayers';
 import { MarkupLayersTab } from './markup/MarkupLayersTab';
-import { scaleLabel } from './markup/markupMeasure';
-import { MarkupScalePanel } from './markup/MarkupScalePanel';
+import { useMarkupMeasure } from './markup/useMarkupMeasure';
 import { MarkupToolbar, type MarkupStylePatch } from './markup/MarkupToolbar';
 import { changeMarkupStyle, markupStyleControls } from './markup/markupStyleControls';
 import { calloutStrokeWidth, clampMoveToPage, fitStampWidth, markupBounds, markupsBounds, roundUnit, translateMarkup } from './markup/markupGeometry';
@@ -124,9 +123,6 @@ const NO_MARKUP_IDS: ReadonlySet<string> = new Set();
 const NO_MARKUPS: readonly Markup[] = [];
 const NO_SHEETS: readonly Sheet[] = [];
 const NO_OVERLAYS: readonly VisibleOverlay[] = [];
-
-// The tools that show the page's scale in the options row.
-const MEASURE_TOOLS: ReadonlySet<MarkupTool> = new Set<MarkupTool>(['length', 'path', 'area', 'calibrate']);
 
 export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const { t } = useI18n();
@@ -226,16 +222,11 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const closeMarkupPanelRef = React.useRef<() => void>(() => undefined);
 	// Comments first: it's what people open the panel for.
 	const [markupPanelTab, setMarkupPanelTab] = React.useState<MarkupPanelTab>('comments');
-	// Measuring: the scale panel, a calibration line waiting for its real length, and a path or area in progress.
-	const [scalePanelOpen, setScalePanelOpen] = React.useState(false);
-	const [calibrationPage, setCalibrationPage] = React.useState<number | null>(null);
-	// The calibration line itself moves with every pointer event while its ends are dragged, so it
-	// lives in a small store the line and the scale panel subscribe to, not in the viewer's state.
-	const [calibrationStore] = React.useState(createMarkupDraftStore);
-	const [polyPoints, setPolyPoints] = React.useState(0);
+	// Measuring: the scale panel, a calibration line waiting for its real length, and a path or area
+	// in progress (markup/useMarkupMeasure.tsx, shared with the drawing editor's Advanced mode).
 	const polyControlsRef = React.useRef<PolyControls | null>(null);
-	// The measuring tool to go back to once a calibration is set or cancelled.
-	const toolBeforeCalibrateRef = React.useRef<MarkupTool>('length');
+	const measuring = useMarkupMeasure({ tool: markupTool, toolRef: markupToolRef, setTool: setMarkupTool, polyControlsRef });
+	const { calibrationStore, handleCalibrate, setPolyPoints, closeScalePanelRef } = measuring;
 	const thumbnailCacheRef = React.useRef<PdfThumbnailCache>(new Map());
 	const onCloseRef = React.useRef(props.onClose);
 	onCloseRef.current = props.onClose;
@@ -530,40 +521,6 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		setMarkupTool(tool);
 		updateMarkupPrefs({ tool });
 	}, [updateMarkupPrefs]);
-
-	// Leaving the measuring tools puts the scale panel and any half-done calibration away.
-	React.useEffect(() => {
-		if (markupTool && MEASURE_TOOLS.has(markupTool)) return;
-		setScalePanelOpen(false);
-		calibrationStore.set(null);
-		setCalibrationPage(null);
-		setPolyPoints(0);
-	}, [calibrationStore, markupTool]);
-
-	const startCalibrating = React.useCallback((): void => {
-		const current = markupToolRef.current;
-		if (current && current !== 'calibrate' && MEASURE_TOOLS.has(current)) toolBeforeCalibrateRef.current = current;
-		calibrationStore.set(null);
-		setCalibrationPage(null);
-		setScalePanelOpen(false);
-		// Not saved as the remembered tool: calibrating is a one-off.
-		setMarkupTool('calibrate');
-	}, [calibrationStore]);
-
-	// A calibration line was drawn: it stays up for fine-tuning while the panel asks for its real length.
-	const handleCalibrate = React.useCallback((page: number): void => {
-		setCalibrationPage(page);
-		setScalePanelOpen(true);
-	}, []);
-
-	const closeScalePanel = React.useCallback((): void => {
-		setScalePanelOpen(false);
-		calibrationStore.set(null);
-		setCalibrationPage(null);
-		if (markupToolRef.current === 'calibrate') setMarkupTool(toolBeforeCalibrateRef.current);
-	}, [calibrationStore]);
-	const closeScalePanelRef = React.useRef(closeScalePanel);
-	closeScalePanelRef.current = closeScalePanel;
 
 	const { removeMany: removeMarkups, add: putMarkup, addMany: putMarkups, setPageScale } = markup;
 
@@ -1828,38 +1785,17 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		denied: 'documents.markupSyncDenied',
 	}[syncTone]);
 
-	// The scale shown and set is the page being calibrated, otherwise the page in view.
-	const scalePage = calibrationPage ?? Math.max(1, currentPage);
-	const scaleForPage = markup.pageScales.get(scalePage) ?? null;
+	const measureBits = measuring.toolbarProps({
+		currentPage,
+		pageScales: markup.pageScales,
+		setPageScale,
+		placement: isCoarsePointer ? 'bottom' : 'top',
+		t,
+	});
 	const markupBar = canMarkup && markupTool && load.status === 'ready' ? (
 		<MarkupToolbar
-			measure={MEASURE_TOOLS.has(markupTool) ? {
-				scaleLabel: scaleLabel(scaleForPage, t),
-				hasScale: scaleForPage !== null,
-				scaleOpen: scalePanelOpen,
-				onToggleScale: () => (scalePanelOpen ? closeScalePanel() : setScalePanelOpen(true)),
-				polyPoints,
-				onFinishPoly: () => polyControlsRef.current?.finish(),
-				onUndoPolyPoint: () => polyControlsRef.current?.undoPoint(),
-			} : null}
-			panel={scalePanelOpen && MEASURE_TOOLS.has(markupTool) ? (
-				<MarkupScalePanel
-					key={`${scalePage}:${calibrationPage !== null ? 'calibrate' : 'set'}`}
-					placement={isCoarsePointer ? 'bottom' : 'top'}
-					page={scalePage}
-					scale={scaleForPage}
-					calibration={calibrationPage !== null ? calibrationStore : null}
-					t={t}
-					onApply={(fields) => setPageScale(scalePage, { ...fields, page: scalePage, updatedAt: Date.now() })}
-					onApplyCalibration={(fields) => {
-						setPageScale(scalePage, { ...fields, page: scalePage, updatedAt: Date.now() });
-						closeScalePanel();
-					}}
-					onStartCalibrate={startCalibrating}
-					onRemove={() => setPageScale(scalePage, null)}
-					onClose={closeScalePanel}
-				/>
-			) : null}
+			measure={measureBits.measure}
+			panel={measureBits.panel}
 			placement={isCoarsePointer ? 'bottom' : 'top'}
 			tool={markupTool}
 			styleControls={styleControls}
