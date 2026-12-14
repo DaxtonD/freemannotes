@@ -37,6 +37,8 @@ type PdfPageNavigatorProps = {
 	addPapers?: readonly BlankPaper[];
 	/** Removes a blank page and what's drawn on it. */
 	onRemoveBlankPage?: (sheetPage: number) => void;
+	/** Controls for the page you're on, above the thumbnails (a drawing's page size, in Advanced). */
+	currentPageControls?: React.ReactNode;
 	onClose: () => void;
 };
 
@@ -215,6 +217,7 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 					<FontAwesomeIcon icon={faXmark} />
 				</button>
 			</div>
+			{props.currentPageControls ?? null}
 			<div
 				ref={listRef}
 				className={styles.list}

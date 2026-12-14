@@ -37,6 +37,11 @@ export function isImpliedFirstPage(stored: readonly BlankPage[]): boolean {
 	return stored.length === 0;
 }
 
+/** What has to be stored before a page can be changed: the first page, while it's only implied. */
+export function impliedPagesToStore(stored: readonly BlankPage[]): readonly BlankPage[] {
+	return isImpliedFirstPage(stored) ? DRAWING_ONLY_FIRST_PAGE : NOTHING_TO_STORE;
+}
+
 /**
  * Where a page added after `afterPage` goes, and what to store with it.
  *
@@ -54,7 +59,7 @@ export function drawingPageInsert(
 	now: number = Date.now(),
 ): { createdAt: number; alsoStore: readonly BlankPage[] } {
 	const shown = [...drawingBlankPages(stored)].sort((left, right) => left.createdAt - right.createdAt || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
-	const alsoStore = isImpliedFirstPage(stored) ? DRAWING_ONLY_FIRST_PAGE : NOTHING_TO_STORE;
+	const alsoStore = impliedPagesToStore(stored);
 	const index = shown.findIndex((blank) => blank.page === afterPage);
 	const previous = shown[index >= 0 ? index : shown.length - 1];
 	const next = index >= 0 ? shown[index + 1] : undefined;

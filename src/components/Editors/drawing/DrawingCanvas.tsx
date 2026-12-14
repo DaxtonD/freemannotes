@@ -23,7 +23,7 @@ import { useMarkupDrawing, type MarkupStampChoice, type PolyControls } from '../
 import { useSymbolPlacement } from '../../NoteDocuments/markup/useSymbolPlacement';
 import { useMarkupEditing } from '../../NoteDocuments/markup/useMarkupEditing';
 import { handleMarkupKeyDown, MARKUP_TOOL_KEYS } from '../../NoteDocuments/markup/markupKeyboard';
-import { drawingBlankPages, drawingPageInsert } from '../../NoteDocuments/markup/drawingPages';
+import { drawingBlankPages, drawingPageInsert, impliedPagesToStore } from '../../NoteDocuments/markup/drawingPages';
 import { SheetPage } from '../../NoteDocuments/sheet/SheetPage';
 import { useSheetViewport } from '../../NoteDocuments/sheet/useSheetViewport';
 import { useSheetBookmarks } from '../../NoteDocuments/sheet/useSheetBookmarks';
@@ -31,6 +31,7 @@ import { MIN_ZOOM, PAGE_PILL_CLEARANCE_PX } from '../../NoteDocuments/sheet/shee
 import viewerStyles from '../../NoteDocuments/PdfViewer.module.css';
 import styles from './DrawingCanvas.module.css';
 import { useSheetBackEntry } from './useSheetBackEntry';
+import { DrawingPageSize } from './DrawingPageSize';
 
 // The page a drawing note is drawn on: the PDF markup engine on blank pages, with no PDF anywhere
 // (drawings-on-markup-plan.md). Everything here is the shared pieces PdfViewer.tsx was carved into,
@@ -280,7 +281,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		return { preset: definition.preset, label: t(definition.labelKey), color: definition.color };
 	}, [markupPrefs.stampPreset, t]);
 
-	const { add: putMarkup, addMany: putMarkups, undo: markupUndo, redo: markupRedo, addBlankPage, removeBlankPage } = markup;
+	const { add: putMarkup, addMany: putMarkups, undo: markupUndo, redo: markupRedo, addBlankPage, removeBlankPage, resizeBlankPage } = markup;
 	const selectMarkupTool = React.useCallback((tool: MarkupTool): void => setMarkupTool(tool), []);
 	const drawingTool = canEdit && markup.ready ? markupTool : null;
 	const { isHiddenMarkup } = markupLayers;
@@ -553,6 +554,21 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		</MarkupLayersPanel>
 	) : null;
 
+	// Advanced: the page you're on can change size. Resizing the implied first page stores it.
+	const currentSheet = sheets[Math.min(sheets.length, Math.max(1, currentPage)) - 1] ?? null;
+	const currentSheetPage = currentSheet?.page ?? null;
+	const currentSheetMarkups = React.useMemo(
+		() => (currentSheetPage === null ? [] : markup.items.filter((item) => item.page === currentSheetPage)),
+		[currentSheetPage, markup.items],
+	);
+	const resizeCurrentPage = React.useCallback((width: number, height: number): void => {
+		if (currentSheetPage === null) return;
+		resizeBlankPage({ page: currentSheetPage, width, height, alsoStore: impliedPagesToStore(blankPagesRef.current) });
+	}, [currentSheetPage, resizeBlankPage]);
+	const pageSizeControls = advanced && canEdit && currentSheet ? (
+		<DrawingPageSize t={t} sheet={currentSheet} position={currentPage} markups={currentSheetMarkups} onResize={resizeCurrentPage} />
+	) : null;
+
 	const pageNavigator = navigatorOpen ? (
 		<PdfPageNavigator
 			pdf={null}
@@ -561,6 +577,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			addPapers={advanced ? ADVANCED_PAPERS : SIMPLE_PAPERS}
 			// A drawing keeps at least one page.
 			onRemoveBlankPage={canEdit && sheets.length > 1 ? removeBlankPage : undefined}
+			currentPageControls={pageSizeControls}
 			currentPage={currentPage}
 			variant={isCoarsePointer ? 'sheet' : 'side'}
 			cache={thumbnailCacheRef.current}

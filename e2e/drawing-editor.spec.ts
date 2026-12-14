@@ -144,7 +144,7 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await canvas.getByRole('button', { name: 'Close pages' }).click();
 	});
 
-	await test.step('Advanced: symbols, Layers, shapes and graph paper; back in Simple what was drawn stays', async () => {
+	await test.step('Advanced: symbols, Layers, shapes, graph paper and page sizes; back in Simple what was drawn stays', async () => {
 		const toggle = page.getByRole('button', { name: 'Advanced tools', exact: true });
 		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		// Simple offers no Symbol tool and no Layers chip.
@@ -214,9 +214,53 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await page.mouse.up();
 		await expect(outlines).toHaveCount(3);
 		expect((await outlineAt(2)).match(/A/g)).toHaveLength(4);
+
+		// Page sizes, in the Pages panel for the page you're on. A box near the right edge first, so
+		// turning the page portrait has something to cut off. Still rounded, so it's a <path> the
+		// outline count sees (a plain rectangle draws as a <rect>).
+		const edgeFrom = await at(0.85, 0.1);
+		const edgeTo = await at(0.95, 0.3);
+		await page.mouse.move(edgeFrom.x, edgeFrom.y);
+		await page.mouse.down();
+		await page.mouse.move(edgeTo.x, edgeTo.y, { steps: 8 });
+		await page.mouse.up();
+		await expect(outlines).toHaveCount(4);
 		// Square again, so the next run's rectangles start plain.
 		await rounded.click();
 		await expect(rounded).toHaveAttribute('aria-pressed', 'false');
+		const aspect = async (): Promise<number> => {
+			const now = await secondSheet.boundingBox();
+			return now!.width / now!.height;
+		};
+		await canvas.getByRole('button', { name: /^Pages: Page / }).click();
+		const size = canvas.getByRole('group', { name: 'Size: Page 2' });
+		const sizeSelect = size.getByRole('combobox', { name: 'Size' });
+		const portrait = size.getByRole('button', { name: 'Portrait' });
+		const landscape = size.getByRole('button', { name: 'Landscape' });
+		await expect(sizeSelect).toHaveValue('letter');
+		await expect(landscape).toHaveAttribute('aria-pressed', 'true');
+		expect(await aspect()).toBeCloseTo(792 / 612, 1);
+		// The box would be off a portrait page, so it asks first, and Keep leaves the page alone.
+		await portrait.click();
+		await expect(size.getByRole('alert')).toContainText('off the page');
+		await size.getByRole('button', { name: 'Keep this size' }).click();
+		await expect(size.getByRole('alert')).toHaveCount(0);
+		await expect(landscape).toHaveAttribute('aria-pressed', 'true');
+		// Resize anyway turns it; the box stays where it was (off the page now), and Undo turns it back.
+		await portrait.click();
+		await size.getByRole('button', { name: 'Resize anyway' }).click();
+		await expect(portrait).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(aspect).toBeCloseTo(612 / 792, 1);
+		await expect(outlines).toHaveCount(4);
+		await canvas.getByRole('button', { name: 'Undo', exact: true }).click();
+		await expect(landscape).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(aspect).toBeCloseTo(792 / 612, 1);
+		// Bigger cuts nothing off, so no question: Tabloid, still landscape.
+		await sizeSelect.selectOption('tabloid');
+		await expect(sizeSelect).toHaveValue('tabloid');
+		await expect.poll(aspect).toBeCloseTo(1224 / 792, 1);
+		await canvas.getByRole('button', { name: 'Close pages' }).click();
+
 		// End on a tool Simple doesn't have, for the hand-back below.
 		await canvas.getByRole('button', { name: 'Shapes', exact: true }).first().click();
 
@@ -224,8 +268,14 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await toggle.click();
 		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		await expect(symbols).toHaveCount(1);
-		await expect(outlines).toHaveCount(3);
+		await expect(outlines).toHaveCount(4);
 		await expect(canvas.getByRole('button', { name: 'Pen', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
+		// Simple keeps the sizes but doesn't offer to change them.
+		await canvas.getByRole('button', { name: /^Pages: Page / }).click();
+		await expect(canvas.getByRole('region', { name: 'Pages' })).toBeVisible();
+		await expect(canvas.getByRole('group', { name: /^Size: / })).toHaveCount(0);
+		await canvas.getByRole('button', { name: 'Close pages' }).click();
+		expect(await secondSheet.boundingBox().then((box) => box!.width / box!.height)).toBeCloseTo(1224 / 792, 1);
 	});
 
 	await test.step('Done keeps it, and reopening it shows the stroke and the page colour', async () => {
@@ -247,6 +297,9 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await expect(strokes(canvas.locator('[data-pdf-page]').first())).toHaveCount(1);
 		// One colour for the whole drawing: the page added after the bucket has it too.
 		await expect(canvas.locator('[data-pdf-page]').nth(1)).toHaveCSS('background-color', 'rgb(214, 228, 247)');
+		// And it's still Tabloid landscape: the size was saved with the page.
+		const reopened = await canvas.locator('[data-pdf-page]').nth(1).boundingBox();
+		expect(reopened!.width / reopened!.height).toBeCloseTo(1224 / 792, 1);
 		await page.getByRole('button', { name: 'Done', exact: true }).click();
 		await expect(page.locator(EDITOR_OPEN)).toHaveCount(0);
 	});

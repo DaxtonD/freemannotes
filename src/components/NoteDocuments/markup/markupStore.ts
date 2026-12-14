@@ -13,7 +13,7 @@ import {
 import { compareMarkupStack, createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupReply, type PageScale } from './markupTypes';
 import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
 import { isPdfBookmark, MAX_BOOKMARK_NAME_LENGTH, sameBookmarks, sortBookmarks, type PdfBookmark } from './markupBookmarks';
-import { isBlankPage, newBlankPageNumber, type BlankPage, type BlankPaper } from './markupSheets';
+import { isBlankPage, newBlankPageNumber, resizeBlankPageIn, type BlankPage, type BlankPaper, type ResizeBlankPageArgs } from './markupSheets';
 import { isSheetOverlay, type SheetOverlay } from './markupOverlays';
 
 // One Yjs doc per document version holds its markup: a map of markup id → plain object, comment
@@ -511,6 +511,8 @@ export type PdfMarkup = {
 	addBlankPage: (args: AddBlankPageArgs) => number | null;
 	/** Removes a blank page and everything drawn on it, as one undo step. */
 	removeBlankPage: (page: number) => void;
+	/** Gives a blank page a new size. What's drawn on it stays where it is. Undoable. */
+	resizeBlankPage: (args: ResizeBlankPageArgs) => void;
 	/** Drawings only: the colour every page is painted (the note's `drawingBackgroundColor`). Undoable. */
 	setPageColor: (color: string) => void;
 	/** Other pages of this PDF laid over sheets, oldest first. */
@@ -857,6 +859,13 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		}, LOCAL_ORIGIN);
 	}, []);
 
+	const resizeBlankPage = React.useCallback((args: ResizeBlankPageArgs): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed) return;
+		// One transaction, so storing the implied first page and resizing it is a single Undo.
+		handle.doc.transact(() => resizeBlankPageIn(handle.blankPages, args), LOCAL_ORIGIN);
+	}, []);
+
 	const setPageColor = React.useCallback((color: string): void => {
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed) return;
@@ -888,7 +897,7 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		if (handle && !handle.destroyed) handle.undo.redo();
 	}, []);
 
-	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, addBlankPage, removeBlankPage, setPageColor, putOverlay, removeOverlay, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo };
+	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, addBlankPage, removeBlankPage, resizeBlankPage, setPageColor, putOverlay, removeOverlay, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo };
 }
 
 /** The shape being drawn right now. Kept out of React state so a stroke doesn't re-render the viewer. */

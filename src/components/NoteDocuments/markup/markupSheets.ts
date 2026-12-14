@@ -1,6 +1,10 @@
+import type * as Y from 'yjs';
+
 // Blank pages, added to a PDF in its markup rather than as a new version of the file, and the
 // list of sheets the viewer shows: the PDF's own pages in order, with any blank pages slotted in
 // after the page they were added after.
+//
+// (The only Yjs here is a type: resizeBlankPageIn works on the map markupStore hands it.)
 //
 // Markup only records `page: number`, so a blank page needs a page number of its own that no real
 // page and no other blank page will ever have. It can't be "one more than the last page": two
@@ -63,6 +67,33 @@ export function isBlankPage(value: unknown): value is BlankPage {
 		&& blank.height > 0
 		&& (blank.paper === 'plain' || blank.paper === 'graph')
 		&& isNumber(blank.createdAt);
+}
+
+export type ResizeBlankPageArgs = {
+	/** The blank page's markup page number. */
+	page: number;
+	width: number;
+	height: number;
+	/** Pages to store first if they aren't yet: resizing a drawing's implied first page stores it. */
+	alsoStore?: readonly BlankPage[];
+};
+
+/**
+ * Gives a blank page a new size (markupStore.resizeBlankPage runs this in one transaction). Only
+ * the page's own entry changes: markup is placed in page units from the top-left corner, so
+ * everything drawn on it stays exactly where it was.
+ */
+export function resizeBlankPageIn(blankPages: Y.Map<BlankPage>, args: ResizeBlankPageArgs): void {
+	const { page, width, height } = args;
+	if (!isNumber(width) || !isNumber(height) || width <= 0 || height <= 0) return;
+	for (const extra of args.alsoStore ?? []) {
+		if (!blankPages.has(extra.id)) blankPages.set(extra.id, extra);
+	}
+	for (const [id, blank] of Array.from(blankPages.entries())) {
+		if (!isBlankPage(blank) || blank.page !== page) continue;
+		if (blank.width === width && blank.height === height) continue;
+		blankPages.set(id, { ...blank, width, height });
+	}
 }
 
 /**

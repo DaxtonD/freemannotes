@@ -1364,6 +1364,18 @@ retired in 2026-12; the plan and its decisions live in the gitignored `drawings-
   `beforeLeave`, which closes the sheet, takes its entry off, and closes the drawing when that
   popstate actually lands (an event, not a timer). Anything new that closes the drawing from inside
   the editor needs the same.
+- **Page sizes** (Advanced only; `markup/pageSizes.ts`, `Editors/drawing/DrawingPageSize.tsx`).
+  Every `BlankPage` already carried its own `width`/`height` in points, so a size is just new numbers
+  on that one entry (`resizeBlankPageIn` in `markupSheets.ts`, run by the store's
+  `resizeBlankPage`). Markup is in page units from the top-left corner, so nothing drawn moves; the
+  control asks first when `drawingFallsOffPage` says part of it would end up past the new right or
+  bottom edge. Resizing the implied first page stores it (`impliedPagesToStore`), in the same
+  transaction, so one Undo takes both back. The block sits in the Pages panel through its
+  `currentPageControls` slot; PdfViewer doesn't pass one, so a PDF's own blank pages keep the size
+  of the page they were added next to. Two things to know: the viewer lays every page out at the
+  same width, so a Tabloid page next to a Letter one looks the same width on screen (and its pen
+  lines look thinner, since they're the same number of points on a bigger sheet); and a size off
+  the list (another tool's blank page) shows as Custom and is left alone until you pick one.
 
 ### What drawings added to the shared markup engine
 
