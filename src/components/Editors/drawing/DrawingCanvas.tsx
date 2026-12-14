@@ -1,0 +1,625 @@
+import React from 'react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faBookmark, faRotateLeft, faRotateRight, faTableColumns } from '@fortawesome/free-solid-svg-icons';
+import type * as Y from 'yjs';
+import { useI18n } from '../../../core/i18n';
+import { resolveKnownUserById } from '../../../core/userIdentityCache';
+import { PdfPageNavigator, type PdfThumbnailCache } from '../../NoteDocuments/PdfPageNavigator';
+import { BOOKMARKS_TOGGLE_ATTRIBUTE, PdfBookmarksPanel } from '../../NoteDocuments/PdfBookmarksPanel';
+import { createPdfPageRenderer, pdfRenderBudget } from '../../NoteDocuments/pdfPageRenderer';
+import { BASE_LAYER_ID } from '../../NoteDocuments/markup/markupLayers';
+import { useMarkupLayers } from '../../NoteDocuments/markup/useMarkupLayers';
+import { MarkupToolbar, type MarkupStylePatch } from '../../NoteDocuments/markup/MarkupToolbar';
+import { changeMarkupStyle, markupStyleControls } from '../../NoteDocuments/markup/markupStyleControls';
+import { styleForTool, useMarkupPrefs } from '../../NoteDocuments/markup/markupPrefs';
+import { createMarkupDraftStore, useDocMarkup } from '../../NoteDocuments/markup/markupStore';
+import { buildSheets, type BlankPaper, type Sheet } from '../../NoteDocuments/markup/markupSheets';
+import { isRotatable, stampDefinition, type Markup, type MarkupAuthor, type MarkupTool } from '../../NoteDocuments/markup/markupTypes';
+import { useMarkupDrawing, type MarkupStampChoice, type PolyControls } from '../../NoteDocuments/markup/useMarkupDrawing';
+import { useSymbolPlacement } from '../../NoteDocuments/markup/useSymbolPlacement';
+import { useMarkupEditing } from '../../NoteDocuments/markup/useMarkupEditing';
+import { handleMarkupKeyDown, MARKUP_TOOL_KEYS } from '../../NoteDocuments/markup/markupKeyboard';
+import { drawingBlankPages, drawingPageInsert } from '../../NoteDocuments/markup/drawingPages';
+import { SheetPage } from '../../NoteDocuments/sheet/SheetPage';
+import { useSheetViewport } from '../../NoteDocuments/sheet/useSheetViewport';
+import { useSheetBookmarks } from '../../NoteDocuments/sheet/useSheetBookmarks';
+import { MIN_ZOOM, PAGE_PILL_CLEARANCE_PX } from '../../NoteDocuments/sheet/sheetLayout';
+import viewerStyles from '../../NoteDocuments/PdfViewer.module.css';
+import styles from './DrawingCanvas.module.css';
+
+// The page a drawing note is drawn on: the PDF markup engine on blank pages, with no PDF anywhere
+// (drawings-on-markup-plan.md). Everything here is the shared pieces PdfViewer.tsx was carved into,
+// wired up for drawing instead of reading: the pen is out from the first frame, the tool bar never
+// goes away, and the page is plain white with nothing round it.
+//
+// Simple mode only, for now. Advanced (layers, graph paper, symbols, measuring) is release 2.
+
+/** Simple mode's tools, in the bar's own order. */
+const SIMPLE_TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'text'];
+const SIMPLE_TOOL_SET = new Set<MarkupTool>(SIMPLE_TOOLS);
+const SIMPLE_TOOL_KEYS: Record<string, MarkupTool | undefined> = Object.fromEntries(
+	Object.entries(MARKUP_TOOL_KEYS).filter(([, tool]) => tool !== undefined && SIMPLE_TOOL_SET.has(tool)),
+);
+/** Simple mode adds plain pages only: graph paper comes with Advanced. */
+const SIMPLE_PAPERS: readonly BlankPaper[] = ['plain'];
+/** Phones open zoomed in on the middle of the page, half its width across the screen. */
+const PHONE_OPENING_VIEW = { x: 0.5, y: 0.5, w: 0.5, h: 0.5 };
+const NO_MARKUPS: readonly Markup[] = [];
+const NO_TITLES: ReadonlyMap<number, string> = new Map();
+const noop = (): void => undefined;
+
+type PageSize = { width: number; height: number };
+
+export type DrawingCanvasProps = {
+	noteId: string;
+	doc: Y.Doc;
+	readOnly: boolean;
+	userId: string | null;
+	isCoarsePointer: boolean;
+};
+
+export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
+	const { noteId, doc, isCoarsePointer } = props;
+	const { t } = useI18n();
+	const canEdit = !props.readOnly;
+
+	// The layer new markup lands on. A drawing in Simple mode only ever has Base, but the store and
+	// the editing hook read it the same way the PDF viewer does.
+	const activeLayerRef = React.useRef<string>(BASE_LAYER_ID);
+	const markup = useDocMarkup(doc, { canEdit, activeLayerRef });
+	const [markupPrefs, updateMarkupPrefs] = useMarkupPrefs('drawings');
+	// The pen, always, the moment it opens: nothing to pick before you can start drawing.
+	const [markupTool, setMarkupTool] = React.useState<MarkupTool | null>(canEdit ? 'pen' : null);
+	const markupToolRef = React.useRef(markupTool);
+	markupToolRef.current = markupTool;
+	const spaceHeldRef = React.useRef(false);
+	const [markupDraftStore] = React.useState(createMarkupDraftStore);
+	const [calibrationStore] = React.useState(createMarkupDraftStore);
+	const polyControlsRef = React.useRef<PolyControls | null>(null);
+	const rotateDragRef = React.useRef<(() => boolean) | null>(null);
+	const thumbnailCacheRef = React.useRef<PdfThumbnailCache>(new Map());
+	const [navigatorOpen, setNavigatorOpen] = React.useState(false);
+	const [bookmarksOpen, setBookmarksOpen] = React.useState(false);
+	const navigatorOpenRef = React.useRef(navigatorOpen);
+	navigatorOpenRef.current = navigatorOpen;
+	const bookmarksOpenRef = React.useRef(bookmarksOpen);
+	bookmarksOpenRef.current = bookmarksOpen;
+
+	const markupLayers = useMarkupLayers({
+		versionId: `drawing:${noteId}`,
+		userId: props.userId,
+		canEdit,
+		markup,
+		activeLayerRef,
+		t,
+		onPenColor: (color) => updateMarkupPrefs({ penColor: color, textColor: color }),
+	});
+
+	// Blank pages draw nothing through the renderer, but the page component and the viewport share
+	// its queue and budget, so there's one here as there is in the PDF viewer.
+	const [pageRenderer] = React.useState(() => createPdfPageRenderer({
+		getView: () => scrollerRef.current?.getBoundingClientRect() ?? null,
+		budget: pdfRenderBudget(isCoarsePointer),
+	}));
+
+	const sheets = React.useMemo<readonly Sheet[]>(() => buildSheets([], drawingBlankPages(markup.blankPages)), [markup.blankPages]);
+	const sheetSizeByPage = React.useMemo(
+		() => new Map(sheets.map((sheet) => [sheet.page, { width: sheet.width, height: sheet.height }] as const)),
+		[sheets],
+	);
+	const sheetIndexByPage = React.useMemo(() => new Map(sheets.map((sheet, index) => [sheet.page, index] as const)), [sheets]);
+	const pageLabelByPage = React.useMemo(() => new Map(sheets.map((sheet, index) => [sheet.page, index + 1] as const)), [sheets]);
+	const sheetsRef = React.useRef(sheets);
+	sheetsRef.current = sheets;
+	const sheetIndexByPageRef = React.useRef(sheetIndexByPage);
+	sheetIndexByPageRef.current = sheetIndexByPage;
+	const pageSizesRef = React.useRef<ReadonlyMap<number, PageSize>>(sheetSizeByPage);
+	pageSizesRef.current = sheetSizeByPage;
+
+	// A drawing always opens on its first page (the opening view below), so there's no reading
+	// position to keep the way a document has.
+	const readSavedPosition = React.useCallback(() => null, []);
+	const {
+		scrollerRef,
+		pagesRef,
+		bodyRef,
+		scrollRoomRef,
+		layoutRef,
+		zoom,
+		fitPageWidth,
+		pageCssWidth,
+		padding,
+		gap,
+		layout,
+		pageCount,
+		renderFrom,
+		renderTo,
+		currentPage,
+		handleScroll,
+		goToPage,
+		captureBookmarkView,
+		goToView,
+		zoomAroundCenter,
+	} = useSheetViewport({
+		sheets,
+		sheetIndexByPageRef,
+		ready: markup.ready,
+		pageRenderer,
+		markupToolRef,
+		spaceHeldRef,
+		readSavedPosition,
+		onSavePosition: noop,
+	});
+
+	const currentPageRef = React.useRef(currentPage);
+	currentPageRef.current = currentPage;
+	const {
+		clipboardReady,
+		commitTextEdit,
+		commitTextEditRef,
+		copySelectedMarkup,
+		cutSelectedMarkup,
+		deleteSelectedMarkup,
+		groupDraftStore,
+		groupSelectionByPage,
+		handleEraseCommit,
+		handleGroupPreview,
+		markupNotice,
+		markupsByPage,
+		marqueeEnabled,
+		marqueeRect,
+		nudgeSelectedMarkup,
+		pasteMarkup,
+		previewMarkupId,
+		restackSelection,
+		rotateSelectedMarkup,
+		selectAllOnCurrentPage,
+		selectManyMarkups,
+		selectOnlyMarkup,
+		selectedMarkup,
+		selectedMarkupId,
+		selectedMarkupIdRef,
+		selectedMarkupIds,
+		selectedMarkupIdsRef,
+		selectionHasCopyable,
+		setErasingMarkupIds,
+		setMarqueeEnabled,
+		setMarqueeRect,
+		setPreviewMarkupId,
+		setTextEdit,
+		startTextEdit,
+		textEdit,
+		textEditRef,
+		textEditorHandlers,
+	} = useMarkupEditing({
+		markup,
+		layers: markupLayers,
+		tool: markupTool,
+		canEdit,
+		clipboardSourceId: noteId,
+		pageSizesRef,
+		layoutRef,
+		scrollerRef,
+		currentPageRef,
+		activeLayerRef,
+		t,
+	});
+
+	// Phones open zoomed in on the middle of the first page; a desktop has room for all of it at
+	// fit width. Once, when the page first has a size.
+	const openedRef = React.useRef(false);
+	React.useLayoutEffect(() => {
+		if (openedRef.current || !markup.ready || fitPageWidth <= 0 || sheets.length === 0) return;
+		openedRef.current = true;
+		if (isCoarsePointer) goToView({ page: sheets[0].page, ...PHONE_OPENING_VIEW });
+	}, [fitPageWidth, goToView, isCoarsePointer, markup.ready, sheets]);
+
+	const markupAuthor = React.useMemo<MarkupAuthor | null>(() => {
+		const userId = props.userId;
+		if (!userId) return null;
+		return { id: userId, name: resolveKnownUserById(userId)?.name?.trim() ?? '' };
+	}, [props.userId]);
+
+	// Stamps aren't in drawings, but the drawing hook takes one; this is the remembered default.
+	const stampChoice = React.useMemo<MarkupStampChoice>(() => {
+		const definition = stampDefinition(markupPrefs.stampPreset);
+		return { preset: definition.preset, label: t(definition.labelKey), color: definition.color };
+	}, [markupPrefs.stampPreset, t]);
+
+	const { add: putMarkup, addMany: putMarkups, undo: markupUndo, redo: markupRedo, addBlankPage, removeBlankPage } = markup;
+	const selectMarkupTool = React.useCallback((tool: MarkupTool): void => setMarkupTool(tool), []);
+	const drawingTool = canEdit && markup.ready ? markupTool : null;
+	const { isHiddenMarkup } = markupLayers;
+	const pickableMarkupItems = React.useMemo(() => markup.items.filter((item) => !isHiddenMarkup(item)), [isHiddenMarkup, markup.items]);
+
+	useMarkupDrawing({
+		scrollerRef,
+		tool: drawingTool,
+		symbolRotation: 0,
+		rotateDragRef,
+		style: styleForTool(markupPrefs, markupTool),
+		textStyle: { color: markupPrefs.textColor, fontSize: markupPrefs.textSize },
+		cloudShape: markupPrefs.cloudShape,
+		stamp: stampChoice,
+		symbolId: markupPrefs.symbolId,
+		pageScales: markup.pageScales,
+		// No comments and no measuring in a drawing: their tools aren't offered.
+		onPlaceComment: noop,
+		onOpenComment: noop,
+		author: markupAuthor,
+		pageSizes: sheetSizeByPage,
+		items: markupLayers.editableItems,
+		selectedId: selectedMarkupId,
+		selectedIds: selectedMarkupIds,
+		marqueeEnabled,
+		pickableItems: pickableMarkupItems,
+		onPickLayerOf: markupLayers.focusLayerOf,
+		editingText: textEdit !== null,
+		draftStore: markupDraftStore,
+		spaceHeldRef,
+		onCommit: putMarkup,
+		onEraseProgress: setErasingMarkupIds,
+		onEraseCommit: handleEraseCommit,
+		onSelect: selectOnlyMarkup,
+		onSelectMany: selectManyMarkups,
+		onMarquee: setMarqueeRect,
+		onPreview: setPreviewMarkupId,
+		onPreviewMany: handleGroupPreview,
+		onUpdate: putMarkup,
+		onUpdateMany: putMarkups,
+		onStartText: startTextEdit,
+		onCommitText: commitTextEdit,
+		onCalibrate: noop,
+		calibrationStore,
+		onPolyChange: noop,
+		polyControlsRef,
+	});
+
+	// A Space tap with the select tool turns what's selected (or being dragged) a quarter turn, the
+	// same as in PDF markup. Drawings place no symbols, so the hook's placing preview never runs.
+	useSymbolPlacement({
+		scrollerRef,
+		tool: drawingTool,
+		symbolId: markupPrefs.symbolId,
+		color: markupPrefs.penColor,
+		items: markup.items,
+		pageScales: markup.pageScales,
+		pageSizesRef,
+		spaceHeldRef,
+		rotateDragRef,
+		onRotateSelection: rotateSelectedMarkup,
+	});
+
+	const closeNavigator = React.useCallback((): void => setNavigatorOpen(false), []);
+
+	// ── Pages ───────────────────────────────────────────────────────────────
+
+	// A new page goes in after the one it was asked for from, the same size, and the view follows
+	// it there once it's laid out. The first page is stored alongside the second (drawingPages.ts).
+	const pendingPageRef = React.useRef<number | null>(null);
+	const blankPagesRef = React.useRef(markup.blankPages);
+	blankPagesRef.current = markup.blankPages;
+	const addPageAfter = React.useCallback((sheetPage: number, paper: BlankPaper): void => {
+		const sheet = sheetsRef.current.find((entry) => entry.page === sheetPage);
+		if (!sheet) return;
+		const insert = drawingPageInsert(blankPagesRef.current, sheetPage);
+		pendingPageRef.current = addBlankPage({
+			after: 0,
+			width: sheet.width,
+			height: sheet.height,
+			paper,
+			createdAt: insert.createdAt,
+			alsoStore: insert.alsoStore,
+		});
+	}, [addBlankPage]);
+	React.useLayoutEffect(() => {
+		const page = pendingPageRef.current;
+		if (page === null || !sheetIndexByPage.has(page)) return;
+		pendingPageRef.current = null;
+		goToPage(page);
+	}, [goToPage, sheetIndexByPage]);
+
+	const handleSelectPage = React.useCallback((pageNumber: number): void => {
+		goToPage(pageNumber);
+		// On a phone the panel covers half the page you just jumped to.
+		if (isCoarsePointer) closeNavigator();
+	}, [closeNavigator, goToPage, isCoarsePointer]);
+
+	const { addBookmark, renameBookmark, deleteBookmark, closeBookmarks, openBookmark, openOutlinePage } = useSheetBookmarks({
+		markup,
+		captureBookmarkView,
+		goToView,
+		goToPage,
+		pageNames: markup.pageNames,
+		author: markupAuthor,
+		t,
+		setBookmarksOpen,
+	});
+
+	// ── Keys ────────────────────────────────────────────────────────────────
+
+	// The markup keys, always: the tool bar never goes away here. Escape closes a page or bookmark
+	// panel; with nothing to close it does nothing (the editor's Done button closes the drawing).
+	React.useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent): void => {
+			const tool = markupToolRef.current;
+			if (!tool) return;
+			handleMarkupKeyDown(event, {
+				tool,
+				poly: polyControlsRef.current,
+				cancelCalibration: noop,
+				typingNote: Boolean(textEditRef.current),
+				commitText: () => commitTextEditRef.current(),
+				selectionSize: selectedMarkupIdsRef.current.size,
+				singleSelection: Boolean(selectedMarkupIdRef.current),
+				clearSelection: () => selectOnlyMarkup(null),
+				closePanel: () => {
+					if (bookmarksOpenRef.current) {
+						setBookmarksOpen(false);
+						return true;
+					}
+					if (navigatorOpenRef.current) {
+						setNavigatorOpen(false);
+						return true;
+					}
+					return false;
+				},
+				leaveMarkup: noop,
+				undo: markupUndo,
+				redo: markupRedo,
+				selectAll: selectAllOnCurrentPage,
+				copy: copySelectedMarkup,
+				cut: cutSelectedMarkup,
+				paste: pasteMarkup,
+				deleteSelection: deleteSelectedMarkup,
+				nudge: nudgeSelectedMarkup,
+				restack: restackSelection,
+				selectTool: selectMarkupTool,
+				toolKeys: SIMPLE_TOOL_KEYS,
+			});
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [commitTextEditRef, copySelectedMarkup, cutSelectedMarkup, deleteSelectedMarkup, markupRedo, markupUndo, nudgeSelectedMarkup, pasteMarkup, restackSelection, selectAllOnCurrentPage, selectMarkupTool, selectOnlyMarkup, selectedMarkupIdRef, selectedMarkupIdsRef, textEditRef]);
+
+	// ── Render ──────────────────────────────────────────────────────────────
+
+	const styleControls = markupStyleControls({ tool: markupTool, selectedMarkup, textEdit, prefs: markupPrefs, pendingCommentColor: null });
+	const handleMarkupStyleChange = (patch: MarkupStylePatch): void => changeMarkupStyle(patch, {
+		tool: markupTool,
+		selectedMarkup,
+		putMarkup,
+		updatePrefs: updateMarkupPrefs,
+		textEditRef,
+		setTextEdit,
+	});
+
+	const toolbar = canEdit && markupTool ? (
+		<MarkupToolbar
+			measure={null}
+			placement={isCoarsePointer ? 'bottom' : 'top'}
+			tool={markupTool}
+			tools={SIMPLE_TOOLS}
+			hideUndoRedo
+			styleControls={styleControls}
+			cloudShape={markupPrefs.cloudShape}
+			stampPreset={markupPrefs.stampPreset}
+			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
+			onStampPresetChange={(stampPreset) => updateMarkupPrefs({ stampPreset })}
+			symbolId={markupPrefs.symbolId}
+			recentSymbols={markupPrefs.recentSymbols}
+			symbolRotation={0}
+			onRotateSymbol={null}
+			onSymbolChange={(symbolId) => updateMarkupPrefs({ symbolId })}
+			canRotate={markupTool === 'select' && Boolean(selectedMarkup && isRotatable(selectedMarkup))}
+			onRotateSelection={rotateSelectedMarkup}
+			onRestack={restackSelection}
+			hasSelection={markupTool === 'select' && selectedMarkupIds.size > 0}
+			canCopy={markupTool === 'select' && selectionHasCopyable}
+			canUndo={markup.canUndo}
+			canRedo={markup.canRedo}
+			isCoarsePointer={isCoarsePointer}
+			t={t}
+			onToolChange={selectMarkupTool}
+			onStyleChange={handleMarkupStyleChange}
+			onDeleteSelection={deleteSelectedMarkup}
+			marqueeEnabled={marqueeEnabled}
+			onMarqueeEnabledChange={setMarqueeEnabled}
+			canPaste={clipboardReady}
+			onCut={cutSelectedMarkup}
+			onCopy={copySelectedMarkup}
+			onPaste={pasteMarkup}
+			onUndo={markupUndo}
+			onRedo={markupRedo}
+			layers={null}
+		/>
+	) : null;
+
+	const pageNavigator = navigatorOpen ? (
+		<PdfPageNavigator
+			pdf={null}
+			sheets={sheets}
+			onAddBlankPage={canEdit ? addPageAfter : undefined}
+			addPapers={SIMPLE_PAPERS}
+			// A drawing keeps at least one page.
+			onRemoveBlankPage={canEdit && sheets.length > 1 ? removeBlankPage : undefined}
+			currentPage={currentPage}
+			variant={isCoarsePointer ? 'sheet' : 'side'}
+			cache={thumbnailCacheRef.current}
+			t={t}
+			pageNames={markup.pageNames}
+			outlineTitles={NO_TITLES}
+			canRename={canEdit}
+			onRenamePage={markup.setPageName}
+			onSelectPage={handleSelectPage}
+			onClose={closeNavigator}
+		/>
+	) : null;
+
+	const bookmarksPanel = bookmarksOpen
+		? (variant: 'popover' | 'sheet'): React.JSX.Element => (
+			<PdfBookmarksPanel
+				variant={variant}
+				t={t}
+				bookmarks={markup.bookmarks}
+				pageNames={markup.pageNames}
+				pageLabels={pageLabelByPage}
+				currentPage={currentPage}
+				canEdit={canEdit}
+				outline={null}
+				onAdd={addBookmark}
+				onOpen={openBookmark}
+				onRename={renameBookmark}
+				onRemove={deleteBookmark}
+				onOpenPage={openOutlinePage}
+				onClose={closeBookmarks}
+			/>
+		)
+		: null;
+
+	const sheetOpen = isCoarsePointer && (navigatorOpen || bookmarksOpen);
+
+	return (
+		<div className={styles.root} data-drawing-canvas="">
+			{!isCoarsePointer ? toolbar : null}
+			{markupNotice ? <p className={viewerStyles.markupNotice} role="status">{markupNotice}</p> : null}
+			<div
+				ref={bodyRef}
+				className={viewerStyles.body}
+				data-pages-panel={!isCoarsePointer && pageNavigator ? '' : undefined}
+			>
+				{!isCoarsePointer ? pageNavigator : null}
+				<div className={styles.stage}>
+					<div ref={scrollerRef} className={viewerStyles.scroller} data-drawing-scroller="" onScroll={handleScroll}>
+						{markup.ready && fitPageWidth > 0 ? (
+							<div
+								ref={pagesRef}
+								className={viewerStyles.pages}
+								style={{
+									width: pageCssWidth + padding * 2,
+									padding: `${padding}px ${padding}px ${padding + (isCoarsePointer ? PAGE_PILL_CLEARANCE_PX : 0)}px`,
+									gap,
+									'--pdf-pages-width': `${pageCssWidth + padding * 2}px`,
+								} as React.CSSProperties}
+							>
+								{sheets.map((sheet, index) => (
+									<SheetPage
+										key={sheet.page}
+										pdf={null}
+										pageNumber={sheet.page}
+										pdfPage={null}
+										paper={sheet.blank ? sheet.blank.paper : null}
+										cssWidth={pageCssWidth}
+										cssHeight={layout.heights[index]}
+										shouldRender={index >= renderFrom && index <= renderTo}
+										redrawToken={0}
+										pageWidth={sheet.width}
+										pageHeight={sheet.height}
+										markups={markupsByPage.get(sheet.page) ?? NO_MARKUPS}
+										layerPaint={markupLayers.paint}
+										activeLayerOpacity={markupLayers.activeOpacity}
+										draftStore={markupDraftStore}
+										selectedMarkup={selectedMarkup && selectedMarkup.page === sheet.page && previewMarkupId !== selectedMarkup.id ? selectedMarkup : null}
+										groupSelection={groupSelectionByPage.get(sheet.page) ?? NO_MARKUPS}
+										groupDraftStore={groupDraftStore}
+										marquee={marqueeRect && marqueeRect.page === sheet.page ? marqueeRect : null}
+										textEdit={textEdit && textEdit.markup.page === sheet.page ? textEdit.markup : null}
+										textEditor={textEditorHandlers}
+										scrollerRef={scrollerRef}
+										renderer={pageRenderer}
+									/>
+								))}
+							</div>
+						) : null}
+						{/* Scroll room for holding the pages still (useSheetViewport's chrome effect sizes it). */}
+						<div ref={scrollRoomRef} aria-hidden="true" />
+					</div>
+					{canEdit ? (
+						<div className={styles.history}>
+							<button
+								type="button"
+								className={styles.floatingButton}
+								onClick={markupUndo}
+								disabled={!markup.canUndo}
+								aria-label={t('documents.markupUndo')}
+								title={isCoarsePointer ? undefined : `${t('documents.markupUndo')} (Ctrl+Z)`}
+							>
+								<FontAwesomeIcon icon={faRotateLeft} />
+							</button>
+							<button
+								type="button"
+								className={styles.floatingButton}
+								onClick={markupRedo}
+								disabled={!markup.canRedo}
+								aria-label={t('documents.markupRedo')}
+								title={isCoarsePointer ? undefined : `${t('documents.markupRedo')} (Ctrl+Y)`}
+							>
+								<FontAwesomeIcon icon={faRotateRight} />
+							</button>
+						</div>
+					) : null}
+					{!isCoarsePointer && bookmarksPanel ? <div className={styles.bookmarksAnchor}>{bookmarksPanel('popover')}</div> : null}
+					{markup.ready && !sheetOpen ? (
+						<div className={styles.pagePill}>
+							<button
+								type="button"
+								className={viewerStyles.pagePillButton}
+								onClick={() => setNavigatorOpen((open) => !open)}
+								aria-label={`${t('documents.pagesPanel')}: ${t('documents.pageLabel')} ${currentPage} / ${pageCount}`}
+								aria-expanded={navigatorOpen}
+							>
+								<FontAwesomeIcon icon={faTableColumns} />
+								<span>{currentPage} / {pageCount}</span>
+							</button>
+							<span className={viewerStyles.pagePillDivider} aria-hidden="true" />
+							<button
+								type="button"
+								className={viewerStyles.pagePillButton}
+								onClick={() => setBookmarksOpen((open) => !open)}
+								aria-label={t('documents.bookmarks')}
+								aria-expanded={bookmarksOpen}
+								{...{ [BOOKMARKS_TOGGLE_ATTRIBUTE]: '' }}
+							>
+								<FontAwesomeIcon icon={faBookmark} />
+							</button>
+							{zoom > MIN_ZOOM + 0.001 ? (
+								<>
+									<span className={viewerStyles.pagePillDivider} aria-hidden="true" />
+									<button
+										type="button"
+										className={viewerStyles.pagePillButton}
+										onClick={() => zoomAroundCenter(MIN_ZOOM)}
+										aria-label={t('documents.zoomReset')}
+									>
+										{Math.round(zoom * 100)}%
+									</button>
+								</>
+							) : null}
+						</div>
+					) : null}
+				</div>
+				{isCoarsePointer && pageNavigator ? (
+					<div
+						className={viewerStyles.sheetBackdrop}
+						onClick={(event) => {
+							if (event.target === event.currentTarget) closeNavigator();
+						}}
+					>
+						{pageNavigator}
+					</div>
+				) : null}
+				{isCoarsePointer && bookmarksPanel ? (
+					<div
+						className={viewerStyles.sheetBackdrop}
+						onClick={(event) => {
+							if (event.target === event.currentTarget) closeBookmarks();
+						}}
+					>
+						{bookmarksPanel('sheet')}
+					</div>
+				) : null}
+			</div>
+			{isCoarsePointer ? toolbar : null}
+		</div>
+	);
+}

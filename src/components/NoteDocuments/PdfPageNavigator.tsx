@@ -12,7 +12,8 @@ type Translate = (key: string) => string;
 export type PdfThumbnailCache = Map<number, string>;
 
 type PdfPageNavigatorProps = {
-	pdf: PDFDocumentProxy;
+	/** Null in the drawing editor: every sheet is a blank page, so there are no pictures to draw. */
+	pdf: PDFDocumentProxy | null;
 	/** Every sheet in reading order, blank pages added in the markup included (markupSheets.ts). */
 	sheets: readonly Sheet[];
 	/** Where you are, as a place in reading order (1-based). */
@@ -32,11 +33,14 @@ type PdfPageNavigatorProps = {
 	onSelectPage: (pageNumber: number) => void;
 	/** Adds a blank page after this sheet. Absent for people who can't mark the document up. */
 	onAddBlankPage?: (sheetPage: number, paper: BlankPaper) => void;
+	/** The papers + offers. Just one (the drawing editor's Simple mode): + adds it straight away. */
+	addPapers?: readonly BlankPaper[];
 	/** Removes a blank page and what's drawn on it. */
 	onRemoveBlankPage?: (sheetPage: number) => void;
 	onClose: () => void;
 };
 
+const ALL_PAPERS: readonly BlankPaper[] = ['plain', 'graph'];
 const THUMBNAIL_RENDER_WIDTH_PX = 160;
 const THUMBNAIL_JPEG_QUALITY = 0.72;
 // After you scroll the thumbnail list yourself, stop auto-following the page you're reading
@@ -67,6 +71,7 @@ async function renderThumbnailUrl(pdf: PDFDocumentProxy, pageNumber: number): Pr
 
 export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Element {
 	const { pdf, sheets, currentPage, cache, t, onSelectPage, pageNames, outlineTitles, canRename, onRenamePage, onAddBlankPage, onRemoveBlankPage } = props;
+	const addPapers = props.addPapers ?? ALL_PAPERS;
 	const [editingPage, setEditingPage] = React.useState<number | null>(null);
 	const [draftName, setDraftName] = React.useState('');
 	/** The sheet whose "add a page" choices are open. */
@@ -92,7 +97,7 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 
 	// One thumbnail at a time, so drawing them never competes much with the page you're reading.
 	const pumpQueue = React.useCallback(async (): Promise<void> => {
-		if (runningRef.current) return;
+		if (runningRef.current || !pdf) return;
 		runningRef.current = true;
 		try {
 			while (mountedRef.current && queueRef.current.length > 0) {
@@ -262,6 +267,11 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 											className={`${styles.itemAction}${addingAfter === pageNumber ? ` ${styles.itemActionActive}` : ''}`}
 											onClick={() => {
 												setConfirmingRemove(null);
+												if (addPapers.length === 1) {
+													setAddingAfter(null);
+													onAddBlankPage(pageNumber, addPapers[0]);
+													return;
+												}
 												setAddingAfter((current) => (current === pageNumber ? null : pageNumber));
 											}}
 											aria-expanded={addingAfter === pageNumber}
@@ -303,7 +313,7 @@ export function PdfPageNavigator(props: PdfPageNavigatorProps): React.JSX.Elemen
 							) : null}
 							{onAddBlankPage && addingAfter === pageNumber ? (
 								<div className={styles.addMenu} role="group" aria-label={t('documents.addBlankPage')}>
-									{(['plain', 'graph'] as const).map((choice) => (
+									{addPapers.map((choice) => (
 										<button
 											key={choice}
 											type="button"

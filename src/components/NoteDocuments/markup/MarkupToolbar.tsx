@@ -26,6 +26,7 @@ import {
 import { cloudPath, rectCloudPoints } from './markupGeometry';
 import type { CloudShape } from './markupPrefs';
 import {
+	MARKUP_FILL_COLORS,
 	MARKUP_HIGHLIGHTER_COLORS,
 	MARKUP_HIGHLIGHTER_WIDTHS,
 	MARKUP_PEN_COLORS,
@@ -48,6 +49,18 @@ type IconKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'cloudRect' | 'cloudFree
 // The cloud icons are drawn with the same scallop code as the real thing.
 const CLOUD_RECT_ICON = cloudPath(rectCloudPoints({ x: 2.5, y: 3.5, w: 11, h: 9 }), 3.2);
 const CLOUD_FREEFORM_ICON = cloudPath([3, 9.5, 5, 3.5, 11, 3, 13.5, 8, 9.5, 13, 4, 12.5], 3.2);
+
+/** Two overlapping squares, the solid one on top (front) or underneath (back). */
+function StackIcon(props: { front: boolean }): React.JSX.Element {
+	const back = <rect x="2" y="2" width="8.5" height="8.5" rx="1.2" fill={props.front ? 'none' : 'currentColor'} />;
+	const front = <rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.2" fill={props.front ? 'currentColor' : 'none'} />;
+	return (
+		<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+			{back}
+			{front}
+		</svg>
+	);
+}
 
 function ShapeIcon(props: { kind: IconKind }): React.JSX.Element {
 	const { kind } = props;
@@ -155,7 +168,12 @@ export type MarkupStyleControls = {
 	color: string;
 	/** Stroke width, or font size for text. */
 	size: number;
+	/** Rectangles and ellipses: their fill (null: none). Left out, there's no Fill row. */
+	fill?: string | null;
 };
+
+/** A change from the colour, fill or size controls. fill: null takes the fill away. */
+export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null };
 
 /** Measuring tools' extras in the options row: the page's scale, and a path or area in progress. */
 export type MarkupMeasureControls = {
@@ -188,7 +206,7 @@ type MarkupToolbarProps = {
 	isCoarsePointer: boolean;
 	t: (key: string) => string;
 	onToolChange: (tool: MarkupTool) => void;
-	onStyleChange: (patch: { color?: string; size?: number }) => void;
+	onStyleChange: (patch: MarkupStylePatch) => void;
 	onCloudShapeChange: (shape: CloudShape) => void;
 	onStampPresetChange: (preset: StampPreset) => void;
 	onSymbolChange: (id: string) => void;
@@ -197,6 +215,8 @@ type MarkupToolbarProps = {
 	/** A floating panel shown next to the bar (the scale settings). */
 	panel?: React.ReactNode;
 	onDeleteSelection: () => void;
+	/** Bring to front / Send to back for the selection. Left out, the two buttons don't show. */
+	onRestack?: (direction: 'front' | 'back') => void;
 	/** Touch only: blank-page drags marquee instead of scrolling while this is on. */
 	marqueeEnabled: boolean;
 	onMarqueeEnabledChange: (enabled: boolean) => void;
@@ -209,7 +229,12 @@ type MarkupToolbarProps = {
 	onPaste: () => void;
 	onUndo: () => void;
 	onRedo: () => void;
-	onDone: () => void;
+	/** Leaves markup mode. Left out where the bar is always up (the drawing editor): no Done button. */
+	onDone?: () => void;
+	/** Only these tools, in the bar's usual order (the drawing editor's Simple mode). All of them if left out. */
+	tools?: readonly MarkupTool[];
+	/** Undo and redo live somewhere else on screen (the drawing editor floats them over the page). */
+	hideUndoRedo?: boolean;
 	/**
 	 * Layers: a chip naming the layer being drawn on, which opens the Layers tab (shown even when Base
 	 * is the only layer, so the tab is always one tap away), and "Move to layer" for a selection once
@@ -235,7 +260,12 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 	const lastInGroupRef = React.useRef<Record<string, MarkupTool>>({});
 	// Calibrating is part of measuring: its group is the measure group, showing Length.
 	const groupTool: MarkupTool = tool === 'calibrate' ? 'length' : tool;
-	const activeGroup = TOOL_GROUPS.find((group) => group.tools.includes(groupTool)) ?? TOOL_GROUPS[0];
+	const offered = props.tools;
+	const shownTools = React.useMemo(() => (offered ? TOOLS.filter((entry) => offered.includes(entry.tool)) : TOOLS), [offered]);
+	const shownGroups = React.useMemo(() => (offered
+		? TOOL_GROUPS.map((group) => ({ ...group, tools: group.tools.filter((entry) => offered.includes(entry)) })).filter((group) => group.tools.length > 0)
+		: TOOL_GROUPS), [offered]);
+	const activeGroup = shownGroups.find((group) => group.tools.includes(groupTool)) ?? shownGroups[0];
 	lastInGroupRef.current[activeGroup.id] = groupTool;
 	const [libraryOpen, setLibraryOpen] = React.useState(false);
 	React.useEffect(() => {
@@ -446,6 +476,46 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 				/>
 			</div>,
 		);
+		const fill = styleControls.fill;
+		if (fill !== undefined) {
+			addDivider();
+			options.push(
+				<div key="fill" className={styles.group} role="radiogroup" aria-label={t('documents.markupFill')}>
+					{isCoarsePointer ? null : <span className={styles.optionLabel} aria-hidden="true">{t('documents.markupFill')}</span>}
+					<button
+						type="button"
+						role="radio"
+						aria-checked={fill === null}
+						className={`${styles.swatch} ${styles.swatchNone}${fill === null ? ` ${styles.swatchActive}` : ''}`}
+						onClick={() => props.onStyleChange({ fill: null })}
+						aria-label={t('documents.markupNoFill')}
+						title={t('documents.markupNoFill')}
+					/>
+					{MARKUP_FILL_COLORS.map((color, index) => (
+						<button
+							key={color}
+							type="button"
+							role="radio"
+							aria-checked={fill === color}
+							className={`${styles.swatch}${fill === color ? ` ${styles.swatchActive}` : ''}`}
+							style={{ background: color }}
+							onClick={() => props.onStyleChange({ fill: color })}
+							aria-label={`${t('documents.markupFill')} ${index + 1}`}
+							title={`${t('documents.markupFill')} ${index + 1}`}
+						/>
+					))}
+					<CustomColorSwatch
+						t={t}
+						slot="fill"
+						value={fill ?? ''}
+						palette={MARKUP_FILL_COLORS}
+						onPick={(color) => props.onStyleChange({ fill: color })}
+						className={styles.swatch}
+						activeClassName={styles.swatchActive}
+					/>
+				</div>,
+			);
+		}
 		if (sizes.length > 0) {
 			addDivider();
 			options.push(
@@ -489,12 +559,12 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 		<div className={`${styles.bar}${bottom ? ` ${styles.barBottom}` : ''}`}>
 			<div className={styles.group}>
 				{isCoarsePointer
-					? TOOL_GROUPS.map((group) => {
+					? shownGroups.map((group) => {
 						const shown = group.tools.includes(tool) ? tool : lastInGroupRef.current[group.id] ?? group.tools[0];
 						const entry = toolEntry(shown);
 						return <React.Fragment key={group.id}>{toolButton(entry, group.id === activeGroup.id)}</React.Fragment>;
 					})
-					: TOOLS.map((entry) => toolButton(entry, entry.tool === groupTool))}
+					: shownTools.map((entry) => toolButton(entry, entry.tool === groupTool))}
 			</div>
 			{tool === 'select' && isCoarsePointer ? (
 				<>
@@ -521,6 +591,16 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 							</button>
 							<button type="button" className={styles.tool} onClick={props.onCopy} aria-label={t('documents.markupCopy')} title={label('documents.markupCopy', 'Ctrl+C')}>
 								<FontAwesomeIcon icon={faCopy} />
+							</button>
+						</>
+					) : null}
+					{props.canCopy && props.onRestack ? (
+						<>
+							<button type="button" className={styles.tool} onClick={() => props.onRestack?.('front')} aria-label={t('documents.markupBringToFront')} title={label('documents.markupBringToFront', 'Ctrl+Shift+]')}>
+								<StackIcon front />
+							</button>
+							<button type="button" className={styles.tool} onClick={() => props.onRestack?.('back')} aria-label={t('documents.markupSendToBack')} title={label('documents.markupSendToBack', 'Ctrl+Shift+[')}>
+								<StackIcon front={false} />
 							</button>
 						</>
 					) : null}
@@ -552,19 +632,25 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 					<FontAwesomeIcon icon={faRotate} />
 				</button>
 			) : null}
-			<span className={styles.divider} aria-hidden="true" />
-			<div className={styles.group}>
-				<button type="button" className={styles.tool} onClick={props.onUndo} disabled={!props.canUndo} aria-label={t('documents.markupUndo')} title={label('documents.markupUndo', 'Ctrl+Z')}>
-					<FontAwesomeIcon icon={faRotateLeft} />
+			{!props.hideUndoRedo ? (
+				<>
+					<span className={styles.divider} aria-hidden="true" />
+					<div className={styles.group}>
+						<button type="button" className={styles.tool} onClick={props.onUndo} disabled={!props.canUndo} aria-label={t('documents.markupUndo')} title={label('documents.markupUndo', 'Ctrl+Z')}>
+							<FontAwesomeIcon icon={faRotateLeft} />
+						</button>
+						<button type="button" className={styles.tool} onClick={props.onRedo} disabled={!props.canRedo} aria-label={t('documents.markupRedo')} title={label('documents.markupRedo', 'Ctrl+Y')}>
+							<FontAwesomeIcon icon={faRotateRight} />
+						</button>
+					</div>
+				</>
+			) : null}
+			{props.onDone ? (
+				<button type="button" className={styles.done} onClick={props.onDone} aria-label={t('documents.markupDone')}>
+					<FontAwesomeIcon icon={faCheck} />
+					{!isCoarsePointer ? <span>{t('documents.markupDone')}</span> : null}
 				</button>
-				<button type="button" className={styles.tool} onClick={props.onRedo} disabled={!props.canRedo} aria-label={t('documents.markupRedo')} title={label('documents.markupRedo', 'Ctrl+Y')}>
-					<FontAwesomeIcon icon={faRotateRight} />
-				</button>
-			</div>
-			<button type="button" className={styles.done} onClick={props.onDone} aria-label={t('documents.markupDone')}>
-				<FontAwesomeIcon icon={faCheck} />
-				{!isCoarsePointer ? <span>{t('documents.markupDone')}</span> : null}
-			</button>
+			) : null}
 		</div>
 	);
 

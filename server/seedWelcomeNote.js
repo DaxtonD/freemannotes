@@ -147,7 +147,7 @@ function buildWelcomeContentEn(fragment) {
 		para(t('Can\'t check something off yet on a long list? Swipe an item right to send it to the bottom, out of your way — swipe left to bring it back to the top. On desktop, hover a row for the same two arrows instead.')),
 
 		h3('✏️ Drawing Notes'),
-		para(t('A full Excalidraw canvas is built in: shapes, freehand drawing, text, arrows. If you\'ve got collaborators in the note, it syncs live while you draw.')),
+		para(t('Open a drawing and you\'re drawing: a white page with the pen already out. Pen, highlighter, eraser, lines, arrows, boxes, circles and text, with undo and redo always in reach. Add pages and bookmark the spots you come back to. It\'s the same engine as PDF markup, so the tools work the same way. Collaborators\' strokes show up as they finish them, and a drawing exports as a PDF.')),
 		hr(),
 
 		h2Collapsible('📄 Documents & PDF Markup'),
@@ -297,7 +297,7 @@ function buildWelcomeContentEs(fragment) {
 		para(t('¿No puedes marcar algo todavía en una lista larga? Desliza un elemento hacia la derecha para mandarlo al final, fuera del camino — deslízalo hacia la izquierda para devolverlo arriba. En escritorio, pasa el cursor sobre la fila para ver las mismas dos flechas.')),
 
 		h3('✏️ Notas de dibujo'),
-		para(t('Un lienzo Excalidraw completo integrado: formas, dibujo a mano alzada, texto, flechas. Si tienes colaboradores en la nota, se sincroniza en tiempo real mientras dibujas.')),
+		para(t('Abre un dibujo y ya estás dibujando: una página en blanco con el lápiz listo. Lápiz, resaltador, borrador, líneas, flechas, rectángulos, círculos y texto, con deshacer y rehacer siempre a mano. Añade páginas y guarda marcadores de los lugares a los que vuelves. Es el mismo motor que el marcado de PDF, así que las herramientas funcionan igual. Los trazos de tus colaboradores aparecen al terminarlos, y un dibujo se exporta como PDF.')),
 		hr(),
 
 		h2Collapsible('📄 Documentos y marcado de PDF'),

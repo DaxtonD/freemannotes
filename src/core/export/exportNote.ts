@@ -11,7 +11,7 @@ function sanitizeFilename(name: string): string {
  * Export a single note to a file download.
  * - Text notes → Markdown (.md)
  * - Checklist notes → GFM task list (.md)
- * - Drawing notes → Excalidraw JSON (.excalidraw)
+ * - Drawing notes → PDF, a page per drawing page (markup/exportDrawingPdf.ts)
  */
 export async function exportNote(manager: DocumentManager, noteId: string): Promise<void> {
 	let doc: Awaited<ReturnType<DocumentManager['getDocReady']>>;
@@ -56,23 +56,21 @@ export async function exportNote(manager: DocumentManager, noteId: string): Prom
 		downloadTextFile(`${sanitizeFilename(title)}.md`, lines.join('\n'));
 
 	} else if (type === 'drawing') {
-		const elements = doc.getArray<Y.Map<unknown>>('elements').toArray().map((m) => {
-			const obj: Record<string, unknown> = {};
-			m.forEach((v, k) => { obj[k] = v; });
-			return obj;
-		});
-		const filesMap: Record<string, unknown> = {};
-		doc.getMap<unknown>('assets').forEach((v, k) => { filesMap[k] = v; });
-		const excalidraw = JSON.stringify({
-			type: 'excalidraw',
-			version: 2,
-			source: 'freemannotes',
-			elements,
-			appState: {},
-			files: filesMap,
-		}, null, 2);
-		downloadTextFile(`${sanitizeFilename(title)}.excalidraw`, excalidraw);
+		// Lazy: the PDF writer is only needed when a drawing is actually exported.
+		const { buildDrawingPdf } = await import('../../components/NoteDocuments/markup/exportDrawingPdf');
+		const fileName = `${sanitizeFilename(title)}.pdf`;
+		const bytes = await buildDrawingPdf(doc, fileName);
+		downloadBlob(fileName, new Blob([bytes as BlobPart], { type: 'application/pdf' }));
 	}
+}
+
+function downloadBlob(filename: string, blob: Blob): void {
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement('a');
+	a.href = url;
+	a.download = filename;
+	a.click();
+	URL.revokeObjectURL(url);
 }
 
 /**

@@ -45,91 +45,6 @@ const CARD_BANNER_CANDIDATE_DIRS = [
 	path.resolve(__dirname, '..', 'public', 'CardBanners', 'Dark'),
 	path.resolve(__dirname, '..', 'dist', 'CardBanners', 'Dark'),
 ];
-const CUSTOM_EXCALIDRAW_LIBRARY_DIR = path.resolve(__dirname, '..', 'third-party', 'excalidraw-libraries');
-const EXCALIDRAW_BUNDLED_LIBRARY_DEFINITIONS = Object.freeze([
-	{
-		id: 'electrical-engineering',
-		name: 'Electrical Engineering',
-		author: '@Ris Jain',
-		description: 'Electrical and circuit symbols for diagrams and system sketches.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/risjain/electrical-engineering.excalidrawlib',
-	},
-	{
-		id: 'schematic-symbols',
-		name: 'Schematic Symbols',
-		author: '@rkjc',
-		description: 'Common schematic symbols for quick technical drawings.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/rkjc/schematic-symbols.excalidrawlib',
-	},
-	{
-		id: 'architecture-diagram-components',
-		name: 'Architecture Diagram Components',
-		author: '@Anna Pastushko',
-		description: 'Architecture diagram parts for software and infrastructure mapping.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/anna-pastushko/architecture-diagram-components.excalidrawlib',
-	},
-	{
-		id: 'stick-figures',
-		name: 'Stick Figures',
-		author: '@Youri Tjang',
-		description: 'Expressive stick figures for flows, scenes, and storyboards.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/youritjang/stick-figures.excalidrawlib',
-	},
-	{
-		id: 'forms',
-		name: 'Forms',
-		author: '@NicolasGoudry @G.Script',
-		description: 'Form controls and interface inputs for wireframes and UI flows.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/g-script/forms.excalidrawlib',
-	},
-	{
-		id: 'decision-flow-control',
-		name: 'Decision Flow Control',
-		author: '@James Wiens',
-		description: 'Decision-flow shapes for process diagrams and branching logic.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/aretecode/decision-flow-control.excalidrawlib',
-	},
-	{
-		id: 'network-topology-icons',
-		name: 'Network Topology Icons',
-		author: '@dwelle',
-		description: 'Network equipment and topology icons for infrastructure maps.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/dwelle/network-topology-icons.excalidrawlib',
-	},
-	{
-		id: 'basic-shapes',
-		name: 'Basic Shapes',
-		author: '@Pablo Gil Fernández',
-		description: 'Reusable geometric shapes beyond the default toolset.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/pgilfernandez/basic-shapes.excalidrawlib',
-	},
-	{
-		id: 'architecture-floor-plan-symbols',
-		name: 'Architecture Floor Plan Symbols',
-		author: '@Arqtangeles',
-		description: 'Floor plan symbols for architectural layouts and room planning.',
-		downloadUrl: 'https://excalidrawlibs.leantime.io/libraries/Arqtangeles/architecture.excalidrawlib',
-	},
-]);
-
-function slugifyLibraryId(value) {
-	const normalized = String(value ?? '')
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-+|-+$/g, '');
-	return normalized || 'library';
-}
-
-function titleCaseLibraryName(value) {
-	return String(value ?? '')
-		.trim()
-		.split(/[-_\s]+/)
-		.filter(Boolean)
-		.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-		.join(' ');
-}
-
 function normalizeBannerDisplayName(fileName) {
 	const normalized = String(fileName ?? '').trim().replace(/W(?=\.[^.]+$)/, '');
 	const match = normalized.match(/^(.*?)(\.[^.]+)?$/);
@@ -163,53 +78,6 @@ function readCardBannerDefinitions() {
 			url: `/CardBanners/Dark/${encodeURIComponent(entry.name)}`,
 		}))
 		.sort((left, right) => left.label.localeCompare(right.label));
-}
-
-function readCustomExcalidrawLibraryMetadata(metadataPath) {
-	try {
-		if (!fs.existsSync(metadataPath)) {
-			return null;
-		}
-		const parsed = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return null;
-		}
-		return parsed;
-	} catch (error) {
-		console.warn('[api] Invalid custom Excalidraw library metadata:', metadataPath, error.message);
-		return null;
-	}
-}
-
-function readCustomExcalidrawLibraryDefinitions() {
-	if (!fs.existsSync(CUSTOM_EXCALIDRAW_LIBRARY_DIR)) {
-		return [];
-	}
-
-	return fs.readdirSync(CUSTOM_EXCALIDRAW_LIBRARY_DIR, { withFileTypes: true })
-		.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.excalidrawlib'))
-		.map((entry) => {
-			const baseName = entry.name.slice(0, -'.excalidrawlib'.length);
-			const metadataPath = path.join(CUSTOM_EXCALIDRAW_LIBRARY_DIR, `${baseName}.json`);
-			const metadata = readCustomExcalidrawLibraryMetadata(metadataPath);
-			return {
-				id: `custom-${slugifyLibraryId(baseName)}`,
-				name: typeof metadata?.name === 'string' && metadata.name.trim() ? metadata.name.trim() : titleCaseLibraryName(baseName),
-				author: typeof metadata?.author === 'string' && metadata.author.trim() ? metadata.author.trim() : 'Local library',
-				description: typeof metadata?.description === 'string' && metadata.description.trim()
-					? metadata.description.trim()
-					: 'Custom Excalidraw library loaded from third-party/excalidraw-libraries.',
-				filePath: path.join(CUSTOM_EXCALIDRAW_LIBRARY_DIR, entry.name),
-				source: 'custom',
-			};
-		});
-}
-
-function getExcalidrawLibraryDefinitions() {
-	return [
-		...EXCALIDRAW_BUNDLED_LIBRARY_DEFINITIONS,
-		...readCustomExcalidrawLibraryDefinitions(),
-	];
 }
 
 /**
@@ -1655,23 +1523,6 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 			return true;
 		}
 
-		if (pathname === '/api/excalidraw-libraries' && method === 'GET') {
-			(async () => {
-				try {
-					const access = await requireWorkspaceMember();
-					if (!access) return;
-					const libraries = getExcalidrawLibraryDefinitions();
-					jsonResponse(res, 200, {
-						libraries: libraries.map(({ downloadUrl, filePath, source, ...library }) => library),
-					});
-				} catch (err) {
-					console.error('[api] GET /api/excalidraw-libraries error:', err.message);
-					jsonResponse(res, 500, { error: 'Internal server error' });
-				}
-			})();
-			return true;
-		}
-
 		if (pathname === '/api/card-banners' && method === 'GET') {
 			(async () => {
 				try {
@@ -1682,43 +1533,6 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 					});
 				} catch (err) {
 					console.error('[api] GET /api/card-banners error:', err.message);
-					jsonResponse(res, 500, { error: 'Internal server error' });
-				}
-			})();
-			return true;
-		}
-
-		const excalidrawLibraryMatch = pathname.match(/^\/api\/excalidraw-libraries\/([^/]+)$/);
-		if (excalidrawLibraryMatch && method === 'GET') {
-			const libraryId = decodeURIComponent(excalidrawLibraryMatch[1]);
-			(async () => {
-				try {
-					const access = await requireWorkspaceMember();
-					if (!access) return;
-					const library = getExcalidrawLibraryDefinitions().find((entry) => entry.id === libraryId);
-					if (!library) {
-						jsonResponse(res, 404, { error: 'Drawing library not found' });
-						return;
-					}
-					let payload;
-					if (library.filePath) {
-						payload = fs.readFileSync(library.filePath);
-					} else {
-						const response = await fetch(library.downloadUrl, { redirect: 'follow' });
-						if (!response.ok) {
-							jsonResponse(res, 502, { error: 'Failed to download drawing library' });
-							return;
-						}
-						payload = Buffer.from(await response.arrayBuffer());
-					}
-					res.writeHead(200, {
-						'Content-Type': 'application/vnd.excalidrawlib+json',
-						'Cache-Control': 'no-store',
-						'Content-Disposition': `inline; filename="${library.id}.excalidrawlib"`,
-					});
-					res.end(payload);
-				} catch (err) {
-					console.error('[api] GET /api/excalidraw-libraries/:id error:', err.message);
 					jsonResponse(res, 500, { error: 'Internal server error' });
 				}
 			})();

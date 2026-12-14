@@ -13,7 +13,7 @@ import {
 	pickMarkup,
 	rectCloudPoints,
 	resizeMarkup,
-	rotateSymbol,
+	turnQuarter,
 	roundUnit,
 	simplifyPoints,
 	snapSegmentEnd,
@@ -30,6 +30,7 @@ import type { MarkupDraftStore } from './markupStore';
 import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSymbols';
 import {
 	createMarkupId,
+	isRotatable,
 	stampDefinition,
 	TEXT_PADDING_UNITS,
 	type CalloutMarkup,
@@ -123,6 +124,8 @@ type Stroke = {
 	size: PageSize;
 	color: string;
 	width: number;
+	/** Rectangles and ellipses: what they're filled with (null: outline only). */
+	fill: string | null;
 	fontSize: number;
 	cloudShape: CloudShape;
 	startX: number;
@@ -215,7 +218,8 @@ type UseMarkupDrawingOptions = {
 	scrollerRef: React.RefObject<HTMLDivElement | null>;
 	/** null = markup mode off: nothing here listens. */
 	tool: MarkupTool | null;
-	style: { color: string; width: number };
+	/** fill: rectangles and ellipses only (styleForTool). */
+	style: { color: string; width: number; fill?: string | null };
 	textStyle: { color: string; fontSize: number };
 	cloudShape: CloudShape;
 	stamp: MarkupStampChoice;
@@ -223,7 +227,7 @@ type UseMarkupDrawingOptions = {
 	symbolId: string;
 	/** Which way round the next symbol goes down (useSymbolPlacement: Space, or the tool bar's turn button). */
 	symbolRotation?: SymbolMarkup['rotation'];
-	/** Set here while a gesture is live: turns a symbol being dragged 90°, true if there was one. */
+	/** Set here while a gesture is live: turns a shape, text or symbol being dragged 90°, true if there was one. */
 	rotateDragRef?: React.MutableRefObject<(() => boolean) | null>;
 	/** Each page's scale, so boxes and strut go down at their real size where there is one. */
 	pageScales: ReadonlyMap<number, PageScale>;
@@ -344,7 +348,7 @@ function buildMarkup(stroke: Stroke, id: string, final: boolean, author: MarkupA
 		case 'rect':
 		case 'ellipse': {
 			const end = stroke.shift ? squareBoxEnd(stroke.startX, stroke.startY, stroke.lastX, stroke.lastY) : { x: stroke.lastX, y: stroke.lastY };
-			return { ...base, kind: stroke.tool, ...normalizeBox(stroke.startX, stroke.startY, end.x, end.y) };
+			return { ...base, kind: stroke.tool, ...normalizeBox(stroke.startX, stroke.startY, end.x, end.y), ...(stroke.fill ? { fill: stroke.fill } : {}) };
 		}
 		case 'cloud': {
 			const arc = roundUnit(Math.max(CLOUD_ARC_PX * stroke.unitsPerPx, stroke.width * 4));
@@ -1080,6 +1084,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				size: point.size,
 				color: tool === 'callout' ? textStyle.color : style.color,
 				width: style.width,
+				fill: style.fill ?? null,
 				fontSize: textStyle.fontSize,
 				cloudShape: latest.current.cloudShape,
 				startX: point.x,
@@ -1366,14 +1371,14 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			delete scroller.dataset.spacePan;
 		};
 
-		// "Pick it up, turn it, put it down": a Space tap while dragging a symbol turns it 90°
-		// (useSymbolPlacement decides it was a tap and calls this). A press that hasn't moved yet still
-		// counts: the turned copy becomes the preview, and letting go saves it.
+		// "Pick it up, turn it, put it down": a Space tap while dragging a symbol (or a box, or text)
+		// turns it 90° (useSymbolPlacement decides it was a tap and calls this). A press that hasn't
+		// moved yet still counts: the turned copy becomes the preview, and letting go saves it.
 		const rotateDrag = (): boolean => {
-			if (!edit || edit.group || edit.handle !== null || edit.original.kind !== 'symbol') return false;
-			edit.original = rotateSymbol(edit.original);
-			if (edit.preview?.kind === 'symbol') {
-				edit.preview = rotateSymbol(edit.preview);
+			if (!edit || edit.group || edit.handle !== null || !isRotatable(edit.original)) return false;
+			edit.original = turnQuarter(edit.original);
+			if (edit.preview && isRotatable(edit.preview)) {
+				edit.preview = turnQuarter(edit.preview);
 			} else {
 				latest.current.onPreview(edit.original.id);
 				edit.preview = edit.original;

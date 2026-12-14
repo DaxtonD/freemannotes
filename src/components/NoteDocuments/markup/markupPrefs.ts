@@ -35,14 +35,21 @@ export type MarkupPrefs = {
 	/** Most recent first. */
 	recentSymbols: string[];
 	commentColor: string;
+	/** What rectangles and ellipses are filled with; null for none (the outline only). */
+	boxFill: string | null;
 };
 
-const STORAGE_KEY = 'freemannotes.markupPrefs.v1';
+/** PDF markup, or the drawing editor: each remembers its own tools and colours on this device. */
+export type MarkupPrefsScope = 'documents' | 'drawings';
+const STORAGE_KEYS: Record<MarkupPrefsScope, string> = {
+	documents: 'freemannotes.markupPrefs.v1',
+	drawings: 'freemannotes.drawingPrefs.v1',
+};
 const TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'text', 'cloud', 'callout', 'move', 'stamp', 'symbol', 'comment', 'length', 'path', 'area'];
 const CLOUD_SHAPES: readonly CloudShape[] = ['rect', 'freeform'];
 const STAMP_PRESETS: readonly StampPreset[] = MARKUP_STAMPS.map((entry) => entry.preset);
 
-const DEFAULT_PREFS: MarkupPrefs = {
+const DOCUMENT_DEFAULT_PREFS: MarkupPrefs = {
 	// Select, not a drawing tool: opening markup for the first time (or on a device that
 	// hasn't saved a preference yet) should let you look around and pick things, not start
 	// inking on your first tap.
@@ -59,11 +66,23 @@ const DEFAULT_PREFS: MarkupPrefs = {
 	recentSymbols: [],
 	// Blue for notes, same as the palette's intent.
 	commentColor: MARKUP_PEN_COLORS[1],
+	// Outlines only until someone picks a fill: a filled box over a plan hides the plan.
+	boxFill: null,
 };
 
-function readPrefs(): MarkupPrefs {
+// A drawing opens with the pen out, in black ink: red is a markup colour, for writing on someone
+// else's print, and a blank page is yours.
+const DRAWING_DEFAULT_PREFS: MarkupPrefs = {
+	...DOCUMENT_DEFAULT_PREFS,
+	tool: 'pen',
+	penColor: '#111827',
+	textColor: '#111827',
+};
+
+function readPrefs(scope: MarkupPrefsScope): MarkupPrefs {
+	const DEFAULT_PREFS = scope === 'drawings' ? DRAWING_DEFAULT_PREFS : DOCUMENT_DEFAULT_PREFS;
 	try {
-		const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || 'null') as Partial<MarkupPrefs> | null;
+		const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEYS[scope]) || 'null') as Partial<MarkupPrefs> | null;
 		if (!parsed || typeof parsed !== 'object') return DEFAULT_PREFS;
 		const pick = <T,>(value: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(value as T) ? (value as T) : fallback);
 		// Colours aren't held to the palettes any more: each row has a custom slot (markupCustomColor.ts).
@@ -83,30 +102,37 @@ function readPrefs(): MarkupPrefs {
 				? parsed.recentSymbols.filter((id): id is string => SYMBOL_IDS.includes(id as string)).slice(0, MAX_RECENT_SYMBOLS)
 				: [],
 			commentColor: pickColor(parsed.commentColor, DEFAULT_PREFS.commentColor),
+			// Anything but a colour is no fill (null, the default, is itself the "no fill" choice).
+			boxFill: isMarkupColor(parsed.boxFill) ? parsed.boxFill : DEFAULT_PREFS.boxFill,
 		};
 	} catch {
 		return DEFAULT_PREFS;
 	}
 }
 
-export function useMarkupPrefs(): [MarkupPrefs, (patch: Partial<MarkupPrefs>) => void] {
-	const [prefs, setPrefs] = React.useState<MarkupPrefs>(readPrefs);
+export function useMarkupPrefs(scope: MarkupPrefsScope = 'documents'): [MarkupPrefs, (patch: Partial<MarkupPrefs>) => void] {
+	const [prefs, setPrefs] = React.useState<MarkupPrefs>(() => readPrefs(scope));
 	const update = React.useCallback((patch: Partial<MarkupPrefs>): void => {
 		setPrefs((current) => {
 			const next = { ...current, ...patch };
 			try {
-				window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+				window.localStorage.setItem(STORAGE_KEYS[scope], JSON.stringify(next));
 			} catch {
 				// Storage blocked: the choice still holds for this session.
 			}
 			return next;
 		});
-	}, []);
+	}, [scope]);
 	return [prefs, update];
 }
 
-export function styleForTool(prefs: MarkupPrefs, tool: MarkupTool | null): { color: string; width: number } {
-	return tool === 'highlighter'
-		? { color: prefs.highlighterColor, width: prefs.highlighterWidth }
-		: { color: prefs.penColor, width: prefs.penWidth };
+export function styleForTool(prefs: MarkupPrefs, tool: MarkupTool | null): { color: string; width: number; fill?: string | null } {
+	if (tool === 'highlighter') return { color: prefs.highlighterColor, width: prefs.highlighterWidth };
+	if (tool === 'rect' || tool === 'ellipse') return { color: prefs.penColor, width: prefs.penWidth, fill: prefs.boxFill };
+	return { color: prefs.penColor, width: prefs.penWidth };
+}
+
+/** The tools whose shapes can be filled. */
+export function isFillableKind(kind: string): kind is 'rect' | 'ellipse' {
+	return kind === 'rect' || kind === 'ellipse';
 }

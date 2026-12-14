@@ -432,7 +432,7 @@ describe('can a shell actually draw something', () => {
 	});
 
 	it('ALWAYS says no to a drawing, however much metadata it carries', () => {
-		// A drawing note's body is its Excalidraw scene, which is never in the digest.
+		// A drawing note's body is its drawing (the markup in its own doc), which is never in the digest.
 		assert.equal(digestShellCanRender(shell({ type: 'drawing', title: 'My sketch' })), false);
 		assert.equal(digestShellCanRender(shell({ type: 'drawing', title: 'x', drawingIds: ['d1'] })), false);
 	});

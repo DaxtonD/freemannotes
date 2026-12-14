@@ -1,4 +1,16 @@
-import type { CalloutMarkup, CloudMarkup, Markup, MarkupAuthor, StampMarkup, StrutMarkup, SymbolMarkup } from './markupTypes';
+import {
+	isRotatable,
+	markupFill,
+	markupRotation,
+	normalizeRotation,
+	type CalloutMarkup,
+	type CloudMarkup,
+	type Markup,
+	type MarkupAuthor,
+	type RotatableMarkup,
+	type StampMarkup,
+	type StrutMarkup,
+} from './markupTypes';
 
 export type MarkupBounds = { x: number; y: number; w: number; h: number };
 /** `v0`, `v1`…: a point of a measurement, dragged on its own. */
@@ -10,8 +22,12 @@ const MIN_TEXT_WIDTH = 24;
 const MIN_STAMP_HEIGHT = 8;
 /** How far a scallop bulges out, as a share of its length (radius 0.6 × chord gives ~0.27). */
 const CLOUD_BULGE = 0.27;
-/** Screen distance from a symbol's top edge to its rotate handle, independent of zoom. */
+/** Screen distance from a box's top edge to its rotate handle, independent of zoom. */
 const ROTATE_HANDLE_OFFSET_PX = 28;
+/** The rotate handle sticks to upright, sideways and upside down within this many degrees. */
+const ROTATE_SNAP_DEGREES = 5;
+/** Shift on the rotate handle: turn in steps of this many degrees. */
+const ROTATE_SHIFT_STEP = 15;
 
 /**
  * (px, py) turned `degrees` clockwise about (cx, cy) — the same sense as the SVG `rotate()`
@@ -29,6 +45,31 @@ function rotatePoint(px: number, py: number, cx: number, cy: number, degrees: nu
 	return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
 }
 
+/** A page point (px, py) read in a turned box's own unturned frame (unchanged for anything upright). */
+export function toBoxFrame(markup: Markup, px: number, py: number): { x: number; y: number } {
+	const turn = markupRotation(markup);
+	if (!turn || !isRotatable(markup)) return { x: px, y: py };
+	return rotatePoint(px, py, markup.x + markup.w / 2, markup.y + markup.h / 2, -turn);
+}
+
+/** The other way: a point in a turned box's own frame, placed on the page. */
+export function fromBoxFrame(markup: Markup, x: number, y: number): { x: number; y: number } {
+	const turn = markupRotation(markup);
+	if (!turn || !isRotatable(markup)) return { x, y };
+	return rotatePoint(x, y, markup.x + markup.w / 2, markup.y + markup.h / 2, turn);
+}
+
+/**
+ * Where the rotate handle puts it: the angle the pointer makes round the centre. It sticks to the
+ * four square angles near them, so upright is easy to hit with a finger, and Shift turns in 15°
+ * steps. Free angles are whole degrees: nobody can drag finer than that.
+ */
+export function snapRotation(angle: number, shift: boolean): number {
+	if (shift) return normalizeRotation(Math.round(angle / ROTATE_SHIFT_STEP) * ROTATE_SHIFT_STEP);
+	const square = Math.round(angle / 90) * 90;
+	return normalizeRotation(Math.abs(angle - square) <= ROTATE_SNAP_DEGREES ? square : Math.round(angle));
+}
+
 /** Degrees clockwise from north (straight up) to (px, py) as seen from (cx, cy) — 0-360. */
 function angleFromCentre(cx: number, cy: number, px: number, py: number): number {
 	const dx = px - cx;
@@ -40,7 +81,8 @@ function angleFromCentre(cx: number, cy: number, px: number, py: number): number
 
 /** Two decimals of a PDF point is far finer than anyone can draw, and keeps stored markup small. */
 export function roundUnit(value: number): number {
-	return Math.round(value * 100) / 100;
+	// `+ 0`: a turn's sines leave a hair below zero, and that should store as 0, not -0.
+	return Math.round(value * 100) / 100 + 0;
 }
 
 export function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -326,9 +368,12 @@ export function fitStampWidth(stamp: StampMarkup): StampMarkup {
 	return { ...stamp, x: roundUnit(stamp.x + (stamp.w - w) / 2), w };
 }
 
-/** A quarter turn clockwise. The box itself never moves — see SymbolMarkup's own rotation comment. */
-export function rotateSymbol(symbol: SymbolMarkup): SymbolMarkup {
-	return { ...symbol, rotation: ((symbol.rotation + 90) % 360) as SymbolMarkup['rotation'] };
+/**
+ * A quarter turn clockwise (Space, and the Rotate button). The box itself never moves; see
+ * SymbolMarkup's own rotation comment. Something at 30° goes to 120°: it keeps its own angle.
+ */
+export function turnQuarter<T extends RotatableMarkup>(markup: T): T {
+	return { ...markup, rotation: normalizeRotation(markupRotation(markup) + 90) };
 }
 
 // ── Author line (callouts and stamps) ───────────────────────────────────────
@@ -363,8 +408,10 @@ function insideBox(box: MarkupBounds, px: number, py: number, tolerance: number)
 }
 
 /** Is (px, py) on this markup, within `tolerance` page units of its stroke? Used by the eraser. */
-export function hitTestMarkup(markup: Markup, px: number, py: number, tolerance: number): boolean {
+export function hitTestMarkup(markup: Markup, pageX: number, pageY: number, tolerance: number): boolean {
 	const reach = tolerance + markup.width / 2;
+	// A turned box is tested in its own frame, where every test below is the upright one it always was.
+	const { x: px, y: py } = toBoxFrame(markup, pageX, pageY);
 	switch (markup.kind) {
 		case 'ink':
 			return polylineHit(markup.points, false, px, py, reach);
@@ -378,6 +425,8 @@ export function hitTestMarkup(markup: Markup, px: number, py: number, tolerance:
 			return distanceToSegment(px, py, markup.x1, markup.y1, markup.x2, markup.y2) <= reach + markup.thickness / 2;
 		case 'rect': {
 			const { x, y, w, h } = markup;
+			// Filled, it's solid: anywhere inside counts, for picking it and for erasing it.
+			if (markupFill(markup) && insideBox(markup, px, py, 0)) return true;
 			return distanceToSegment(px, py, x, y, x + w, y) <= reach
 				|| distanceToSegment(px, py, x + w, y, x + w, y + h) <= reach
 				|| distanceToSegment(px, py, x + w, y + h, x, y + h) <= reach
@@ -391,6 +440,7 @@ export function hitTestMarkup(markup: Markup, px: number, py: number, tolerance:
 			if (rx <= 0 || ry <= 0) return distanceToSegment(px, py, markup.x, markup.y, markup.x + markup.w, markup.y + markup.h) <= reach;
 			// Close enough for an eraser: how far off the unit circle the point is, scaled back up.
 			const radial = Math.hypot((px - cx) / rx, (py - cy) / ry);
+			if (radial <= 1 && markupFill(markup)) return true;
 			return Math.abs(radial - 1) * Math.min(rx, ry) <= reach;
 		}
 		case 'cloud':
@@ -410,15 +460,9 @@ export function hitTestMarkup(markup: Markup, px: number, py: number, tolerance:
 			return Math.hypot(px - markup.x, py - markup.y) <= tolerance * 2;
 		case 'text':
 		case 'stamp':
+		case 'symbol':
 			// Solid: anywhere on the box counts.
 			return insideBox(markup, px, py, tolerance);
-		case 'symbol': {
-			if (!markup.rotation) return insideBox(markup, px, py, tolerance);
-			const cx = markup.x + markup.w / 2;
-			const cy = markup.y + markup.h / 2;
-			const local = rotatePoint(px, py, cx, cy, -markup.rotation);
-			return insideBox(markup, local.x, local.y, tolerance);
-		}
 		default:
 			return false;
 	}
@@ -470,9 +514,23 @@ export function markupBounds(markup: Markup): MarkupBounds {
 			const bottom = Math.max(markup.y + markup.h, markup.tipY);
 			return { x: left, y: top, w: right - left, h: bottom - top };
 		}
-		default:
-			return { x: markup.x, y: markup.y, w: markup.w, h: markup.h };
+		default: {
+			// Turned, it covers the page box round its four turned corners: what a move is kept on the
+			// page by, a marquee catches, and a thumbnail is cropped to.
+			if (!markupRotation(markup)) return { x: markup.x, y: markup.y, w: markup.w, h: markup.h };
+			const { x, y, w, h } = markup;
+			return pointExtents([[x, y], [x + w, y], [x + w, y + h], [x, y + h]].flatMap(([cornerX, cornerY]) => {
+				const corner = fromBoxFrame(markup, cornerX, cornerY);
+				return [corner.x, corner.y];
+			}));
+		}
 	}
+}
+
+/** The unturned box a turned markup is drawn in, and its angle; null for markup that doesn't turn. */
+export function turnedBox(markup: Markup): { box: MarkupBounds; rotation: number } | null {
+	if (!isRotatable(markup)) return null;
+	return { box: { x: markup.x, y: markup.y, w: markup.w, h: markup.h }, rotation: markupRotation(markup) };
 }
 
 /**
@@ -486,7 +544,10 @@ export function pickMarkup(items: readonly Markup[], px: number, py: number, tol
 	}
 	for (let index = items.length - 1; index >= 0; index -= 1) {
 		const item = items[index];
-		if ((item.kind === 'rect' || item.kind === 'ellipse') && insideBox(item, px, py, 0)) return item;
+		if (item.kind === 'rect' || item.kind === 'ellipse') {
+			const local = toBoxFrame(item, px, py);
+			if (insideBox(item, local.x, local.y, 0)) return item;
+		}
 		if (item.kind === 'cloud' && pointInPolygon(item.points, px, py)) return item;
 		if (item.kind === 'measure' && item.mode === 'area' && pointInPolygon(item.points, px, py)) return item;
 	}
@@ -599,20 +660,37 @@ export function markupsBounds(markups: readonly Markup[]): MarkupBounds | null {
 	return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
+/** Where a turned box's rotate handle sits on its own stalk: above the middle of its top edge. */
+export function rotateHandleStalk(markup: RotatableMarkup, unitsPerPx: number, gap = 0): { from: { x: number; y: number }; to: { x: number; y: number } } {
+	const cx = markup.x + markup.w / 2;
+	return {
+		from: fromBoxFrame(markup, cx, markup.y - gap),
+		to: fromBoxFrame(markup, cx, markup.y - ROTATE_HANDLE_OFFSET_PX * unitsPerPx),
+	};
+}
+
 export function markupHandles(markup: Markup, unitsPerPx = 1): Array<{ handle: MarkupHandle; x: number; y: number }> {
 	switch (markup.kind) {
-		case 'symbol': {
-			const cx = markup.x + markup.w / 2;
-			const cy = markup.y + markup.h / 2;
-			const local: Array<{ handle: MarkupHandle; x: number; y: number }> = [
-				{ handle: 'nw', x: markup.x, y: markup.y },
-				{ handle: 'ne', x: markup.x + markup.w, y: markup.y },
-				{ handle: 'sw', x: markup.x, y: markup.y + markup.h },
-				{ handle: 'se', x: markup.x + markup.w, y: markup.y + markup.h },
-				{ handle: 'rotate', x: cx, y: markup.y - ROTATE_HANDLE_OFFSET_PX * unitsPerPx },
-			];
-			if (!markup.rotation) return local;
-			return local.map((handle) => ({ handle: handle.handle, ...rotatePoint(handle.x, handle.y, cx, cy, markup.rotation) }));
+		case 'rect':
+		case 'ellipse':
+		case 'symbol':
+		case 'text': {
+			// Laid out on the upright box, then turned with it: the handles always sit on its own corners
+			// (a text box's own sides), and the rotate handle always points the way its top does.
+			const { x, y, w, h } = markup;
+			const local: Array<{ handle: MarkupHandle; x: number; y: number }> = markup.kind === 'text'
+				? [
+					{ handle: 'w', x, y: y + h / 2 },
+					{ handle: 'e', x: x + w, y: y + h / 2 },
+				]
+				: [
+					{ handle: 'nw', x, y },
+					{ handle: 'ne', x: x + w, y },
+					{ handle: 'sw', x, y: y + h },
+					{ handle: 'se', x: x + w, y: y + h },
+				];
+			const turned = local.map((handle) => ({ handle: handle.handle, ...fromBoxFrame(markup, handle.x, handle.y) }));
+			return [...turned, { handle: 'rotate', ...rotateHandleStalk(markup, unitsPerPx).to }];
 		}
 		case 'line':
 		case 'arrow':
@@ -621,11 +699,6 @@ export function markupHandles(markup: Markup, unitsPerPx = 1): Array<{ handle: M
 			return [
 				{ handle: 'start', x: markup.x1, y: markup.y1 },
 				{ handle: 'end', x: markup.x2, y: markup.y2 },
-			];
-		case 'text':
-			return [
-				{ handle: 'w', x: markup.x, y: markup.y + markup.h / 2 },
-				{ handle: 'e', x: markup.x + markup.w, y: markup.y + markup.h / 2 },
 			];
 		case 'callout':
 			return [
@@ -673,6 +746,62 @@ function scalePointsFromCorner(points: readonly number[], handle: MarkupHandle, 
 		: roundUnit(anchorY + (value - anchorY) * scaleY)));
 }
 
+/** Which sides of the box a handle is on: -1 left/top, 1 right/bottom, 0 the middle. */
+const HANDLE_SIDES: Readonly<Record<string, readonly [number, number]>> = {
+	nw: [-1, -1],
+	ne: [1, -1],
+	sw: [-1, 1],
+	se: [1, 1],
+	w: [-1, 0],
+	e: [1, 0],
+};
+
+/**
+ * A (possibly turned) box with one handle dragged to (px, py), the opposite corner or side staying
+ * exactly where it is on the page.
+ *
+ * A turned box is drawn turned about its centre, and resizing moves the centre, so resizing the
+ * stored box the upright way would swing the opposite corner round on every drag. Instead: find
+ * that corner on the page (the anchor), read the drag along the box's own axes from there, and put
+ * the new box back so its anchor lands on the same spot. Upright, this is the plain resize it
+ * always was.
+ *
+ * `reach` turns the drag (dx, dy along the box's own axes, from the anchor) into how far the box
+ * now reaches from its anchor, signed: negative means it flipped past it. A side handle (w, e)
+ * leaves the height alone.
+ */
+function resizeBoxFromAnchor(
+	markup: Markup & MarkupBounds,
+	handle: MarkupHandle,
+	px: number,
+	py: number,
+	reach: (dx: number, dy: number, sideX: number, sideY: number) => { x: number; y: number },
+): MarkupBounds | null {
+	const sides = HANDLE_SIDES[handle];
+	if (!sides) return null;
+	const [sideX, sideY] = sides;
+	const turn = markupRotation(markup);
+	const anchor = fromBoxFrame(markup, markup.x + markup.w / 2 - (sideX * markup.w) / 2, markup.y + markup.h / 2 - (sideY * markup.h) / 2);
+	const along = rotatePoint(px, py, anchor.x, anchor.y, -turn);
+	const next = reach(along.x - anchor.x, along.y - anchor.y, sideX, sideY);
+	const w = sideX ? Math.abs(next.x) : markup.w;
+	const h = sideY ? Math.abs(next.y) : markup.h;
+	const centre = rotatePoint(anchor.x + (sideX ? next.x / 2 : 0), anchor.y + (sideY ? next.y / 2 : 0), anchor.x, anchor.y, turn);
+	return { x: roundUnit(centre.x - w / 2), y: roundUnit(centre.y - h / 2), w: roundUnit(w), h: roundUnit(h) };
+}
+
+/**
+ * A turned box given a new height with its top-left corner staying put on the page: a text box
+ * re-measured after typing. Its editor grows downwards from that corner, so saving the new height
+ * the plain way would nudge the whole box sideways the moment typing stops.
+ */
+export function withHeightKeepingTopLeft<T extends RotatableMarkup>(markup: T, h: number): T {
+	if (!markupRotation(markup)) return { ...markup, h };
+	const corner = fromBoxFrame(markup, markup.x, markup.y);
+	const centre = rotatePoint(corner.x + markup.w / 2, corner.y + h / 2, corner.x, corner.y, markupRotation(markup));
+	return { ...markup, x: roundUnit(centre.x - markup.w / 2), y: roundUnit(centre.y - h / 2), h };
+}
+
 function resizeTextWidth<T extends { x: number; w: number }>(original: T, handle: MarkupHandle, px: number): T {
 	const right = original.x + original.w;
 	if (handle === 'w') {
@@ -684,6 +813,12 @@ function resizeTextWidth<T extends { x: number; w: number }>(original: T, handle
 
 /** A markup with one of its handles dragged to (px, py). Shift keeps angles at 45° and boxes square. */
 export function resizeMarkup(original: Markup, handle: MarkupHandle, px: number, py: number, shift: boolean): Markup {
+	if (handle === 'rotate') {
+		// Drag it round like a clock hand: it points wherever the pointer is from the centre.
+		if (!isRotatable(original)) return original;
+		const angle = angleFromCentre(original.x + original.w / 2, original.y + original.h / 2, px, py);
+		return { ...original, rotation: snapRotation(angle, shift) };
+	}
 	switch (original.kind) {
 		case 'line':
 		case 'arrow':
@@ -704,17 +839,23 @@ export function resizeMarkup(original: Markup, handle: MarkupHandle, px: number,
 			const point = snapStrutEnd(original.x1, original.y1, px, py, shift);
 			return { ...original, x2: point.x, y2: point.y };
 		}
-		case 'text':
-			return resizeTextWidth(original, handle, px);
+		case 'text': {
+			// Wider or narrower along its own line; it never flips.
+			const box = resizeBoxFromAnchor(original, handle, px, py, (dx, _dy, sideX) => ({ x: sideX * Math.max(MIN_TEXT_WIDTH, sideX * dx), y: 0 }));
+			return box ? { ...original, ...box } : original;
+		}
 		case 'callout':
 			if (handle === 'tip') return { ...original, tipX: roundUnit(px), tipY: roundUnit(py) };
 			return resizeTextWidth(original, handle, px);
 		case 'rect':
 		case 'ellipse': {
-			const anchorX = handle === 'nw' || handle === 'sw' ? original.x + original.w : original.x;
-			const anchorY = handle === 'nw' || handle === 'ne' ? original.y + original.h : original.y;
-			const end = shift ? squareBoxEnd(anchorX, anchorY, px, py) : { x: px, y: py };
-			return { ...original, ...normalizeBox(anchorX, anchorY, end.x, end.y) };
+			// Free to flip past the opposite corner; Shift keeps it square (round).
+			const box = resizeBoxFromAnchor(original, handle, px, py, (dx, dy) => {
+				if (!shift) return { x: dx, y: dy };
+				const size = Math.max(Math.abs(dx), Math.abs(dy));
+				return { x: Math.sign(dx || 1) * size, y: Math.sign(dy || 1) * size };
+			});
+			return box ? { ...original, ...box } : original;
 		}
 		case 'ink':
 			// Scale the stroke from the opposite corner, so a sketch can be stretched to fit.
@@ -737,43 +878,14 @@ export function resizeMarkup(original: Markup, handle: MarkupHandle, px: number,
 			return { ...original, points };
 		}
 		case 'symbol':
-			if (handle === 'rotate') {
-				// Drag it around like a clock hand; it always lands on a compass point. Free rotation
-				// was never the ask — a visible handle for the same quarter turns the toolbar button
-				// already does was.
-				const centreX = original.x + original.w / 2;
-				const centreY = original.y + original.h / 2;
-				const angle = angleFromCentre(centreX, centreY, px, py);
-				const rotation = (Math.round(angle / 90) * 90) % 360;
-				return { ...original, rotation: rotation as SymbolMarkup['rotation'] };
-			}
-		// eslint-disable-next-line no-fallthrough
 		case 'stamp': {
 			// Stamps and symbols keep their proportions: wording has to keep fitting, and a squashed
-			// receptacle stops looking like one.
-			const rotation = original.kind === 'symbol' ? original.rotation : 0;
-			const centreX = original.x + original.w / 2;
-			const centreY = original.y + original.h / 2;
-			// A rotated symbol's corner handles were themselves rotated into page space (see
-			// markupHandles), so the drag lands somewhere on the page that doesn't correspond
-			// directly to the unrotated box's own coordinates. Un-rotate it first — same
-			// correspondence the rendered symbol uses, just run backwards — and every line below
-			// reads exactly like the unrotated case it always was.
-			const local = rotation ? rotatePoint(px, py, centreX, centreY, -rotation) : { x: px, y: py };
-			const left = handle === 'nw' || handle === 'sw';
-			const top = handle === 'nw' || handle === 'ne';
-			const anchorX = left ? original.x + original.w : original.x;
-			const anchorY = top ? original.y + original.h : original.y;
-			const scale = Math.max(Math.abs(local.x - anchorX) / original.w, Math.abs(local.y - anchorY) / original.h, MIN_STAMP_HEIGHT / original.h);
-			const w = original.w * scale;
-			const h = original.h * scale;
-			return {
-				...original,
-				x: roundUnit(left ? anchorX - w : anchorX),
-				y: roundUnit(top ? anchorY - h : anchorY),
-				w: roundUnit(w),
-				h: roundUnit(h),
-			};
+			// receptacle stops looking like one. They grow on the handle's side and never flip.
+			const box = resizeBoxFromAnchor(original, handle, px, py, (dx, dy, sideX, sideY) => {
+				const scale = Math.max(Math.abs(dx) / original.w, Math.abs(dy) / original.h, MIN_STAMP_HEIGHT / original.h);
+				return { x: sideX * original.w * scale, y: sideY * original.h * scale };
+			});
+			return box ? { ...original, ...box } : original;
 		}
 		default:
 			return original;

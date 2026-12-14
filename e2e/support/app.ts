@@ -168,3 +168,21 @@ export async function switchNoteView(
 export async function closeModalViaBackdrop(page: Page): Promise<void> {
 	await page.mouse.click(6, 6);
 }
+
+/**
+ * Startup preloads the other workspace by activating it on the server and then restoring this one,
+ * and now and then the account is left in Shared With Me, where nothing can be created. Wait for it
+ * to settle, and if we're there, switch to the workspace that isn't it. Any journey that creates a
+ * note needs this first: without it the create button never appears and the journey times out on a
+ * click, looking for all the world like a broken feature.
+ */
+export async function ensureWritableWorkspace(page: Page): Promise<void> {
+	await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
+	if (await page.locator('.top-actions-cluster').isVisible()) return;
+	const entry = page.locator('[data-sidebar-entry="workspaces"]');
+	const shell = entry.locator(':scope > .sidebar-submenu-shell');
+	const isOpen = await shell.evaluate((element) => element.classList.contains('is-open')).catch(() => false);
+	if (!isOpen) await entry.locator(':scope > button.app-sidebar-link').click();
+	await entry.locator('.sidebar-workspace-menu .sidebar-workspace-item:not(.is-active)').first().click();
+	await expect(page.locator('.top-actions-cluster')).toBeVisible({ timeout: 30_000 });
+}

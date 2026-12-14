@@ -42,6 +42,12 @@ type MarkupBase = {
 	 * treats anything it doesn't recognise as base instead.
 	 */
 	layerId?: string;
+	/**
+	 * Where it sits in the stack on its layer: Bring to front / Send to back set it. Absent, it
+	 * stacks by createdAt (newest on top), which is what every markup did before this existed and
+	 * what older apps still do. Same scale as createdAt, so the two sort together.
+	 */
+	order?: number;
 };
 
 /** Who made a callout or stamp. The name is a snapshot, so it still reads right if they leave. */
@@ -57,7 +63,23 @@ export type InkMarkup = MarkupBase & {
 /** Lines, arrows, and move markers (a dashed arrow from where a thing is to where it goes). */
 export type SegmentMarkup = MarkupBase & { kind: 'line' | 'arrow' | 'move'; x1: number; y1: number; x2: number; y2: number };
 
-export type BoxMarkup = MarkupBase & { kind: 'rect' | 'ellipse'; x: number; y: number; w: number; h: number };
+export type BoxMarkup = MarkupBase & {
+	kind: 'rect' | 'ellipse';
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+	/**
+	 * Filled with this colour (#rrggbb) under the outline; absent, outline only. Apps from before
+	 * fill ignore it and draw the outline, so nothing is lost on them, just not filled.
+	 */
+	fill?: string;
+	/**
+	 * Turned this many degrees clockwise about the centre of its box (x/y/w/h stay the unturned
+	 * box, exactly like a symbol's). Absent is upright. Apps from before rotation draw it upright.
+	 */
+	rotation?: number;
+};
 
 /** A revision cloud: a closed outline (four corners for a rectangle cloud) drawn with scallops. */
 export type CloudMarkup = MarkupBase & {
@@ -84,6 +106,8 @@ export type TextMarkup = MarkupBase & {
 	circuitColors?: CircuitColors;
 	/** Drawn as a table, a row per line, the first a header (the Count card's tables). Older apps show plain text. */
 	table?: boolean;
+	/** Turned clockwise about the centre of its box, like a rectangle's (BoxMarkup.rotation). */
+	rotation?: number;
 };
 
 export type CircuitColorScheme = 'ca' | 'us208' | 'us480' | 'iec';
@@ -136,7 +160,7 @@ export type StampMarkup = MarkupBase & {
 	author?: MarkupAuthor;
 };
 
-/** A symbol from the library (markupSymbols.tsx), placed as a box and turned in quarter steps. */
+/** A symbol from the library (markupSymbols.tsx), placed as a box and turned to any angle. */
 export type SymbolMarkup = MarkupBase & {
 	kind: 'symbol';
 	/**
@@ -151,7 +175,12 @@ export type SymbolMarkup = MarkupBase & {
 	h: number;
 	/** Library id. One this version doesn't know shows as a placeholder rather than vanishing. */
 	symbol: string;
-	rotation: 0 | 90 | 180 | 270;
+	/**
+	 * Degrees clockwise. Space and the Rotate button still turn it in quarter steps; the rotate
+	 * handle turns it to any angle. Apps from before free rotation only accept 0/90/180/270 and
+	 * leave out a symbol at any other angle until they update (pre-beta, so that's fine).
+	 */
+	rotation: number;
 };
 
 /**
@@ -236,6 +265,8 @@ export type TypedMarkup = TextMarkup | CalloutMarkup | StampMarkup;
 // green for approved, orange, purple, and black.
 export const MARKUP_PEN_COLORS = ['#e02424', '#1c64f2', '#0e9f6e', '#ff8a00', '#9333ea', '#111827'] as const;
 export const MARKUP_HIGHLIGHTER_COLORS = ['#facc15', '#4ade80', '#f472b6', '#60a5fa', '#fb923c'] as const;
+/** Box fills: light, so a filled shape's outline and anything written on it still read. */
+export const MARKUP_FILL_COLORS = ['#dcebd9', '#d6e4f7', '#f7e7c2'] as const;
 export const MARKUP_PEN_WIDTHS = [1.5, 3, 6] as const;
 export const MARKUP_HIGHLIGHTER_WIDTHS = [10, 18, 28] as const;
 export const MARKUP_TEXT_SIZES = [10, 14, 20, 28] as const;
@@ -279,6 +310,70 @@ function isAuthor(value: unknown): boolean {
 }
 
 /** Anything read back from storage (and, later, from other devices) is checked before it's drawn. */
+/** Where a markup sits in the stack: its order if it has a usable one, otherwise when it was made. */
+export function markupStackKey(markup: Pick<Markup, 'order' | 'createdAt'>): number {
+	return typeof markup.order === 'number' && Number.isFinite(markup.order) ? markup.order : markup.createdAt;
+}
+
+/**
+ * Bottom first, the order everything draws and picks in (the page, thumbnails, the PDF export).
+ * Ties fall back to the id, so every device stacks them the same way.
+ */
+export function compareMarkupStack(left: Markup, right: Markup): number {
+	return markupStackKey(left) - markupStackKey(right) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+}
+
+/**
+ * New `order` values that move `ids` to the top (front) or bottom (back) of everything in `items`,
+ * keeping their order among themselves. Only the moved markups change; returns id -> order.
+ */
+export function restackOrders(items: readonly Markup[], ids: ReadonlySet<string>, direction: 'front' | 'back'): Map<string, number> {
+	const moving = items.filter((item) => ids.has(item.id)).sort(compareMarkupStack);
+	const staying = items.filter((item) => !ids.has(item.id));
+	const result = new Map<string, number>();
+	if (moving.length === 0) return result;
+	if (direction === 'front') {
+		const top = staying.reduce((max, item) => Math.max(max, markupStackKey(item)), -Infinity);
+		const start = Number.isFinite(top) ? top : markupStackKey(moving[0]);
+		moving.forEach((item, index) => result.set(item.id, start + index + 1));
+	} else {
+		const bottom = staying.reduce((min, item) => Math.min(min, markupStackKey(item)), Infinity);
+		const start = Number.isFinite(bottom) ? bottom : markupStackKey(moving[0]);
+		moving.forEach((item, index) => result.set(item.id, start - moving.length + index));
+	}
+	return result;
+}
+
+/**
+ * A box's fill, or null for none. Anything that isn't a plain #rrggbb (a newer app's idea of a
+ * fill, or junk) draws as no fill rather than failing the markup: the outline still shows.
+ */
+/** Markup that turns about the centre of its own box: rectangles, ellipses, text and symbols. */
+export type RotatableMarkup = BoxMarkup | TextMarkup | SymbolMarkup;
+
+export function isRotatable(markup: Markup): markup is RotatableMarkup {
+	return markup.kind === 'rect' || markup.kind === 'ellipse' || markup.kind === 'text' || markup.kind === 'symbol';
+}
+
+/** An angle the way it's stored: degrees clockwise, from 0 up to (not including) 360, to a tenth. */
+export function normalizeRotation(degrees: number): number {
+	if (!Number.isFinite(degrees)) return 0;
+	const tenths = Math.round(degrees * 10) % 3600;
+	// `+ 0` turns a -0 into a plain 0, so "upright" never stores as something that isn't falsy.
+	return (tenths < 0 ? tenths + 3600 : tenths) / 10 + 0;
+}
+
+/** How far it's turned, in degrees clockwise. 0 for anything that doesn't turn, or a value that makes no sense. */
+export function markupRotation(markup: Markup): number {
+	if (!isRotatable(markup)) return 0;
+	return typeof markup.rotation === 'number' ? normalizeRotation(markup.rotation) : 0;
+}
+
+export function markupFill(markup: Markup): string | null {
+	if (markup.kind !== 'rect' && markup.kind !== 'ellipse') return null;
+	return typeof markup.fill === 'string' && /^#[0-9a-f]{6}$/i.test(markup.fill) ? markup.fill : null;
+}
+
 export function isMarkup(value: unknown): value is Markup {
 	if (!value || typeof value !== 'object') return false;
 	const candidate = value as Partial<Markup>;
@@ -329,7 +424,7 @@ export function isMarkup(value: unknown): value is Markup {
 				&& [symbol.x, symbol.y, symbol.w, symbol.h].every(isNumber)
 				&& symbol.w > 0
 				&& symbol.h > 0
-				&& [0, 90, 180, 270].includes(symbol.rotation);
+				&& isNumber(symbol.rotation);
 		}
 		case 'strut': {
 			const strut = candidate as StrutMarkup;

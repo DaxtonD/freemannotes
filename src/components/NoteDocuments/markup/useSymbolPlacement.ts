@@ -10,7 +10,8 @@ import { newSymbol } from './useMarkupDrawing';
 // (hold, drag, let go): a press of Space that had a drag in it panned, and only one without is a turn.
 //
 // With the select tool the same tap turns the symbol you're dragging ("pick it up, turn it, put it
-// down") or, failing that, the one selected.
+// down") or, failing that, the one selected. Boxes and text turn the same way (any of them can be
+// turned freely too, by the rotate handle above the selection).
 //
 // A phone has no mouse to carry a preview, and press-and-hold-to-place was ruled out (it fights
 // one-finger scrolling), so there the turn is the tool bar's button and the bar's symbols turn with

@@ -151,7 +151,11 @@ export function prepareMarkupPaste(args: {
 			continue;
 		}
 		const moved = offset === 0 ? source : translateMarkup(source, offset, offset);
-		markups.push({ ...moved, id: createMarkupId(), page: targetPage, createdAt: now, updatedAt: now });
+		// A paste goes on top, like anything new, in the order it was copied: no stack position carried
+		// over from the original, and a millisecond apart so they don't tie (ties break by random id).
+		const copy = { ...moved, id: createMarkupId(), page: targetPage, createdAt: now + markups.length, updatedAt: now } as Markup;
+		delete copy.order;
+		markups.push(copy);
 	}
 	if (center && markups.length > 0) {
 		const box = markupsBounds(markups);

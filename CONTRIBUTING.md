@@ -34,7 +34,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
 - [Switching Workspaces One-Handed](#switching-workspaces-one-handed)
 - [Opening a Note: the Card-to-Editor Grow](#opening-a-note-the-card-to-editor-grow)
 - [Notifications, the Inbox and the Bell](#notifications-the-inbox-and-the-bell)
-- [Custom Drawing Libraries](#custom-drawing-libraries)
+- [Drawings](#drawings)
 - [Reporting a Layout Bug](#reporting-a-layout-bug)
 - [Changes From Other People Are Held, Not Applied](#changes-from-other-people-are-held-not-applied)
 - [PWA Version Changes](#pwa-version-changes)
@@ -736,7 +736,6 @@ A few `console.debug` / `console.log` calls in the codebase have no enable/disab
 
 | Log prefix | File | Why it's unconditional |
 |---|---|---|
-| `[drawing-binding-debug]` | `src/components/Editors/DrawingEditor.tsx` | **Temporary.** Diagnosing an unresolved real-time drawing-sync issue for VIEWER-role collaborators. Fires on every drawing note open and on every remote Yjs update while one is open. Remove once that investigation closes — do not treat as a permanent system. |
 | `[Import]` | `src/core/import/ImportPipeline.ts` | Only fires during an actual workspace import (a rare, deliberate action), so it was left unconditional rather than gated behind a flag. |
 | `[InboxView.onOpenNote]` | `src/App.tsx` | Single low-frequency line — only fires when opening a note from the Inbox view. |
 
@@ -1299,35 +1298,58 @@ Workspace admins are **not** notified about @mentions of existing members; a men
 
 ---
 
-## Custom Drawing Libraries
+## Drawings
 
-Freeman Notes serves two kinds of Excalidraw library through `GET /api/excalidraw-libraries`, and the drawing editor merges everything that endpoint returns into the user's library automatically.
+A drawing note is the PDF markup engine on blank pages, with no PDF anywhere (Excalidraw was
+retired in 2026-12; the plan and its decisions live in the gitignored `drawings-on-markup-plan.md`).
 
-**Bundled** libraries are a frozen list in `server/apiRouter.js` (`EXCALIDRAW_BUNDLED_LIBRARY_DEFINITIONS`), each pointing at a remote `downloadUrl`. Nothing about them lives in the repo.
+- **Where the data lives:** in the note's own Yjs doc (`<workspaceId>:<noteId>`), under the same map
+  names a document version's markup room uses (`markups`, `blankPages`, `layers`, `bookmarks`,
+  `pageNames`…). `useDocMarkup(doc)` in `markup/markupStore.ts` binds the store onto it, so sharing,
+  trash, moves, IndexedDB and offline-edit flags all work unchanged. No new rooms, endpoints or timers.
+- **The first page is implied.** A doc with no `blankPages` shows `DRAWING_FIRST_PAGE`
+  (`markup/drawingPages.ts`), and it's only stored alongside the second page. Writing it on open
+  would be a change on every open, viewers included.
+- **Page order** is `createdAt` alone, since every drawing page is "after 0". A page added in the
+  middle takes the halfway point between its neighbours (`drawingPageInsert`).
+- **The editor** is `Editors/DrawingEditor.tsx` (title and note actions) round
+  `Editors/drawing/DrawingCanvas.tsx`, which wires the pieces PdfViewer.tsx was carved into
+  (`sheet/SheetPage`, `sheet/useSheetViewport`, `sheet/useSheetBookmarks`, `markup/useMarkupEditing`,
+  `markup/markupKeyboard`, `markup/markupStyleControls`). It never loads pdf.js. A change to one of
+  those pieces lands in both the document viewer and drawings, so run the PDF journeys and
+  `e2e/drawing-editor.spec.ts`.
+- **Card thumbnails** are `markup/drawingThumbnailSvg.tsx` (loaded lazily): the first page's markup
+  drawn with the page's own `MarkupShape`, cropped, rasterised to a PNG of at most 720 px. The
+  thumbnail store is v2; v1 (Excalidraw pictures) is deleted on first open.
+- **Export:** a single drawing exports as a PDF (`markup/exportDrawingPdf.ts`, an empty PDF handed
+  to the document markup writer with every page as a blank page). The workspace export is text
+  files, so a drawing goes in there as its markup JSON.
+- **Old Excalidraw scenes** (`elements`, `assets`) are emptied the first time an editor opens the
+  note. Nothing reads them.
 
-**Custom** libraries are files in `third-party/excalidraw-libraries/`, read by `readCustomExcalidrawLibraryDefinitions()` in the same file. Worth knowing before you go looking: this lives in `apiRouter.js`, *not* in `server/drawingLibraryRouter.js` — that router is a different feature (it persists each user's own Excalidraw library server-side, `/api/drawing-library`).
+### What drawings added to the shared markup engine
 
-The contract:
+All three reach PDF markup too, since it's the same engine. Older apps ignore the new fields rather
+than dropping the markup, with the one exception noted under rotation.
 
-- Any file ending `.excalidrawlib` (case-insensitive) in that directory becomes a library. Loose `.png`/`.svg` files are ignored — package them into a library file first.
-- The id is `custom-<slugified basename>`, so `my-icons.excalidrawlib` becomes `custom-my-icons`.
-- An optional same-basename `.json` sidecar overrides `name`, `author` and `description`. Invalid JSON is warned about and skipped, not fatal.
-- The directory is re-scanned **on every request**, so adding a file needs no server restart. Excalidraw persists library state in the browser, so an already-open drawing needs reopening to pick it up.
-
-**In Docker, this needs a bind mount.** The directory is now copied into the runtime image (it wasn't before — the scan found no directory and silently returned nothing, so the whole feature was dead in the recommended install), but a container filesystem isn't where an operator can drop files. Mount over it:
-
-```bash
--v /srv/freemannotes/excalidraw-libraries:/app/third-party/excalidraw-libraries
-```
-
-or in Compose:
-
-```yaml
-volumes:
-  - ./excalidraw-libraries:/app/third-party/excalidraw-libraries
-```
-
-The operator-facing workflow and the sidecar format with examples are documented in `third-party/excalidraw-libraries/README.md`.
+- **Fill** (`BoxMarkup.fill`, read through `markupFill()`): rectangles and ellipses only. A filled
+  box is solid for picking and erasing; the PDF export draws the fill under the outline.
+- **Stacking order** (`order`, sorted by `compareMarkupStack`, falling back to `createdAt`): Bring to
+  front / Send to back. **Anything that draws markup must sort with `compareMarkupStack`** (the
+  store, the thumbnail and the PDF export do). A pasted copy drops its `order` and lands on top.
+- **Free rotation** (`rotation`, degrees clockwise, read through `markupRotation()`): rectangles,
+  ellipses, text and symbols (`isRotatable`). The stored box stays the **upright** one and turns
+  about its centre at draw time, the same model symbols always used. Everything that touches the box
+  reads it turned: picking goes through `toBoxFrame`, handles through `fromBoxFrame`, the page box
+  (`markupBounds`) is round the turned corners, and resizing keeps the opposite corner fixed on the
+  page (`resizeBoxFromAnchor`). Two traps:
+  - **Text is HTML**, so its turn is a CSS transform with an explicit `transform-origin` at the
+    centre of the **stored** box, not the laid-out one: a browser's line heights differ a little from
+    the stored `h`, and the turn has to pivot where the handles and the PDF do. Typing grows it
+    downwards from its top-left corner, so saving a re-measured height goes through
+    `withHeightKeepingTopLeft`, or the box jumps sideways the moment typing stops.
+  - **Symbols:** apps from before free rotation only accept 0/90/180/270 and leave out a symbol at
+    any other angle until they update.
 
 ---
 
@@ -1361,7 +1383,7 @@ long enough to lose the pixels" is a guess, and guessing wrong leaves a blank pa
 back to it. Only in-range pages redraw, so the cost is bounded.
 
 **If you add a new canvas-backed surface, it needs the same treatment.** The drawing editor
-(Excalidraw) has the same exposure and has not been done yet.
+draws no canvas (its pages are blank and its markup is SVG), so it isn't exposed.
 
 ## The Mobile Toolbar Is Gone While a Native Picker Is Open
 

@@ -11,8 +11,6 @@ export interface ParsedNote {
 	richContent?: JSONContent | null;
 	/** Checklist items (checklist notes). */
 	items?: Array<ChecklistItemData & { richContent?: JSONContent | null }>;
-	/** Excalidraw scene JSON (drawing notes). */
-	drawingData?: { elements: unknown[]; appState: Record<string, unknown>; files?: Record<string, unknown> } | null;
 	/** Original creation timestamp (ms since epoch). Used to preserve source timestamps. */
 	createdAt?: number;
 	/** Label names that should be created/assigned. Resolved to IDs after import. */

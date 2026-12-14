@@ -44,7 +44,6 @@ import { AppearanceModal } from './components/Preferences/AppearanceModal';
 import { UserModal } from './components/Preferences/UserModal';
 import { type CropAreaPixels, getAvatarUploadBlob } from './core/avatarProfileImage';
 import { attemptPendingAvatarUpload } from './core/pendingAvatarUpload';
-import { broadcastLibraryImport, parseLibraryImportFromHash, storeLibraryImport } from './core/excalidrawLibraryImport';
 import { SendInviteModal } from './components/Invites/SendInviteModal';
 import { CollaboratorModal } from './components/Share/CollaboratorModal';
 import { NoteAccessLostOverlay } from './components/Editors/NoteAccessLostOverlay';
@@ -314,6 +313,7 @@ import { BubbleZoomSlider } from './components/BubbleView/BubbleZoomSlider';
 import { InboxView } from './components/InboxView/InboxView';
 import { CrossWorkspaceNoteModal } from './components/BubbleView/CrossWorkspaceNoteModal';
 import { DrawingEditorErrorBoundary } from './components/Editors/DrawingEditorErrorBoundary';
+import { hasDrawingContent } from './components/NoteDocuments/markup/drawingPages';
 import { type EditorMode, type SidebarView, type CollaboratorModalState, type NoteAttachmentBrowserState, type OverlaySnapshot, OVERLAY_HISTORY_KEY, type OverlayHistoryState, EMPTY_OVERLAY_SNAPSHOT, stripRestoredOverlayToCurrentView, isOverlayHistoryState, SS_OVERLAY_KEY, isMoreMenuHistoryState, isNoteImageUploadHistoryState, isNoteImageViewerHistoryState, isNotePdfViewerHistoryState, isNoteEditorMediaDockHistoryState, isMobileDismissLayerHistoryState, hasOverlaySnapshotContent, shouldUseMobileOverlayHistory } from './core/overlayHistory';
 import { type GlobalUserRole, normalizeGlobalUserRole, readAuthCache, writeAuthCache, clearAuthCache, readAuthTimeoutRecoveryAttempted, markAuthTimeoutRecoveryAttempted, isOwnRequestTimeout } from './core/authCache';
 import { type SidebarCollaboratorEntry, type ToggleableSortMode, type SidebarFilterReminderMode, type SidebarFilterSortMode, SIDEBAR_COLLECTION_INDENT_CAP, isToggleableSortMode, isSidebarFilterReminderMode, isSidebarFilterSortMode, getSortDirectionMarker, buildWorkspaceCollaboratorEntries, getCompressedSidebarCollectionPrefix, scrollExpandedCollectionNodeIntoView, clampMobileSidebarProgress, getMobileSidebarWidth } from './components/Sidebar/sidebarHelpers';
@@ -580,46 +580,6 @@ export function App(): React.JSX.Element {
 		return () => {
 			clearTimeout(splashTimerRef.current);
 		};
-	}, []);
-
-	// Detect #addLibrary= in the URL.  Two paths reach here:
-	//
-	// A) Same-context (desktop/browser): the library browser calls
-	//    window.open(returnUrl, 'freemannotes') and our existing window is navigated
-	//    in-place via a hash change.  The hashchange listener below catches this.
-	//    We undo the extra history entry with history.back() so overlay state
-	//    (e.g. drawing editor) is restored and the back-button count stays correct.
-	//
-	// B) Cross-context relay (mobile PWA / different browsing-context group):
-	//    A new browser tab opens instead of targeting our window.  App.tsx detects
-	//    the hash on mount and closes the relay tab.
-	React.useEffect(() => {
-		if (typeof window === 'undefined') return;
-
-		const handle = (fromHashChange: boolean): void => {
-			const msg = parseLibraryImportFromHash();
-			if (!msg) return;
-			storeLibraryImport(msg);
-			broadcastLibraryImport(msg);
-			// Clear the hash so useHandleLibrary — which reads window.location.hash
-			// synchronously inside its own hashchange listener — sees an empty hash
-			// and skips its dialog-showing processing.
-			window.history.replaceState(null, '', window.location.pathname + window.location.search);
-			if (fromHashChange && window.history.length > 1) {
-				// Path A: in-place navigation added an extra history entry.  Go back
-				// to remove it; the popstate handler will reapply the previous overlay
-				// state so the user stays in the drawing editor.
-				setTimeout(() => window.history.back(), 0);
-			} else {
-				// Path B: this is a relay tab opened just for this import.  Close it.
-				setTimeout(() => window.close(), 150);
-			}
-		};
-
-		const onHashChange = (): void => handle(true);
-		handle(false); // path B: relay tab already has #addLibrary= at mount
-		window.addEventListener('hashchange', onHashChange); // path A: in-place nav
-		return () => window.removeEventListener('hashchange', onHashChange);
 	}, []);
 
 	const initialRegistrationInviteRef = React.useRef(readRegistrationInviteFromUrl());
@@ -3160,7 +3120,7 @@ export function App(): React.JSX.Element {
 			if (snapshot.type === 'checklist' && (snapshot.items ?? []).some((item) => String(item.text ?? '').trim().length > 0)) {
 				return { keep: true, type: snapshot.type };
 			}
-			if (snapshot.type === 'drawing' && doc.getArray<Y.Map<any>>('elements').length > 0) {
+			if (snapshot.type === 'drawing' && hasDrawingContent(doc)) {
 				return { keep: true, type: snapshot.type };
 			}
 			if (snapshot.collectionId || readReminderLookupValue(noteReminderByDocId, docId, noteId) || snapshot.labelIds.length > 0) {
