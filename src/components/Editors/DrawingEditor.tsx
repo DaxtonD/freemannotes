@@ -152,8 +152,9 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 		setIsMoreMenuOpen(true);
 	};
 
-	const primaryActionLabel = props.isPendingNew ? t('common.save') : t('common.done');
-	// The note's colour is the header's; the page itself is always white.
+	// A new drawing has its own Save button, so the arrow is just Back there (it still keeps the drawing).
+	const primaryActionLabel = props.isPendingNew ? t('common.back') : t('common.done');
+	// The note's colour is the header's; the page has its own (the fill bucket's, DrawingCanvas).
 	const headerStyle: React.CSSProperties | undefined = resolvedNoteColor ? {
 		background: resolvedNoteColor.cardBackground,
 		color: resolvedNoteColor.textColor,
@@ -199,17 +200,25 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 						readOnly={readOnly}
 						onChange={(event) => setYTextValue(titleYText, event.target.value)}
 					/>
+					{/* A new drawing says Save out loud: Back saves too, but nobody reads an arrow as Save. */}
 					{props.isPendingNew ? (
-						<button type="button" className={styles.textButton} onClick={props.onClose}>
-							{t('common.cancel')}
-						</button>
+						<>
+							<button type="button" className={styles.textButton} onClick={props.onClose}>
+								{t('common.cancel')}
+							</button>
+							<button type="button" className={`${styles.textButton} ${styles.primaryButton}`} onClick={props.onSave}>
+								{t('common.save')}
+							</button>
+						</>
 					) : null}
 					{!isCoarsePointer ? <span className={styles.divider} aria-hidden="true" /> : null}
 					{iconButton(isPinned ? t('noteMenu.unpinNote') : t('noteMenu.pinNote'), faThumbtack, props.onTogglePin, { pressed: isPinned, desktopOnly: true })}
 					{iconButton(t('noteMenu.addReminder'), faBell, props.onAddReminder, { desktopOnly: true })}
 					{iconButton(t('noteMenu.addCollaborator'), faUserPlus, props.onAddCollaborator, { desktopOnly: true })}
 					{iconButton(t('noteMenu.addLabel'), faTag, props.onAddLabels, { desktopOnly: true })}
-					{iconButton(t('noteColors.dialogTitle'), faPalette, readOnly ? undefined : () => setIsColorPickerOpen(true))}
+					{/* The note's colour (the card's, not the page's: that's the fill bucket). Desktop only;
+					    on a phone the header needs the room, and the card sets it from the grid. */}
+					{iconButton(t('noteColors.dialogTitle'), faPalette, readOnly ? undefined : () => setIsColorPickerOpen(true), { desktopOnly: true })}
 					<button
 						type="button"
 						className={styles.iconButton}

@@ -75,6 +75,13 @@ section.editor {
 	cursor: pointer;
 }
 
+/* Save on a new drawing: the one thing the header is asking you to do, so it's the filled one. */
+.primaryButton {
+	border-color: var(--color-accent);
+	background: var(--color-accent);
+	color: var(--color-on-accent, #fff);
+}
+
 .divider {
 	flex: 0 0 auto;
 	width: 1px;
