@@ -32,6 +32,7 @@ import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSym
 import {
 	compareMarkupStack,
 	createMarkupId,
+	isPointShape,
 	isRotatable,
 	markupFill,
 	stampDefinition,
@@ -44,6 +45,7 @@ import {
 	type MeasureMarkup,
 	type MarkupTool,
 	type PageScale,
+	type ShapeKind,
 	type StampMarkup,
 	type StampPreset,
 	type StrutMarkup,
@@ -89,7 +91,8 @@ const DOUBLE_TAP_MS = 350;
 const TAP_MOVE_PX = 10;
 // Placed with a tap, so one finger is free to scroll the page with these (see PdfViewer.module.css).
 const TAP_TOOLS: ReadonlySet<MarkupTool> = new Set<MarkupTool>(['text', 'stamp', 'symbol', 'comment', 'path', 'area', 'bucket']);
-// Path and area: a tap this close (screen pixels) to the last point, or an area's first, finishes it.
+// Path, area, polygon and polyline: a tap this close (screen pixels) to the last point, or an
+// area's or polygon's first, finishes it.
 const POLY_CLOSE_PX = 14;
 // Select-tool panning with a finger keeps gliding after the finger lifts, like native scrolling.
 const VELOCITY_WINDOW_MS = 100;
@@ -118,6 +121,12 @@ const STRUT_TAP_LENGTH_INCHES = 24;
 
 type PageSize = { width: number; height: number };
 
+/** Built a tap at a time: measured paths and areas, and the Shapes tool's polygons and polylines. */
+type PolyTool = 'path' | 'area' | 'polygon' | 'polyline';
+
+/** Areas and polygons are closed, so they need three points and finish on a tap at the first. */
+const closesOnFirst = (tool: PolyTool): boolean => tool === 'area' || tool === 'polygon';
+
 export type PagePoint = { host: HTMLElement; page: number; size: PageSize; x: number; y: number; unitsPerPx: number };
 
 type Stroke = {
@@ -132,6 +141,10 @@ type Stroke = {
 	fill: string | null;
 	/** Pen, line, arrow, rectangle and ellipse: dashed or dotted (null: solid). */
 	dash: LineStyle | null;
+	/** Rectangles: rounded corners. */
+	rounded: boolean;
+	/** The Shapes tool: what it's drawing (a triangle or diamond, when it's dragged). */
+	shapeKind: ShapeKind;
 	fontSize: number;
 	cloudShape: CloudShape;
 	startX: number;
@@ -224,8 +237,10 @@ type UseMarkupDrawingOptions = {
 	scrollerRef: React.RefObject<HTMLDivElement | null>;
 	/** null = markup mode off: nothing here listens. */
 	tool: MarkupTool | null;
-	/** fill: rectangles and ellipses only (styleForTool). */
-	style: { color: string; width: number; fill?: string | null; dash?: LineStyle | null };
+	/** fill: shapes that can hold one; rounded: rectangles (styleForTool). */
+	style: { color: string; width: number; fill?: string | null; dash?: LineStyle | null; rounded?: boolean };
+	/** The Shapes tool's choice: triangle and diamond are dragged out, polygon and polyline go down a tap per point. */
+	shapeKind?: ShapeKind;
 	textStyle: { color: string; fontSize: number };
 	cloudShape: CloudShape;
 	stamp: MarkupStampChoice;
@@ -358,9 +373,15 @@ function buildMarkup(stroke: Stroke, id: string, final: boolean, author: MarkupA
 			return { ...base, kind: stroke.tool, x1: stroke.startX, y1: stroke.startY, x2: end.x, y2: end.y, ...(stroke.tool === 'move' ? {} : dash) };
 		}
 		case 'rect':
-		case 'ellipse': {
+		case 'ellipse':
+		case 'shape': {
 			const end = stroke.shift ? squareBoxEnd(stroke.startX, stroke.startY, stroke.lastX, stroke.lastY) : { x: stroke.lastX, y: stroke.lastY };
-			return { ...base, kind: stroke.tool, ...normalizeBox(stroke.startX, stroke.startY, end.x, end.y), ...(stroke.fill ? { fill: stroke.fill } : {}), ...dash };
+			const box = { ...base, ...normalizeBox(stroke.startX, stroke.startY, end.x, end.y), ...(stroke.fill ? { fill: stroke.fill } : {}), ...dash };
+			// A triangle or diamond is a rectangle drawn as that shape (BoxMarkup.shape), so it keeps
+			// everything a box has; square corners and a plain rectangle are no field at all.
+			if (stroke.tool === 'shape') return { ...box, kind: 'rect', shape: stroke.shapeKind === 'diamond' ? 'diamond' : 'triangle' };
+			if (stroke.tool === 'rect' && stroke.rounded) return { ...box, kind: 'rect', rounded: true };
+			return { ...box, kind: stroke.tool };
 		}
 		case 'cloud': {
 			const arc = roundUnit(Math.max(CLOUD_ARC_PX * stroke.unitsPerPx, stroke.width * 4));
@@ -588,7 +609,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 		let momentumFrame = 0;
 		let lastTap: { id: string; time: number } | null = null;
 		// A path or area being built tap by tap. Lives until it's finished or cancelled; changing tool finishes it.
-		let poly: { tool: 'path' | 'area'; page: number; host: HTMLElement; size: PageSize; points: number[]; hover: { x: number; y: number } | null } | null = null;
+		let poly: { tool: PolyTool; page: number; host: HTMLElement; size: PageSize; points: number[]; hover: { x: number; y: number } | null } | null = null;
 		// After a touch release opens the comment panel, the phone still sends its own click (and the
 		// mousedown before it) to whatever is now under the finger: the panel's text box, which popped
 		// the keyboard, or the dimmed backdrop, which closed the panel straight away. Cancelling the
@@ -713,12 +734,27 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 		};
 
 		// ── Path and area, one tap per point ──
-		const polyDraft = (): MeasureMarkup | null => {
+		const polyDraft = (): Markup | null => {
 			if (!poly) return null;
-			const { style } = latest.current;
 			// On desktop the next segment follows the cursor until the next click.
 			const points = poly.hover ? [...poly.points, poly.hover.x, poly.hover.y] : poly.points.slice();
-			return { id: 'draft', kind: 'measure', mode: poly.tool, page: poly.page, color: style.color, width: style.width, points, createdAt: 0, updatedAt: 0 };
+			return polyMarkup(poly.tool, poly.page, points, 'draft', 0);
+		};
+		/** What a path, area, polygon or polyline with these points looks like, in the current style. */
+		const polyMarkup = (polyTool: PolyTool, page: number, points: number[], id: string, now: number): Markup => {
+			const { style } = latest.current;
+			const base = { id, page, color: style.color, width: style.width, points, createdAt: now, updatedAt: now };
+			if (polyTool === 'path' || polyTool === 'area') return { ...base, kind: 'measure', mode: polyTool } satisfies MeasureMarkup;
+			// A polygon or polyline is a pen stroke drawn point to point (InkMarkup.straight).
+			const closed = polyTool === 'polygon';
+			return {
+				...base,
+				kind: 'ink',
+				straight: true,
+				...(closed ? { closed: true } : {}),
+				...(closed && style.fill ? { fill: style.fill } : {}),
+				...(style.dash ? { dash: style.dash } : {}),
+			};
 		};
 		const notifyPoly = (): void => latest.current.onPolyChange(poly ? poly.points.length / 2 : 0);
 		const finishPoly = (): void => {
@@ -726,20 +762,8 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			poly = null;
 			clearDraft();
 			notifyPoly();
-			if (!done || done.points.length / 2 < (done.tool === 'area' ? 3 : 2)) return;
-			const now = Date.now();
-			const { style } = latest.current;
-			latest.current.onCommit({
-				id: createMarkupId(),
-				kind: 'measure',
-				mode: done.tool,
-				page: done.page,
-				color: style.color,
-				width: style.width,
-				points: done.points.slice(),
-				createdAt: now,
-				updatedAt: now,
-			});
+			if (!done || done.points.length / 2 < (closesOnFirst(done.tool) ? 3 : 2)) return;
+			latest.current.onCommit(polyMarkup(done.tool, done.page, done.points.slice(), createMarkupId(), Date.now()));
 		};
 		const cancelPoly = (): void => {
 			poly = null;
@@ -756,7 +780,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			notifyPoly();
 			scheduleDraft();
 		};
-		const addPolyPoint = (polyTool: 'path' | 'area', point: PagePoint): void => {
+		const addPolyPoint = (polyTool: PolyTool, point: PagePoint): void => {
 			// A path or area stays on the page it was started on.
 			if (poly && poly.page !== point.page) return;
 			if (!poly || poly.tool !== polyTool) poly = { tool: polyTool, page: point.page, host: point.host, size: point.size, points: [], hover: null };
@@ -764,12 +788,12 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			const reach = POLY_CLOSE_PX * point.unitsPerPx;
 			const lastX = poly.points[poly.points.length - 2];
 			const lastY = poly.points[poly.points.length - 1];
-			// Tapping the last point again (a double-tap or double-click), or an area's first point, finishes it.
+			// Tapping the last point again (a double-tap or double-click), or an area's or polygon's first point, finishes it.
 			if (count >= 2 && Math.hypot(point.x - lastX, point.y - lastY) <= reach) {
 				finishPoly();
 				return;
 			}
-			if (polyTool === 'area' && count >= 3 && Math.hypot(point.x - poly.points[0], point.y - poly.points[1]) <= reach) {
+			if (closesOnFirst(polyTool) && count >= 3 && Math.hypot(point.x - poly.points[0], point.y - poly.points[1]) <= reach) {
 				finishPoly();
 				return;
 			}
@@ -829,6 +853,11 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				case 'area':
 					addPolyPoint(placeTool, point);
 					return;
+				case 'shape': {
+					const kind = current.shapeKind ?? 'triangle';
+					if (isPointShape(kind)) addPolyPoint(kind, point);
+					return;
+				}
 				default:
 			}
 		};
@@ -1065,7 +1094,9 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 					};
 				})()
 				: undefined;
-			if (TAP_TOOLS.has(tool) && !strut) {
+			// A polygon or polyline goes down a tap per point, like a measured path.
+			const placesPoint = tool === 'shape' && isPointShape(latest.current.shapeKind ?? 'triangle');
+			if ((TAP_TOOLS.has(tool) || placesPoint) && !strut) {
 				// Text, stamps, symbols and comments go down on release, as a tap. A press that turns into
 				// a swipe is a scroll instead (the browser takes it over and cancels this pointer), so one
 				// finger still flicks through the pages with these tools. Placing on release also stops a
@@ -1113,6 +1144,8 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				width: style.width,
 				fill: style.fill ?? null,
 				dash: style.dash ?? null,
+				rounded: style.rounded === true,
+				shapeKind: latest.current.shapeKind ?? 'triangle',
 				fontSize: textStyle.fontSize,
 				cloudShape: latest.current.cloudShape,
 				startX: point.x,
@@ -1453,4 +1486,19 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 		if (!scroller || tool !== 'symbol') return;
 		scroller.dataset.markupTool = drawsRun ? 'strut' : 'symbol';
 	}, [drawsRun, scrollerRef, tool]);
+
+	// The same for the Shapes tool: a polygon or polyline is put down a tap at a time, so one finger
+	// scrolls; a triangle or diamond is dragged out, so the finger draws.
+	const placesPoints = tool === 'shape' && isPointShape(options.shapeKind ?? 'triangle');
+	React.useEffect(() => {
+		const scroller = scrollerRef.current;
+		if (!scroller || tool !== 'shape') return;
+		scroller.dataset.markupTool = placesPoints ? 'shapePoints' : 'shape';
+	}, [placesPoints, scrollerRef, tool]);
+
+	// Picking a different shape mid-polygon finishes the one in progress, the way changing tool does,
+	// rather than quietly starting a new one on the next tap and losing it.
+	const shapeKind = options.shapeKind;
+	const polyControlsRef = options.polyControlsRef;
+	React.useEffect(() => () => polyControlsRef.current?.finish(), [polyControlsRef, shapeKind]);
 }

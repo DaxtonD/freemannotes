@@ -1,7 +1,18 @@
 import { calloutStrokeWidth, roundUnit } from './markupGeometry';
-import { isFillableKind, styleForTool, type MarkupPrefs } from './markupPrefs';
+import { styleForTool, type MarkupPrefs } from './markupPrefs';
 import type { MarkupStyleControls, MarkupStylePatch } from './MarkupToolbar';
-import { isDashableKind, markupDash, markupFill, type LineStyle, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
+import {
+	isDashableKind,
+	isFillableMarkup,
+	isRoundable,
+	markupDash,
+	markupFill,
+	markupRounded,
+	type LineStyle,
+	type Markup,
+	type MarkupTool,
+	type TypedMarkup,
+} from './markupTypes';
 
 // The toolbar's colour and size controls: what they show, and what changing them changes. The
 // selected markup when using Select, the note or callout being typed when using Text or Callout,
@@ -33,8 +44,9 @@ export function markupStyleControls(args: {
 					family: isHighlight ? 'highlighter' : 'pen',
 					color: selectedMarkup.color,
 					size: selectedMarkup.width,
-					...(isFillableKind(selectedMarkup.kind) ? { fill: markupFill(selectedMarkup) } : {}),
+					...(isFillableMarkup(selectedMarkup) ? { fill: markupFill(selectedMarkup) } : {}),
 					...(isDashableKind(selectedMarkup.kind) && !isHighlight ? { dash: markupDash(selectedMarkup) } : {}),
+					...(isRoundable(selectedMarkup) ? { rounded: markupRounded(selectedMarkup) } : {}),
 				};
 			}
 		}
@@ -57,6 +69,7 @@ export function markupStyleControls(args: {
 			size: toolStyle.width,
 			...(toolStyle.fill !== undefined ? { fill: toolStyle.fill } : {}),
 			...(toolStyle.dash !== undefined ? { dash: toolStyle.dash } : {}),
+			...(toolStyle.rounded !== undefined ? { rounded: toolStyle.rounded } : {}),
 		};
 	}
 	return styleControls;
@@ -77,10 +90,15 @@ export function changeMarkupStyle(patch: MarkupStylePatch, args: {
 	if (markupTool === 'select' && selectedMarkup) {
 		const next = { ...selectedMarkup, updatedAt: Date.now() } as Markup;
 		if (patch.color) next.color = patch.color;
-		if (patch.fill !== undefined && (next.kind === 'rect' || next.kind === 'ellipse')) {
+		if (patch.fill !== undefined && isFillableMarkup(next)) {
 			// No fill is no field at all, the same as a box drawn before fill existed.
 			if (patch.fill) next.fill = patch.fill;
 			else delete next.fill;
+		}
+		if (patch.rounded !== undefined && isRoundable(next)) {
+			// Square is no field at all, like a rectangle drawn before rounded corners.
+			if (patch.rounded) next.rounded = true;
+			else delete next.rounded;
 		}
 		if (patch.dash !== undefined && isDashableKind(next.kind) && markupDash(selectedMarkup) !== patch.dash) {
 			// Solid is no field at all, like a line drawn before line styles.
@@ -149,5 +167,6 @@ export function changeMarkupStyle(patch: MarkupStylePatch, args: {
 		...(patch.size !== undefined ? { penWidth: patch.size } : {}),
 		...(patch.fill !== undefined ? { boxFill: patch.fill } : {}),
 		...(patch.dash !== undefined ? { lineDash: patch.dash } : {}),
+		...(patch.rounded !== undefined ? { rectRounded: patch.rounded } : {}),
 	});
 }

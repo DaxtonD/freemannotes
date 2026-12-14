@@ -1153,6 +1153,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		style: styleForTool(markupPrefs, markupTool),
 		textStyle: { color: markupPrefs.textColor, fontSize: markupPrefs.textSize },
 		cloudShape: markupPrefs.cloudShape,
+		shapeKind: markupPrefs.shapeKind,
 		stamp: stampChoice,
 		symbolId: markupPrefs.symbolId,
 		pageScales: markup.pageScales,
@@ -1802,6 +1803,13 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			cloudShape={markupPrefs.cloudShape}
 			stampPreset={markupPrefs.stampPreset}
 			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
+			shapes={{
+				kind: markupPrefs.shapeKind,
+				onKindChange: (shapeKind) => updateMarkupPrefs({ shapeKind }),
+				polyPoints: measuring.polyPoints,
+				onFinishPoly: () => polyControlsRef.current?.finish(),
+				onUndoPolyPoint: () => polyControlsRef.current?.undoPoint(),
+			}}
 			onStampPresetChange={(stampPreset) => updateMarkupPrefs({ stampPreset })}
 			symbolId={markupPrefs.symbolId}
 			recentSymbols={markupPrefs.recentSymbols}

@@ -4,7 +4,7 @@ import { faArrowLeft, faCheck, faMagnifyingGlass, faPlus, faRotateLeft, faTrashC
 import { markupFooterText, stampMainText } from './markupGeometry';
 import { SymbolGlyph, symbolById, symbolName } from './markupSymbols';
 import { formatMeasure } from './markupMeasure';
-import type { CommentMarkup, Markup, MarkupReply, PageScale, StrutMarkup } from './markupTypes';
+import { isPolygon, isStraightInk, markupBoxShape, type CommentMarkup, type Markup, type MarkupReply, type PageScale, type StrutMarkup } from './markupTypes';
 import styles from './MarkupPanel.module.css';
 
 // The markup panel, beside the pages on desktop and a sheet on phones. Two tabs:
@@ -32,10 +32,11 @@ const FILTERS: ReadonlyArray<{ id: Filter; labelKey: string; test: (markup: Mark
 	{
 		id: 'shapes',
 		labelKey: 'documents.markupFilterShapes',
-		test: (markup) => ['line', 'arrow', 'rect', 'ellipse', 'cloud', 'move'].includes(markup.kind),
+		// Polygons and polylines are pen strokes underneath, but they're shapes to whoever drew them.
+		test: (markup) => ['line', 'arrow', 'rect', 'ellipse', 'cloud', 'move'].includes(markup.kind) || isStraightInk(markup),
 	},
 	{ id: 'measure', labelKey: 'documents.markupFilterMeasure', test: (markup) => markup.kind === 'measure' },
-	{ id: 'drawing', labelKey: 'documents.markupFilterDrawing', test: (markup) => markup.kind === 'ink' },
+	{ id: 'drawing', labelKey: 'documents.markupFilterDrawing', test: (markup) => markup.kind === 'ink' && !isStraightInk(markup) },
 ];
 
 const KIND_LABEL_KEYS: Record<Markup['kind'], string> = {
@@ -55,6 +56,15 @@ const KIND_LABEL_KEYS: Record<Markup['kind'], string> = {
 	measure: 'documents.markupMeasurement',
 };
 
+/** The kind's name: a triangle or a polygon by name, not by the rectangle or pen stroke it's stored as. */
+function kindLabelKey(markup: Markup): string {
+	if (isStraightInk(markup)) return isPolygon(markup) ? 'documents.markupShapePolygon' : 'documents.markupShapePolyline';
+	const shape = markupBoxShape(markup);
+	if (shape === 'triangle') return 'documents.markupShapeTriangle';
+	if (shape === 'diamond') return 'documents.markupShapeDiamond';
+	return KIND_LABEL_KEYS[markup.kind];
+}
+
 const fold = (value: string): string => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 function markupTitle(markup: Markup, t: Translate): string {
@@ -72,9 +82,9 @@ function markupTitle(markup: Markup, t: Translate): string {
 		case 'callout':
 			return markup.text.split('\n')[0].trim() || t(KIND_LABEL_KEYS[markup.kind]);
 		case 'ink':
-			return t(markup.highlighter ? 'documents.markupHighlighter' : 'documents.markupPen');
+			return t(markup.highlighter ? 'documents.markupHighlighter' : kindLabelKey(markup));
 		default:
-			return t(KIND_LABEL_KEYS[markup.kind]);
+			return t(kindLabelKey(markup));
 	}
 }
 
@@ -93,7 +103,7 @@ function markupAuthorName(markup: Markup): string {
 
 /** Kind, then author and date where the markup carries them (comments, callouts, stamps). */
 function markupMeta(markup: Markup, t: Translate): string {
-	const kind = t(KIND_LABEL_KEYS[markup.kind]);
+	const kind = t(kindLabelKey(markup));
 	if (!('author' in markup)) return kind;
 	const footer = markupFooterText(markup.author, markup.createdAt);
 	return footer ? `${kind} · ${footer}` : kind;

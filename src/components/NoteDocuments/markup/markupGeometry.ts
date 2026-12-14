@@ -1,11 +1,19 @@
 import {
+	isFillableMarkup,
+	isPolygon,
 	isRotatable,
+	isStraightInk,
+	markupBoxShape,
 	markupFill,
 	markupRotation,
+	markupRounded,
 	normalizeRotation,
 	type BoxMarkup,
+	type BoxShape,
 	type CalloutMarkup,
 	type CloudMarkup,
+	type FillableMarkup,
+	type InkMarkup,
 	type Markup,
 	type MarkupAuthor,
 	type RotatableMarkup,
@@ -112,6 +120,59 @@ export function inkPath(points: readonly number[]): string {
 		path += `Q${x(index)} ${y(index)} ${roundUnit((x(index) + x(index + 1)) / 2)} ${roundUnit((y(index) + y(index + 1)) / 2)}`;
 	}
 	return `${path}L${x(count - 1)} ${y(count - 1)}`;
+}
+
+/** Point to point in straight lines, closed back to the start if asked. */
+function straightPath(points: readonly number[], closed: boolean): string {
+	let path = '';
+	for (let index = 0; index + 1 < points.length; index += 2) path += `${index === 0 ? 'M' : 'L'}${roundUnit(points[index])} ${roundUnit(points[index + 1])}`;
+	return closed && path ? `${path}Z` : path;
+}
+
+/**
+ * How a pen stroke is drawn: smoothed through its samples when it's freehand, point to point when
+ * it's a polyline or polygon from the Shapes tool. The page, thumbnails and the PDF export all use it.
+ */
+export function inkMarkupPath(markup: InkMarkup): string {
+	return isStraightInk(markup) ? straightPath(markup.points, isPolygon(markup)) : inkPath(markup.points);
+}
+
+/** A triangle's or a diamond's corners inside its unturned box. The triangle points up. */
+export function boxShapePoints(box: MarkupBounds, shape: BoxShape): number[] {
+	const { x, y, w, h } = box;
+	const centreX = roundUnit(x + w / 2);
+	const right = roundUnit(x + w);
+	const bottom = roundUnit(y + h);
+	if (shape === 'triangle') return [centreX, y, right, bottom, x, bottom];
+	const centreY = roundUnit(y + h / 2);
+	return [centreX, y, right, centreY, centreX, bottom, x, centreY];
+}
+
+/** A rounded rectangle's corner radius: a fifth of its shorter side, round at any size without ever becoming a pill. */
+export function roundedCornerRadius(w: number, h: number): number {
+	return roundUnit(Math.min(Math.abs(w), Math.abs(h)) * 0.2);
+}
+
+/**
+ * The outline of a rectangle drawn as something else (a triangle, a diamond, rounded corners), in
+ * its unturned box. Null for a plain rectangle, which is just a rectangle. One function for the
+ * page, the thumbnails and the PDF export, so the three can't drift apart.
+ */
+export function boxShapePath(markup: BoxMarkup): string | null {
+	const shape = markupBoxShape(markup);
+	if (shape) return straightPath(boxShapePoints(markup, shape), true);
+	if (!markupRounded(markup)) return null;
+	const r = roundedCornerRadius(markup.w, markup.h);
+	if (r <= 0) return null;
+	const left = roundUnit(markup.x);
+	const top = roundUnit(markup.y);
+	const right = roundUnit(markup.x + markup.w);
+	const bottom = roundUnit(markup.y + markup.h);
+	const corner = (x: number, y: number): string => `A${r} ${r} 0 0 1 ${roundUnit(x)} ${roundUnit(y)}`;
+	return `M${roundUnit(left + r)} ${top}L${roundUnit(right - r)} ${top}${corner(right, top + r)}`
+		+ `L${right} ${roundUnit(bottom - r)}${corner(right - r, bottom)}`
+		+ `L${roundUnit(left + r)} ${bottom}${corner(left, bottom - r)}`
+		+ `L${left} ${roundUnit(top + r)}${corner(left + r, top)}Z`;
 }
 
 /** Ramer–Douglas–Peucker: drops points that don't change the stroke's shape by more than `tolerance`. */
@@ -414,8 +475,12 @@ export function hitTestMarkup(markup: Markup, pageX: number, pageY: number, tole
 	// A turned box is tested in its own frame, where every test below is the upright one it always was.
 	const { x: px, y: py } = toBoxFrame(markup, pageX, pageY);
 	switch (markup.kind) {
-		case 'ink':
-			return polylineHit(markup.points, false, px, py, reach);
+		case 'ink': {
+			// A filled polygon is solid, like a filled box.
+			const closed = isPolygon(markup);
+			if (closed && markupFill(markup) && pointInPolygon(markup.points, px, py)) return true;
+			return polylineHit(markup.points, closed, px, py, reach);
+		}
 		case 'line':
 		case 'arrow':
 		case 'move':
@@ -425,6 +490,14 @@ export function hitTestMarkup(markup: Markup, pageX: number, pageY: number, tole
 			// Solid, like a stamp: anywhere on the band counts, it's often only a few units across.
 			return distanceToSegment(px, py, markup.x1, markup.y1, markup.x2, markup.y2) <= reach + markup.thickness / 2;
 		case 'rect': {
+			// A triangle or diamond is its own outline, not its box's. (Rounded corners stay on the
+			// square test: the corner is at most a few units in, well inside an eraser's reach.)
+			const shape = markupBoxShape(markup);
+			if (shape) {
+				const corners = boxShapePoints(markup, shape);
+				if (markupFill(markup) && pointInPolygon(corners, px, py)) return true;
+				return polylineHit(corners, true, px, py, reach);
+			}
 			const { x, y, w, h } = markup;
 			// Filled, it's solid: anywhere inside counts, for picking it and for erasing it.
 			if (markupFill(markup) && insideBox(markup, px, py, 0)) return true;
@@ -545,19 +618,25 @@ export function pickMarkup(items: readonly Markup[], px: number, py: number, tol
 	}
 	for (let index = items.length - 1; index >= 0; index -= 1) {
 		const item = items[index];
-		if (item.kind === 'rect' || item.kind === 'ellipse') {
+		if (item.kind === 'rect' && markupBoxShape(item)) {
+			if (insideShape(item, px, py)) return item;
+		} else if (item.kind === 'rect' || item.kind === 'ellipse') {
 			const local = toBoxFrame(item, px, py);
 			if (insideBox(item, local.x, local.y, 0)) return item;
 		}
+		if (item.kind === 'ink' && isPolygon(item) && pointInPolygon(item.points, px, py)) return item;
 		if (item.kind === 'cloud' && pointInPolygon(item.points, px, py)) return item;
 		if (item.kind === 'measure' && item.mode === 'area' && pointInPolygon(item.points, px, py)) return item;
 	}
 	return null;
 }
 
-/** Is (px, py) inside this box or ellipse, turned or not? Edges count as inside. */
-function insideShape(item: BoxMarkup, px: number, py: number): boolean {
+/** Is (px, py) inside this shape (box, ellipse, triangle, diamond, polygon), turned or not? Edges count as inside. */
+function insideShape(item: FillableMarkup, px: number, py: number): boolean {
+	if (item.kind === 'ink') return isPolygon(item) && pointInPolygon(item.points, px, py);
 	const local = toBoxFrame(item, px, py);
+	const shape = markupBoxShape(item);
+	if (shape) return pointInPolygon(boxShapePoints(item, shape), local.x, local.y);
 	if (item.kind === 'rect') return insideBox(item, local.x, local.y, 0);
 	const rx = item.w / 2;
 	const ry = item.h / 2;
@@ -568,19 +647,22 @@ function insideShape(item: BoxMarkup, px: number, py: number): boolean {
 }
 
 /**
- * The fill bucket's target at (px, py): the innermost box or ellipse you can SEE there. `items` is one
+ * The fill bucket's target at (px, py): the innermost fillable shape you can SEE there (a box,
+ * ellipse, triangle, diamond or polygon; a polyline is open, so it holds nothing). `items` is one
  * page's markup, bottom first (compareMarkupStack). Going down from the top, a filled shape hides
  * everything under it, so the search stops at the first one; of the shapes above that point, the
  * smallest wins. So a small box inside a big one fills the small one whichever was drawn first,
  * and a box hidden under a filled one can't be reached. Null: the tap is on empty page.
  */
-export function pickFillTarget(items: readonly Markup[], px: number, py: number): BoxMarkup | null {
-	let best: BoxMarkup | null = null;
+export function pickFillTarget(items: readonly Markup[], px: number, py: number): FillableMarkup | null {
+	let best: FillableMarkup | null = null;
 	let bestArea = Infinity;
 	for (let index = items.length - 1; index >= 0; index -= 1) {
 		const item = items[index];
-		if ((item.kind !== 'rect' && item.kind !== 'ellipse') || !insideShape(item, px, py)) continue;
-		const area = item.w * item.h * (item.kind === 'ellipse' ? Math.PI / 4 : 1);
+		if (!isFillableMarkup(item) || !insideShape(item, px, py)) continue;
+		const area = item.kind === 'ink'
+			? Math.abs(signedArea(item.points))
+			: item.w * item.h * (item.kind === 'ellipse' ? Math.PI / 4 : markupBoxShape(item) ? 0.5 : 1);
 		if (area < bestArea) {
 			best = item;
 			bestArea = area;
@@ -743,22 +825,46 @@ export function markupHandles(markup: Markup, unitsPerPx = 1): Array<{ handle: M
 				{ handle: 'e', x: markup.x + markup.w, y: markup.y + markup.h / 2 },
 			];
 		case 'ink':
+			// A polygon or polyline is edited a corner at a time; a freehand stroke is stretched as a whole.
+			return isStraightInk(markup) ? vertexHandles(markup.points) : cornerHandles(pointExtents(markup.points));
 		case 'cloud':
 			return cornerHandles(pointExtents(markup.points));
-		case 'measure': {
+		case 'measure':
 			// Every point can be dragged, so a measurement can be nudged onto the exact corner.
-			const handles: Array<{ handle: MarkupHandle; x: number; y: number }> = [];
-			for (let index = 0; index + 1 < markup.points.length; index += 2) {
-				handles.push({ handle: `v${index / 2}`, x: markup.points[index], y: markup.points[index + 1] });
-			}
-			return handles;
-		}
+			return vertexHandles(markup.points);
 		case 'comment':
 			// Pins are dragged, not resized.
 			return [];
 		default:
 			return cornerHandles(markupBounds(markup));
 	}
+}
+
+function vertexHandles(points: readonly number[]): Array<{ handle: MarkupHandle; x: number; y: number }> {
+	const handles: Array<{ handle: MarkupHandle; x: number; y: number }> = [];
+	for (let index = 0; index + 1 < points.length; index += 2) {
+		handles.push({ handle: `v${index / 2}`, x: points[index], y: points[index + 1] });
+	}
+	return handles;
+}
+
+/**
+ * The points with one of them (handle `v3` is the fourth) dragged to (px, py). Shift keeps it at a
+ * 45° step from its neighbour. Null for a handle that isn't one of the points.
+ */
+function moveVertex(points: readonly number[], handle: MarkupHandle, px: number, py: number, shift: boolean): number[] | null {
+	if (typeof handle !== 'string' || handle.charAt(0) !== 'v') return null;
+	const index = Number(handle.slice(1));
+	const count = points.length / 2;
+	if (!Number.isInteger(index) || index < 0 || index >= count) return null;
+	const neighbour = index > 0 ? index - 1 : 1;
+	const point = shift && count > 1
+		? snapSegmentEnd(points[neighbour * 2], points[neighbour * 2 + 1], px, py)
+		: { x: roundUnit(px), y: roundUnit(py) };
+	const next = points.slice();
+	next[index * 2] = point.x;
+	next[index * 2 + 1] = point.y;
+	return next;
 }
 
 /** Stretch a set of points by dragging one corner of their extents, the opposite corner staying put. */
@@ -893,25 +999,20 @@ export function resizeMarkup(original: Markup, handle: MarkupHandle, px: number,
 			});
 			return box ? { ...original, ...box } : original;
 		}
-		case 'ink':
+		case 'ink': {
+			// A polygon or polyline moves the corner you dragged.
+			if (isStraightInk(original)) {
+				const points = moveVertex(original.points, handle, px, py, shift);
+				return points ? { ...original, points } : original;
+			}
 			// Scale the stroke from the opposite corner, so a sketch can be stretched to fit.
 			return { ...original, points: scalePointsFromCorner(original.points, handle, px, py, shift) };
+		}
 		case 'cloud':
 			return { ...original, points: scalePointsFromCorner(original.points, handle, px, py, shift) } satisfies CloudMarkup;
 		case 'measure': {
-			if (typeof handle !== 'string' || handle.charAt(0) !== 'v') return original;
-			const index = Number(handle.slice(1));
-			const count = original.points.length / 2;
-			if (!Number.isInteger(index) || index < 0 || index >= count) return original;
-			// Shift keeps the dragged point at a 45° step from its neighbour.
-			const neighbour = index > 0 ? index - 1 : 1;
-			const point = shift && count > 1
-				? snapSegmentEnd(original.points[neighbour * 2], original.points[neighbour * 2 + 1], px, py)
-				: { x: roundUnit(px), y: roundUnit(py) };
-			const points = original.points.slice();
-			points[index * 2] = point.x;
-			points[index * 2 + 1] = point.y;
-			return { ...original, points };
+			const points = moveVertex(original.points, handle, px, py, shift);
+			return points ? { ...original, points } : original;
 		}
 		case 'symbol':
 		case 'stamp': {

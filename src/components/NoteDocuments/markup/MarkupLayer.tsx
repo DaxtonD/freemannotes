@@ -1,9 +1,10 @@
 import React from 'react';
 import {
 	arrowGeometry,
+	boxShapePath,
 	calloutAnchor,
 	cloudPath,
-	inkPath,
+	inkMarkupPath,
 	markupBounds,
 	markupFooterText,
 	markupHandles,
@@ -136,8 +137,9 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 		case 'ink':
 			return (
 				<path
-					d={inkPath(markup.points)}
+					d={inkMarkupPath(markup)}
 					{...stroke}
+					fill={markupFill(markup) ?? 'none'}
 					strokeOpacity={markup.highlighter ? HIGHLIGHTER_OPACITY : undefined}
 				/>
 			);
@@ -180,8 +182,12 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 				</g>
 			);
 		}
-		case 'rect':
+		case 'rect': {
+			// A triangle, a diamond or rounded corners: an outline drawn inside the same box.
+			const outline = boxShapePath(markup);
+			if (outline) return <path d={outline} {...stroke} fill={markupFill(markup) ?? 'none'} transform={turnTransform(markup)} />;
 			return <rect x={markup.x} y={markup.y} width={markup.w} height={markup.h} {...stroke} fill={markupFill(markup) ?? 'none'} transform={turnTransform(markup)} />;
+		}
 		case 'ellipse':
 			return <ellipse cx={markup.x + markup.w / 2} cy={markup.y + markup.h / 2} rx={markup.w / 2} ry={markup.h / 2} {...stroke} fill={markupFill(markup) ?? 'none'} transform={turnTransform(markup)} />;
 		case 'cloud':

@@ -7,8 +7,10 @@ import {
 	MARKUP_PEN_WIDTHS,
 	MARKUP_STAMPS,
 	MARKUP_TEXT_SIZES,
+	SHAPE_KINDS,
 	type LineStyle,
 	type MarkupTool,
+	type ShapeKind,
 	type StampPreset,
 } from './markupTypes';
 import { SYMBOL_IDS } from './markupSymbols';
@@ -44,6 +46,10 @@ export type MarkupPrefs = {
 	bucketFill: string | null;
 	/** Line style for the pen, lines, arrows, rectangles and ellipses; null is solid. */
 	lineDash: LineStyle | null;
+	/** What the Shapes tool draws. */
+	shapeKind: ShapeKind;
+	/** New rectangles get rounded corners. */
+	rectRounded: boolean;
 };
 
 /** PDF markup, or the drawing editor: each remembers its own tools and colours on this device. */
@@ -52,7 +58,7 @@ const STORAGE_KEYS: Record<MarkupPrefsScope, string> = {
 	documents: 'freemannotes.markupPrefs.v1',
 	drawings: 'freemannotes.drawingPrefs.v1',
 };
-const TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'text', 'cloud', 'callout', 'move', 'stamp', 'symbol', 'comment', 'length', 'path', 'area', 'bucket'];
+const TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'shape', 'text', 'cloud', 'callout', 'move', 'stamp', 'symbol', 'comment', 'length', 'path', 'area', 'bucket'];
 const CLOUD_SHAPES: readonly CloudShape[] = ['rect', 'freeform'];
 const STAMP_PRESETS: readonly StampPreset[] = MARKUP_STAMPS.map((entry) => entry.preset);
 
@@ -77,6 +83,8 @@ const DOCUMENT_DEFAULT_PREFS: MarkupPrefs = {
 	boxFill: null,
 	bucketFill: MARKUP_FILL_COLORS[0],
 	lineDash: null,
+	shapeKind: 'triangle',
+	rectRounded: false,
 };
 
 // A drawing opens with the pen out, in black ink: red is a markup colour, for writing on someone
@@ -116,6 +124,8 @@ function readPrefs(scope: MarkupPrefsScope): MarkupPrefs {
 			// Saved null is a real choice ("no fill"); missing (an older save) is the default colour.
 			bucketFill: parsed.bucketFill === null ? null : isMarkupColor(parsed.bucketFill) ? parsed.bucketFill : DEFAULT_PREFS.bucketFill,
 			lineDash: parsed.lineDash === 'dashed' || parsed.lineDash === 'dotted' ? parsed.lineDash : null,
+			shapeKind: pick(parsed.shapeKind, SHAPE_KINDS, DEFAULT_PREFS.shapeKind),
+			rectRounded: parsed.rectRounded === true,
 		};
 	} catch {
 		return DEFAULT_PREFS;
@@ -140,17 +150,19 @@ export function useMarkupPrefs(scope: MarkupPrefsScope = 'documents'): [MarkupPr
 
 /** The tools whose lines take a line style (markupTypes.isDashableKind is the markup side of it). */
 export function isDashableTool(tool: MarkupTool | null): boolean {
-	return tool === 'pen' || tool === 'line' || tool === 'arrow' || tool === 'rect' || tool === 'ellipse';
+	return tool === 'pen' || tool === 'line' || tool === 'arrow' || tool === 'rect' || tool === 'ellipse' || tool === 'shape';
 }
 
-export function styleForTool(prefs: MarkupPrefs, tool: MarkupTool | null): { color: string; width: number; fill?: string | null; dash?: LineStyle | null } {
+/**
+ * A tool's ink, fill, line style and corners. `fill` is there only for tools that draw something
+ * that can hold one (a polyline is open, so it can't); `rounded` only for rectangles.
+ */
+export function styleForTool(prefs: MarkupPrefs, tool: MarkupTool | null): { color: string; width: number; fill?: string | null; dash?: LineStyle | null; rounded?: boolean } {
 	if (tool === 'highlighter') return { color: prefs.highlighterColor, width: prefs.highlighterWidth };
-	if (tool === 'rect' || tool === 'ellipse') return { color: prefs.penColor, width: prefs.penWidth, fill: prefs.boxFill, dash: prefs.lineDash };
+	if (tool === 'rect') return { color: prefs.penColor, width: prefs.penWidth, fill: prefs.boxFill, dash: prefs.lineDash, rounded: prefs.rectRounded };
+	if (tool === 'ellipse' || (tool === 'shape' && prefs.shapeKind !== 'polyline')) {
+		return { color: prefs.penColor, width: prefs.penWidth, fill: prefs.boxFill, dash: prefs.lineDash };
+	}
 	if (isDashableTool(tool)) return { color: prefs.penColor, width: prefs.penWidth, dash: prefs.lineDash };
 	return { color: prefs.penColor, width: prefs.penWidth };
-}
-
-/** The tools whose shapes can be filled. */
-export function isFillableKind(kind: string): kind is 'rect' | 'ellipse' {
-	return kind === 'rect' || kind === 'ellipse';
 }

@@ -34,9 +34,12 @@ import {
 	MARKUP_PEN_WIDTHS,
 	MARKUP_STAMPS,
 	MARKUP_TEXT_SIZES,
+	SHAPE_KINDS,
+	isPointShape,
 	lineDashArray,
 	type LineStyle,
 	type MarkupTool,
+	type ShapeKind,
 	type StampPreset,
 } from './markupTypes';
 import { MarkupSymbolLibrary } from './MarkupSymbolLibrary';
@@ -47,7 +50,24 @@ import { SymbolGlyph, symbolById, symbolName, type SymbolDefinition } from './ma
 import { CustomColorSwatch } from './CustomColorSwatch';
 import styles from './Markup.module.css';
 
-type IconKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'cloudRect' | 'cloudFreeform' | 'callout' | 'move' | 'measureLength' | 'measurePath' | 'measureArea';
+type IconKind =
+	| 'line'
+	| 'arrow'
+	| 'rect'
+	| 'roundedRect'
+	| 'ellipse'
+	| 'shapes'
+	| 'triangle'
+	| 'diamond'
+	| 'polygon'
+	| 'polyline'
+	| 'cloudRect'
+	| 'cloudFreeform'
+	| 'callout'
+	| 'move'
+	| 'measureLength'
+	| 'measurePath'
+	| 'measureArea';
 
 // The cloud icons are drawn with the same scallop code as the real thing.
 const CLOUD_RECT_ICON = cloudPath(rectCloudPoints({ x: 2.5, y: 3.5, w: 11, h: 9 }), 3.2);
@@ -78,6 +98,18 @@ function ShapeIcon(props: { kind: IconKind }): React.JSX.Element {
 			) : null}
 			{kind === 'rect' ? <rect x="2.5" y="4" width="11" height="8" rx="0.5" /> : null}
 			{kind === 'ellipse' ? <ellipse cx="8" cy="8" rx="5.5" ry="4.2" /> : null}
+			{kind === 'roundedRect' ? <rect x="2.5" y="4" width="11" height="8" rx="2.6" /> : null}
+			{/* The Shapes tool itself: a triangle tucked behind a diamond. */}
+			{kind === 'shapes' ? (
+				<>
+					<polygon points="5.5,2.5 10,10 1,10" />
+					<polygon points="11,6 14.5,9.75 11,13.5 7.5,9.75" />
+				</>
+			) : null}
+			{kind === 'triangle' ? <polygon points="8,2.5 14,13 2,13" /> : null}
+			{kind === 'diamond' ? <polygon points="8,2 14,8 8,14 2,8" /> : null}
+			{kind === 'polygon' ? <polygon points="8,2.5 13.5,6.5 11.5,13 4.5,13 2.5,6.5" /> : null}
+			{kind === 'polyline' ? <polyline points="2.5,12.5 5.5,4.5 10,10.5 13.5,3.5" /> : null}
 			{kind === 'cloudRect' ? <path d={CLOUD_RECT_ICON} strokeWidth="1.4" /> : null}
 			{kind === 'cloudFreeform' ? <path d={CLOUD_FREEFORM_ICON} strokeWidth="1.4" /> : null}
 			{kind === 'callout' ? (
@@ -125,6 +157,7 @@ const TOOLS: readonly ToolEntry[] = [
 	{ tool: 'arrow', labelKey: 'documents.markupArrow', shortcut: 'A', icon: <ShapeIcon kind="arrow" /> },
 	{ tool: 'rect', labelKey: 'documents.markupRectangle', shortcut: 'R', icon: <ShapeIcon kind="rect" /> },
 	{ tool: 'ellipse', labelKey: 'documents.markupEllipse', shortcut: 'O', icon: <ShapeIcon kind="ellipse" /> },
+	{ tool: 'shape', labelKey: 'documents.markupShapes', shortcut: 'X', icon: <ShapeIcon kind="shapes" /> },
 	// G, as in Photoshop. Only drawings offer it (DrawingCanvas.tsx), so the key lives there too.
 	{ tool: 'bucket', labelKey: 'documents.markupBucket', shortcut: 'G', icon: <FontAwesomeIcon icon={faFillDrip} /> },
 	{ tool: 'text', labelKey: 'documents.markupText', shortcut: 'T', icon: <FontAwesomeIcon icon={faFont} /> },
@@ -145,7 +178,7 @@ const TOOLS: readonly ToolEntry[] = [
 const TOOL_GROUPS: ReadonlyArray<{ id: string; tools: readonly MarkupTool[] }> = [
 	{ id: 'select', tools: ['select'] },
 	{ id: 'draw', tools: ['pen', 'highlighter', 'eraser'] },
-	{ id: 'shapes', tools: ['line', 'arrow', 'rect', 'ellipse', 'cloud', 'move'] },
+	{ id: 'shapes', tools: ['line', 'arrow', 'rect', 'ellipse', 'shape', 'cloud', 'move'] },
 	{ id: 'bucket', tools: ['bucket'] },
 	{ id: 'measure', tools: ['length', 'path', 'area', 'count'] },
 	{ id: 'notes', tools: ['text', 'callout', 'comment'] },
@@ -158,6 +191,12 @@ const toolEntry = (tool: MarkupTool): ToolEntry => TOOLS.find((entry) => entry.t
 /** Tools only a drawing offers (it passes its own `tools`): a fill bucket on someone's print is no use. */
 const DRAWING_ONLY_TOOLS: ReadonlySet<MarkupTool> = new Set<MarkupTool>(['bucket']);
 const DEFAULT_TOOLS: readonly MarkupTool[] = TOOLS.map((entry) => entry.tool).filter((tool) => !DRAWING_ONLY_TOOLS.has(tool));
+
+const SHAPE_OPTIONS: ReadonlyArray<{ kind: ShapeKind; labelKey: string; icon: IconKind }> = SHAPE_KINDS.map((kind) => ({
+	kind,
+	labelKey: `documents.markupShape${kind.charAt(0).toUpperCase()}${kind.slice(1)}`,
+	icon: kind,
+}));
 
 const CLOUD_SHAPE_OPTIONS: ReadonlyArray<{ shape: CloudShape; labelKey: string; icon: IconKind }> = [
 	{ shape: 'rect', labelKey: 'documents.markupCloudRect', icon: 'cloudRect' },
@@ -183,10 +222,12 @@ export type MarkupStyleControls = {
 	fill?: string | null;
 	/** Pen, lines, arrows, boxes: their line style (null: solid). Left out, there's no line-style row. */
 	dash?: LineStyle | null;
+	/** Rectangles: rounded corners. Left out, there's no Rounded corners button. */
+	rounded?: boolean;
 };
 
 /** A change from the colour, fill, size or line-style controls. fill: null takes the fill away; dash: null is solid. */
-export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null; dash?: LineStyle | null };
+export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null; dash?: LineStyle | null; rounded?: boolean };
 
 const LINE_STYLE_CHOICES: ReadonlyArray<{ dash: LineStyle | null; labelKey: string }> = [
 	{ dash: null, labelKey: 'documents.markupLineSolid' },
@@ -237,6 +278,17 @@ type MarkupToolbarProps = {
 	onToolChange: (tool: MarkupTool) => void;
 	onStyleChange: (patch: MarkupStylePatch) => void;
 	onCloudShapeChange: (shape: CloudShape) => void;
+	/**
+	 * The Shapes tool's choices and, for a polygon or polyline being placed, its points so far with
+	 * Remove last point and Finish. Left out, the tool has no choices row.
+	 */
+	shapes?: {
+		kind: ShapeKind;
+		onKindChange: (kind: ShapeKind) => void;
+		polyPoints: number;
+		onFinishPoly: () => void;
+		onUndoPolyPoint: () => void;
+	};
 	onStampPresetChange: (preset: StampPreset) => void;
 	onSymbolChange: (id: string) => void;
 	onRotateSelection: () => void;
@@ -369,6 +421,40 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 						<ShapeIcon kind={option.icon} />
 					</button>
 				))}
+			</div>,
+		);
+	}
+	if (tool === 'shape' && props.shapes) {
+		const shapes = props.shapes;
+		const needed = shapes.kind === 'polygon' ? 3 : 2;
+		addDivider();
+		options.push(
+			<div key="shape-kind" className={styles.group} role="radiogroup" aria-label={t('documents.markupShapes')}>
+				{SHAPE_OPTIONS.map((option) => (
+					<button
+						key={option.kind}
+						type="button"
+						role="radio"
+						aria-checked={shapes.kind === option.kind}
+						className={`${styles.tool}${shapes.kind === option.kind ? ` ${styles.toolActive}` : ''}`}
+						onClick={() => shapes.onKindChange(option.kind)}
+						aria-label={t(option.labelKey)}
+						title={t(option.labelKey)}
+					>
+						<ShapeIcon kind={option.icon} />
+					</button>
+				))}
+				{isPointShape(shapes.kind) && shapes.polyPoints > 0 ? (
+					<>
+						<button type="button" className={styles.tool} onClick={shapes.onUndoPolyPoint} aria-label={t('documents.markupMeasureUndoPoint')} title={label('documents.markupMeasureUndoPoint', 'Backspace')}>
+							<FontAwesomeIcon icon={faDeleteLeft} />
+						</button>
+						<button type="button" className={styles.libraryButton} onClick={shapes.onFinishPoly} disabled={shapes.polyPoints < needed} title={label('documents.markupMeasureFinish', 'Enter')}>
+							<FontAwesomeIcon icon={faCheck} />
+							<span>{t('documents.markupMeasureFinish')}</span>
+						</button>
+					</>
+				) : null}
 			</div>,
 		);
 	}
@@ -600,6 +686,23 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 							<LineStyleIcon dash={choice.dash} />
 						</button>
 					))}
+				</div>,
+			);
+		}
+		const rounded = styleControls.rounded;
+		if (rounded !== undefined) {
+			options.push(
+				<div key="rounded" className={styles.group}>
+					<button
+						type="button"
+						aria-pressed={rounded}
+						className={`${styles.tool}${rounded ? ` ${styles.toolActive}` : ''}`}
+						onClick={() => props.onStyleChange({ rounded: !rounded })}
+						aria-label={t('documents.markupRoundedCorners')}
+						title={t('documents.markupRoundedCorners')}
+					>
+						<ShapeIcon kind="roundedRect" />
+					</button>
 				</div>,
 			);
 		}

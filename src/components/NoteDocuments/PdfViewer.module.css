@@ -228,8 +228,9 @@
 
 /* Markup mode: one finger draws instead of scrolling. Two fingers still pan and pinch through the
    viewer's own touch handling. Tools that are placed with a tap (text, stamps, symbols, comments)
-   leave one-finger scrolling (with its fling) to the browser: a tap places, a swipe scrolls. */
-.scroller[data-markup-tool]:not([data-markup-tool='text']):not([data-markup-tool='stamp']):not([data-markup-tool='symbol']):not([data-markup-tool='comment']):not([data-markup-tool='path']):not([data-markup-tool='area']) {
+   leave one-finger scrolling (with its fling) to the browser: a tap places, a swipe scrolls.
+   shapePoints is the Shapes tool putting down a polygon or polyline a tap at a time. */
+.scroller[data-markup-tool]:not([data-markup-tool='text']):not([data-markup-tool='stamp']):not([data-markup-tool='symbol']):not([data-markup-tool='comment']):not([data-markup-tool='path']):not([data-markup-tool='area']):not([data-markup-tool='shapePoints']) {
 	touch-action: none;
 }
 

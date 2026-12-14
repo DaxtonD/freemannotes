@@ -111,6 +111,8 @@ export function useMarkupMeasure(args: {
 	return {
 		calibrationStore,
 		handleCalibrate,
+		/** Points so far in a path, area, polygon or polyline being put down (the Shapes tool reads it too). */
+		polyPoints,
 		setPolyPoints,
 		closeScalePanelRef,
 		toolbarProps,

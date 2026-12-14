@@ -18,6 +18,7 @@ export const MARKUP_TOOL_KEYS: Record<string, MarkupTool | undefined> = {
 	a: 'arrow',
 	r: 'rect',
 	o: 'ellipse',
+	x: 'shape',
 	t: 'text',
 	c: 'cloud',
 	k: 'callout',

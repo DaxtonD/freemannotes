@@ -12,6 +12,8 @@ export type MarkupTool =
 	| 'arrow'
 	| 'rect'
 	| 'ellipse'
+	/** Triangle, diamond, polygon or polyline: which one is a preference (MarkupPrefs.shapeKind). */
+	| 'shape'
 	| 'cloud'
 	| 'callout'
 	| 'move'
@@ -68,6 +70,16 @@ export type InkMarkup = MarkupBase & {
 	points: number[];
 	highlighter?: boolean;
 	dash?: LineStyle;
+	/**
+	 * Drawn point to point in straight lines instead of smoothed: a polyline, or with `closed` a
+	 * polygon (the Shapes tool). A pen stroke under the hood so an app from before shapes still draws
+	 * it, smoothed and open, rather than dropping it.
+	 */
+	straight?: boolean;
+	/** Straight only: joined back to the first point, which makes it a polygon and fillable. */
+	closed?: boolean;
+	/** A polygon's fill (#rrggbb), like a box's. Read it through markupFill. */
+	fill?: string;
 };
 
 /** Lines, arrows, and move markers (a dashed arrow from where a thing is to where it goes). */
@@ -90,7 +102,29 @@ export type BoxMarkup = MarkupBase & {
 	 */
 	rotation?: number;
 	dash?: LineStyle;
+	/**
+	 * Rectangles only: a triangle (point up) or a diamond drawn inside the box instead of the box
+	 * itself. A field rather than its own kind so it keeps everything a box has (fill, turning,
+	 * resizing, line style), and so an app from before shapes draws a plain rectangle instead of
+	 * dropping it. Read it through markupBoxShape.
+	 */
+	shape?: BoxShape;
+	/** A plain rectangle only: rounded corners. Older apps draw them square. */
+	rounded?: boolean;
 };
+
+/** A box drawn as something other than a rectangle (BoxMarkup.shape). */
+export type BoxShape = 'triangle' | 'diamond';
+
+/** The Shapes tool's choices: two drawn as a box is, two put down a point at a time. */
+export type ShapeKind = BoxShape | 'polygon' | 'polyline';
+
+export const SHAPE_KINDS: readonly ShapeKind[] = ['triangle', 'diamond', 'polygon', 'polyline'];
+
+/** Polygon and polyline are put down a tap per point, like a measured path or area. */
+export function isPointShape(kind: ShapeKind): kind is 'polygon' | 'polyline' {
+	return kind === 'polygon' || kind === 'polyline';
+}
 
 /** A revision cloud: a closed outline (four corners for a rectangle cloud) drawn with scallops. */
 export type CloudMarkup = MarkupBase & {
@@ -380,9 +414,43 @@ export function markupRotation(markup: Markup): number {
 	return typeof markup.rotation === 'number' ? normalizeRotation(markup.rotation) : 0;
 }
 
+/** Markup that can hold a fill: boxes and ellipses (triangles and diamonds are boxes), and polygons. */
+export type FillableMarkup = BoxMarkup | InkMarkup;
+
+export function isFillableMarkup(markup: Markup): markup is FillableMarkup {
+	return markup.kind === 'rect' || markup.kind === 'ellipse' || (markup.kind === 'ink' && isPolygon(markup));
+}
+
 export function markupFill(markup: Markup): string | null {
-	if (markup.kind !== 'rect' && markup.kind !== 'ellipse') return null;
+	if (!isFillableMarkup(markup)) return null;
 	return typeof markup.fill === 'string' && /^#[0-9a-f]{6}$/i.test(markup.fill) ? markup.fill : null;
+}
+
+/** A straight-edged pen stroke (the Shapes tool's polygon and polyline). */
+// These guards narrow to an intersection, not the bare type: a freehand InkMarkup is still an
+// InkMarkup, so `markup is InkMarkup` would wrongly rule pen strokes out of the `else` branch.
+export function isStraightInk(markup: Markup): markup is InkMarkup & { straight: true } {
+	return markup.kind === 'ink' && markup.straight === true && !markup.highlighter;
+}
+
+/** A polygon: straight edges joined back to the start (needs three points to enclose anything). */
+export function isPolygon(markup: Markup): markup is InkMarkup & { straight: true; closed: true } {
+	return isStraightInk(markup) && markup.closed === true && markup.points.length >= 6;
+}
+
+/** What a rectangle is drawn as: a triangle, a diamond, or null for the rectangle itself (and for anything else). */
+export function markupBoxShape(markup: Markup): BoxShape | null {
+	if (markup.kind !== 'rect') return null;
+	return markup.shape === 'triangle' || markup.shape === 'diamond' ? markup.shape : null;
+}
+
+/** A plain rectangle, the only thing that takes rounded corners. */
+export function isRoundable(markup: Markup): markup is BoxMarkup & { kind: 'rect' } {
+	return markup.kind === 'rect' && markupBoxShape(markup) === null;
+}
+
+export function markupRounded(markup: Markup): boolean {
+	return isRoundable(markup) && markup.rounded === true;
 }
 
 /** The kinds a line style applies to: pen strokes, lines, arrows, rectangles and ellipses. */
