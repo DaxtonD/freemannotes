@@ -1,5 +1,6 @@
 import type * as Y from 'yjs';
 import { drawingContentKey } from '../components/NoteDocuments/markup/drawingPages';
+import { readDrawingBackgroundColorFromMetadata } from './drawingBackground';
 import {
 	readLatestStoredDrawingThumbnail,
 	readLatestStoredDrawingThumbnailSnapshot,
@@ -203,7 +204,8 @@ export function getDrawingThumbnailVersion(doc: Y.Doc): string {
 	const updatedAt = Number(metadata.get('updatedAt') ?? 0);
 	const title = doc.getText('title').toString().trim();
 	const pageCount = doc.getMap('blankPages').size;
-	return `${updatedAt}|${drawingContentKey(doc)}|${pageCount}|${title}`;
+	// The page colour is in the picture too (the fill bucket on empty page), so a new one is a new thumbnail.
+	return `${updatedAt}|${drawingContentKey(doc)}|${pageCount}|${title}|${readDrawingBackgroundColorFromMetadata(metadata)}`;
 }
 
 function getPlaceholderPaletteKey(options?: DrawingPlaceholderOptions): string {

@@ -1351,6 +1351,21 @@ than dropping the markup, with the one exception noted under rotation.
   - **Symbols:** apps from before free rotation only accept 0/90/180/270 and leave out a symbol at
     any other angle until they update.
 
+One thing is drawings-only:
+
+- **Fill bucket** (`'bucket'` tool). The toolbar leaves it out unless a caller's `tools` list names
+  it (`DRAWING_ONLY_TOOLS` in `MarkupToolbar.tsx`; the PDF viewer passes no list), and its `G` key
+  is added in `DrawingCanvas.tsx`, not in the shared `MARKUP_TOOL_KEYS` the PDF viewer reads. A tap
+  fills `pickFillTarget`'s shape: the innermost box or ellipse **visible** there (the walk down
+  stops at the first filled one). A miss colours the page: the note's existing
+  `metadata.drawingBackgroundColor`, one colour for every page, through `markup.setPageColor`.
+  That's undoable because a drawing's handle adds the `metadata` map to its UndoManager's scope
+  (`acquireBoundDoc`). Only `LOCAL_ORIGIN` writes are tracked, and `setPageColor` is the only one
+  that touches metadata, so nothing else in the note's metadata (labels, pins, reminders) can ride
+  along on Undo. The colour is also in the
+  card thumbnail's version key (`getDrawingThumbnailVersion`), or a recoloured page keeps its old
+  thumbnail.
+
 ---
 
 ## Reporting a Layout Bug

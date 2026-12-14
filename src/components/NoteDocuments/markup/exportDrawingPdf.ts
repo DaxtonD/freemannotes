@@ -1,4 +1,5 @@
 import type * as Y from 'yjs';
+import { readDrawingBackgroundColorFromMetadata } from '../../../core/drawingBackground';
 import { drawingBlankPages, drawingMarkups } from './drawingPages';
 import { orderedLayers, sortByLayer } from './markupLayers';
 import { isBlankPage, type BlankPage } from './markupSheets';
@@ -27,5 +28,6 @@ export async function buildDrawingPdf(doc: Y.Doc, fileName: string): Promise<Uin
 		// Only the comment summary page uses it, and drawings have no comments.
 		t: (key) => key,
 		blankPages: drawingBlankPages(stored),
+		blankPageColor: readDrawingBackgroundColorFromMetadata(doc.getMap('metadata')),
 	});
 }

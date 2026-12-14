@@ -10,6 +10,7 @@ import {
 	markupsBounds,
 	moveCalloutBox,
 	normalizeBox,
+	pickFillTarget,
 	pickMarkup,
 	rectCloudPoints,
 	resizeMarkup,
@@ -29,8 +30,10 @@ import type { CloudShape } from './markupPrefs';
 import type { MarkupDraftStore } from './markupStore';
 import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSymbols';
 import {
+	compareMarkupStack,
 	createMarkupId,
 	isRotatable,
+	markupFill,
 	stampDefinition,
 	TEXT_PADDING_UNITS,
 	type CalloutMarkup,
@@ -84,7 +87,7 @@ const DOUBLE_TAP_MS = 350;
 // A tap-to-place press that moves further than this isn't a tap, so it doesn't place anything.
 const TAP_MOVE_PX = 10;
 // Placed with a tap, so one finger is free to scroll the page with these (see PdfViewer.module.css).
-const TAP_TOOLS: ReadonlySet<MarkupTool> = new Set<MarkupTool>(['text', 'stamp', 'symbol', 'comment', 'path', 'area']);
+const TAP_TOOLS: ReadonlySet<MarkupTool> = new Set<MarkupTool>(['text', 'stamp', 'symbol', 'comment', 'path', 'area', 'bucket']);
 // Path and area: a tap this close (screen pixels) to the last point, or an area's first, finishes it.
 const POLY_CLOSE_PX = 14;
 // Select-tool panning with a finger keeps gliding after the finger lifts, like native scrolling.
@@ -231,6 +234,10 @@ type UseMarkupDrawingOptions = {
 	rotateDragRef?: React.MutableRefObject<(() => boolean) | null>;
 	/** Each page's scale, so boxes and strut go down at their real size where there is one. */
 	pageScales: ReadonlyMap<number, PageScale>;
+	/** Fill bucket: what it pours. null takes a fill away. */
+	bucketFill?: string | null;
+	/** Fill bucket on empty page: colour the page. Left out, a tap that misses every shape does nothing. */
+	onFillPage?: (color: string | null) => void;
 	/** Signed on callouts and stamps. */
 	author: MarkupAuthor | null;
 	/** Each sheet's size by its markup page number (blank pages have big ones, see markupSheets.ts). */
@@ -798,6 +805,20 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				case 'comment':
 					current.onPlaceComment({ page: point.page, x: point.x, y: point.y });
 					return;
+				case 'bucket': {
+					const fill = current.bucketFill ?? null;
+					const pageItems = current.items.filter((item) => item.page === point.page).sort(compareMarkupStack);
+					const target = pickFillTarget(pageItems, point.x, point.y);
+					if (!target) {
+						current.onFillPage?.(fill);
+						return;
+					}
+					if ((markupFill(target) ?? null) === fill) return;
+					// No fill is no field at all, the same as a box drawn before fill existed.
+					const { fill: _previous, ...outline } = target;
+					current.onUpdate(fill ? { ...outline, fill, updatedAt: Date.now() } : { ...outline, updatedAt: Date.now() });
+					return;
+				}
 				case 'path':
 				case 'area':
 					addPolyPoint(placeTool, point);

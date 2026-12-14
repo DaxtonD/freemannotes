@@ -2,6 +2,7 @@ import React from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type * as Y from 'yjs';
+import { readDrawingBackgroundColorFromMetadata } from '../../../core/drawingBackground';
 import { MarkupShape, turnTransform } from './MarkupLayer';
 import { markupsBounds } from './markupGeometry';
 import { buildSheets, isBlankPage, type BlankPage } from './markupSheets';
@@ -9,7 +10,7 @@ import { drawingBlankPages, drawingMarkups } from './drawingPages';
 import { compareMarkupStack, type Markup, type TextMarkup } from './markupTypes';
 
 // A drawing note's card thumbnail: what's drawn on its first page, cropped to the drawing (not the
-// whole sheet), on white. Loaded lazily by core/drawingThumbnails.ts, so the note grid doesn't
+// whole sheet), on the page's colour. Loaded lazily by core/drawingThumbnails.ts, so the note grid doesn't
 // carry the markup renderer until a drawing card actually needs a picture.
 //
 // The shapes are the page's own (MarkupShape), so a thumbnail always looks like the drawing. Text
@@ -101,7 +102,7 @@ export function drawingThumbnailSvg(doc: Y.Doc): string | null {
 	const texts = items.filter((item): item is TextMarkup => item.kind === 'text');
 	const picture = (
 		<svg xmlns="http://www.w3.org/2000/svg" viewBox={`${left} ${top} ${width} ${height}`} width={width} height={height}>
-			<rect x={left} y={top} width={width} height={height} fill="#ffffff" />
+			<rect x={left} y={top} width={width} height={height} fill={readDrawingBackgroundColorFromMetadata(doc.getMap('metadata'))} />
 			{/* Highlighter under everything else, multiplied like it is on the page. */}
 			{highlights.length > 0 ? (
 				<g style={{ mixBlendMode: 'multiply' }}>

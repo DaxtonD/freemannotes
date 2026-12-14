@@ -50,7 +50,7 @@ const DETAIL_MARGIN = 0.25;
  * Graph paper for a blank page, as CSS: quarter-inch squares (in page units, so they zoom with the
  * page), every fourth line heavier. The PDF export draws the same grid (markupSheets.graphLines).
  */
-function graphPaperStyle(cssWidth: number, pageWidth: number): React.CSSProperties {
+function graphPaperStyle(cssWidth: number, pageWidth: number, pageColor: string): React.CSSProperties {
 	const pxPerUnit = pageWidth > 0 ? cssWidth / pageWidth : 1;
 	const square = GRAPH_SQUARE_UNITS * pxPerUnit;
 	const major = square * GRAPH_MAJOR_EVERY;
@@ -58,7 +58,7 @@ function graphPaperStyle(cssWidth: number, pageWidth: number): React.CSSProperti
 	const thick = Math.max(1, GRAPH_MAJOR_WIDTH * pxPerUnit);
 	const line = (direction: string, color: string, width: number): string => `linear-gradient(to ${direction}, ${color} ${width}px, transparent ${width}px)`;
 	return {
-		backgroundColor: '#ffffff',
+		backgroundColor: pageColor,
 		backgroundImage: [line('right', GRAPH_MAJOR_COLOR, thick), line('bottom', GRAPH_MAJOR_COLOR, thick), line('right', GRAPH_MINOR_COLOR, thin), line('bottom', GRAPH_MINOR_COLOR, thin)].join(', '),
 		backgroundSize: `${major}px ${major}px, ${major}px ${major}px, ${square}px ${square}px, ${square}px ${square}px`,
 	};
@@ -97,6 +97,8 @@ export type SheetPageProps = {
 	pdfPage: number | null;
 	/** A blank page's paper. */
 	paper: BlankPaper | null;
+	/** A drawing's page colour (the fill bucket's). Left out, a page is white. */
+	pageColor?: string;
 	/** Other pages of this PDF laid over this one, that this device shows (markupOverlays.ts). */
 	overlays?: readonly VisibleOverlay[];
 	/** Set on the one page an overlay is being lined up on: its picks so far (useOverlayAlign.ts). */
@@ -435,7 +437,8 @@ export const SheetPage = React.memo(function SheetPage(props: SheetPageProps): R
 				width: props.cssWidth,
 				height: props.cssHeight,
 				'--markup-scale': props.pageWidth > 0 ? props.cssWidth / props.pageWidth : 1,
-				...(props.paper === 'graph' ? graphPaperStyle(props.cssWidth, props.pageWidth) : {}),
+				...(props.pageColor ? { backgroundColor: props.pageColor } : {}),
+				...(props.paper === 'graph' ? graphPaperStyle(props.cssWidth, props.pageWidth, props.pageColor ?? '#ffffff') : {}),
 			} as React.CSSProperties}
 			data-pdf-page={pageNumber}
 			data-blank-page={pdfPage === null ? (props.paper ?? 'plain') : undefined}

@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+	MARKUP_FILL_COLORS,
 	MARKUP_HIGHLIGHTER_COLORS,
 	MARKUP_HIGHLIGHTER_WIDTHS,
 	MARKUP_PEN_COLORS,
@@ -37,6 +38,9 @@ export type MarkupPrefs = {
 	commentColor: string;
 	/** What rectangles and ellipses are filled with; null for none (the outline only). */
 	boxFill: string | null;
+	/** What the fill bucket pours; null takes a fill away (and turns a page back to white). Its own
+	 *  choice, not boxFill: picking a bucket colour mustn't start filling every new rectangle. */
+	bucketFill: string | null;
 };
 
 /** PDF markup, or the drawing editor: each remembers its own tools and colours on this device. */
@@ -45,7 +49,7 @@ const STORAGE_KEYS: Record<MarkupPrefsScope, string> = {
 	documents: 'freemannotes.markupPrefs.v1',
 	drawings: 'freemannotes.drawingPrefs.v1',
 };
-const TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'text', 'cloud', 'callout', 'move', 'stamp', 'symbol', 'comment', 'length', 'path', 'area'];
+const TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'text', 'cloud', 'callout', 'move', 'stamp', 'symbol', 'comment', 'length', 'path', 'area', 'bucket'];
 const CLOUD_SHAPES: readonly CloudShape[] = ['rect', 'freeform'];
 const STAMP_PRESETS: readonly StampPreset[] = MARKUP_STAMPS.map((entry) => entry.preset);
 
@@ -68,6 +72,7 @@ const DOCUMENT_DEFAULT_PREFS: MarkupPrefs = {
 	commentColor: MARKUP_PEN_COLORS[1],
 	// Outlines only until someone picks a fill: a filled box over a plan hides the plan.
 	boxFill: null,
+	bucketFill: MARKUP_FILL_COLORS[0],
 };
 
 // A drawing opens with the pen out, in black ink: red is a markup colour, for writing on someone
@@ -104,6 +109,8 @@ function readPrefs(scope: MarkupPrefsScope): MarkupPrefs {
 			commentColor: pickColor(parsed.commentColor, DEFAULT_PREFS.commentColor),
 			// Anything but a colour is no fill (null, the default, is itself the "no fill" choice).
 			boxFill: isMarkupColor(parsed.boxFill) ? parsed.boxFill : DEFAULT_PREFS.boxFill,
+			// Saved null is a real choice ("no fill"); missing (an older save) is the default colour.
+			bucketFill: parsed.bucketFill === null ? null : isMarkupColor(parsed.bucketFill) ? parsed.bucketFill : DEFAULT_PREFS.bucketFill,
 		};
 	} catch {
 		return DEFAULT_PREFS;

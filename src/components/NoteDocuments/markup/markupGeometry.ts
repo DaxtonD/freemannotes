@@ -3,6 +3,7 @@ import {
 	markupFill,
 	markupRotation,
 	normalizeRotation,
+	type BoxMarkup,
 	type CalloutMarkup,
 	type CloudMarkup,
 	type Markup,
@@ -552,6 +553,41 @@ export function pickMarkup(items: readonly Markup[], px: number, py: number, tol
 		if (item.kind === 'measure' && item.mode === 'area' && pointInPolygon(item.points, px, py)) return item;
 	}
 	return null;
+}
+
+/** Is (px, py) inside this box or ellipse, turned or not? Edges count as inside. */
+function insideShape(item: BoxMarkup, px: number, py: number): boolean {
+	const local = toBoxFrame(item, px, py);
+	if (item.kind === 'rect') return insideBox(item, local.x, local.y, 0);
+	const rx = item.w / 2;
+	const ry = item.h / 2;
+	if (rx <= 0 || ry <= 0) return false;
+	const dx = (local.x - (item.x + rx)) / rx;
+	const dy = (local.y - (item.y + ry)) / ry;
+	return dx * dx + dy * dy <= 1;
+}
+
+/**
+ * The fill bucket's target at (px, py): the innermost box or ellipse you can SEE there. `items` is one
+ * page's markup, bottom first (compareMarkupStack). Going down from the top, a filled shape hides
+ * everything under it, so the search stops at the first one; of the shapes above that point, the
+ * smallest wins. So a small box inside a big one fills the small one whichever was drawn first,
+ * and a box hidden under a filled one can't be reached. Null: the tap is on empty page.
+ */
+export function pickFillTarget(items: readonly Markup[], px: number, py: number): BoxMarkup | null {
+	let best: BoxMarkup | null = null;
+	let bestArea = Infinity;
+	for (let index = items.length - 1; index >= 0; index -= 1) {
+		const item = items[index];
+		if ((item.kind !== 'rect' && item.kind !== 'ellipse') || !insideShape(item, px, py)) continue;
+		const area = item.w * item.h * (item.kind === 'ellipse' ? Math.PI / 4 : 1);
+		if (area < bestArea) {
+			best = item;
+			bestArea = area;
+		}
+		if (markupFill(item)) break;
+	}
+	return best;
 }
 
 const shiftPoints = (points: readonly number[], dx: number, dy: number): number[] => (

@@ -44,6 +44,9 @@ export function markupStyleControls(args: {
 	} else if (markupTool === 'symbol') {
 		// Symbols are placed in the pen colour.
 		styleControls = { family: 'colors', color: markupPrefs.penColor, size: 0 };
+	} else if (markupTool === 'bucket') {
+		// The bucket has no ink of its own: just the Fill row.
+		styleControls = { family: 'bucket', color: '', size: 0, fill: markupPrefs.bucketFill };
 	} else if (markupTool && markupTool !== 'eraser' && markupTool !== 'stamp' && markupTool !== 'calibrate') {
 		const toolStyle = styleForTool(markupPrefs, markupTool);
 		styleControls = {
@@ -119,6 +122,10 @@ export function changeMarkupStyle(patch: MarkupStylePatch, args: {
 			updateMarkupPrefs({ commentColor: color });
 			args.onCommentColor?.(color);
 		}
+		return;
+	}
+	if (markupTool === 'bucket') {
+		if (patch.fill !== undefined) updateMarkupPrefs({ bucketFill: patch.fill });
 		return;
 	}
 	if (markupTool === 'highlighter') {

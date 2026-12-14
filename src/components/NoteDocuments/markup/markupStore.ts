@@ -334,6 +334,11 @@ function acquireBoundDoc(doc: Y.Doc, canEdit: boolean): MarkupDocHandle {
 		destroyed: false,
 		ownsDoc: false,
 	};
+	// A drawing's page colour lives in the note's own metadata (`drawingBackgroundColor`), and a
+	// bucket tap that misses a shape and floods the page has to come back on Undo like any stroke.
+	// Safe to put the whole map in scope: only LOCAL_ORIGIN writes are tracked, and setPageColor is
+	// the one thing that writes metadata with it.
+	handle.undo.addToScope(doc.getMap('metadata'));
 	boundHandles.set(doc, handle);
 	return handle;
 }
@@ -506,6 +511,8 @@ export type PdfMarkup = {
 	addBlankPage: (args: AddBlankPageArgs) => number | null;
 	/** Removes a blank page and everything drawn on it, as one undo step. */
 	removeBlankPage: (page: number) => void;
+	/** Drawings only: the colour every page is painted (the note's `drawingBackgroundColor`). Undoable. */
+	setPageColor: (color: string) => void;
 	/** Other pages of this PDF laid over sheets, oldest first. */
 	overlays: readonly SheetOverlay[];
 	/** Adds or replaces an overlay (placing, aligning, tinting). Undoable. */
@@ -850,6 +857,15 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		}, LOCAL_ORIGIN);
 	}, []);
 
+	const setPageColor = React.useCallback((color: string): void => {
+		const handle = handleRef.current;
+		if (!handle || handle.destroyed) return;
+		const metadata = handle.doc.getMap<unknown>('metadata');
+		// The same colour again isn't a change, and shouldn't cost an empty undo step.
+		if (metadata.get('drawingBackgroundColor') === color) return;
+		handle.doc.transact(() => metadata.set('drawingBackgroundColor', color), LOCAL_ORIGIN);
+	}, []);
+
 	const putOverlay = React.useCallback((overlay: SheetOverlay): void => {
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed || !isSheetOverlay(overlay)) return;
@@ -872,7 +888,7 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		if (handle && !handle.destroyed) handle.undo.redo();
 	}, []);
 
-	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, addBlankPage, removeBlankPage, putOverlay, removeOverlay, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo };
+	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, addBlankPage, removeBlankPage, setPageColor, putOverlay, removeOverlay, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo };
 }
 
 /** The shape being drawn right now. Kept out of React state so a stroke doesn't re-render the viewer. */

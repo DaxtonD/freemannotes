@@ -19,8 +19,14 @@ These came for drawings, but the engine is shared, so PDF markup gets them too.
 - **Bring to front and send to back**, as buttons beside Cut and Copy, or Ctrl+Shift+] and Ctrl+Shift+[. A group keeps its own order when it moves, and a pasted copy lands on top.
 - **Turn anything boxy to any angle.** Rectangles, ellipses, text and symbols get a rotate handle on a stalk above the selection: drag it round like a clock hand. It sticks to upright and sideways when you're close, and Shift turns in 15° steps. Space still does a quick quarter turn, and now that works on boxes and text too, not just symbols. Turned things resize from the corner you'd expect (the opposite one stays put), turned text can still be typed into where it sits, and the card thumbnail and the PDF export both draw it turned.
 
+Drawings only (a paint bucket on someone else's print isn't a thing anyone needs):
+
+- **A fill bucket** (G, as in Photoshop). Tap a rectangle or ellipse to fill it with the bucket's colour, or tap empty page to colour the page itself. It fills the innermost shape you can actually see where you tapped, so a small box inside a big one gets the small one whichever was drawn first. The page colour is one colour for the whole drawing, every page, and it shows on the card thumbnail and in the exported PDF. Missed a shape and flooded the page? Undo takes it back like any stroke. "No fill" pours white back onto the page, or takes a shape's fill away.
+
 ### Fixed
 
+- **A new drawing had no visible way to save it.** There was a Cancel button and... a back arrow, which quietly saved, and which nobody in the history of arrows has ever read as "Save". A new drawing now has a proper Save button beside Cancel. The arrow still keeps the drawing too.
+- **Phones lose the palette button in the drawing header.** It set the note's card colour, which isn't what anyone looking at a drawing reaches for, and the header needs the room for Cancel and Save. Desktop keeps it, and the card still sets its colour from the grid.
 - **A turned symbol came out squashed in exported PDFs.** A non-square symbol turned 90° swapped its width and height in the PDF, a leftover from when turning a symbol used to swap its box too. The viewer stopped doing that ages ago; the export never got the memo.
 
 ### Heads up

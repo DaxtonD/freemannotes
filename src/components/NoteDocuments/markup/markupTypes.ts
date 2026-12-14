@@ -24,6 +24,8 @@ export type MarkupTool =
 	| 'calibrate'
 	/** Not a drawing tool: drags a box and counts the circuit labels inside it (useCircuitCount.ts). */
 	| 'count'
+	/** Drawings only: tap a box or ellipse to fill it, or empty page to colour the page. */
+	| 'bucket'
 	| 'text';
 
 type MarkupBase = {

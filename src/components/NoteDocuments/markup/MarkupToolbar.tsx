@@ -7,6 +7,7 @@ import {
 	faCommentDots,
 	faDeleteLeft,
 	faEraser,
+	faFillDrip,
 	faFont,
 	faHighlighter,
 	faLayerGroup,
@@ -122,6 +123,8 @@ const TOOLS: readonly ToolEntry[] = [
 	{ tool: 'arrow', labelKey: 'documents.markupArrow', shortcut: 'A', icon: <ShapeIcon kind="arrow" /> },
 	{ tool: 'rect', labelKey: 'documents.markupRectangle', shortcut: 'R', icon: <ShapeIcon kind="rect" /> },
 	{ tool: 'ellipse', labelKey: 'documents.markupEllipse', shortcut: 'O', icon: <ShapeIcon kind="ellipse" /> },
+	// G, as in Photoshop. Only drawings offer it (DrawingCanvas.tsx), so the key lives there too.
+	{ tool: 'bucket', labelKey: 'documents.markupBucket', shortcut: 'G', icon: <FontAwesomeIcon icon={faFillDrip} /> },
 	{ tool: 'text', labelKey: 'documents.markupText', shortcut: 'T', icon: <FontAwesomeIcon icon={faFont} /> },
 	{ tool: 'cloud', labelKey: 'documents.markupCloud', shortcut: 'C', icon: <ShapeIcon kind="cloudRect" /> },
 	{ tool: 'callout', labelKey: 'documents.markupCallout', shortcut: 'K', icon: <ShapeIcon kind="callout" /> },
@@ -141,6 +144,7 @@ const TOOL_GROUPS: ReadonlyArray<{ id: string; tools: readonly MarkupTool[] }> =
 	{ id: 'select', tools: ['select'] },
 	{ id: 'draw', tools: ['pen', 'highlighter', 'eraser'] },
 	{ id: 'shapes', tools: ['line', 'arrow', 'rect', 'ellipse', 'cloud', 'move'] },
+	{ id: 'bucket', tools: ['bucket'] },
 	{ id: 'measure', tools: ['length', 'path', 'area', 'count'] },
 	{ id: 'notes', tools: ['text', 'callout', 'comment'] },
 	{ id: 'stamp', tools: ['stamp'] },
@@ -148,6 +152,10 @@ const TOOL_GROUPS: ReadonlyArray<{ id: string; tools: readonly MarkupTool[] }> =
 ];
 
 const toolEntry = (tool: MarkupTool): ToolEntry => TOOLS.find((entry) => entry.tool === tool) ?? TOOLS[0];
+
+/** Tools only a drawing offers (it passes its own `tools`): a fill bucket on someone's print is no use. */
+const DRAWING_ONLY_TOOLS: ReadonlySet<MarkupTool> = new Set<MarkupTool>(['bucket']);
+const DEFAULT_TOOLS: readonly MarkupTool[] = TOOLS.map((entry) => entry.tool).filter((tool) => !DRAWING_ONLY_TOOLS.has(tool));
 
 const CLOUD_SHAPE_OPTIONS: ReadonlyArray<{ shape: CloudShape; labelKey: string; icon: IconKind }> = [
 	{ shape: 'rect', labelKey: 'documents.markupCloudRect', icon: 'cloudRect' },
@@ -163,8 +171,9 @@ const chipColor = (color: string): string => (color === '#111827' ? 'var(--color
 
 /** What the colour and size controls show and change: a tool's defaults, or the selected markup. */
 export type MarkupStyleControls = {
-	/** 'colors' (stamps, symbols): colour only, they're resized with their handles. */
-	family: 'pen' | 'highlighter' | 'text' | 'colors';
+	/** 'colors' (stamps, symbols): colour only, they're resized with their handles.
+	 *  'bucket': the Fill row alone, no ink colour or size. */
+	family: 'pen' | 'highlighter' | 'text' | 'colors' | 'bucket';
 	color: string;
 	/** Stroke width, or font size for text. */
 	size: number;
@@ -231,7 +240,7 @@ type MarkupToolbarProps = {
 	onRedo: () => void;
 	/** Leaves markup mode. Left out where the bar is always up (the drawing editor): no Done button. */
 	onDone?: () => void;
-	/** Only these tools, in the bar's usual order (the drawing editor's Simple mode). All of them if left out. */
+	/** Only these tools, in the bar's usual order (the drawing editor). Left out: every tool but the drawings-only ones. */
 	tools?: readonly MarkupTool[];
 	/** Undo and redo live somewhere else on screen (the drawing editor floats them over the page). */
 	hideUndoRedo?: boolean;
@@ -253,18 +262,19 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 	const { tool, styleControls, t, isCoarsePointer } = props;
 	const family = styleControls?.family ?? 'pen';
 	const colors = family === 'highlighter' ? MARKUP_HIGHLIGHTER_COLORS : MARKUP_PEN_COLORS;
-	const sizes: readonly number[] = family === 'highlighter' ? MARKUP_HIGHLIGHTER_WIDTHS : family === 'text' ? MARKUP_TEXT_SIZES : family === 'colors' ? [] : MARKUP_PEN_WIDTHS;
+	const sizes: readonly number[] = family === 'highlighter' ? MARKUP_HIGHLIGHTER_WIDTHS : family === 'text' ? MARKUP_TEXT_SIZES : family === 'colors' || family === 'bucket' ? [] : MARKUP_PEN_WIDTHS;
 	const sizeLabelKey = family === 'text' ? 'documents.markupTextSize' : 'documents.markupWidth';
 	const label = (key: string, shortcut: string): string => (isCoarsePointer ? t(key) : `${t(key)} (${shortcut})`);
 	// The last tool used in each group, so tapping the group button comes back to it.
 	const lastInGroupRef = React.useRef<Record<string, MarkupTool>>({});
 	// Calibrating is part of measuring: its group is the measure group, showing Length.
 	const groupTool: MarkupTool = tool === 'calibrate' ? 'length' : tool;
-	const offered = props.tools;
-	const shownTools = React.useMemo(() => (offered ? TOOLS.filter((entry) => offered.includes(entry.tool)) : TOOLS), [offered]);
-	const shownGroups = React.useMemo(() => (offered
-		? TOOL_GROUPS.map((group) => ({ ...group, tools: group.tools.filter((entry) => offered.includes(entry)) })).filter((group) => group.tools.length > 0)
-		: TOOL_GROUPS), [offered]);
+	// Left out, it's every tool but the drawings-only ones (the PDF viewer passes none).
+	const offered = props.tools ?? DEFAULT_TOOLS;
+	const shownTools = React.useMemo(() => TOOLS.filter((entry) => offered.includes(entry.tool)), [offered]);
+	const shownGroups = React.useMemo(() => TOOL_GROUPS
+		.map((group) => ({ ...group, tools: group.tools.filter((entry) => offered.includes(entry)) }))
+		.filter((group) => group.tools.length > 0), [offered]);
 	const activeGroup = shownGroups.find((group) => group.tools.includes(groupTool)) ?? shownGroups[0];
 	lastInGroupRef.current[activeGroup.id] = groupTool;
 	const [libraryOpen, setLibraryOpen] = React.useState(false);
@@ -449,8 +459,9 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 		);
 	}
 	if (styleControls) {
-		addDivider();
-		options.push(
+		// The bucket pours a fill and has no ink, so it skips straight to the Fill row.
+		if (family !== 'bucket') addDivider();
+		if (family !== 'bucket') options.push(
 			<div key="colors" className={styles.group} role="radiogroup" aria-label={t('documents.markupColor')}>
 				{colors.map((color, index) => (
 					<button

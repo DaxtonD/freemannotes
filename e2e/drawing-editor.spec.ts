@@ -100,6 +100,24 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await page.mouse.up();
 		await expect(filled).toHaveAttribute('transform', /^rotate\(135 /);
 		await page.keyboard.press('Escape');
+	});
+
+	await test.step('the fill bucket refills the box, colours the page where it misses, and Undo takes that back', async () => {
+		await canvas.getByRole('button', { name: 'Fill bucket', exact: true }).first().click();
+		await canvas.getByRole('radio', { name: 'Fill 2', exact: true }).click();
+		// The box's middle is inside it at any angle (it's turned 135° by now).
+		const drawn = await firstSheet.locator('svg[class*="_layer_"] > g > rect').boundingBox();
+		await page.mouse.click(drawn!.x + drawn!.width / 2, drawn!.y + drawn!.height / 2);
+		await expect(firstSheet.locator('svg[class*="_layer_"] > g > rect[fill="#d6e4f7"]')).toHaveCount(1);
+		await expect(firstSheet.locator('svg[class*="_layer_"] > g > rect[fill="#dcebd9"]')).toHaveCount(0);
+		// Top right of the page: nothing drawn there, so the page itself takes the colour.
+		const sheet = await firstSheet.boundingBox();
+		await page.mouse.click(sheet!.x + sheet!.width * 0.85, sheet!.y + sheet!.height * 0.12);
+		await expect(firstSheet).toHaveCSS('background-color', 'rgb(214, 228, 247)');
+		await canvas.getByRole('button', { name: 'Undo', exact: true }).click();
+		await expect(firstSheet).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+		await canvas.getByRole('button', { name: 'Redo', exact: true }).click();
+		await expect(firstSheet).toHaveCSS('background-color', 'rgb(214, 228, 247)');
 		// Back to the pen for the rest of the journey.
 		await canvas.getByRole('button', { name: 'Pen', exact: true }).first().click();
 	});
@@ -113,7 +131,9 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await canvas.getByRole('button', { name: 'Close pages' }).click();
 	});
 
-	await test.step('save: the drawing is kept, and reopening it shows the stroke', async () => {
+	await test.step('save from the Save button: the drawing is kept, and reopening it shows the stroke and the page colour', async () => {
+		// A new drawing says Save in words, beside Cancel (the arrow is Back).
+		await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(page.locator(EDITOR_OPEN)).toHaveCount(0);
 		const card = page.locator('[class*="_card_"]').filter({ hasText: title });
@@ -128,6 +148,8 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await expect(page.locator(EDITOR_OPEN)).toBeVisible();
 		await expect(canvas.locator('[data-pdf-page]')).toHaveCount(2);
 		await expect(strokes(canvas.locator('[data-pdf-page]').first())).toHaveCount(1);
+		// One colour for the whole drawing: the page added after the bucket has it too.
+		await expect(canvas.locator('[data-pdf-page]').nth(1)).toHaveCSS('background-color', 'rgb(214, 228, 247)');
 		await page.getByRole('button', { name: 'Done', exact: true }).click();
 		await expect(page.locator(EDITOR_OPEN)).toHaveCount(0);
 	});

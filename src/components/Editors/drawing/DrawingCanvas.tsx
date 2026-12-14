@@ -2,6 +2,7 @@ import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faBookmark, faRotateLeft, faRotateRight, faTableColumns } from '@fortawesome/free-solid-svg-icons';
 import type * as Y from 'yjs';
+import { DEFAULT_DRAWING_BACKGROUND, readDrawingBackgroundColorFromMetadata } from '../../../core/drawingBackground';
 import { useI18n } from '../../../core/i18n';
 import { resolveKnownUserById } from '../../../core/userIdentityCache';
 import { PdfPageNavigator, type PdfThumbnailCache } from '../../NoteDocuments/PdfPageNavigator';
@@ -30,16 +31,18 @@ import styles from './DrawingCanvas.module.css';
 // The page a drawing note is drawn on: the PDF markup engine on blank pages, with no PDF anywhere
 // (drawings-on-markup-plan.md). Everything here is the shared pieces PdfViewer.tsx was carved into,
 // wired up for drawing instead of reading: the pen is out from the first frame, the tool bar never
-// goes away, and the page is plain white with nothing round it.
+// goes away, and the page is plain paper with nothing round it (white, until the fill bucket says otherwise).
 //
 // Simple mode only, for now. Advanced (layers, graph paper, symbols, measuring) is release 2.
 
 /** Simple mode's tools, in the bar's own order. */
-const SIMPLE_TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'text'];
+const SIMPLE_TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'bucket', 'text'];
 const SIMPLE_TOOL_SET = new Set<MarkupTool>(SIMPLE_TOOLS);
-const SIMPLE_TOOL_KEYS: Record<string, MarkupTool | undefined> = Object.fromEntries(
-	Object.entries(MARKUP_TOOL_KEYS).filter(([, tool]) => tool !== undefined && SIMPLE_TOOL_SET.has(tool)),
-);
+const SIMPLE_TOOL_KEYS: Record<string, MarkupTool | undefined> = {
+	...Object.fromEntries(Object.entries(MARKUP_TOOL_KEYS).filter(([, tool]) => tool !== undefined && SIMPLE_TOOL_SET.has(tool))),
+	// The bucket is drawings-only, so its key isn't in the shared map the PDF viewer reads.
+	g: 'bucket',
+};
 /** Simple mode adds plain pages only: graph paper comes with Advanced. */
 const SIMPLE_PAPERS: readonly BlankPaper[] = ['plain'];
 /** Phones open zoomed in on the middle of the page, half its width across the screen. */
@@ -68,6 +71,16 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	const activeLayerRef = React.useRef<string>(BASE_LAYER_ID);
 	const markup = useDocMarkup(doc, { canEdit, activeLayerRef });
 	const [markupPrefs, updateMarkupPrefs] = useMarkupPrefs('drawings');
+	// Every page's colour: the note's drawingBackgroundColor, which the fill bucket sets (and Undo
+	// takes back, markupStore.setPageColor). Read live, so a collaborator's change shows here too.
+	const metadata = React.useMemo(() => doc.getMap<unknown>('metadata'), [doc]);
+	const pageColor = React.useSyncExternalStore(
+		React.useCallback((onChange: () => void) => {
+			metadata.observe(onChange);
+			return () => metadata.unobserve(onChange);
+		}, [metadata]),
+		() => readDrawingBackgroundColorFromMetadata(metadata),
+	);
 	// The pen, always, the moment it opens: nothing to pick before you can start drawing.
 	const [markupTool, setMarkupTool] = React.useState<MarkupTool | null>(canEdit ? 'pen' : null);
 	const markupToolRef = React.useRef(markupTool);
@@ -243,6 +256,9 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		stamp: stampChoice,
 		symbolId: markupPrefs.symbolId,
 		pageScales: markup.pageScales,
+		bucketFill: markupPrefs.bucketFill,
+		// The bucket on empty page colours the page; "no fill" there is plain white again.
+		onFillPage: (color) => markup.setPageColor(color ?? DEFAULT_DRAWING_BACKGROUND),
 		// No comments and no measuring in a drawing: their tools aren't offered.
 		onPlaceComment: noop,
 		onOpenComment: noop,
@@ -509,6 +525,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 										pageNumber={sheet.page}
 										pdfPage={null}
 										paper={sheet.blank ? sheet.blank.paper : null}
+										pageColor={pageColor}
 										cssWidth={pageCssWidth}
 										cssHeight={layout.heights[index]}
 										shouldRender={index >= renderFrom && index <= renderTo}

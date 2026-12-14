@@ -615,6 +615,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		markupArrow: 'Arrow',
 		markupRectangle: 'Rectangle',
 		markupEllipse: 'Ellipse',
+		markupBucket: 'Fill bucket',
 		markupUndo: 'Undo',
 		markupRedo: 'Redo',
 		markupColor: 'Color',
