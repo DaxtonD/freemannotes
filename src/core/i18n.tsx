@@ -388,6 +388,8 @@ const FALLBACK_MESSAGES: Dictionary = {
 		newText: 'New Text Note',
 		newChecklist: 'New Checklist Note',
 		titlePlaceholder: 'Title',
+		drawingAdvanced: 'Advanced',
+		drawingAdvancedTools: 'Advanced tools',
 		bodyPlaceholder: 'Body',
 		checklistItemPlaceholder: 'Checklist item',
 		acceptAutocompleteSuggestion: 'Accept suggestion',

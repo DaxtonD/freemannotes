@@ -22,6 +22,7 @@ These came for drawings, but the engine is shared, so PDF markup gets them too.
 
 Drawings only (a paint bucket on someone else's print isn't a thing anyone needs):
 
+- **Advanced mode.** A switch in the drawing's header (a sliders icon on a phone, "Advanced" on a desktop) turns on the rest of the PDF markup kit: symbols, revision clouds, move markers, measuring with a page scale, layers, and graph paper when you add a page. It's the same pop-up, Layers panel and scale panel you already know from prints, minus what a drawing has no use for (callouts, comments, stamps, Count circuits, trade sets). Each drawing remembers its mode on your device, and new ones start Simple. Switching back to Simple only hides the extra tools: everything you drew with them stays on the page.
 - **A fill bucket** (G, as in Photoshop). Tap a rectangle or ellipse to fill it with the bucket's colour, or tap empty page to colour the page itself. It fills the innermost shape you can actually see where you tapped, so a small box inside a big one gets the small one whichever was drawn first. The page colour is one colour for the whole drawing, every page, and it shows on the card thumbnail and in the exported PDF. Missed a shape and flooded the page? Undo takes it back like any stroke. "No fill" pours white back onto the page, or takes a shape's fill away.
 
 ### Fixed

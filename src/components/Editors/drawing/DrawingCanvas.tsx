@@ -12,7 +12,10 @@ import { BASE_LAYER_ID } from '../../NoteDocuments/markup/markupLayers';
 import { useMarkupLayers } from '../../NoteDocuments/markup/useMarkupLayers';
 import { MarkupToolbar, type MarkupStylePatch } from '../../NoteDocuments/markup/MarkupToolbar';
 import { changeMarkupStyle, markupStyleControls } from '../../NoteDocuments/markup/markupStyleControls';
-import { styleForTool, useMarkupPrefs } from '../../NoteDocuments/markup/markupPrefs';
+import { MAX_RECENT_SYMBOLS, styleForTool, useMarkupPrefs } from '../../NoteDocuments/markup/markupPrefs';
+import { MarkupLayersPanel } from '../../NoteDocuments/markup/MarkupPanel';
+import { MarkupLayersTab } from '../../NoteDocuments/markup/MarkupLayersTab';
+import { useMarkupMeasure } from '../../NoteDocuments/markup/useMarkupMeasure';
 import { createMarkupDraftStore, useDocMarkup } from '../../NoteDocuments/markup/markupStore';
 import { buildSheets, type BlankPaper, type Sheet } from '../../NoteDocuments/markup/markupSheets';
 import { isRotatable, stampDefinition, type Markup, type MarkupAuthor, type MarkupTool } from '../../NoteDocuments/markup/markupTypes';
@@ -33,18 +36,29 @@ import styles from './DrawingCanvas.module.css';
 // wired up for drawing instead of reading: the pen is out from the first frame, the tool bar never
 // goes away, and the page is plain paper with nothing round it (white, until the fill bucket says otherwise).
 //
-// Simple mode only, for now. Advanced (layers, graph paper, symbols, measuring) is release 2.
+// Simple or Advanced (drawingMode.ts). The mode only changes which tools are offered, never what's
+// drawn: a drawing with symbols opened in Simple still shows them. Advanced reuses PDF markup's own
+// pieces: the symbol pop-up, the Layers panel (no trade sets), measuring and scale, graph paper.
 
-/** Simple mode's tools, in the bar's own order. */
+/** Simple mode's tools (the bar puts them in its own order). */
 const SIMPLE_TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'bucket', 'text'];
-const SIMPLE_TOOL_SET = new Set<MarkupTool>(SIMPLE_TOOLS);
-const SIMPLE_TOOL_KEYS: Record<string, MarkupTool | undefined> = {
-	...Object.fromEntries(Object.entries(MARKUP_TOOL_KEYS).filter(([, tool]) => tool !== undefined && SIMPLE_TOOL_SET.has(tool))),
-	// The bucket is drawings-only, so its key isn't in the shared map the PDF viewer reads.
-	g: 'bucket',
-};
-/** Simple mode adds plain pages only: graph paper comes with Advanced. */
+/** Advanced: everything PDF markup has but callouts, comments, stamps and Count circuits
+ *  (drawings-on-markup-plan.md), plus the bucket. Calibrating is reached from the scale panel. */
+const ADVANCED_TOOLS: readonly MarkupTool[] = [...SIMPLE_TOOLS, 'cloud', 'move', 'symbol', 'length', 'path', 'area'];
+
+function toolKeysFor(tools: readonly MarkupTool[]): Record<string, MarkupTool | undefined> {
+	const offered = new Set<MarkupTool>(tools);
+	return {
+		...Object.fromEntries(Object.entries(MARKUP_TOOL_KEYS).filter(([, tool]) => tool !== undefined && offered.has(tool))),
+		// The bucket is drawings-only, so its key isn't in the shared map the PDF viewer reads.
+		g: 'bucket',
+	};
+}
+const SIMPLE_TOOL_KEYS = toolKeysFor(SIMPLE_TOOLS);
+const ADVANCED_TOOL_KEYS = toolKeysFor(ADVANCED_TOOLS);
+/** Simple adds plain pages only; Advanced adds graph paper too. */
 const SIMPLE_PAPERS: readonly BlankPaper[] = ['plain'];
+const ADVANCED_PAPERS: readonly BlankPaper[] = ['plain', 'graph'];
 /** Phones open zoomed in on the middle of the page, half its width across the screen. */
 const PHONE_OPENING_VIEW = { x: 0.5, y: 0.5, w: 0.5, h: 0.5 };
 const NO_MARKUPS: readonly Markup[] = [];
@@ -59,6 +73,8 @@ export type DrawingCanvasProps = {
 	readOnly: boolean;
 	userId: string | null;
 	isCoarsePointer: boolean;
+	/** Advanced mode's tools (drawingMode.ts); otherwise Simple's. */
+	advanced: boolean;
 };
 
 export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
@@ -87,8 +103,21 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	markupToolRef.current = markupTool;
 	const spaceHeldRef = React.useRef(false);
 	const [markupDraftStore] = React.useState(createMarkupDraftStore);
-	const [calibrationStore] = React.useState(createMarkupDraftStore);
 	const polyControlsRef = React.useRef<PolyControls | null>(null);
+	const advanced = props.advanced;
+	const offeredTools = advanced ? ADVANCED_TOOLS : SIMPLE_TOOLS;
+	// Advanced measures exactly the way a print does (markup/useMarkupMeasure.tsx).
+	const measuring = useMarkupMeasure({ tool: markupTool, toolRef: markupToolRef, setTool: setMarkupTool, polyControlsRef });
+	const [layersOpen, setLayersOpen] = React.useState(false);
+	const layersOpenRef = React.useRef(layersOpen);
+	layersOpenRef.current = layersOpen;
+	// Back to Simple: a tool it doesn't offer goes back to the pen, and the Layers panel closes. What
+	// was drawn with Advanced tools stays on the page either way.
+	React.useEffect(() => {
+		if (advanced) return;
+		setLayersOpen(false);
+		setMarkupTool((current) => (current && !SIMPLE_TOOLS.includes(current) ? 'pen' : current));
+	}, [advanced]);
 	const rotateDragRef = React.useRef<(() => boolean) | null>(null);
 	const thumbnailCacheRef = React.useRef<PdfThumbnailCache>(new Map());
 	const [navigatorOpen, setNavigatorOpen] = React.useState(false);
@@ -195,6 +224,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		selectedMarkupIds,
 		selectedMarkupIdsRef,
 		selectionHasCopyable,
+		moveSelectionToLayer,
 		setErasingMarkupIds,
 		setMarqueeEnabled,
 		setMarqueeRect,
@@ -245,10 +275,25 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	const { isHiddenMarkup } = markupLayers;
 	const pickableMarkupItems = React.useMemo(() => markup.items.filter((item) => !isHiddenMarkup(item)), [isHiddenMarkup, markup.items]);
 
+	// Symbols (Advanced): their placing preview and the Space turn. A Space tap with the select tool
+	// turns what's selected (or being dragged) a quarter turn, in either mode, as in PDF markup.
+	const symbolPlacement = useSymbolPlacement({
+		scrollerRef,
+		tool: drawingTool,
+		symbolId: markupPrefs.symbolId,
+		color: markupPrefs.penColor,
+		items: markup.items,
+		pageScales: markup.pageScales,
+		pageSizesRef,
+		spaceHeldRef,
+		rotateDragRef,
+		onRotateSelection: rotateSelectedMarkup,
+	});
+
 	useMarkupDrawing({
 		scrollerRef,
 		tool: drawingTool,
-		symbolRotation: 0,
+		symbolRotation: symbolPlacement.rotation,
 		rotateDragRef,
 		style: styleForTool(markupPrefs, markupTool),
 		textStyle: { color: markupPrefs.textColor, fontSize: markupPrefs.textSize },
@@ -285,25 +330,10 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		onUpdateMany: putMarkups,
 		onStartText: startTextEdit,
 		onCommitText: commitTextEdit,
-		onCalibrate: noop,
-		calibrationStore,
-		onPolyChange: noop,
+		onCalibrate: measuring.handleCalibrate,
+		calibrationStore: measuring.calibrationStore,
+		onPolyChange: measuring.setPolyPoints,
 		polyControlsRef,
-	});
-
-	// A Space tap with the select tool turns what's selected (or being dragged) a quarter turn, the
-	// same as in PDF markup. Drawings place no symbols, so the hook's placing preview never runs.
-	useSymbolPlacement({
-		scrollerRef,
-		tool: drawingTool,
-		symbolId: markupPrefs.symbolId,
-		color: markupPrefs.penColor,
-		items: markup.items,
-		pageScales: markup.pageScales,
-		pageSizesRef,
-		spaceHeldRef,
-		rotateDragRef,
-		onRotateSelection: rotateSelectedMarkup,
 	});
 
 	const closeNavigator = React.useCallback((): void => setNavigatorOpen(false), []);
@@ -363,13 +393,17 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			handleMarkupKeyDown(event, {
 				tool,
 				poly: polyControlsRef.current,
-				cancelCalibration: noop,
+				cancelCalibration: () => measuring.closeScalePanelRef.current(),
 				typingNote: Boolean(textEditRef.current),
 				commitText: () => commitTextEditRef.current(),
 				selectionSize: selectedMarkupIdsRef.current.size,
 				singleSelection: Boolean(selectedMarkupIdRef.current),
 				clearSelection: () => selectOnlyMarkup(null),
 				closePanel: () => {
+					if (layersOpenRef.current) {
+						setLayersOpen(false);
+						return true;
+					}
 					if (bookmarksOpenRef.current) {
 						setBookmarksOpen(false);
 						return true;
@@ -391,12 +425,12 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 				nudge: nudgeSelectedMarkup,
 				restack: restackSelection,
 				selectTool: selectMarkupTool,
-				toolKeys: SIMPLE_TOOL_KEYS,
+				toolKeys: advanced ? ADVANCED_TOOL_KEYS : SIMPLE_TOOL_KEYS,
 			});
 		};
 		window.addEventListener('keydown', onKeyDown);
 		return () => window.removeEventListener('keydown', onKeyDown);
-	}, [commitTextEditRef, copySelectedMarkup, cutSelectedMarkup, deleteSelectedMarkup, markupRedo, markupUndo, nudgeSelectedMarkup, pasteMarkup, restackSelection, selectAllOnCurrentPage, selectMarkupTool, selectOnlyMarkup, selectedMarkupIdRef, selectedMarkupIdsRef, textEditRef]);
+	}, [advanced, measuring.closeScalePanelRef, commitTextEditRef, copySelectedMarkup, cutSelectedMarkup, deleteSelectedMarkup, markupRedo, markupUndo, nudgeSelectedMarkup, pasteMarkup, restackSelection, selectAllOnCurrentPage, selectMarkupTool, selectOnlyMarkup, selectedMarkupIdRef, selectedMarkupIdsRef, textEditRef]);
 
 	// ── Render ──────────────────────────────────────────────────────────────
 
@@ -410,12 +444,25 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		setTextEdit,
 	});
 
+	const measureBits = measuring.toolbarProps({
+		currentPage,
+		pageScales: markup.pageScales,
+		setPageScale: markup.setPageScale,
+		placement: isCoarsePointer ? 'bottom' : 'top',
+		t,
+	});
+	const openLayers = (): void => {
+		// On a phone the page panel and the Layers sheet would cover each other.
+		if (isCoarsePointer) setNavigatorOpen(false);
+		setLayersOpen(true);
+	};
 	const toolbar = canEdit && markupTool ? (
 		<MarkupToolbar
-			measure={null}
+			measure={measureBits.measure}
+			panel={measureBits.panel}
 			placement={isCoarsePointer ? 'bottom' : 'top'}
 			tool={markupTool}
-			tools={SIMPLE_TOOLS}
+			tools={offeredTools}
 			hideUndoRedo
 			styleControls={styleControls}
 			cloudShape={markupPrefs.cloudShape}
@@ -424,9 +471,12 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			onStampPresetChange={(stampPreset) => updateMarkupPrefs({ stampPreset })}
 			symbolId={markupPrefs.symbolId}
 			recentSymbols={markupPrefs.recentSymbols}
-			symbolRotation={0}
-			onRotateSymbol={null}
-			onSymbolChange={(symbolId) => updateMarkupPrefs({ symbolId })}
+			symbolRotation={symbolPlacement.rotation}
+			onRotateSymbol={symbolPlacement.canRotate ? symbolPlacement.rotate : null}
+			onSymbolChange={(symbolId) => updateMarkupPrefs({
+				symbolId,
+				recentSymbols: [symbolId, ...markupPrefs.recentSymbols.filter((id) => id !== symbolId)].slice(0, MAX_RECENT_SYMBOLS),
+			})}
 			canRotate={markupTool === 'select' && Boolean(selectedMarkup && isRotatable(selectedMarkup))}
 			onRotateSelection={rotateSelectedMarkup}
 			onRestack={restackSelection}
@@ -447,8 +497,20 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			onPaste={pasteMarkup}
 			onUndo={markupUndo}
 			onRedo={markupRedo}
-			layers={null}
+			// Layers are Advanced-only: the chip is the way into them, as in PDF markup.
+			layers={advanced ? {
+				entries: markupLayers.entries,
+				activeId: markupLayers.view.active,
+				onOpen: openLayers,
+				onMoveSelection: moveSelectionToLayer,
+			} : null}
 		/>
+	) : null;
+
+	const layersPanel = advanced && layersOpen ? (
+		<MarkupLayersPanel variant={isCoarsePointer ? 'sheet' : 'side'} t={t} onClose={() => setLayersOpen(false)}>
+			<MarkupLayersTab t={t} canEdit={canEdit} layers={markupLayers} tradeSets={false} />
+		</MarkupLayersPanel>
 	) : null;
 
 	const pageNavigator = navigatorOpen ? (
@@ -456,7 +518,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			pdf={null}
 			sheets={sheets}
 			onAddBlankPage={canEdit ? addPageAfter : undefined}
-			addPapers={SIMPLE_PAPERS}
+			addPapers={advanced ? ADVANCED_PAPERS : SIMPLE_PAPERS}
 			// A drawing keeps at least one page.
 			onRemoveBlankPage={canEdit && sheets.length > 1 ? removeBlankPage : undefined}
 			currentPage={currentPage}
@@ -493,7 +555,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		)
 		: null;
 
-	const sheetOpen = isCoarsePointer && (navigatorOpen || bookmarksOpen);
+	const sheetOpen = isCoarsePointer && (navigatorOpen || bookmarksOpen || Boolean(layersPanel));
 
 	return (
 		<div className={styles.root} data-drawing-canvas="">
@@ -503,6 +565,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 				ref={bodyRef}
 				className={viewerStyles.body}
 				data-pages-panel={!isCoarsePointer && pageNavigator ? '' : undefined}
+				data-markup-panel={!isCoarsePointer && layersPanel ? '' : undefined}
 			>
 				{!isCoarsePointer ? pageNavigator : null}
 				<div className={styles.stage}>
@@ -542,6 +605,8 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 										marquee={marqueeRect && marqueeRect.page === sheet.page ? marqueeRect : null}
 										textEdit={textEdit && textEdit.markup.page === sheet.page ? textEdit.markup : null}
 										textEditor={textEditorHandlers}
+										ghostStore={symbolPlacement.ghostStore}
+										calibrationStore={measuring.calibrationStore}
 										scrollerRef={scrollerRef}
 										renderer={pageRenderer}
 									/>
@@ -615,6 +680,18 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 						</div>
 					) : null}
 				</div>
+				{/* Desktop: Layers on the right, where the PDF viewer keeps its markup panel. */}
+				{!isCoarsePointer ? layersPanel : null}
+				{isCoarsePointer && layersPanel ? (
+					<div
+						className={viewerStyles.sheetBackdrop}
+						onClick={(event) => {
+							if (event.target === event.currentTarget) setLayersOpen(false);
+						}}
+					>
+						{layersPanel}
+					</div>
+				) : null}
 				{isCoarsePointer && pageNavigator ? (
 					<div
 						className={viewerStyles.sheetBackdrop}

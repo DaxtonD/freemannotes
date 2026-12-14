@@ -1345,6 +1345,14 @@ retired in 2026-12; the plan and its decisions live in the gitignored `drawings-
   files, so a drawing goes in there as its markup JSON.
 - **Old Excalidraw scenes** (`elements`, `assets`) are emptied the first time an editor opens the
   note. Nothing reads them.
+- **Simple and Advanced** (`Editors/drawing/drawingMode.ts`, the header switch in DrawingEditor).
+  The mode only changes which tools are offered (`SIMPLE_TOOLS` / `ADVANCED_TOOLS` and their keys
+  in DrawingCanvas), never what's drawn, and it's remembered per drawing on the device. Advanced
+  reuses PDF markup's own pieces rather than new UI: the symbol pop-up, `MarkupLayersPanel` (the
+  markup panel's frame with only the Layers tab) around `MarkupLayersTab` with
+  `tradeSets={false}`, measuring and scale through `markup/useMarkupMeasure.tsx` (shared with
+  PdfViewer), and graph paper in the page panel's add menu. Going back to Simple swaps a tool it
+  doesn't offer for the pen and closes Layers.
 
 ### What drawings added to the shared markup engine
 

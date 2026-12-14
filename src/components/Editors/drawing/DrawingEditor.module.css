@@ -63,6 +63,32 @@ section.editor {
 	color: var(--color-accent);
 }
 
+/* Simple / Advanced: lit (the accent) when Advanced is on. Icon only on a phone. */
+.modeButton {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	height: 36px;
+	min-width: 36px;
+	padding: 0 10px;
+	border-radius: 999px;
+	border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-weight: 700;
+	font-size: 0.9rem;
+	cursor: pointer;
+}
+
+.modeButton[aria-pressed='true'] {
+	border-color: var(--color-accent);
+	background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+	color: var(--color-accent);
+}
+
 .divider {
 	flex: 0 0 auto;
 	width: 1px;

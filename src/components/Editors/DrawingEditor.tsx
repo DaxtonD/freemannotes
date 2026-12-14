@@ -1,7 +1,7 @@
 import React, { useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faBell, faEllipsisVertical, faPalette, faTag, faThumbtack, faUserPlus } from '@fortawesome/free-solid-svg-icons';
+import { faBell, faEllipsisVertical, faPalette, faSliders, faTag, faThumbtack, faUserPlus } from '@fortawesome/free-solid-svg-icons';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { getDeviceId } from '../../core/deviceId';
@@ -21,6 +21,7 @@ import { NoteBannerPickerModal } from '../NoteCard/NoteBannerPickerModal';
 import { useDismissNoteMorph } from '../Motion/noteEditorMorph';
 import { hasDrawingContent } from '../NoteDocuments/markup/drawingPages';
 import { DrawingCanvas } from './drawing/DrawingCanvas';
+import { useDrawingMode } from './drawing/drawingMode';
 import editorStyles from './Editors.module.css';
 import styles from './drawing/DrawingEditor.module.css';
 
@@ -106,6 +107,8 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 	const [moreMenuAnchorRect, setMoreMenuAnchorRect] = React.useState<AnchorRect | null>(null);
 	const [isColorPickerOpen, setIsColorPickerOpen] = React.useState(false);
 	const [isBannerPickerOpen, setIsBannerPickerOpen] = React.useState(false);
+	const [drawingMode, setDrawingMode] = useDrawingMode(props.noteId);
+	const advanced = drawingMode === 'advanced';
 
 	React.useEffect(() => {
 		if (!readOnly) clearExcalidrawScene(props.doc);
@@ -202,6 +205,21 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 						readOnly={readOnly}
 						onChange={(event) => setYTextValue(titleYText, event.target.value)}
 					/>
+					{/* Simple or Advanced tools, remembered per drawing on this device (drawingMode.ts). An icon on
+					    a phone, where Cancel and Done share the header; the word joins it on a desktop. */}
+					{readOnly ? null : (
+						<button
+							type="button"
+							className={styles.modeButton}
+							onClick={() => setDrawingMode(advanced ? 'simple' : 'advanced')}
+							aria-pressed={advanced}
+							aria-label={t('editors.drawingAdvancedTools')}
+							title={isCoarsePointer ? undefined : t('editors.drawingAdvancedTools')}
+						>
+							<FontAwesomeIcon icon={faSliders} />
+							{isCoarsePointer ? null : <span>{t('editors.drawingAdvanced')}</span>}
+						</button>
+					)}
 					{/* Cancel and Done, the same buttons as every note editor (NoteEditor's renderEditorActions):
 					    a new drawing can be cancelled (App throws it away) and offers Done once it has a title or
 					    anything drawn, which is App's own keep-or-drop rule. An open drawing saves as you go. */}
@@ -245,6 +263,7 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 					readOnly={readOnly}
 					userId={props.userId ?? null}
 					isCoarsePointer={isCoarsePointer}
+					advanced={advanced}
 				/>
 			</section>
 			{isMoreMenuOpen ? (

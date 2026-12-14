@@ -245,8 +245,11 @@ export function MarkupLayersTab(props: {
 	layers: MarkupLayersController;
 	/** Under the layers, scrolling with them: the sheet's overlays (SheetOverlayRows), drawn beneath all of it. */
 	after?: React.ReactNode;
+	/** "Add a trade set" (false: a drawing, which has no trades to set up). Default true. */
+	tradeSets?: boolean;
 }): React.JSX.Element {
 	const { t, canEdit, layers: controller } = props;
+	const offerTradeSets = props.tradeSets !== false;
 	const { view } = controller;
 	const [openId, setOpenId] = React.useState<string | null>(null);
 	const [focusNameId, setFocusNameId] = React.useState<string | null>(null);
@@ -272,17 +275,19 @@ export function MarkupLayersTab(props: {
 							<FontAwesomeIcon icon={faPlus} />
 							<span>{t('documents.markupLayerNew')}</span>
 						</button>
-						<button
-							type="button"
-							className={`${styles.action}${tradesOpen ? ` ${styles.actionActive}` : ''}`}
-							onClick={() => setTradesOpen((open) => !open)}
-							aria-expanded={tradesOpen}
-						>
-							<span>{t('documents.markupLayerAddTrade')}</span>
-							<FontAwesomeIcon icon={tradesOpen ? faChevronUp : faChevronDown} />
-						</button>
+						{offerTradeSets ? (
+							<button
+								type="button"
+								className={`${styles.action}${tradesOpen ? ` ${styles.actionActive}` : ''}`}
+								onClick={() => setTradesOpen((open) => !open)}
+								aria-expanded={tradesOpen}
+							>
+								<span>{t('documents.markupLayerAddTrade')}</span>
+								<FontAwesomeIcon icon={tradesOpen ? faChevronUp : faChevronDown} />
+							</button>
+						) : null}
 					</div>
-					{tradesOpen ? (
+					{offerTradeSets && tradesOpen ? (
 						<div>
 							<p className={styles.hint}>{t('documents.markupLayerTradeHint')}</p>
 							<div className={styles.tradeList}>

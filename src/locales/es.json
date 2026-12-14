@@ -356,6 +356,8 @@
     "newText": "Nueva nota de texto",
     "newChecklist": "Nueva lista",
     "titlePlaceholder": "Título",
+    "drawingAdvanced": "Avanzado",
+    "drawingAdvancedTools": "Herramientas avanzadas",
     "bodyPlaceholder": "Contenido",
     "checklistItemPlaceholder": "Elemento de lista",
     "acceptAutocompleteSuggestion": "Aceptar sugerencia",

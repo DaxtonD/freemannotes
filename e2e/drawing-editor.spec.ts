@@ -135,6 +135,35 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await canvas.getByRole('button', { name: 'Close pages' }).click();
 	});
 
+	await test.step('Advanced: symbols, Layers and graph paper; back in Simple what was drawn stays', async () => {
+		const toggle = page.getByRole('button', { name: 'Advanced tools', exact: true });
+		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		// Simple offers no Symbol tool and no Layers chip.
+		await expect(canvas.getByRole('button', { name: 'Symbol', exact: true })).toHaveCount(0);
+		await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+		await expect(canvas.getByRole('button', { name: /^Layer: / })).toBeVisible();
+		await canvas.getByRole('button', { name: 'Symbol', exact: true }).first().click();
+		// Adding the page moved the view onto it, so the symbol goes there, near its top.
+		const secondSheet = canvas.locator('[data-pdf-page]').nth(1);
+		const sheet = await secondSheet.boundingBox();
+		await page.mouse.click(sheet!.x + sheet!.width * 0.7, sheet!.y + 300);
+		// Off the page, so the preview of the next symbol isn't counted with the one placed.
+		await page.mouse.move(sheet!.x - 40, sheet!.y + 100);
+		const symbols = secondSheet.locator('svg[class*="_layer_"] > g > g > svg');
+		await expect(symbols).toHaveCount(1);
+		// Adding a page now asks which paper.
+		await canvas.getByRole('button', { name: /^Pages: Page / }).click();
+		await canvas.getByRole('button', { name: 'Add a page after this one' }).first().click();
+		await expect(canvas.getByRole('button', { name: 'Graph paper' })).toBeVisible();
+		await canvas.getByRole('button', { name: 'Close pages' }).click();
+		// Back to Simple: the symbol stays put, and the Symbol tool hands back to the pen.
+		await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		await expect(symbols).toHaveCount(1);
+		await expect(canvas.getByRole('button', { name: 'Pen', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
+	});
+
 	await test.step('Done keeps it, and reopening it shows the stroke and the page colour', async () => {
 		// A new drawing has Cancel and, once something's drawn, Done: the same words as every note editor.
 		await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();

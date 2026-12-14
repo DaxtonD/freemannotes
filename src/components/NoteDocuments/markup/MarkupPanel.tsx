@@ -667,6 +667,34 @@ function AllMarkupTab(props: MarkupPanelProps & { openCount: number }): React.JS
 	);
 }
 
+/**
+ * Layers on its own, for the drawing editor: a drawing has no comments or markup list, so it gets
+ * this panel's frame and header with the one tab, instead of the whole three-tab MarkupPanel.
+ */
+export function MarkupLayersPanel(props: {
+	variant: 'side' | 'sheet';
+	t: Translate;
+	onClose: () => void;
+	children: React.ReactNode;
+}): React.JSX.Element {
+	const { t } = props;
+	return (
+		<div className={props.variant === 'side' ? styles.side : styles.sheet} role="region" aria-label={t('documents.markupTabLayers')}>
+			<div className={styles.header}>
+				<div className={styles.tabs} role="tablist">
+					<button type="button" role="tab" aria-selected className={`${styles.tab} ${styles.tabActive}`}>
+						<span className={styles.tabLabel}>{t('documents.markupTabLayers')}</span>
+					</button>
+				</div>
+				<button type="button" className={styles.iconButton} onClick={props.onClose} aria-label={t('documents.markupListClose')} title={t('documents.markupListClose')}>
+					<FontAwesomeIcon icon={faXmark} />
+				</button>
+			</div>
+			{props.children}
+		</div>
+	);
+}
+
 export function MarkupPanel(props: MarkupPanelProps): React.JSX.Element {
 	const comments = React.useMemo(
 		() => props.items.filter((item): item is CommentMarkup => item.kind === 'comment'),
