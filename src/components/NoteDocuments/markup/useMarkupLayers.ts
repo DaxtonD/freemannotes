@@ -19,6 +19,7 @@ import type { PdfMarkup } from './markupStore';
 import { createMarkupId, type Markup } from './markupTypes';
 import { isMarkupColor } from './markupCustomColor';
 import { useMarkupLayerView } from './useMarkupLayerView';
+import { hiddenLayerIdsOf } from './hiddenLayerNotices';
 
 // Everything the PDF viewer needs to know about layers, in one place so PdfViewer.tsx only wires it
 // up: the shared layers from the markup doc, your own view of them (useMarkupLayerView), what that
@@ -49,11 +50,15 @@ export type MarkupLayersController = {
 	counts: ReadonlyMap<string, number>;
 	/** Layers off the page that have markup on them: what the export's "Include hidden layers" counts. */
 	hiddenWithMarkup: number;
+	/** Layers off the page, empty or not (solo counts). Its size is the tool bar chip's hidden count. */
+	hiddenLayerIds: ReadonlySet<string>;
 	/** Is this markup on a layer that's off the page? Comments never are. */
 	isHiddenMarkup: (item: Markup) => boolean;
 	nameOf: (layerId: string) => string;
 	activate: (layerId: string) => void;
 	toggleHidden: (layerId: string) => void;
+	/** Puts a layer back on the page if it's off it (ending solo, like any eye). Never hides one. */
+	show: (layerId: string) => void;
 	toggleSolo: (layerId: string) => void;
 	setOpacity: (layerId: string, opacity: number) => void;
 	/** Makes a new layer on top and draws on it. Returns its id. */
@@ -126,6 +131,7 @@ export function useMarkupLayers(args: {
 	}, [items, knownLayerIds]);
 
 	const hiddenWithMarkup = layers.reduce((total, layer) => total + (!visibleLayerIds.has(layer.id) && (counts.get(layer.id) ?? 0) > 0 ? 1 : 0), 0);
+	const hiddenLayerIds = React.useMemo<ReadonlySet<string>>(() => hiddenLayerIdsOf(layers, visibleLayerIds), [layers, visibleLayerIds]);
 	const isHiddenMarkup = React.useCallback(
 		(item: Markup): boolean => item.kind !== 'comment' && !visibleLayerIds.has(layerOf(item, knownLayerIds)),
 		[knownLayerIds, visibleLayerIds],
@@ -172,6 +178,11 @@ export function useMarkupLayers(args: {
 			return { ...current, solo: null, hidden: shown ? [...others, layerId] : others };
 		});
 	}, [updateView]);
+
+	const show = React.useCallback((layerId: string): void => {
+		if (latest.current.view.visible.has(layerId)) return;
+		toggleHidden(layerId);
+	}, [toggleHidden]);
 
 	const toggleSolo = React.useCallback((layerId: string): void => {
 		const { view: currentView } = latest.current;
@@ -263,10 +274,12 @@ export function useMarkupLayers(args: {
 		activeOpacity: view.opacity.get(view.active) ?? 1,
 		counts,
 		hiddenWithMarkup,
+		hiddenLayerIds,
 		isHiddenMarkup,
 		nameOf,
 		activate,
 		toggleHidden,
+		show,
 		toggleSolo,
 		setOpacity,
 		create,

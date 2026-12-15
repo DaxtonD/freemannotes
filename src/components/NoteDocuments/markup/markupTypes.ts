@@ -54,6 +54,13 @@ type MarkupBase = {
 	 * what older apps still do. Same scale as createdAt, so the two sort together.
 	 */
 	order?: number;
+	/**
+	 * Who saved it last, stamped by the markup store on every save. It's how a collaborator drawing
+	 * on a layer you've hidden gets named in the notice that tells you so (hiddenLayerNotices.ts).
+	 * Not checked by isMarkup, like layerId: apps from before it ignore it, and a markup without one
+	 * (or with a mangled one) just reads as "someone".
+	 */
+	editedBy?: MarkupAuthor;
 };
 
 /** Who made a callout or stamp. The name is a snapshot, so it still reads right if they leave. */

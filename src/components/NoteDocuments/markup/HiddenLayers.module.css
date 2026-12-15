@@ -1,0 +1,284 @@
+/* Telling you about work on layers you've hidden (hiddenLayerNotices.ts): the banner over the page,
+   the hidden count on the tool bar's layer chip, and the pulse that draws your eye to both.
+
+   The pulse is the mobile FAB's long-press "fire" (layout.css: fab-press-circle + fab-ring-fire-*):
+   a ring that flashes white and blooms outward as it fades. The FAB fires its two strokes at the
+   same instant, which reads as one ring; staggering the second ~90ms behind the first is what makes
+   it a "pulse... pulse" (the checklist progress orb learned that first, Editors.module.css). Here
+   the one-two beat plays twice, because this one has to get noticed, not just feel nice. */
+
+.banner {
+	--hidden-layer-banner-top: 12px;
+	--hidden-layer-ring-reach: 12px;
+	position: absolute;
+	top: var(--hidden-layer-banner-top);
+	/* Centred over the pages, not over the whole body: the desktop side panels take room on either
+	   side (PdfViewer.module.css .body sets these two, drawings use the same body). */
+	left: calc(var(--pdf-left-room, 0px) + (100% - var(--pdf-left-room, 0px) - var(--pdf-right-room, 0px)) / 2);
+	transform: translateX(-50%);
+	z-index: 5;
+	box-sizing: border-box;
+	width: min(560px, calc(100% - var(--pdf-left-room, 0px) - var(--pdf-right-room, 0px) - 24px));
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	padding: 10px 12px 10px 14px;
+	border-radius: 14px;
+	border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+	background: var(--color-surface);
+	color: var(--color-text);
+	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+	animation: hiddenLayerBannerIn 200ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.message {
+	flex: 1 1 220px;
+	min-width: 0;
+	margin: 0;
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	font-size: 14px;
+	line-height: 1.4;
+}
+
+.messageIcon {
+	flex: 0 0 auto;
+	margin-top: 2px;
+	color: var(--color-accent);
+}
+
+.layerName {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	max-width: 100%;
+	font-weight: 700;
+	vertical-align: bottom;
+}
+
+.layerNameText {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dot {
+	flex: 0 0 auto;
+	width: 10px;
+	height: 10px;
+	border-radius: 999px;
+}
+
+.dotEmpty {
+	box-sizing: border-box;
+	border: 2px dashed var(--color-text-muted);
+}
+
+.actions {
+	flex: 0 0 auto;
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.show,
+.dismiss {
+	height: 34px;
+	padding: 0 12px;
+	border-radius: 10px;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 700;
+	white-space: nowrap;
+	cursor: pointer;
+	max-width: 200px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.show {
+	border: 0;
+	background: var(--color-accent);
+	color: var(--color-on-accent, #fff);
+}
+
+.dismiss {
+	border: 1px solid var(--color-border);
+	background: transparent;
+	color: var(--color-text);
+}
+
+@keyframes hiddenLayerBannerIn {
+	from {
+		opacity: 0;
+		transform: translate(-50%, -8px);
+	}
+	to {
+		opacity: 1;
+		transform: translate(-50%, 0);
+	}
+}
+
+/* ── The hidden count on the layer chip ─────────────────────────────── */
+
+/* The chip itself is the tool bar's .libraryButton; this lets the ring sit round it. */
+.chipHost {
+	position: relative;
+}
+
+.chipHidden {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding-left: 8px;
+	margin-left: 2px;
+	border-left: 1px solid color-mix(in srgb, var(--color-text) 22%, transparent);
+	color: var(--color-text-muted);
+	font-weight: 700;
+}
+
+.chipHiddenIcon {
+	display: inline-flex;
+}
+
+.chipHiddenIconPop {
+	animation: hiddenLayerIconPop 360ms cubic-bezier(0.2, 0, 0.8, 1) 2 both;
+}
+
+@keyframes hiddenLayerIconPop {
+	0% {
+		transform: scale(1);
+		color: var(--color-text-muted);
+	}
+	35% {
+		transform: scale(1.45);
+		color: var(--color-accent);
+	}
+	100% {
+		transform: scale(1);
+		color: var(--color-text-muted);
+	}
+}
+
+/* ── The pulse ──────────────────────────────────────────────────────── */
+
+/* Round the chip and the banner. The options row it sits in scrolls sideways, which clips anything
+   past its padding, so the chip's ring reaches 5px, inside the row's 6px. */
+.ring {
+	--hidden-layer-ring-reach: 5px;
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+}
+
+.banner > .ring {
+	--hidden-layer-ring-reach: 12px;
+}
+
+.ring::before,
+.ring::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.ring::before {
+	border: 2.5px solid var(--color-accent);
+	animation: hiddenLayerRingFire 520ms cubic-bezier(0.2, 0, 0.8, 1) 2 both;
+}
+
+.ring::after {
+	border: 1.5px solid var(--color-accent);
+	/* The ~90ms stagger is what makes it two pulses instead of one. */
+	animation: hiddenLayerRingFire 520ms cubic-bezier(0.2, 0, 0.8, 1) 90ms 2 both;
+}
+
+@keyframes hiddenLayerRingFire {
+	0% {
+		inset: 0;
+		opacity: 1;
+		border-color: var(--color-accent);
+		box-shadow: 0 0 3px var(--color-accent);
+	}
+	22% {
+		opacity: 0.95;
+		border-color: #fff;
+		box-shadow: 0 0 10px #fff, 0 0 6px var(--color-accent);
+	}
+	100% {
+		inset: calc(var(--hidden-layer-ring-reach) * -1);
+		opacity: 0;
+		border-color: var(--color-accent);
+		box-shadow: 0 0 2px var(--color-accent);
+	}
+}
+
+/* The chip scrolled out of sight in the options row (phones): the row's edge on the chip's side
+   pulses instead, a glow that says "over here". Positioned by the tool bar over that row. */
+.edgePulse {
+	position: absolute;
+	width: 36px;
+	pointer-events: none;
+	z-index: 3;
+	opacity: 0;
+	/* Same rhythm as the ring: two quick beats, twice. */
+	animation: hiddenLayerEdgeFire 300ms cubic-bezier(0.2, 0, 0.8, 1) 4 both;
+}
+
+.edgeLeft {
+	left: 0;
+	background: linear-gradient(to right, color-mix(in srgb, var(--color-accent) 70%, transparent), transparent);
+	box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+.edgeRight {
+	right: 0;
+	background: linear-gradient(to left, color-mix(in srgb, var(--color-accent) 70%, transparent), transparent);
+	box-shadow: inset -3px 0 0 var(--color-accent);
+}
+
+@keyframes hiddenLayerEdgeFire {
+	0% {
+		opacity: 0;
+	}
+	22% {
+		opacity: 1;
+		filter: brightness(1.6);
+	}
+	100% {
+		opacity: 0;
+	}
+}
+
+@media (pointer: coarse) {
+	.banner {
+		border-radius: 16px;
+	}
+
+	.show,
+	.dismiss {
+		height: 40px;
+		padding: 0 14px;
+		font-size: 14px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.banner,
+	.chipHiddenIconPop,
+	.ring::before,
+	.ring::after,
+	.edgePulse {
+		animation: none;
+	}
+	/* No ring at all, rather than one frozen on: it stays mounted until the next notice. The banner
+	   turning up and the count on the chip still say it. */
+}

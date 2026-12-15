@@ -7,6 +7,7 @@ import {
 	faCopy,
 	faDeleteLeft,
 	faEraser,
+	faEyeSlash,
 	faFillDrip,
 	faFont,
 	faHand,
@@ -47,6 +48,7 @@ import { MarkupSymbolLibrary } from './MarkupSymbolLibrary';
 import { MarkupLayerMenu } from './MarkupLayerMenu';
 import type { MarkupLayerEntry } from './useMarkupLayers';
 import layerStyles from './MarkupLayers.module.css';
+import hiddenStyles from './HiddenLayers.module.css';
 import { SymbolGlyph, symbolById, symbolName, type SymbolDefinition } from './markupSymbols';
 import { CustomColorSwatch } from './CustomColorSwatch';
 import styles from './Markup.module.css';
@@ -336,8 +338,18 @@ type MarkupToolbarProps = {
 		activeId: string;
 		onOpen: () => void;
 		onMoveSelection: (layerId: string) => void;
+		/** Layers this device has off the page. Shown on the chip, with an eye-slash, whenever any are. */
+		hiddenCount?: number;
+		/**
+		 * Changes each time a collaborator's work lands on a layer you've hidden (useHiddenLayerNotices):
+		 * the chip pulses, or, scrolled out of sight in its row, that row's edge on the chip's side does.
+		 */
+		pulse?: number;
 	} | null;
 };
+
+/** Where the layer chip's pulse plays: on the chip, or on the options row's edge when the chip is scrolled off it. */
+type LayerPulse = { key: number; edge: { side: 'left' | 'right'; top: number; height: number } | null };
 
 export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 	const { tool, styleControls, t, isCoarsePointer } = props;
@@ -370,6 +382,32 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 		if (!canMoveToLayer) setLayerMenuOpen(false);
 	}, [canMoveToLayer]);
 	const activeLayer = props.layers?.entries.find((entry) => entry.id === props.layers?.activeId) ?? null;
+	const chipRef = React.useRef<HTMLButtonElement | null>(null);
+	const optionsRowRef = React.useRef<HTMLDivElement | null>(null);
+	const stackRef = React.useRef<HTMLDivElement | null>(null);
+	const [layerPulse, setLayerPulse] = React.useState<LayerPulse | null>(null);
+	const pulse = props.layers?.pulse ?? 0;
+	// A phone's options row scrolls sideways, so the chip (first in it) can be off the left edge when
+	// the notice arrives. A ring round something you can't see helps nobody: pulse the edge it's past.
+	React.useLayoutEffect(() => {
+		if (!pulse) return;
+		const chip = chipRef.current;
+		const row = optionsRowRef.current;
+		const stack = stackRef.current;
+		if (!chip || !row || !stack) {
+			setLayerPulse(null);
+			return;
+		}
+		const chipBox = chip.getBoundingClientRect();
+		const rowBox = row.getBoundingClientRect();
+		const middle = (chipBox.left + chipBox.right) / 2;
+		if (middle >= rowBox.left && middle <= rowBox.right) {
+			setLayerPulse({ key: pulse, edge: null });
+			return;
+		}
+		const stackBox = stack.getBoundingClientRect();
+		setLayerPulse({ key: pulse, edge: { side: middle < rowBox.left ? 'left' : 'right', top: rowBox.top - stackBox.top, height: rowBox.height } });
+	}, [pulse]);
 
 	const toolButton = (entry: ToolEntry, active: boolean): React.JSX.Element => (
 		<button
@@ -391,14 +429,24 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 	};
 	// First thing in the options row, so whatever tool is out you can see which layer it draws on.
 	if (props.layers && activeLayer) {
+		// Hidden layers stay on the chip for as long as there are any, so a layer you hid last week
+		// is never out of sight and out of mind (the reason a coworker's work once went unseen).
+		const hiddenCount = props.layers.hiddenCount ?? 0;
+		const hiddenText = hiddenCount === 1
+			? t('documents.markupLayersHiddenOne')
+			: t('documents.markupLayersHiddenMany').replace('{n}', String(hiddenCount));
+		const chipLabel = t('documents.markupLayerChip').replace('{name}', activeLayer.name) + (hiddenCount > 0 ? ` (${hiddenText})` : '');
+		const chipPulse = layerPulse && !layerPulse.edge ? layerPulse.key : 0;
 		options.push(
 			<button
 				key="layer"
+				ref={chipRef}
 				type="button"
-				className={styles.libraryButton}
+				className={`${styles.libraryButton} ${hiddenStyles.chipHost}`}
 				onClick={props.layers.onOpen}
-				title={t('documents.markupLayerChip').replace('{name}', activeLayer.name)}
-				aria-label={t('documents.markupLayerChip').replace('{name}', activeLayer.name)}
+				title={chipLabel}
+				aria-label={chipLabel}
+				data-layer-chip=""
 			>
 				<span
 					className={`${layerStyles.chipDot}${activeLayer.color ? '' : ` ${layerStyles.dotEmpty}`}`}
@@ -406,6 +454,16 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 					aria-hidden="true"
 				/>
 				<span className={layerStyles.chipName}>{activeLayer.name}</span>
+				{hiddenCount > 0 ? (
+					<span className={hiddenStyles.chipHidden} data-layer-chip-hidden={hiddenCount}>
+						<span key={chipPulse} className={`${hiddenStyles.chipHiddenIcon}${chipPulse ? ` ${hiddenStyles.chipHiddenIconPop}` : ''}`}>
+							<FontAwesomeIcon icon={faEyeSlash} />
+						</span>
+						{/* Phones: just the number, the row is short of room. The label says the rest. */}
+						<span>{isCoarsePointer ? hiddenCount : hiddenText}</span>
+					</span>
+				) : null}
+				{chipPulse ? <span key={chipPulse} className={hiddenStyles.ring} aria-hidden="true" /> : null}
 			</button>,
 		);
 	}
@@ -728,7 +786,7 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 
 	const bottom = props.placement === 'bottom';
 	const optionsRow = options.length > 0 ? (
-		<div className={`${styles.bar} ${styles.barOptions}${bottom ? ` ${styles.barBottom}` : ''}`}>{options}</div>
+		<div ref={optionsRowRef} className={`${styles.bar} ${styles.barOptions}${bottom ? ` ${styles.barBottom}` : ''}`}>{options}</div>
 	) : null;
 	const mainRow = (
 		<div className={`${styles.bar}${bottom ? ` ${styles.barBottom}` : ''}`}>
@@ -843,6 +901,7 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 
 	return (
 		<div
+			ref={stackRef}
 			className={styles.barStack}
 			role="toolbar"
 			aria-label={t('documents.markupTools')}
@@ -851,6 +910,15 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 		>
 			{bottom ? optionsRow : mainRow}
 			{bottom ? mainRow : optionsRow}
+			{layerPulse?.edge ? (
+				<span
+					key={layerPulse.key}
+					className={`${hiddenStyles.edgePulse} ${layerPulse.edge.side === 'left' ? hiddenStyles.edgeLeft : hiddenStyles.edgeRight}`}
+					style={{ top: layerPulse.edge.top, height: layerPulse.edge.height }}
+					aria-hidden="true"
+					data-layer-edge-pulse={layerPulse.edge.side}
+				/>
+			) : null}
 			{tool === 'symbol' && libraryOpen ? (
 				<MarkupSymbolLibrary
 					placement={props.placement}

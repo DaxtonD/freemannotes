@@ -10,7 +10,8 @@ import {
 	setMarkupUnsynced,
 	subscribeMarkupRegistry,
 } from '../../../core/markupSync';
-import { compareMarkupStack, createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupReply, type PageScale } from './markupTypes';
+import { compareMarkupStack, createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupReply, type PageScale } from './markupTypes';
+import { remoteMarkupChanges, type RemoteMarkupChange } from './hiddenLayerNotices';
 import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
 import { isPdfBookmark, MAX_BOOKMARK_NAME_LENGTH, sameBookmarks, sortBookmarks, type PdfBookmark } from './markupBookmarks';
 import { isBlankPage, newBlankPageNumber, resizeBlankPageIn, type BlankPage, type BlankPaper, type ResizeBlankPageArgs } from './markupSheets';
@@ -548,7 +549,18 @@ export type PdfMarkup = {
 	removeMany: (ids: readonly string[]) => void;
 	undo: () => void;
 	redo: () => void;
+	/**
+	 * Hears about markup someone else added or changed, as it arrives from the server (never this
+	 * device's own saves, undo, or saved copy loading). Returns the unsubscribe.
+	 */
+	subscribeRemoteChanges: (listener: RemoteMarkupListener) => () => void;
 };
+
+/** knownLayerIds: every layer in the doc as the change landed, base included. */
+export type RemoteMarkupListener = (changes: readonly RemoteMarkupChange[], knownLayerIds: ReadonlySet<string>) => void;
+
+/** Who's saving, stamped on every markup as `editedBy`. A ref, read at save time. */
+type MarkupEditorRef = { readonly current: MarkupAuthor | null };
 
 type MarkupSnapshot = Pick<PdfMarkup, 'ready' | 'items' | 'replies' | 'canUndo' | 'canRedo' | 'syncState' | 'unsynced' | 'pageScales' | 'pageNames' | 'layers' | 'bookmarks' | 'blankPages' | 'overlays'>;
 
@@ -575,9 +587,10 @@ export function usePdfMarkup(
 		/** The layer new markup goes on. A ref, because the viewer only knows it once the layers
 		 *  this hook returns have been read; read at save time, so it's always the current one. */
 		activeLayerRef?: { readonly current: string };
+		editorRef?: MarkupEditorRef;
 	},
 ): PdfMarkup {
-	const { websocketUrl, canEdit, activeLayerRef } = options;
+	const { websocketUrl, canEdit, activeLayerRef, editorRef } = options;
 	const source = React.useMemo<MarkupHandleSource | null>(() => (versionId
 		? {
 			acquire: () => acquireMarkupDoc(versionId, { websocketUrl, canEdit }),
@@ -585,7 +598,7 @@ export function usePdfMarkup(
 			unsyncedKey: versionId,
 		}
 		: null), [canEdit, versionId, websocketUrl]);
-	return useMarkupHandle(source, activeLayerRef);
+	return useMarkupHandle(source, activeLayerRef, editorRef);
 }
 
 /**
@@ -594,18 +607,25 @@ export function usePdfMarkup(
  */
 export function useDocMarkup(
 	doc: Y.Doc | null,
-	options: { canEdit: boolean; activeLayerRef?: { readonly current: string } },
+	options: { canEdit: boolean; activeLayerRef?: { readonly current: string }; editorRef?: MarkupEditorRef },
 ): PdfMarkup {
-	const { canEdit, activeLayerRef } = options;
+	const { canEdit, activeLayerRef, editorRef } = options;
 	const source = React.useMemo<MarkupHandleSource | null>(() => (doc
 		? { acquire: () => acquireBoundDoc(doc, canEdit), release: () => releaseBoundDoc(doc, canEdit), unsyncedKey: null }
 		: null), [canEdit, doc]);
-	return useMarkupHandle(source, activeLayerRef);
+	return useMarkupHandle(source, activeLayerRef, editorRef);
 }
 
-function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { readonly current: string }): PdfMarkup {
+/** The markup as saved: signed by whoever is saving it (comments carry their own author and aren't on layers). */
+function stampEditor<T extends Markup>(markup: T, editor: MarkupAuthor | null | undefined): T {
+	if (!editor || markup.kind === 'comment') return markup;
+	return { ...markup, editedBy: editor };
+}
+
+function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { readonly current: string }, editorRef?: MarkupEditorRef): PdfMarkup {
 	const [snapshot, setSnapshot] = React.useState<MarkupSnapshot>(EMPTY_SNAPSHOT);
 	const handleRef = React.useRef<MarkupDocHandle | null>(null);
+	const remoteListenersRef = React.useRef(new Set<RemoteMarkupListener>());
 
 	React.useEffect(() => {
 		if (!source) {
@@ -638,7 +658,25 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 				unsynced: source.unsyncedKey ? isMarkupUnsynced(source.unsyncedKey) : false,
 			}));
 		};
+		// Someone else's markup arriving. The server connection is the only origin that counts: this
+		// device's own saves are LOCAL_ORIGIN, its undo is the UndoManager, and its saved copy loading
+		// is the IndexedDB persistence. That covers drawings too, whose doc DocumentManager connects
+		// with its own provider (same class).
+		const announceRemote = (event: Y.YMapEvent<Markup>, transaction: Y.Transaction): void => {
+			if (!active || handle.destroyed || remoteListenersRef.current.size === 0) return;
+			const origin = transaction.origin;
+			if (!(origin instanceof WebsocketProvider)) return;
+			// y-websocket sets `synced` only after applying the first sync's reply, so while that catch-up
+			// is being applied it still reads false: work done while this device was away.
+			const changes = remoteMarkupChanges(event as Y.YMapEvent<unknown>, handle.items as Y.Map<unknown>, origin.synced);
+			if (changes.length === 0) return;
+			// Read from the doc now, not from the last render: a layer that came in with this same
+			// update has to be found, or its strokes would read as base.
+			const knownLayerIds = new Set(orderedLayers(handle.layers.values()).map((layer) => layer.id));
+			for (const listener of Array.from(remoteListenersRef.current)) listener(changes, knownLayerIds);
+		};
 		handle.items.observe(publish);
+		handle.items.observe(announceRemote);
 		handle.replies.observe(publish);
 		handle.scales.observe(publish);
 		handle.pageNames.observe(publish);
@@ -657,6 +695,7 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 			active = false;
 			if (!handle.destroyed) {
 				handle.items.unobserve(publish);
+				handle.items.unobserve(announceRemote);
 				handle.replies.unobserve(publish);
 				handle.scales.unobserve(publish);
 				handle.pageNames.unobserve(publish);
@@ -682,8 +721,9 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed) return;
 		const active = activeLayerRef?.current ?? BASE_LAYER_ID;
-		handle.doc.transact(() => handle.items.set(markup.id, stampLayer(markup, handle.items.get(markup.id), active)), LOCAL_ORIGIN);
-	}, [activeLayerRef]);
+		const editor = editorRef?.current;
+		handle.doc.transact(() => handle.items.set(markup.id, stampEditor(stampLayer(markup, handle.items.get(markup.id), active), editor)), LOCAL_ORIGIN);
+	}, [activeLayerRef, editorRef]);
 
 	const addMany = React.useCallback((markups: readonly Markup[]): void => {
 		const handle = handleRef.current;
@@ -693,10 +733,11 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		// single thing the user did, so Ctrl+Z has to put all twelve back at once. With
 		// captureTimeout 0 on the UndoManager, twelve separate add() calls would be twelve
 		// separate undo steps, which is maddening.
+		const editor = editorRef?.current;
 		handle.doc.transact(() => {
-			for (const markup of markups) handle.items.set(markup.id, stampLayer(markup, handle.items.get(markup.id), active));
+			for (const markup of markups) handle.items.set(markup.id, stampEditor(stampLayer(markup, handle.items.get(markup.id), active), editor));
 		}, LOCAL_ORIGIN);
-	}, [activeLayerRef]);
+	}, [activeLayerRef, editorRef]);
 
 	const putLayers = React.useCallback((layers: readonly MarkupLayerDef[]): void => {
 		const handle = handleRef.current;
@@ -723,15 +764,16 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed || ids.length === 0) return;
 		const updatedAt = Date.now();
+		const editor = editorRef?.current;
 		handle.doc.transact(() => {
 			for (const id of ids) {
 				const item = handle.items.get(id);
 				if (!item || item.kind === 'comment') continue;
 				const moved = withLayer(item, layerId);
-				if (moved !== item) handle.items.set(id, { ...moved, updatedAt });
+				if (moved !== item) handle.items.set(id, stampEditor({ ...moved, updatedAt }, editor));
 			}
 		}, LOCAL_ORIGIN);
-	}, []);
+	}, [editorRef]);
 
 	const addComment = React.useCallback((comment: CommentMarkup): CommentMarkup | null => {
 		const handle = handleRef.current;
@@ -897,7 +939,14 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		if (handle && !handle.destroyed) handle.undo.redo();
 	}, []);
 
-	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, addBlankPage, removeBlankPage, resizeBlankPage, setPageColor, putOverlay, removeOverlay, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo };
+	const subscribeRemoteChanges = React.useCallback((listener: RemoteMarkupListener): (() => void) => {
+		remoteListenersRef.current.add(listener);
+		return () => {
+			remoteListenersRef.current.delete(listener);
+		};
+	}, []);
+
+	return { ...snapshot, add, addMany, addComment, peekCommentNumber, addReply, removeReply, removeMany, setPageScale, setPageName, addBlankPage, removeBlankPage, resizeBlankPage, setPageColor, putOverlay, removeOverlay, putLayers, deleteLayer, moveToLayer, putBookmark, removeBookmark, undo, redo, subscribeRemoteChanges };
 }
 
 /** The shape being drawn right now. Kept out of React state so a stroke doesn't re-render the viewer. */

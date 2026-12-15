@@ -1444,6 +1444,30 @@ than dropping the markup, with the one exception noted under rotation.
     `shapePoints` for these two so one finger still scrolls (`PdfViewer.module.css`).
   - **Type guards narrow to an intersection** (`isStraightInk(m): m is InkMarkup & { straight: true }`).
     A bare `m is InkMarkup` makes TypeScript drop every pen stroke from the `else` branch.
+- **Hidden-layer notices** (`hiddenLayerNotices.ts`, `useHiddenLayerNotices.ts`,
+  `HiddenLayerBanner.tsx`, styles in `HiddenLayers.module.css`). Layer visibility is per device, so
+  a collaborator's work on a layer you've hidden is invisible to you. The banner says so. How it
+  knows, all of it carried in the data rather than guessed from timing:
+  - **Who:** every markup carries `editedBy` (`MarkupAuthor`), stamped by the store on every save
+    (`add`, `addMany`, `moveToLayer`) from the `editorRef` option the viewer passes to
+    `usePdfMarkup` / `useDocMarkup`. Not checked by `isMarkup`; read it through `markupEditor()`.
+    Missing or mangled reads as "Someone". Your own `editedBy.id` (another device of yours) never
+    raises a notice.
+  - **From someone else:** `markup.subscribeRemoteChanges` fires only for transactions whose origin
+    is a `WebsocketProvider` (the PDF's markup room, or DocumentManager's provider for a drawing's
+    note). Local saves (`LOCAL_ORIGIN`), undo (the UndoManager) and IndexedDB loading never count.
+    Deletions don't either. `live` is the provider's `synced` at that moment: y-websocket sets it
+    only after applying the first sync's reply, so the catch-up on open reads `false` ("drew on").
+  - **Which layer:** the listener gets the doc's layer ids at the moment the change landed, so a
+    stroke on a layer that came in with the same update finds its layer instead of reading as base.
+    "Hidden" is this device's last render (`hiddenLayerIds`), so a layer it hasn't rendered yet
+    is never hidden (new layers come in showing).
+  - Once per layer per visit (`visitKey`), oldest first, and never auto-unhides. `show` goes
+    through `useMarkupLayers.show`, which ends solo like any eye. The tool bar's layer chip gets
+    `hiddenCount` and `pulse` (the head notice's `seq`). If the chip is outside its scrolling
+    options row when a pulse arrives, the row's edge on that side pulses instead
+    (`data-layer-edge-pulse`). Testing the live path needs two people, or a Node y-websocket client
+    in the room acting as one; a real second account isn't made by the e2e journeys.
 
 One thing is drawings-only:
 

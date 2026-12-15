@@ -10,6 +10,8 @@ import { BOOKMARKS_TOGGLE_ATTRIBUTE, PdfBookmarksPanel } from '../../NoteDocumen
 import { createPdfPageRenderer, pdfRenderBudget } from '../../NoteDocuments/pdfPageRenderer';
 import { BASE_LAYER_ID } from '../../NoteDocuments/markup/markupLayers';
 import { useMarkupLayers } from '../../NoteDocuments/markup/useMarkupLayers';
+import { useHiddenLayerNotices } from '../../NoteDocuments/markup/useHiddenLayerNotices';
+import { HiddenLayerBanner } from '../../NoteDocuments/markup/HiddenLayerBanner';
 import { MarkupToolbar, type MarkupStylePatch } from '../../NoteDocuments/markup/MarkupToolbar';
 import { changeMarkupStyle, markupStyleControls } from '../../NoteDocuments/markup/markupStyleControls';
 import { MAX_RECENT_SYMBOLS, styleForTool, useMarkupPrefs } from '../../NoteDocuments/markup/markupPrefs';
@@ -63,6 +65,8 @@ const SIMPLE_PAPERS: readonly BlankPaper[] = ['plain'];
 const ADVANCED_PAPERS: readonly BlankPaper[] = ['plain', 'graph'];
 const NO_MARKUPS: readonly Markup[] = [];
 const NO_TITLES: ReadonlyMap<number, string> = new Map();
+/** Where the hidden-layer banner sits: under the floating undo/redo (.history: 12px down, 44px buttons) plus a gap. */
+const HISTORY_CLEARANCE_PX = 12 + 44 + 8;
 const noop = (): void => undefined;
 
 type PageSize = { width: number; height: number };
@@ -95,7 +99,10 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	// The layer new markup lands on. A drawing in Simple mode only ever has Base, but the store and
 	// the editing hook read it the same way the PDF viewer does.
 	const activeLayerRef = React.useRef<string>(BASE_LAYER_ID);
-	const markup = useDocMarkup(doc, { canEdit, activeLayerRef });
+	// Who's saving, stamped on every markup, so a collaborator who has hidden the layer gets told
+	// who's drawing on it. Set once markupAuthor is worked out below.
+	const markupEditorRef = React.useRef<MarkupAuthor | null>(null);
+	const markup = useDocMarkup(doc, { canEdit, activeLayerRef, editorRef: markupEditorRef });
 	const [markupPrefs, updateMarkupPrefs] = useMarkupPrefs('drawings');
 	// Every page's colour: the note's drawingBackgroundColor, which the fill bucket sets (and Undo
 	// takes back, markupStore.setPageColor). Read live, so a collaborator's change shows here too.
@@ -152,6 +159,14 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		activeLayerRef,
 		t,
 		onPenColor: (color) => updateMarkupPrefs({ penColor: color, textColor: color }),
+	});
+	// A collaborator drawing on a layer you've hidden says so, as in PDF markup. In Simple mode too:
+	// layers hidden in Advanced stay hidden there, and the banner's Show is then the only way back.
+	const hiddenLayerNotices = useHiddenLayerNotices({
+		visitKey: `drawing:${noteId}`,
+		userId: props.userId,
+		subscribeRemoteChanges: markup.subscribeRemoteChanges,
+		layers: markupLayers,
 	});
 
 	// Blank pages draw nothing through the renderer, but the page component and the viewport share
@@ -282,6 +297,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		if (!userId) return null;
 		return { id: userId, name: resolveKnownUserById(userId)?.name?.trim() ?? '' };
 	}, [props.userId]);
+	markupEditorRef.current = markupAuthor;
 
 	// Stamps aren't in drawings, but the drawing hook takes one; this is the remembered default.
 	const stampChoice = React.useMemo<MarkupStampChoice>(() => {
@@ -561,6 +577,8 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 				activeId: markupLayers.view.active,
 				onOpen: openLayers,
 				onMoveSelection: moveSelectionToLayer,
+				hiddenCount: markupLayers.hiddenLayerIds.size,
+				pulse: hiddenLayerNotices.pulse,
 			} : null}
 		/>
 	) : null;
@@ -642,6 +660,17 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 				data-markup-panel={!isCoarsePointer && layersPanel ? '' : undefined}
 			>
 				{!isCoarsePointer ? pageNavigator : null}
+				{hiddenLayerNotices.notice ? (
+					<HiddenLayerBanner
+						notice={hiddenLayerNotices.notice}
+						t={t}
+						onShow={hiddenLayerNotices.show}
+						onDismiss={hiddenLayerNotices.dismiss}
+						// Below the floating undo and redo (12px down, 44px tall, then a gap), which a phone's
+						// full-width banner would otherwise cover.
+						top={canEdit ? HISTORY_CLEARANCE_PX : undefined}
+					/>
+				) : null}
 				<div className={styles.stage}>
 					<div ref={scrollerRef} className={viewerStyles.scroller} data-drawing-scroller="" onScroll={handleScroll}>
 						{markup.ready && fitPageWidth > 0 ? (

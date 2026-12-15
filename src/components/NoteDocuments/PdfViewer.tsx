@@ -30,6 +30,8 @@ import { fetchNoteDocumentOcrLayout, type NoteDocumentOcrLayout } from '../../co
 import type { MarkupTextEditorHandlers } from './markup/MarkupLayer';
 import { BASE_LAYER_ID, layerOf, sortByLayer, withLayer } from './markup/markupLayers';
 import { useMarkupLayers } from './markup/useMarkupLayers';
+import { useHiddenLayerNotices } from './markup/useHiddenLayerNotices';
+import { HiddenLayerBanner } from './markup/HiddenLayerBanner';
 import { MarkupLayersTab } from './markup/MarkupLayersTab';
 import { useMarkupMeasure } from './markup/useMarkupMeasure';
 import { MarkupToolbar, type MarkupStylePatch } from './markup/MarkupToolbar';
@@ -163,7 +165,10 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 	const documentManager = useDocumentManager();
 	// The layer new markup lands on. Set by useMarkupLayers below, once the layers have been read.
 	const activeLayerRef = React.useRef<string>(BASE_LAYER_ID);
-	const markup = usePdfMarkup(markupVersionId, { websocketUrl: documentManager.getWebsocketUrl(), canEdit: canMarkup, activeLayerRef });
+	// Who's saving, stamped on every markup (so a collaborator seeing it land on a layer they've hidden
+	// gets your name). Set once markupAuthor is worked out below.
+	const markupEditorRef = React.useRef<MarkupAuthor | null>(null);
+	const markup = usePdfMarkup(markupVersionId, { websocketUrl: documentManager.getWebsocketUrl(), canEdit: canMarkup, activeLayerRef, editorRef: markupEditorRef });
 	const [markupPrefs, updateMarkupPrefs] = useMarkupPrefs();
 	const [markupTool, setMarkupTool] = React.useState<MarkupTool | null>(null);
 	const markupToolRef = React.useRef(markupTool);
@@ -203,6 +208,14 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		activeLayerRef,
 		t,
 		onPenColor: (color) => updateMarkupPrefs({ penColor: color, textColor: color }),
+	});
+	// A collaborator's work landing on a layer you've hidden says so, once per layer per visit, and
+	// pulses the tool bar's layer chip (markup/useHiddenLayerNotices.ts).
+	const hiddenLayerNotices = useHiddenLayerNotices({
+		visitKey: markupVersionId,
+		userId: props.authUserId ?? null,
+		subscribeRemoteChanges: markup.subscribeRemoteChanges,
+		layers: markupLayers,
 	});
 	// Markup list and comments panel (beside the pages on desktop, a sheet on phones). Everyone can
 	// open it; only editors can change anything in it.
@@ -659,6 +672,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		if (!userId) return null;
 		return { id: userId, name: resolveKnownUserById(userId)?.name?.trim() ?? '' };
 	}, [props.authUserId]);
+	markupEditorRef.current = markupAuthor;
 
 	const stampChoice = React.useMemo<MarkupStampChoice>(() => {
 		const definition = stampDefinition(markupPrefs.stampPreset);
@@ -1848,6 +1862,8 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 				activeId: markupLayers.view.active,
 				onOpen: openLayersPanel,
 				onMoveSelection: moveSelectionToLayer,
+				hiddenCount: markupLayers.hiddenLayerIds.size,
+				pulse: hiddenLayerNotices.pulse,
 			}}
 		/>
 	) : null;
@@ -2102,6 +2118,14 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 					data-markup-panel={!isCoarsePointer && markupPanel ? '' : undefined}
 				>
 					{!isCoarsePointer ? pageNavigator : null}
+					{hiddenLayerNotices.notice ? (
+						<HiddenLayerBanner
+							notice={hiddenLayerNotices.notice}
+							t={t}
+							onShow={hiddenLayerNotices.show}
+							onDismiss={hiddenLayerNotices.dismiss}
+						/>
+					) : null}
 					<div ref={scrollerRef} className={styles.scroller} onScroll={handleScroll}>
 						{load.status === 'ready' && fitPageWidth > 0 ? (
 							<div
