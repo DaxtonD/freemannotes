@@ -261,13 +261,42 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await expect.poll(aspect).toBeCloseTo(1224 / 792, 1);
 		await canvas.getByRole('button', { name: 'Close pages' }).click();
 
+		// Schematic symbols: a coil names itself CR1, the contact placed after it takes its coil's
+		// label, and the Label field in the options row renames one.
+		const labels = secondSheet.locator('svg[class*="_layer_"]:not([class*="Draft"]) text');
+		const placeSchematic = async (search: string, name: string, fx: number): Promise<void> => {
+			await canvas.getByRole('button', { name: 'Symbol', exact: true }).first().click();
+			await canvas.getByRole('button', { name: 'Symbols', exact: true }).click();
+			const library = page.getByRole('dialog', { name: 'Symbol library' });
+			await library.getByPlaceholder('Search symbols').fill(search);
+			await library.getByRole('button', { name, exact: true }).click();
+			await expect(library).toHaveCount(0);
+			const spot = await at(fx, 0.02);
+			await page.mouse.click(spot.x, spot.y);
+		};
+		await placeSchematic('control relay', 'Coil (control relay)', 0.3);
+		await expect(labels.filter({ hasText: /^CR1$/ })).toHaveCount(1);
+		await placeSchematic('normally open contact', 'Contact, normally open', 0.42);
+		await expect(labels.filter({ hasText: /^CR1$/ })).toHaveCount(2);
+		await canvas.getByRole('button', { name: 'Select', exact: true }).first().click();
+		const coilSpot = await at(0.3, 0.02);
+		await page.mouse.click(coilSpot.x, coilSpot.y);
+		const labelField = canvas.getByRole('textbox', { name: 'Label' });
+		await expect(labelField).toHaveValue('CR1');
+		await labelField.fill('CR7');
+		await labelField.press('Enter');
+		await expect(labels.filter({ hasText: /^CR7$/ })).toHaveCount(1);
+		await expect(labels.filter({ hasText: /^CR1$/ })).toHaveCount(1);
+		await page.keyboard.press('Escape');
+
 		// End on a tool Simple doesn't have, for the hand-back below.
 		await canvas.getByRole('button', { name: 'Shapes', exact: true }).first().click();
 
-		// Back to Simple: the symbol and shapes stay put, and the Shapes tool hands back to the pen.
+		// Back to Simple: the symbols (the receptacle, the coil and its contact) and the shapes stay
+		// put, and the Shapes tool hands back to the pen.
 		await toggle.click();
 		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-		await expect(symbols).toHaveCount(1);
+		await expect(symbols).toHaveCount(3);
 		await expect(outlines).toHaveCount(4);
 		await expect(canvas.getByRole('button', { name: 'Pen', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
 		// Simple keeps the sizes but doesn't offer to change them.

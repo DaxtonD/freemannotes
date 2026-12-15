@@ -29,6 +29,7 @@ import {
 } from './markupMeasure';
 import type { MarkupDraftStore, MarkupGroupDraftStore } from './markupStore';
 import { SymbolParts, symbolById } from './markupSymbols';
+import { symbolLabelPlacement, symbolTerminalPoints } from './symbolLabels';
 import { circuitLineSegments } from './circuitColors';
 import type { CircuitColors } from './markupTypes';
 import {
@@ -250,27 +251,48 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 			// Drawn upright in its own unrotated box, then turned about its centre — the box itself
 			// never changes shape for a rotation, see SymbolMarkup's own comment.
 			const definition = symbolById(markup.symbol);
+			// The label is drawn outside the turn, so it always reads left to right (symbolLabels.ts).
+			const label = symbolLabelPlacement(markup);
+			// A fragment, not a wrapping group: the symbol stays layer > g > g > svg, which tests and
+			// selection code find it by, and the label is a sibling.
 			return (
-				<g transform={turnTransform(markup)}>
-					<svg
-						x={markup.x}
-						y={markup.y}
-						width={markup.w}
-						height={markup.h}
-						viewBox={definition ? `0 0 ${definition.w} ${definition.h}` : '0 0 100 100'}
-						preserveAspectRatio="none"
-						overflow="visible"
-					>
-						{definition ? (
-							<SymbolParts definition={definition} color={markup.color} />
-						) : (
-							<g fill="none" stroke={markup.color} strokeWidth={4}>
-								<rect x={4} y={4} width={92} height={92} strokeDasharray="10 8" />
-								<text x={50} y={50} fontSize={48} textAnchor="middle" dominantBaseline="central" fill={markup.color} stroke="none">?</text>
-							</g>
-						)}
-					</svg>
-				</g>
+				<>
+					<g transform={turnTransform(markup)}>
+						<svg
+							x={markup.x}
+							y={markup.y}
+							width={markup.w}
+							height={markup.h}
+							viewBox={definition ? `0 0 ${definition.w} ${definition.h}` : '0 0 100 100'}
+							preserveAspectRatio="none"
+							overflow="visible"
+						>
+							{definition ? (
+								<SymbolParts definition={definition} color={markup.color} bodyFill={markupFill(markup)} />
+							) : (
+								<g fill="none" stroke={markup.color} strokeWidth={4}>
+									<rect x={4} y={4} width={92} height={92} strokeDasharray="10 8" />
+									<text x={50} y={50} fontSize={48} textAnchor="middle" dominantBaseline="central" fill={markup.color} stroke="none">?</text>
+								</g>
+							)}
+						</svg>
+					</g>
+					{label ? (
+						<text
+							x={label.x}
+							y={label.y}
+							fontSize={label.size}
+							textAnchor={label.anchor}
+							dominantBaseline="central"
+							fontWeight={700}
+							fontFamily={MARKUP_FONT}
+							fill={markup.color}
+							stroke="none"
+						>
+							{markup.label}
+						</text>
+					) : null}
+				</>
 			);
 		}
 		default:
@@ -550,6 +572,7 @@ export function MarkupSelectionLayer(props: { markup: Markup; pageWidth: number;
 	const rotation = turned?.rotation ?? 0;
 	const handles = markupHandles(markup, unitsPerPx);
 	const stalk = isRotatable(markup) ? rotateHandleStalk(markup, unitsPerPx, pad) : null;
+	const terminals = markup.kind === 'symbol' ? symbolTerminalPoints(markup) : [];
 	return (
 		<svg className={`${styles.layer} ${styles.layerSelection}`} viewBox={`0 0 ${props.pageWidth} ${props.pageHeight}`} preserveAspectRatio="none" aria-hidden="true">
 			{segment ? (
@@ -577,6 +600,9 @@ export function MarkupSelectionLayer(props: { markup: Markup; pageWidth: number;
 					vectorEffect="non-scaling-stroke"
 				/>
 			) : null}
+			{terminals.map((point, index) => (
+				<circle key={`terminal-${index}`} cx={point.x} cy={point.y} r={radius * 0.7} className={styles.symbolTerminal} vectorEffect="non-scaling-stroke" />
+			))}
 			{handles.map((handle) => (
 				<circle
 					key={handle.handle}

@@ -635,6 +635,8 @@ export function pickMarkup(items: readonly Markup[], px: number, py: number, tol
 function insideShape(item: FillableMarkup, px: number, py: number): boolean {
 	if (item.kind === 'ink') return isPolygon(item) && pointInPolygon(item.points, px, py);
 	const local = toBoxFrame(item, px, py);
+	// A symbol with a body (a pilot lamp) fills from anywhere in its box: the lens is most of it.
+	if (item.kind === 'symbol') return insideBox(item, local.x, local.y, 0);
 	const shape = markupBoxShape(item);
 	if (shape) return pointInPolygon(boxShapePoints(item, shape), local.x, local.y);
 	if (item.kind === 'rect') return insideBox(item, local.x, local.y, 0);

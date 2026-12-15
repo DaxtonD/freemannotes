@@ -1,4 +1,5 @@
 import React from 'react';
+import { SCHEMATIC_SYMBOLS } from './schematicSymbols';
 
 // The symbol library. Each symbol is a handful of plain shapes in its own little box (usually
 // 100 × 100), drawn with the markup's colour. Kept as data rather than icon files so symbols are
@@ -12,16 +13,18 @@ import React from 'react';
 //
 // Ids are stored in markup, so never rename or remove one. Add new ones instead.
 
+// `fill` paints a part in the symbol's own colour (an arrowhead, a diode's triangle). `body` paints
+// it with the markup's fill colour instead, when it has one: a pilot lamp's lens, red or green.
 export type SymbolPart =
-	| { type: 'circle'; cx: number; cy: number; r: number; fill?: boolean }
-	| { type: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill?: boolean }
+	| { type: 'circle'; cx: number; cy: number; r: number; fill?: boolean; body?: boolean }
+	| { type: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill?: boolean; body?: boolean }
 	| { type: 'line'; x1: number; y1: number; x2: number; y2: number }
-	| { type: 'rect'; x: number; y: number; w: number; h: number; rx?: number; fill?: boolean }
-	| { type: 'polygon'; points: string; fill?: boolean }
-	| { type: 'path'; d: string; fill?: boolean }
+	| { type: 'rect'; x: number; y: number; w: number; h: number; rx?: number; fill?: boolean; body?: boolean }
+	| { type: 'polygon'; points: string; fill?: boolean; body?: boolean }
+	| { type: 'path'; d: string; fill?: boolean; body?: boolean }
 	| { type: 'text'; x: number; y: number; size: number; text: string };
 
-export type SymbolCategory = 'electrical' | 'boxes' | 'plumbing' | 'hvac' | 'network' | 'fire' | 'general' | 'flowchart';
+export type SymbolCategory = 'electrical' | 'schematic' | 'boxes' | 'plumbing' | 'hvac' | 'network' | 'fire' | 'general' | 'flowchart';
 
 export type SymbolDefinition = {
 	id: string;
@@ -48,10 +51,19 @@ export type SymbolDefinition = {
 	 * Placed as a StrutMarkup, not a SymbolMarkup; the parts above are only its library picture.
 	 */
 	run?: { thickness: number };
+	/** Where wires attach, in the symbol's own box units (schematic symbols; wires are release 4). */
+	terminals?: readonly (readonly [number, number])[];
+	/** A new one is labelled with this and the next free number in the drawing: CR1, CR2… */
+	labelPrefix?: string;
+	/** The label group this symbol owns (a coil owns its contacts' label). */
+	labelGroup?: string;
+	/** A new one takes the label of the newest symbol in this group (a contact takes its coil's). */
+	labelFrom?: string;
 };
 
 export const SYMBOL_CATEGORIES: ReadonlyArray<{ id: SymbolCategory; labelKey: string }> = [
 	{ id: 'electrical', labelKey: 'documents.symbolCategoryElectrical' },
+	{ id: 'schematic', labelKey: 'documents.symbolCategorySchematic' },
 	{ id: 'boxes', labelKey: 'documents.symbolCategoryBoxes' },
 	{ id: 'plumbing', labelKey: 'documents.symbolCategoryPlumbing' },
 	{ id: 'hvac', labelKey: 'documents.symbolCategoryHvac' },
@@ -261,6 +273,9 @@ export const SYMBOLS: readonly SymbolDefinition[] = [
 	S('flowManualInput', 'flowchart', 'manual input keyboard', [G('4,30 136,4 136,76 4,76')], { w: 140, h: 80 }),
 	S('flowDelay', 'flowchart', 'delay wait', [P('M4 4 H90 A36 36 0 0 1 90 76 H4 Z')], { w: 130, h: 80 }),
 	S('flowUser', 'flowchart', 'user person actor', [C(40, 26, 18), P('M8 96 C8 62 72 62 72 96 Z')], { w: 80 }),
+
+	// ── Schematic (schematicSymbols.ts) ──
+	...SCHEMATIC_SYMBOLS,
 ];
 
 const byId = new Map(SYMBOLS.map((definition) => [definition.id, definition]));
@@ -287,13 +302,24 @@ export function pageUnitsPerRealInch(scale: { system: 'imperial' | 'metric'; rea
 
 const MARKUP_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";
 
+/** Does it have a part the markup's fill colour paints (a pilot lamp's lens)? */
+export function symbolHasBody(definition: SymbolDefinition | null): boolean {
+	return Boolean(definition?.parts.some((part) => 'body' in part && part.body));
+}
+
+/** A part's paint: its own colour for a solid part, the markup's fill for a body, else none. */
+function partFill(part: SymbolPart, color: string, bodyFill: string | null | undefined): string | undefined {
+	if ('body' in part && part.body) return bodyFill ?? undefined;
+	return 'fill' in part && part.fill ? color : undefined;
+}
+
 /** A symbol's shapes, in its own box's units. Wrap in an <svg> with the symbol's viewBox. */
-export function SymbolParts(props: { definition: SymbolDefinition; color: string }): React.JSX.Element {
+export function SymbolParts(props: { definition: SymbolDefinition; color: string; bodyFill?: string | null }): React.JSX.Element {
 	const { definition, color } = props;
 	return (
 		<g fill="none" stroke={color} strokeWidth={definition.stroke} strokeLinecap="round" strokeLinejoin="round">
 			{definition.parts.map((part, index) => {
-				const fill = 'fill' in part && part.fill ? color : undefined;
+				const fill = partFill(part, color, props.bodyFill);
 				switch (part.type) {
 					case 'circle':
 						return <circle key={index} cx={part.cx} cy={part.cy} r={part.r} fill={fill} />;

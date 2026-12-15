@@ -3,6 +3,8 @@
 // drawn at 300% sits on the same receptacle at 100%, on a phone or a 4K monitor. Stroke widths
 // and font sizes are page units too, which is why ink and text grow as you zoom in, like paper.
 
+import { symbolById, symbolHasBody } from './markupSymbols';
+
 export type MarkupTool =
 	| 'select'
 	| 'pen'
@@ -226,7 +228,17 @@ export type SymbolMarkup = MarkupBase & {
 	 * leave out a symbol at any other angle until they update (pre-beta, so that's fine).
 	 */
 	rotation: number;
+	/**
+	 * Schematic symbols: its name on the drawing (CR1, PB2, M1), shown upright beside it whichever
+	 * way it's turned. Absent: no label. Apps from before labels ignore it.
+	 */
+	label?: string;
+	/** A symbol with a body (a pilot lamp's lens): the colour it's painted (#rrggbb). Read it through markupFill. */
+	fill?: string;
 };
+
+/** The longest label a symbol keeps: room for "CR12-3" with plenty to spare, never a paragraph. */
+export const MAX_SYMBOL_LABEL = 24;
 
 /**
  * A run of strut channel, dragged to length: a band `thickness` page units across, centred on the
@@ -415,10 +427,18 @@ export function markupRotation(markup: Markup): number {
 }
 
 /** Markup that can hold a fill: boxes and ellipses (triangles and diamonds are boxes), and polygons. */
-export type FillableMarkup = BoxMarkup | InkMarkup;
+export type FillableMarkup = BoxMarkup | InkMarkup | SymbolMarkup;
 
 export function isFillableMarkup(markup: Markup): markup is FillableMarkup {
-	return markup.kind === 'rect' || markup.kind === 'ellipse' || (markup.kind === 'ink' && isPolygon(markup));
+	return markup.kind === 'rect'
+		|| markup.kind === 'ellipse'
+		|| (markup.kind === 'ink' && isPolygon(markup))
+		|| (markup.kind === 'symbol' && symbolHasBody(symbolById(markup.symbol)));
+}
+
+/** A schematic symbol, which can carry a label (CR1). Other symbols don't offer one. */
+export function isLabelledSymbol(markup: Markup): markup is SymbolMarkup {
+	return markup.kind === 'symbol' && symbolById(markup.symbol)?.category === 'schematic';
 }
 
 export function markupFill(markup: Markup): string | null {
@@ -526,7 +546,8 @@ export function isMarkup(value: unknown): value is Markup {
 				&& [symbol.x, symbol.y, symbol.w, symbol.h].every(isNumber)
 				&& symbol.w > 0
 				&& symbol.h > 0
-				&& isNumber(symbol.rotation);
+				&& isNumber(symbol.rotation)
+				&& (symbol.label === undefined || (typeof symbol.label === 'string' && symbol.label.length <= MAX_SYMBOL_LABEL));
 		}
 		case 'strut': {
 			const strut = candidate as StrutMarkup;

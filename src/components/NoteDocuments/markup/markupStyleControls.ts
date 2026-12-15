@@ -4,6 +4,7 @@ import type { MarkupStyleControls, MarkupStylePatch } from './MarkupToolbar';
 import {
 	isDashableKind,
 	isFillableMarkup,
+	isLabelledSymbol,
 	isRoundable,
 	markupDash,
 	markupFill,
@@ -13,6 +14,7 @@ import {
 	type MarkupTool,
 	type TypedMarkup,
 } from './markupTypes';
+import { cleanSymbolLabel } from './symbolLabels';
 
 // The toolbar's colour and size controls: what they show, and what changing them changes. The
 // selected markup when using Select, the note or callout being typed when using Text or Callout,
@@ -36,7 +38,16 @@ export function markupStyleControls(args: {
 		if (selectedMarkup) {
 			if (selectedMarkup.kind === 'text' || selectedMarkup.kind === 'callout') {
 				styleControls = { family: 'text', color: selectedMarkup.color, size: selectedMarkup.fontSize };
-			} else if (selectedMarkup.kind === 'stamp' || selectedMarkup.kind === 'symbol' || selectedMarkup.kind === 'strut' || selectedMarkup.kind === 'comment') {
+			} else if (selectedMarkup.kind === 'symbol') {
+				// A pilot lamp's lens takes a fill; a schematic symbol has a label to edit.
+				styleControls = {
+					family: 'colors',
+					color: selectedMarkup.color,
+					size: 0,
+					...(isFillableMarkup(selectedMarkup) ? { fill: markupFill(selectedMarkup) } : {}),
+					...(isLabelledSymbol(selectedMarkup) ? { label: selectedMarkup.label ?? '' } : {}),
+				};
+			} else if (selectedMarkup.kind === 'stamp' || selectedMarkup.kind === 'strut' || selectedMarkup.kind === 'comment') {
 				styleControls = { family: 'colors', color: selectedMarkup.color, size: 0 };
 			} else {
 				const isHighlight = selectedMarkup.kind === 'ink' && selectedMarkup.highlighter;
@@ -94,6 +105,12 @@ export function changeMarkupStyle(patch: MarkupStylePatch, args: {
 			// No fill is no field at all, the same as a box drawn before fill existed.
 			if (patch.fill) next.fill = patch.fill;
 			else delete next.fill;
+		}
+		if (patch.label !== undefined && isLabelledSymbol(next)) {
+			// No label is no field at all, like a symbol placed before labels existed.
+			const label = cleanSymbolLabel(patch.label);
+			if (label) next.label = label;
+			else delete next.label;
 		}
 		if (patch.rounded !== undefined && isRoundable(next)) {
 			// Square is no field at all, like a rectangle drawn before rounded corners.

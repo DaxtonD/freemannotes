@@ -29,6 +29,7 @@ import {
 import type { CloudShape } from './markupPrefs';
 import type { MarkupDraftStore } from './markupStore';
 import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSymbols';
+import { newSymbolLabel } from './symbolLabels';
 import {
 	compareMarkupStack,
 	createMarkupId,
@@ -113,6 +114,8 @@ const CALLOUT_DRAG_PX = 12;
 const DEFAULT_CALLOUT_WIDTH_UNITS = 160;
 // On-screen size of the first symbol on a document; after that each new one matches the last used.
 const SYMBOL_SIZE_PX = 32;
+/** A schematic symbol's box (100 units wide) on screen at the zoom it's first placed at. */
+const SCHEMATIC_SIZE_PX = 72;
 // A box or strut on a sheet with no scale has no true size to go by, so a 4" box comes out at the
 // symbol size above and the rest in proportion to it: a 16x16 is still four times a 4x4.
 const UNSCALED_REFERENCE_INCHES = 4;
@@ -549,6 +552,22 @@ export function newSymbol(point: PagePoint, symbolId: string, color: string, ite
 		const perInch = unitsPerRealInch(point.page, point.unitsPerPx, items, scale);
 		w = roundUnit(definition.real.w * perInch);
 		h = roundUnit(definition.real.h * perInch);
+	} else if (definition.category === 'schematic') {
+		// Schematic symbols share one scale (every box is 100 wide, terminals on the rung line), so
+		// a coil after a contact keeps its leads level with the wire: the newest one's scale, or a
+		// comfortable default. Their size is the scale, not the bigger side, or a tall 3-pole
+		// breaker would come out smaller than the contact beside it.
+		let scale = (SCHEMATIC_SIZE_PX * point.unitsPerPx) / 100;
+		let newest = -Infinity;
+		for (const item of items) {
+			if (item.kind !== 'symbol' || item.updatedAt <= newest) continue;
+			const other = symbolById(item.symbol);
+			if (other?.category !== 'schematic') continue;
+			newest = item.updatedAt;
+			scale = item.w / other.w;
+		}
+		w = roundUnit(definition.w * scale);
+		h = roundUnit(definition.h * scale);
 	} else {
 		// Same size as the symbol most recently placed or resized, so a row of receptacles matches.
 		// Boxes don't count: a true-size 4x4 is a few units across and would shrink the next receptacle.
@@ -565,6 +584,8 @@ export function newSymbol(point: PagePoint, symbolId: string, color: string, ite
 		h = roundUnit(definition.h * fit);
 	}
 	const now = Date.now();
+	// CR1, then CR2…; a contact takes its coil's (symbolLabels.ts).
+	const label = newSymbolLabel(definition, items);
 	return {
 		id: createMarkupId(),
 		kind: 'symbol',
@@ -573,6 +594,7 @@ export function newSymbol(point: PagePoint, symbolId: string, color: string, ite
 		width: 0,
 		symbol: definition.id,
 		rotation,
+		...(label ? { label } : {}),
 		// Centred on the tap, kept on the page.
 		x: roundUnit(clamp(point.x - w / 2, 0, Math.max(0, point.size.width - w))),
 		y: roundUnit(clamp(point.y - h / 2, 0, Math.max(0, point.size.height - h))),

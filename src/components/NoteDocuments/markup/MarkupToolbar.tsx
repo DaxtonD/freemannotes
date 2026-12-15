@@ -49,6 +49,7 @@ import layerStyles from './MarkupLayers.module.css';
 import { SymbolGlyph, symbolById, symbolName, type SymbolDefinition } from './markupSymbols';
 import { CustomColorSwatch } from './CustomColorSwatch';
 import styles from './Markup.module.css';
+import { SymbolLabelField } from './SymbolLabelField';
 
 type IconKind =
 	| 'line'
@@ -224,10 +225,12 @@ export type MarkupStyleControls = {
 	dash?: LineStyle | null;
 	/** Rectangles: rounded corners. Left out, there's no Rounded corners button. */
 	rounded?: boolean;
+	/** Schematic symbols: their label (empty: none). Left out, there's no Label field. */
+	label?: string;
 };
 
 /** A change from the colour, fill, size or line-style controls. fill: null takes the fill away; dash: null is solid. */
-export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null; dash?: LineStyle | null; rounded?: boolean };
+export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null; dash?: LineStyle | null; rounded?: boolean; label?: string };
 
 const LINE_STYLE_CHOICES: ReadonlyArray<{ dash: LineStyle | null; labelKey: string }> = [
 	{ dash: null, labelKey: 'documents.markupLineSolid' },
@@ -703,6 +706,15 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 					>
 						<ShapeIcon kind="roundedRect" />
 					</button>
+				</div>,
+			);
+		}
+		const symbolLabel = styleControls.label;
+		if (symbolLabel !== undefined) {
+			addDivider();
+			options.push(
+				<div key="label" className={styles.group}>
+					<SymbolLabelField t={t} value={symbolLabel} onCommit={(label) => props.onStyleChange({ label })} />
 				</div>,
 			);
 		}

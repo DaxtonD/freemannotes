@@ -1,0 +1,45 @@
+/* The Label field in the markup tool bar's options row (schematic symbols). */
+
+.field {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 600;
+	color: inherit;
+}
+
+.caption {
+	white-space: nowrap;
+}
+
+.input {
+	width: 84px;
+	height: 30px;
+	box-sizing: border-box;
+	padding: 0 8px;
+	border-radius: 8px;
+	border: 1px solid var(--color-border);
+	background: var(--color-surface-2);
+	color: var(--color-text);
+	font: inherit;
+	font-weight: 700;
+	/* 16px on phones, or iOS zooms the page in when the field takes focus. */
+	font-size: max(13px, 1em);
+}
+
+@media (pointer: coarse) {
+	.input {
+		font-size: 16px;
+	}
+}
+
+.input:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 1px;
+}
+
+.input::placeholder {
+	color: var(--color-text-muted);
+	font-weight: 400;
+}

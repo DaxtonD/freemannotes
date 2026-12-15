@@ -52,6 +52,14 @@
 	stroke: #ffffff;
 }
 
+/* A schematic symbol's terminals, where wires will attach: orange, so they can't be mistaken for
+   the blue handles that resize it. */
+.symbolTerminal {
+	fill: #e07a1f;
+	stroke: #ffffff;
+	stroke-width: 1;
+}
+
 /* Text markup. Sizes are page units multiplied by --markup-scale (the page's zoom), so the box
    wraps at the same words at every zoom. Keep the padding in step with TEXT_PADDING_UNITS. */
 .textItem {

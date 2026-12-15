@@ -1364,6 +1364,21 @@ retired in 2026-12; the plan and its decisions live in the gitignored `drawings-
   `beforeLeave`, which closes the sheet, takes its entry off, and closes the drawing when that
   popstate actually lands (an event, not a timer). Anything new that closes the drawing from inside
   the editor needs the same.
+- **Schematic symbols** (`markup/schematicSymbols.ts`, labels in `markup/symbolLabels.ts`). A
+  plain data file in the same little shape language as the rest of the library, imported into
+  `SYMBOLS`; it imports only *types* from markupSymbols.tsx, so there's no runtime cycle. House
+  style: every box is 100 wide at 4 units of line, a two-terminal symbol is 100 × 60 with its
+  terminals at (0, 30) and (100, 30). Placing one uses the newest schematic symbol's *scale*
+  (`w / definition.w`), not its bigger side like other symbols, so a tall 3-pole breaker comes out
+  at the same scale as the contact beside it and leads stay level. Three new optional definition
+  fields: `terminals` (box units, shown while selected, wires attach there in release 4),
+  `labelPrefix` (numbered through the whole markup, highest + 1, never a gap-filler) and
+  `labelGroup` / `labelFrom` (a contact takes the label of the newest symbol in its coil's group).
+  A part marked `body` is painted with the markup's `fill`, which makes that symbol fillable
+  (`isFillableMarkup`): the pilot lamp's lens. The label is drawn outside the symbol's turn so it
+  always reads left to right (above when flat, beside when standing; `symbolLabelPlacement` is
+  the one position for page, thumbnail and PDF). Text inside a symbol stays ASCII or Latin-1, or
+  the PDF export's standard fonts can't draw it. Ids are stored in markup: never rename one.
 - **Page sizes** (Advanced only; `markup/pageSizes.ts`, `Editors/drawing/DrawingPageSize.tsx`).
   Every `BlankPage` already carried its own `width`/`height` in points, so a size is just new numbers
   on that one entry (`resizeBlankPageIn` in `markupSheets.ts`, run by the store's
