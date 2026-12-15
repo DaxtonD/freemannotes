@@ -23,7 +23,7 @@ import { useMarkupDrawing, type MarkupStampChoice, type PolyControls } from '../
 import { useSymbolPlacement } from '../../NoteDocuments/markup/useSymbolPlacement';
 import { useMarkupEditing } from '../../NoteDocuments/markup/useMarkupEditing';
 import { handleMarkupKeyDown, MARKUP_TOOL_KEYS } from '../../NoteDocuments/markup/markupKeyboard';
-import { drawingBlankPages, drawingPageInsert, impliedPagesToStore } from '../../NoteDocuments/markup/drawingPages';
+import { drawingBlankPages, drawingOpeningView, drawingPageInsert, impliedPagesToStore } from '../../NoteDocuments/markup/drawingPages';
 import { SheetPage } from '../../NoteDocuments/sheet/SheetPage';
 import { useSheetViewport } from '../../NoteDocuments/sheet/useSheetViewport';
 import { useSheetBookmarks } from '../../NoteDocuments/sheet/useSheetBookmarks';
@@ -61,8 +61,6 @@ const ADVANCED_TOOL_KEYS = toolKeysFor(ADVANCED_TOOLS);
 /** Simple adds plain pages only; Advanced adds graph paper too. */
 const SIMPLE_PAPERS: readonly BlankPaper[] = ['plain'];
 const ADVANCED_PAPERS: readonly BlankPaper[] = ['plain', 'graph'];
-/** Phones open zoomed in on the middle of the page, half its width across the screen. */
-const PHONE_OPENING_VIEW = { x: 0.5, y: 0.5, w: 0.5, h: 0.5 };
 const NO_MARKUPS: readonly Markup[] = [];
 const NO_TITLES: ReadonlyMap<number, string> = new Map();
 const noop = (): void => undefined;
@@ -109,10 +107,17 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		}, [metadata]),
 		() => readDrawingBackgroundColorFromMetadata(metadata),
 	);
-	// The pen, always, the moment it opens: nothing to pick before you can start drawing.
+	// The pen the moment it opens, so a new drawing is ready to draw on. A phone also has the Hand,
+	// which only moves the page: a drawing that already has something on it opens with that instead
+	// (the opening view below), because a finger's first move there is to look around, not to draw.
 	const [markupTool, setMarkupTool] = React.useState<MarkupTool | null>(canEdit ? 'pen' : null);
-	const markupToolRef = React.useRef(markupTool);
-	markupToolRef.current = markupTool;
+	const [handActive, setHandActive] = React.useState(false);
+	/** What the page is doing: the Hand leaves it with no markup tool at all, so a drag just pans. */
+	const activeTool = handActive ? null : markupTool;
+	const markupToolRef = React.useRef(activeTool);
+	markupToolRef.current = activeTool;
+	/** Set once a tool (or the Hand) is picked, so the opening choice never overrides one. */
+	const toolPickedRef = React.useRef(false);
 	const spaceHeldRef = React.useRef(false);
 	const [markupDraftStore] = React.useState(createMarkupDraftStore);
 	const polyControlsRef = React.useRef<PolyControls | null>(null);
@@ -249,7 +254,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	} = useMarkupEditing({
 		markup,
 		layers: markupLayers,
-		tool: markupTool,
+		tool: activeTool,
 		canEdit,
 		clipboardSourceId: noteId,
 		pageSizesRef,
@@ -260,14 +265,17 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		t,
 	});
 
-	// Phones open zoomed in on the middle of the first page; a desktop has room for all of it at
-	// fit width. Once, when the page first has a size.
+	// Open on what's drawn (drawingOpeningView): a phone zooms to it, a desktop scrolls to it at fit
+	// width. A phone opens a drawing that has something on it with the Hand, so the first drag looks
+	// around instead of drawing; an empty one keeps the pen. Once, when the page first has a size.
 	const openedRef = React.useRef(false);
 	React.useLayoutEffect(() => {
 		if (openedRef.current || !markup.ready || fitPageWidth <= 0 || sheets.length === 0) return;
 		openedRef.current = true;
-		if (isCoarsePointer) goToView({ page: sheets[0].page, ...PHONE_OPENING_VIEW });
-	}, [fitPageWidth, goToView, isCoarsePointer, markup.ready, sheets]);
+		const view = drawingOpeningView(sheets, markup.items, isCoarsePointer);
+		if (view) goToView(view);
+		if (isCoarsePointer && canEdit && markup.items.length > 0 && !toolPickedRef.current) setHandActive(true);
+	}, [canEdit, fitPageWidth, goToView, isCoarsePointer, markup.items, markup.ready, sheets]);
 
 	const markupAuthor = React.useMemo<MarkupAuthor | null>(() => {
 		const userId = props.userId;
@@ -282,8 +290,16 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	}, [markupPrefs.stampPreset, t]);
 
 	const { add: putMarkup, addMany: putMarkups, undo: markupUndo, redo: markupRedo, addBlankPage, removeBlankPage, resizeBlankPage } = markup;
-	const selectMarkupTool = React.useCallback((tool: MarkupTool): void => setMarkupTool(tool), []);
-	const drawingTool = canEdit && markup.ready ? markupTool : null;
+	const selectMarkupTool = React.useCallback((tool: MarkupTool): void => {
+		toolPickedRef.current = true;
+		setHandActive(false);
+		setMarkupTool(tool);
+	}, []);
+	const selectHand = React.useCallback((): void => {
+		toolPickedRef.current = true;
+		setHandActive(true);
+	}, []);
+	const drawingTool = canEdit && markup.ready ? activeTool : null;
 	const { isHiddenMarkup } = markupLayers;
 	const pickableMarkupItems = React.useMemo(() => markup.items.filter((item) => !isHiddenMarkup(item)), [isHiddenMarkup, markup.items]);
 
@@ -447,9 +463,9 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 
 	// ── Render ──────────────────────────────────────────────────────────────
 
-	const styleControls = markupStyleControls({ tool: markupTool, selectedMarkup, textEdit, prefs: markupPrefs, pendingCommentColor: null });
+	const styleControls = markupStyleControls({ tool: activeTool, selectedMarkup, textEdit, prefs: markupPrefs, pendingCommentColor: null });
 	const handleMarkupStyleChange = (patch: MarkupStylePatch): void => changeMarkupStyle(patch, {
-		tool: markupTool,
+		tool: activeTool,
 		selectedMarkup,
 		putMarkup,
 		updatePrefs: updateMarkupPrefs,
@@ -496,6 +512,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			panel={measureBits.panel}
 			placement={isCoarsePointer ? 'bottom' : 'top'}
 			tool={markupTool}
+			hand={isCoarsePointer ? { active: handActive, onSelect: selectHand } : undefined}
 			tools={offeredTools}
 			hideUndoRedo
 			styleControls={styleControls}
@@ -522,7 +539,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			onRotateSelection={rotateSelectedMarkup}
 			onRestack={restackSelection}
 			hasSelection={markupTool === 'select' && selectedMarkupIds.size > 0}
-			canCopy={markupTool === 'select' && selectionHasCopyable}
+			canCopy={activeTool === 'select' && selectionHasCopyable}
 			canUndo={markup.canUndo}
 			canRedo={markup.canRedo}
 			isCoarsePointer={isCoarsePointer}

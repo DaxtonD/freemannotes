@@ -25,6 +25,7 @@ import {
 	tidyCloudPoints,
 	translateMarkup,
 	type MarkupHandle,
+	toBoxFrame,
 } from './markupGeometry';
 import type { CloudShape } from './markupPrefs';
 import type { MarkupDraftStore } from './markupStore';
@@ -85,6 +86,19 @@ const SELECT_TOLERANCE_PX = 8;
 // Fingers are bigger than cursors.
 const HANDLE_HIT_MOUSE_PX = 10;
 const HANDLE_HIT_TOUCH_PX = 20;
+/**
+ * A finger inside a selected box only grabs a handle it's right on top of. A fingertip is wide, and
+ * eight handles with a 20 px reach each cover most of a small shape: a drag meant to move it kept
+ * resizing it instead. Inside the box means move; the handles' generous reach is for the outside.
+ */
+const HANDLE_DIRECT_TOUCH_PX = 7;
+
+/** Is the point inside a box-shaped markup's own (unturned) box? False for anything without one. */
+function insideOwnBox(markup: Markup, px: number, py: number): boolean {
+	if (!('x' in markup) || !('y' in markup) || !('w' in markup) || !('h' in markup)) return false;
+	const local = toBoxFrame(markup, px, py);
+	return local.x >= markup.x && local.x <= markup.x + markup.w && local.y >= markup.y && local.y <= markup.y + markup.h;
+}
 // A press that moves less than this is a tap (select), not a drag (move).
 const DRAG_SLOP_PX = 4;
 const DOUBLE_TAP_MS = 350;
@@ -983,8 +997,11 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				startMarqueeOrPan(event, point);
 				return;
 			}
+			// A finger inside the selected box moves it (insideOwnBox), even an unfilled one whose
+			// middle wouldn't pick on its own; only a handle it lands right on resizes from in there.
+			const touchInsideSelected = Boolean(selected && event.pointerType === 'touch' && insideOwnBox(selected, point.x, point.y));
 			if (selected) {
-				const reach = (event.pointerType === 'mouse' ? HANDLE_HIT_MOUSE_PX : HANDLE_HIT_TOUCH_PX) * point.unitsPerPx;
+				const reach = (touchInsideSelected ? HANDLE_DIRECT_TOUCH_PX : event.pointerType === 'mouse' ? HANDLE_HIT_MOUSE_PX : HANDLE_HIT_TOUCH_PX) * point.unitsPerPx;
 				const handle = markupHandles(selected, point.unitsPerPx).find((candidate) => Math.hypot(candidate.x - point.x, candidate.y - point.y) <= reach);
 				if (handle) {
 					event.preventDefault();
@@ -1008,7 +1025,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 					return;
 				}
 			}
-			const target = pickMarkup(pageItems, point.x, point.y, SELECT_TOLERANCE_PX * point.unitsPerPx);
+			const target = touchInsideSelected && selected ? selected : pickMarkup(pageItems, point.x, point.y, SELECT_TOLERANCE_PX * point.unitsPerPx);
 			if (!target) {
 				latest.current.onSelectMany([]);
 				startMarqueeOrPan(event, point);

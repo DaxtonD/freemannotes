@@ -1,5 +1,7 @@
 import type * as Y from 'yjs';
-import { BLANK_PAGE_MIN, type BlankPage } from './markupSheets';
+import type { BookmarkView } from './markupBookmarks';
+import { markupsBounds } from './markupGeometry';
+import { BLANK_PAGE_MIN, type BlankPage, type Sheet } from './markupSheets';
 import { isMarkup, type Markup } from './markupTypes';
 
 // A drawing note's pages. A drawing is markup on blank pages (markupSheets.ts), kept in the note's
@@ -68,6 +70,37 @@ export function drawingPageInsert(
 	return { createdAt: (previous.createdAt + next.createdAt) / 2, alsoStore };
 }
 const NOTHING_TO_STORE: readonly BlankPage[] = [];
+
+/** An empty drawing on a phone opens on the middle of its first page, half the page across. */
+const PHONE_EMPTY_VIEW = { x: 0.5, y: 0.5, w: 0.5, h: 0.5 };
+/** Room round what's drawn when a phone opens on it, and the closest it zooms in (a third of the page). */
+const OPENING_MARGIN = 1.3;
+const OPENING_MIN_SPAN = 0.35;
+const clampTo = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
+
+/**
+ * Where a drawing opens: on what's drawn, not the blank middle of the page. The first page with
+ * anything on it, framed. A phone zooms to it (never closer than a third of the page, so a small
+ * doodle isn't blown up to fill the screen); a desktop keeps the page at fit width and scrolls to
+ * it. Nothing drawn yet: a phone opens on the middle of the first page; a desktop stays put (null).
+ */
+export function drawingOpeningView(sheets: readonly Sheet[], items: readonly Markup[], phone: boolean): BookmarkView | null {
+	for (const sheet of sheets) {
+		const bounds = markupsBounds(items.filter((item) => item.page === sheet.page && item.kind !== 'comment'));
+		if (!bounds || sheet.width <= 0 || sheet.height <= 0) continue;
+		const x = clampTo((bounds.x + bounds.w / 2) / sheet.width, 0, 1);
+		const y = clampTo((bounds.y + bounds.h / 2) / sheet.height, 0, 1);
+		if (!phone) return { page: sheet.page, x: 0.5, y, w: 1, h: OPENING_MIN_SPAN };
+		return {
+			page: sheet.page,
+			x,
+			y,
+			w: clampTo((bounds.w * OPENING_MARGIN) / sheet.width, OPENING_MIN_SPAN, 1),
+			h: clampTo((bounds.h * OPENING_MARGIN) / sheet.height, OPENING_MIN_SPAN, 1),
+		};
+	}
+	return phone && sheets[0] ? { page: sheets[0].page, ...PHONE_EMPTY_VIEW } : null;
+}
 
 /** Everything drawn in a drawing note's doc, checked like the markup store checks it. */
 export function drawingMarkups(doc: Y.Doc): Markup[] {

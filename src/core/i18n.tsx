@@ -650,6 +650,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		markupColorCustomChange: 'Change the custom color',
 		markupWidth: 'Line width',
 		markupSelect: 'Select',
+		markupHand: 'Hand (move the page)',
 		markupText: 'Text',
 		markupTextSize: 'Text size',
 		markupTextPlaceholder: 'Type a note…',

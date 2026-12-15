@@ -82,7 +82,7 @@
 	}
 }
 
-/* Pages and bookmarks, bottom right (the document viewer's pill sits bottom centre). */
+/* Pages and bookmarks, bottom right on a desktop (centred on a phone, below). */
 .pagePill {
 	position: absolute;
 	right: 12px;
@@ -99,6 +99,15 @@
 	-webkit-backdrop-filter: blur(10px);
 	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
 	white-space: nowrap;
+}
+
+/* Phones: bottom centre, the same place as on a PDF, so the pill is where your thumb expects it. */
+@media (pointer: coarse) {
+	.pagePill {
+		right: auto;
+		left: 50%;
+		transform: translateX(-50%);
+	}
 }
 
 /* Desktop: the bookmarks dropdown hangs from the top-right corner of the page area. */

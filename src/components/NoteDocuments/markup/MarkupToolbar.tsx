@@ -2,27 +2,28 @@ import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
 	faArrowPointer,
-	faListOl,
 	faCheck,
 	faCommentDots,
+	faCopy,
 	faDeleteLeft,
 	faEraser,
 	faFillDrip,
 	faFont,
+	faHand,
 	faHighlighter,
 	faLayerGroup,
+	faListOl,
+	faObjectGroup,
+	faPaste,
 	faPen,
 	faRotate,
 	faRotateLeft,
 	faRotateRight,
 	faRulerCombined,
+	faScissors,
 	faShapes,
 	faStamp,
 	faTrashCan,
-	faCopy,
-	faObjectGroup,
-	faPaste,
-	faScissors,
 } from '@fortawesome/free-solid-svg-icons';
 import { cloudPath, rectCloudPoints } from './markupGeometry';
 import type { CloudShape } from './markupPrefs';
@@ -279,6 +280,11 @@ type MarkupToolbarProps = {
 	isCoarsePointer: boolean;
 	t: (key: string) => string;
 	onToolChange: (tool: MarkupTool) => void;
+	/**
+	 * Drawings on a phone: the Hand, which only moves the page. While it's on, no tool is pressed and
+	 * a one-finger drag pans instead of selecting or drawing. Left out (desktop, PDF markup): no Hand.
+	 */
+	hand?: { active: boolean; onSelect: () => void };
 	onStyleChange: (patch: MarkupStylePatch) => void;
 	onCloudShapeChange: (shape: CloudShape) => void;
 	/**
@@ -369,9 +375,9 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 		<button
 			key={entry.tool}
 			type="button"
-			className={`${styles.tool}${active ? ` ${styles.toolActive}` : ''}`}
+			className={`${styles.tool}${active && !props.hand?.active ? ` ${styles.toolActive}` : ''}`}
 			onClick={() => props.onToolChange(entry.tool)}
-			aria-pressed={active}
+			aria-pressed={active && !props.hand?.active}
 			aria-label={t(entry.labelKey)}
 			title={label(entry.labelKey, entry.shortcut)}
 		>
@@ -727,6 +733,18 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 	const mainRow = (
 		<div className={`${styles.bar}${bottom ? ` ${styles.barBottom}` : ''}`}>
 			<div className={styles.group}>
+				{props.hand ? (
+					<button
+						type="button"
+						className={`${styles.tool}${props.hand.active ? ` ${styles.toolActive}` : ''}`}
+						aria-pressed={props.hand.active}
+						onClick={props.hand.onSelect}
+						aria-label={t('documents.markupHand')}
+						title={t('documents.markupHand')}
+					>
+						<FontAwesomeIcon icon={faHand} />
+					</button>
+				) : null}
 				{isCoarsePointer
 					? shownGroups.map((group) => {
 						const shown = group.tools.includes(tool) ? tool : lastInGroupRef.current[group.id] ?? group.tools[0];
