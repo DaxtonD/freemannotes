@@ -19,7 +19,7 @@ import type { PdfMarkup } from './markupStore';
 import { createMarkupId, type Markup } from './markupTypes';
 import { isMarkupColor } from './markupCustomColor';
 import { useMarkupLayerView } from './useMarkupLayerView';
-import { hiddenLayerIdsOf } from './hiddenLayerNotices';
+import { fadedLayerIdsOf, hiddenLayerIdsOf } from './hiddenLayerNotices';
 
 // Everything the PDF viewer needs to know about layers, in one place so PdfViewer.tsx only wires it
 // up: the shared layers from the markup doc, your own view of them (useMarkupLayerView), what that
@@ -52,6 +52,8 @@ export type MarkupLayersController = {
 	hiddenWithMarkup: number;
 	/** Layers off the page, empty or not (solo counts). Its size is the tool bar chip's hidden count. */
 	hiddenLayerIds: ReadonlySet<string>;
+	/** Layers on the page but faded to FADED_NOTICE_OPACITY or less: a collaborator's work there is easy to miss. */
+	fadedLayerIds: ReadonlySet<string>;
 	/** Is this markup on a layer that's off the page? Comments never are. */
 	isHiddenMarkup: (item: Markup) => boolean;
 	nameOf: (layerId: string) => string;
@@ -132,6 +134,10 @@ export function useMarkupLayers(args: {
 
 	const hiddenWithMarkup = layers.reduce((total, layer) => total + (!visibleLayerIds.has(layer.id) && (counts.get(layer.id) ?? 0) > 0 ? 1 : 0), 0);
 	const hiddenLayerIds = React.useMemo<ReadonlySet<string>>(() => hiddenLayerIdsOf(layers, visibleLayerIds), [layers, visibleLayerIds]);
+	// Off `paint`, which only changes when a fade does: an opacity drag doesn't rebuild this per step
+	// unless a layer crosses the line.
+	const fadedKey = Array.from(fadedLayerIdsOf(layers, visibleLayerIds, paint.opacity)).join('\n');
+	const fadedLayerIds = React.useMemo<ReadonlySet<string>>(() => new Set(fadedKey ? fadedKey.split('\n') : []), [fadedKey]);
 	const isHiddenMarkup = React.useCallback(
 		(item: Markup): boolean => item.kind !== 'comment' && !visibleLayerIds.has(layerOf(item, knownLayerIds)),
 		[knownLayerIds, visibleLayerIds],
@@ -275,6 +281,7 @@ export function useMarkupLayers(args: {
 		counts,
 		hiddenWithMarkup,
 		hiddenLayerIds,
+		fadedLayerIds,
 		isHiddenMarkup,
 		nameOf,
 		activate,

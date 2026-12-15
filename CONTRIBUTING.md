@@ -1462,8 +1462,14 @@ than dropping the markup, with the one exception noted under rotation.
     stroke on a layer that came in with the same update finds its layer instead of reading as base.
     "Hidden" is this device's last render (`hiddenLayerIds`), so a layer it hasn't rendered yet
     is never hidden (new layers come in showing).
-  - Once per layer per visit (`visitKey`), oldest first, and never auto-unhides. `show` goes
-    through `useMarkupLayers.show`, which ends solo like any eye. The tool bar's layer chip gets
+  - **Faded counts too:** a layer on the page at `FADED_NOTICE_OPACITY` (0.3) or less is in
+    `fadedLayerIds` and gets a `reason: 'faded'` notice ("which you've faded to 20%", button
+    "<layer> to full"). Hidden wins when a layer is both. The chip counts hidden layers only. The
+    banner's button sets the fade to 1 whenever the layer is at or below the line, so showing a
+    hidden-and-faint layer doesn't leave it a ghost.
+  - Once per layer per visit (`visitKey`, one set for both reasons), oldest first, and never
+    changes a layer by itself. `show` goes through `useMarkupLayers.show`, which ends solo like
+    any eye. The tool bar's layer chip gets
     `hiddenCount` and `pulse` (the head notice's `seq`). If the chip is outside its scrolling
     options row when a pulse arrives, the row's edge on that side pulses instead
     (`data-layer-edge-pulse`). Testing the live path needs two people, or a Node y-websocket client

@@ -1,12 +1,13 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faEyeSlash } from '@fortawesome/free-solid-svg-icons';
+import { faCircleHalfStroke, faEyeSlash } from '@fortawesome/free-solid-svg-icons';
 import type { HiddenLayerNoticeView } from './useHiddenLayerNotices';
 import styles from './HiddenLayers.module.css';
 
 // "Dean is drawing on Base, which you've hidden. [Show Base] [Dismiss]" over the page, when a
-// collaborator's work lands on a layer you've taken off it (useHiddenLayerNotices). It pulses as it
-// arrives, and so does the tool bar's layer chip. It never unhides anything by itself.
+// collaborator's work lands on a layer you've taken off it (useHiddenLayerNotices), or "...which
+// you've faded to 20%. [Base to full]" for one faded past FADED_NOTICE_OPACITY. It pulses as it
+// arrives, and so does the tool bar's layer chip. It never changes a layer by itself.
 
 type Translate = (key: string) => string;
 
@@ -19,8 +20,12 @@ export function HiddenLayerBanner(props: {
 	top?: number;
 }): React.JSX.Element {
 	const { notice, t } = props;
+	const faded = notice.reason === 'faded';
 	const who = notice.who ?? t('documents.markupHiddenLayerSomeone');
-	const template = t(notice.live ? 'documents.markupHiddenLayerLive' : 'documents.markupHiddenLayerAway');
+	const template = t(faded
+		? (notice.live ? 'documents.markupFadedLayerLive' : 'documents.markupFadedLayerAway')
+		: (notice.live ? 'documents.markupHiddenLayerLive' : 'documents.markupHiddenLayerAway'))
+		.replace('{percent}', String(notice.opacityPercent));
 	// The layer's name goes in as an element (its colour dot and bold name), so split round it.
 	const [before, after = ''] = template.split('{layer}');
 	const layerName = (
@@ -33,7 +38,7 @@ export function HiddenLayerBanner(props: {
 			<span className={styles.layerNameText}>{notice.layerName}</span>
 		</span>
 	);
-	const showLabel = t('documents.markupHiddenLayerShow').replace('{layer}', notice.layerName);
+	const showLabel = t(faded ? 'documents.markupFadedLayerFull' : 'documents.markupHiddenLayerShow').replace('{layer}', notice.layerName);
 
 	return (
 		<div
@@ -47,7 +52,7 @@ export function HiddenLayerBanner(props: {
 		>
 			<span className={styles.ring} aria-hidden="true" />
 			<p className={styles.message}>
-				<FontAwesomeIcon icon={faEyeSlash} className={styles.messageIcon} />
+				<FontAwesomeIcon icon={faded ? faCircleHalfStroke : faEyeSlash} className={styles.messageIcon} />
 				<span>
 					{before.replace('{name}', who)}
 					{layerName}

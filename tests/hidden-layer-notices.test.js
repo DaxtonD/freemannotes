@@ -12,6 +12,8 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const Y = require('yjs');
 const {
+	FADED_NOTICE_OPACITY,
+	fadedLayerIdsOf,
 	hiddenLayerIdsOf,
 	hiddenLayerNotices,
 	markupEditor,
@@ -35,11 +37,12 @@ const ink = (id, extra = {}) => ({
 
 const known = new Set(['base', 'lighting', 'power']);
 
-function notices(changes, { hidden = ['base'], notified = [], userId = ME, knownIds = known } = {}) {
+function notices(changes, { hidden = ['base'], faded = [], notified = [], userId = ME, knownIds = known } = {}) {
 	return hiddenLayerNotices({
 		changes,
 		knownLayerIds: knownIds,
 		hiddenLayerIds: new Set(hidden),
+		fadedLayerIds: new Set(faded),
 		userId,
 		alreadyNotified: new Set(notified),
 	});
@@ -48,7 +51,7 @@ function notices(changes, { hidden = ['base'], notified = [], userId = ME, known
 describe('hidden-layer notices', () => {
 	it('names the collaborator drawing on a layer you have hidden', () => {
 		const result = notices([{ markup: ink('a', { editedBy: DEAN }), live: true }]);
-		assert.deepEqual(result, [{ layerId: 'base', who: 'Dean', live: true }]);
+		assert.deepEqual(result, [{ layerId: 'base', reason: 'hidden', who: 'Dean', live: true }]);
 	});
 
 	it('says nothing about a layer that is showing', () => {
@@ -69,7 +72,7 @@ describe('hidden-layer notices', () => {
 			{ markup: ink('b', { editedBy: DEAN }), live: false },
 			{ markup: ink('c', { editedBy: { id: 'u-sam', name: 'Sam' } }), live: true },
 		]);
-		assert.deepEqual(result, [{ layerId: 'base', who: 'Dean', live: true }]);
+		assert.deepEqual(result, [{ layerId: 'base', reason: 'hidden', who: 'Dean', live: true }]);
 	});
 
 	it('gives one notice per hidden layer', () => {
@@ -91,23 +94,44 @@ describe('hidden-layer notices', () => {
 
 	it('a layer id the doc does not know reads as base, the way the page draws it', () => {
 		const result = notices([{ markup: ink('a', { layerId: 'gone', editedBy: DEAN }), live: true }]);
-		assert.deepEqual(result, [{ layerId: 'base', who: 'Dean', live: true }]);
+		assert.deepEqual(result, [{ layerId: 'base', reason: 'hidden', who: 'Dean', live: true }]);
 	});
 
 	it('work from an app that does not stamp a name is "someone" (who: null)', () => {
-		assert.deepEqual(notices([{ markup: ink('a'), live: true }]), [{ layerId: 'base', who: null, live: true }]);
-		assert.deepEqual(notices([{ markup: ink('a', { editedBy: { id: 'u-x', name: '   ' } }), live: true }]), [{ layerId: 'base', who: null, live: true }]);
+		assert.deepEqual(notices([{ markup: ink('a'), live: true }]), [{ layerId: 'base', reason: 'hidden', who: null, live: true }]);
+		assert.deepEqual(notices([{ markup: ink('a', { editedBy: { id: 'u-x', name: '   ' } }), live: true }]), [{ layerId: 'base', reason: 'hidden', who: null, live: true }]);
 	});
 
 	it('a mangled stamp never throws and never names anyone', () => {
 		assert.equal(markupEditor(ink('a', { editedBy: 'Dean' })), null);
 		assert.equal(markupEditor(ink('a', { editedBy: { name: 'Dean' } })), null);
 		assert.deepEqual(markupEditor(ink('a', { editedBy: { id: 'u-x', name: 42 } })), { id: 'u-x', name: '' });
-		assert.deepEqual(notices([{ markup: ink('a', { editedBy: { id: 'u-x', name: 42 } }), live: true }]), [{ layerId: 'base', who: null, live: true }]);
+		assert.deepEqual(notices([{ markup: ink('a', { editedBy: { id: 'u-x', name: 42 } }), live: true }]), [{ layerId: 'base', reason: 'hidden', who: null, live: true }]);
 	});
 
 	it('with no signed-in user, everyone is somebody else', () => {
 		assert.equal(notices([{ markup: ink('a', { editedBy: { id: ME, name: 'Me' } }), live: true }], { userId: null }).length, 1);
+	});
+
+	it('a layer faded to 30% or less gets a "faded" notice; fainter than that is easy to miss', () => {
+		const result = notices([{ markup: ink('a', { layerId: 'lighting', editedBy: DEAN }), live: true }], { faded: ['lighting'] });
+		assert.deepEqual(result, [{ layerId: 'lighting', reason: 'faded', who: 'Dean', live: true }]);
+	});
+
+	it('hidden wins over faded, and faded shares the once-per-layer rule', () => {
+		const both = notices([{ markup: ink('a', { editedBy: DEAN }), live: true }], { hidden: ['base'], faded: ['base'] });
+		assert.equal(both[0].reason, 'hidden');
+		assert.deepEqual(notices([{ markup: ink('a', { layerId: 'lighting', editedBy: DEAN }), live: true }], { faded: ['lighting'], notified: ['lighting'] }), []);
+	});
+
+	it('which layers are faded past the line: 30% counts, 35% does not, hidden ones are left out', () => {
+		assert.equal(FADED_NOTICE_OPACITY, 0.3);
+		const layers = [{ id: 'base' }, { id: 'lighting' }, { id: 'power' }, { id: 'plumbing' }];
+		const visible = new Set(['base', 'lighting', 'power']);
+		const opacity = new Map([['base', 1], ['lighting', 30 / 100], ['power', 0.35], ['plumbing', 0.1]]);
+		assert.deepEqual([...fadedLayerIdsOf(layers, visible, opacity)], ['lighting']);
+		// A layer with no fade recorded is at full strength.
+		assert.equal(fadedLayerIdsOf([{ id: 'base' }], new Set(['base']), new Map()).size, 0);
 	});
 
 	it('counts what is off the page', () => {

@@ -23,8 +23,19 @@ export type RemoteMarkupChange = {
 	live: boolean;
 };
 
+/**
+ * A layer faded this far or further is treated like a hidden one for notices. Fading is how you
+ * trace over a plan, so most fades should stay quiet; at 30% a thin line or a highlight (already
+ * see-through) is easy to miss. His pick, 2026-12-15. It's a perception call, not a timing one.
+ */
+export const FADED_NOTICE_OPACITY = 0.3;
+
+export type HiddenLayerNoticeReason = 'hidden' | 'faded';
+
 export type HiddenLayerNotice = {
 	layerId: string;
+	/** Off the page, or on it but faded to FADED_NOTICE_OPACITY or less. */
+	reason: HiddenLayerNoticeReason;
 	/** Who drew, as stamped on the markup. Null when it wasn't (an older app saved it, or no name was known). */
 	who: string | null;
 	live: boolean;
@@ -58,12 +69,15 @@ export function remoteMarkupChanges(event: Y.YMapEvent<unknown>, items: Y.Map<un
  * Two sets of layers on purpose. `knownLayerIds` is read from the doc as the change lands, so a
  * stroke on a layer that arrived in the same update finds its layer rather than reading as base.
  * `hiddenLayerIds` is what this device has off the page, from the last render: a layer it hasn't
- * rendered yet isn't in it, and so is never "hidden" (new layers come in showing).
+ * rendered yet isn't in it, and so is never "hidden" (new layers come in showing). The same goes
+ * for `fadedLayerIds` (on the page, faded to FADED_NOTICE_OPACITY or less). A layer is in one or
+ * the other, never both (fadedLayerIdsOf leaves hidden layers out), but hidden is checked first.
  */
 export function hiddenLayerNotices(args: {
 	changes: readonly RemoteMarkupChange[];
 	knownLayerIds: ReadonlySet<string>;
 	hiddenLayerIds: ReadonlySet<string>;
+	fadedLayerIds?: ReadonlySet<string>;
 	userId: string | null;
 	alreadyNotified: ReadonlySet<string>;
 }): HiddenLayerNotice[] {
@@ -73,13 +87,24 @@ export function hiddenLayerNotices(args: {
 		const editor = markupEditor(markup);
 		if (args.userId && editor?.id === args.userId) continue;
 		const layerId = layerOf(markup, args.knownLayerIds);
-		if (!args.hiddenLayerIds.has(layerId) || args.alreadyNotified.has(layerId)) continue;
+		const reason: HiddenLayerNoticeReason | null = args.hiddenLayerIds.has(layerId) ? 'hidden' : args.fadedLayerIds?.has(layerId) ? 'faded' : null;
+		if (!reason || args.alreadyNotified.has(layerId)) continue;
 		const who = editor?.name.trim() || null;
 		const existing = notices.get(layerId);
 		// A name beats no name, and "drawing right now" beats "drew while you were away".
-		notices.set(layerId, existing ? { layerId, who: existing.who ?? who, live: existing.live || live } : { layerId, who, live });
+		notices.set(layerId, existing ? { layerId, reason, who: existing.who ?? who, live: existing.live || live } : { layerId, reason, who, live });
 	}
 	return Array.from(notices.values());
+}
+
+/**
+ * Layers on the page but faded to FADED_NOTICE_OPACITY or less. Hidden ones aren't in it: they
+ * already get the hidden notice. A small epsilon, because 30 on the slider is 30 / 100.
+ */
+export function fadedLayerIdsOf(layers: readonly { id: string }[], visibleLayerIds: ReadonlySet<string>, opacity: ReadonlyMap<string, number>): Set<string> {
+	return new Set(layers
+		.filter((layer) => visibleLayerIds.has(layer.id) && (opacity.get(layer.id) ?? 1) <= FADED_NOTICE_OPACITY + 1e-9)
+		.map((layer) => layer.id));
 }
 
 /** Layers off the page right now. Its size is what the tool bar's layer chip counts. */
