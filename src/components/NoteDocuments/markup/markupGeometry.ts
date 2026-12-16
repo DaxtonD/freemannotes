@@ -619,21 +619,63 @@ export function turnedBox(markup: Markup): { box: MarkupBounds; rotation: number
  */
 export function pickMarkup(items: readonly Markup[], px: number, py: number, tolerance: number): Markup | null {
 	for (let index = items.length - 1; index >= 0; index -= 1) {
-		if (hitTestMarkup(items[index], px, py, tolerance)) return items[index];
-	}
-	for (let index = items.length - 1; index >= 0; index -= 1) {
 		const item = items[index];
-		if (item.kind === 'rect' && markupBoxShape(item)) {
-			if (insideShape(item, px, py)) return item;
-		} else if (item.kind === 'rect' || item.kind === 'ellipse') {
-			const local = toBoxFrame(item, px, py);
-			if (insideBox(item, local.x, local.y, 0)) return item;
-		}
-		if (item.kind === 'ink' && isPolygon(item) && pointInPolygon(item.points, px, py)) return item;
-		if (item.kind === 'cloud' && pointInPolygon(item.points, px, py)) return item;
-		if (item.kind === 'measure' && item.mode === 'area' && pointInPolygon(item.points, px, py)) return item;
+		if (!hitTestMarkup(item, px, py, tolerance)) continue;
+		// A filled shape is hit anywhere inside it. A smaller shape drawn over it, whose middle
+		// you're in, is still what you were reaching for (its own edge would have been hit first).
+		const area = markupFill(item) ? enclosedAreaAt(item, px, py) : null;
+		return area === null ? item : innermostAt(items, index + 1, px, py, area) ?? item;
 	}
-	return null;
+	// Nothing hit directly: the inside of an open shape. The smallest one you're in wins, so a small
+	// box inside a big one picks the small one whichever was drawn first (his report: with the big
+	// one picked, the small one inside it couldn't be).
+	return innermostAt(items, 0, px, py, Infinity);
+}
+
+/**
+ * How much page an enclosing shape covers (box, ellipse, triangle, diamond, polygon, cloud,
+ * measured area), when (px, py) is inside it. Null when it isn't, or the markup encloses nothing.
+ * Rails don't: between them is the ladder's rungs.
+ */
+function enclosedAreaAt(item: Markup, px: number, py: number): number | null {
+	switch (item.kind) {
+		case 'rect':
+			if (isRailsMarkup(item) || !insideShape(item, px, py)) return null;
+			return item.w * item.h * (markupBoxShape(item) ? 0.5 : 1);
+		case 'ellipse': {
+			// The ellipse's box, not the ellipse: grabbing near a corner of a round shape still works.
+			const local = toBoxFrame(item, px, py);
+			return insideBox(item, local.x, local.y, 0) ? item.w * item.h * (Math.PI / 4) : null;
+		}
+		case 'ink':
+			return isPolygon(item) && pointInPolygon(item.points, px, py) ? Math.abs(signedArea(item.points)) : null;
+		case 'cloud':
+			return pointInPolygon(item.points, px, py) ? Math.abs(signedArea(item.points)) : null;
+		case 'measure':
+			return item.mode === 'area' && pointInPolygon(item.points, px, py) ? Math.abs(signedArea(item.points)) : null;
+		default:
+			return null;
+	}
+}
+
+/**
+ * Going down from the top of `items` to index `from`, the smallest enclosing shape (px, py) is
+ * inside, if it's smaller than `than`. A filled one hides everything under it, so the look stops there.
+ */
+function innermostAt(items: readonly Markup[], from: number, px: number, py: number, than: number): Markup | null {
+	let best: Markup | null = null;
+	let bestArea = than;
+	for (let index = items.length - 1; index >= from; index -= 1) {
+		const item = items[index];
+		const area = enclosedAreaAt(item, px, py);
+		if (area === null) continue;
+		if (area < bestArea) {
+			best = item;
+			bestArea = area;
+		}
+		if (markupFill(item)) break;
+	}
+	return best;
 }
 
 /** Is (px, py) inside this shape (box, ellipse, triangle, diamond, polygon), turned or not? Edges count as inside. */

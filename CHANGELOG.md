@@ -39,6 +39,7 @@ Drawings only (a paint bucket on someone else's print isn't a thing anyone needs
 
 ### Fixed
 
+- **A small shape inside a big one couldn't be picked while the big one was.** A finger inside the picked shape's box always grabbed the big shape, so the small one inside it was out of reach until you tapped somewhere outside to let go. Zoom in on a big picked shape and its box is the whole screen, so nothing else could be picked at all, which is why pinching looked like it broke selection. Now whatever smaller thing is under your finger gets picked, and a drag in the big one's empty middle still moves it. On desktop, clicking inside nested open shapes picks the innermost one, whichever was drawn first. PDF markup gets this too.
 - **On a phone, dragging a selected shape resized it instead of moving it.** Each of a selected shape's eight handles caught a finger from 20 px away, which on a small box is most of the box, so a drag meant to move it grabbed a corner instead. A finger that lands inside the shape now moves it (even an unfilled box, from anywhere in its middle), and resizing starts from a handle's reach outside the shape or right on top of it. PDF markup on a phone gets this too.
 - **A drawing opened on the blank middle of its page.** It opens on what's drawn now: a phone zooms to it, never closer than a third of the page, and a desktop scrolls to it at full width. An empty drawing still opens on the middle of the page.
 - **The page pill sat bottom right in drawings on a phone** and bottom centre on a PDF. It's bottom centre in both now.

@@ -107,6 +107,7 @@ function insideOwnBox(markup: Markup, px: number, py: number): boolean {
 	const local = toBoxFrame(markup, px, py);
 	return local.x >= markup.x && local.x <= markup.x + markup.w && local.y >= markup.y && local.y <= markup.y + markup.h;
 }
+const boundsArea = (bounds: { w: number; h: number }): number => bounds.w * bounds.h;
 // A press that moves less than this is a tap (select), not a drag (move).
 const DRAG_SLOP_PX = 4;
 const DOUBLE_TAP_MS = 350;
@@ -1049,6 +1050,13 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			// A finger inside the selected box moves it (insideOwnBox), even an unfilled one whose
 			// middle wouldn't pick on its own; only a handle it lands right on resizes from in there.
 			const touchInsideSelected = Boolean(selected && event.pointerType === 'touch' && insideOwnBox(selected, point.x, point.y));
+			const picked = pickMarkup(pageItems, point.x, point.y, SELECT_TOLERANCE_PX * point.unitsPerPx);
+			// ...unless something smaller is under the finger: a box drawn inside the selected one is
+			// picked, not dragged past (his report). Zoomed in on a big selected box, its box is the
+			// whole screen, so without this nothing else on screen could be picked at all. A long line
+			// crossing a small selected symbol is bigger, so the symbol still moves.
+			const smallerUnderFinger = Boolean(touchInsideSelected && selected && picked && picked.id !== selected.id
+				&& boundsArea(markupBounds(picked)) < boundsArea(markupBounds(selected)));
 			if (selected) {
 				const reach = (touchInsideSelected ? HANDLE_DIRECT_TOUCH_PX : event.pointerType === 'mouse' ? HANDLE_HIT_MOUSE_PX : HANDLE_HIT_TOUCH_PX) * point.unitsPerPx;
 				const handle = markupHandles(selected, point.unitsPerPx).find((candidate) => Math.hypot(candidate.x - point.x, candidate.y - point.y) <= reach);
@@ -1074,7 +1082,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 					return;
 				}
 			}
-			const target = touchInsideSelected && selected ? selected : pickMarkup(pageItems, point.x, point.y, SELECT_TOLERANCE_PX * point.unitsPerPx);
+			const target = touchInsideSelected && selected && !smallerUnderFinger ? selected : picked;
 			if (!target) {
 				latest.current.onSelectMany([]);
 				startMarqueeOrPan(event, point);
