@@ -66,8 +66,9 @@ export function markupStyleControls(args: {
 		styleControls = { family: 'text', color: typing?.color ?? markupPrefs.textColor, size: typing?.fontSize ?? markupPrefs.textSize };
 	} else if (markupTool === 'comment') {
 		styleControls = { family: 'colors', color: args.pendingCommentColor ?? markupPrefs.commentColor, size: 0 };
-	} else if (markupTool === 'symbol') {
-		// Symbols are placed in the pen colour.
+	} else if (markupTool === 'symbol' || markupTool === 'wire') {
+		// Symbols are placed in the pen colour. So are wires, whose weight matches the symbols they're
+		// on (wires.ts wireWidthFor), so there's no width to pick until one is selected.
 		styleControls = { family: 'colors', color: markupPrefs.penColor, size: 0 };
 	} else if (markupTool === 'bucket') {
 		// The bucket has no ink of its own: just the Fill row.

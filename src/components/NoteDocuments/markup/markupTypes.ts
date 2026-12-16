@@ -30,6 +30,8 @@ export type MarkupTool =
 	| 'count'
 	/** Drawings only: tap a box or ellipse to fill it, or empty page to colour the page. */
 	| 'bucket'
+	/** Drag from a symbol's terminal to another, or onto a wire to tee off it (wires.ts). */
+	| 'wire'
 	| 'text';
 
 type MarkupBase = {
@@ -89,6 +91,34 @@ export type InkMarkup = MarkupBase & {
 	closed?: boolean;
 	/** A polygon's fill (#rrggbb), like a box's. Read it through markupFill. */
 	fill?: string;
+	/**
+	 * A wire (wires.ts): always `straight`, so an app from before wires draws it as a polyline.
+	 * Not checked by isMarkup; read it through wireInfo(), and a mangled one is plain straight ink.
+	 */
+	wire?: WireInfo;
+};
+
+/**
+ * What a wire's end is attached to: a symbol's terminal (its index in symbolTerminals), or a point
+ * a fraction of the way along another wire (a tee). The ids stay when the thing they name is
+ * deleted, so Undo of the delete reconnects the wire by itself; until then that end is loose.
+ */
+export type WireAnchor = { id: string; terminal: number } | { id: string; along: number };
+
+/** How a wire end is drawn: a junction dot where it tees onto a wire, a hollow ring where it lost its symbol. */
+export type WireEndMark = 'tee' | 'loose';
+
+export type WireInfo = {
+	from?: WireAnchor;
+	to?: WireAnchor;
+	/** 'h' or 'v': square, its first run going that way, one bend. 'straight': point to point. */
+	route: 'h' | 'v' | 'straight';
+	/**
+	 * Kept by the markup store in the same change that causes them (wires.ts followWires), so the
+	 * page, the card thumbnail and the PDF export draw the ends without looking anything up.
+	 */
+	fromEnd?: WireEndMark;
+	toEnd?: WireEndMark;
 };
 
 /** Lines, arrows, and move markers (a dashed arrow from where a thing is to where it goes). */

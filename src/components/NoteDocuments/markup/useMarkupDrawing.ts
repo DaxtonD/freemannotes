@@ -31,6 +31,7 @@ import type { CloudShape } from './markupPrefs';
 import type { MarkupDraftStore } from './markupStore';
 import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSymbols';
 import { newSymbolLabel } from './symbolLabels';
+import { dragWireEnd, isWire, routeForDrag, snapWireEnd, wireRoutePoints, wireWidthFor, type WireSnap } from './wires';
 import {
 	compareMarkupStack,
 	createMarkupId,
@@ -54,6 +55,7 @@ import {
 	type SymbolMarkup,
 	type TextMarkup,
 	type TypedMarkup,
+	type WireInfo,
 } from './markupTypes';
 
 // Turning pointer input into markup, without breaking the viewer's own navigation:
@@ -92,6 +94,9 @@ const HANDLE_HIT_TOUCH_PX = 20;
  * resizing it instead. Inside the box means move; the handles' generous reach is for the outside.
  */
 const HANDLE_DIRECT_TOUCH_PX = 7;
+/** How close (screen pixels) a wire end has to come to a terminal, or a wire's middle, to attach. A fingertip gets more. */
+const WIRE_REACH_MOUSE_PX = 12;
+const WIRE_REACH_TOUCH_PX = 24;
 
 /** Is the point inside a box-shaped markup's own (unturned) box? False for anything without one. */
 function insideOwnBox(markup: Markup, px: number, py: number): boolean {
@@ -175,6 +180,12 @@ type Stroke = {
 	erased: Set<string>;
 	/** Set when the symbol tool is dragging out a strut run, sized when the press started. */
 	strut?: { symbol: string; thickness: number; width: number; tapLength: number };
+	/**
+	 * The Wire tool: where the press landed (snapped onto a terminal or a wire, else free), what it
+	 * can attach to (the visible layers' markup on this page, as it was when the press started), and
+	 * how far a terminal or wire reaches out to catch an end.
+	 */
+	wire?: { start: WireSnap; items: readonly Markup[]; reach: number; straight: boolean };
 };
 
 type PageTarget = { host: HTMLElement; page: number; size: PageSize };
@@ -258,6 +269,8 @@ type UseMarkupDrawingOptions = {
 	style: { color: string; width: number; fill?: string | null; dash?: LineStyle | null; rounded?: boolean };
 	/** The Shapes tool's choice: triangle and diamond are dragged out, polygon and polyline go down a tap per point. */
 	shapeKind?: ShapeKind;
+	/** The Wire tool: straight from end to end instead of square (one bend). */
+	wireStraight?: boolean;
 	textStyle: { color: string; fontSize: number };
 	cloudShape: CloudShape;
 	stamp: MarkupStampChoice;
@@ -420,6 +433,19 @@ function buildMarkup(stroke: Stroke, id: string, final: boolean, author: MarkupA
 		case 'symbol':
 			if (stroke.strut) return buildStrut(stroke, stroke.strut, base, final);
 			return { ...base, kind: 'ink', points: stroke.points.slice() };
+		case 'wire': {
+			if (!stroke.wire) return { ...base, kind: 'ink', points: stroke.points.slice() };
+			const { start, items, reach, straight } = stroke.wire;
+			const end = snapWireEnd(items, stroke.page, stroke.lastX, stroke.lastY, reach);
+			const route = routeForDrag(straight, end.x - start.x, end.y - start.y);
+			const info: WireInfo = { route };
+			if (start.anchor) info.from = start.anchor;
+			if (end.anchor) info.to = end.anchor;
+			if (start.kind === 'tee') info.fromEnd = 'tee';
+			if (end.kind === 'tee') info.toEnd = 'tee';
+			const width = wireWidthFor([start, end], items) ?? base.width;
+			return { ...base, width, kind: 'ink', straight: true, points: wireRoutePoints(start, end, route), wire: info };
+		}
 		default:
 			// The highlighter is always solid (its style is its transparency).
 			return { ...base, kind: 'ink', points: stroke.points.slice(), highlighter: stroke.tool === 'highlighter', ...(stroke.tool === 'pen' ? dash : {}) };
@@ -467,6 +493,8 @@ function isWorthKeeping(markup: Markup, unitsPerPx: number): boolean {
 		case 'measure':
 			return markup.points.length >= 4 && Math.hypot(markup.points[2] - markup.points[0], markup.points[3] - markup.points[1]) >= minimum;
 		case 'ink':
+			// A wire that goes nowhere is a slip (a tap on a terminal), not a wire.
+			if (markup.wire) return Math.hypot(markup.points[markup.points.length - 2] - markup.points[0], markup.points[markup.points.length - 1] - markup.points[1]) >= minimum;
 			// Even a single tap with the pen is a deliberate dot.
 			return markup.points.length >= 2;
 		default:
@@ -1173,6 +1201,16 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			event.preventDefault();
 			scroller.setPointerCapture(event.pointerId);
 			const { style, textStyle } = latest.current;
+			// A wire starts on the terminal or wire under the press (snapped), or right where it landed.
+			// What it can attach to is everything you can see on this page, every visible layer: a wire
+			// on a "Wiring" layer still joins symbols on a "Devices" layer.
+			const wire = tool === 'wire'
+				? (() => {
+					const items = latest.current.pickableItems.filter((item) => item.page === point.page);
+					const reach = (event.pointerType === 'mouse' ? WIRE_REACH_MOUSE_PX : WIRE_REACH_TOUCH_PX) * point.unitsPerPx;
+					return { start: snapWireEnd(items, point.page, point.x, point.y, reach), items, reach, straight: latest.current.wireStraight === true };
+				})()
+				: undefined;
 			stroke = {
 				pointerId: event.pointerId,
 				tool,
@@ -1187,8 +1225,8 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				shapeKind: latest.current.shapeKind ?? 'triangle',
 				fontSize: textStyle.fontSize,
 				cloudShape: latest.current.cloudShape,
-				startX: point.x,
-				startY: point.y,
+				startX: wire ? wire.start.x : point.x,
+				startY: wire ? wire.start.y : point.y,
 				lastX: point.x,
 				lastY: point.y,
 				points: [point.x, point.y],
@@ -1196,6 +1234,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				shift: event.shiftKey,
 				erased: new Set(),
 				strut,
+				wire,
 			};
 			if (tool === 'eraser') eraseAlong(point.x, point.y, point.x, point.y);
 			else scheduleDraft();
@@ -1298,6 +1337,12 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 						edit.preview = edit.original.kind === 'callout'
 							? moveCalloutBox(edit.original, moved.dx, moved.dy)
 							: translateMarkup(edit.original, moved.dx, moved.dy);
+					} else if (isWire(edit.original) && (edit.handle === 'start' || edit.handle === 'end')) {
+						// A wire's end attaches to the terminal or wire it's dropped near, or lets go on empty page.
+						const wirePage = edit.original.page;
+						const items = latest.current.pickableItems.filter((item) => item.page === wirePage);
+						const reach = (event.pointerType === 'mouse' ? WIRE_REACH_MOUSE_PX : WIRE_REACH_TOUCH_PX) * edit.unitsPerPx;
+						edit.preview = dragWireEnd(edit.original, edit.handle, point.x, point.y, items, reach);
 					} else {
 						edit.preview = resizeMarkup(edit.original, edit.handle, point.x, point.y, event.shiftKey);
 					}
@@ -1430,7 +1475,8 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			}
 			const markup = buildMarkup(finished, createMarkupId(), true, latest.current.author);
 			if (!isWorthKeeping(markup, finished.unitsPerPx)) return;
-			if (markup.kind === 'ink') markup.points = simplifyPoints(markup.points, INK_SIMPLIFY_PX * finished.unitsPerPx);
+			// A wire's corners are exact: simplifying could only knock them off square.
+			if (markup.kind === 'ink' && !markup.wire) markup.points = simplifyPoints(markup.points, INK_SIMPLIFY_PX * finished.unitsPerPx);
 			latest.current.onCommit(markup);
 		};
 

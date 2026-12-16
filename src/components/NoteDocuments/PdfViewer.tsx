@@ -1168,6 +1168,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		textStyle: { color: markupPrefs.textColor, fontSize: markupPrefs.textSize },
 		cloudShape: markupPrefs.cloudShape,
 		shapeKind: markupPrefs.shapeKind,
+		wireStraight: markupPrefs.wireStraight,
 		stamp: stampChoice,
 		symbolId: markupPrefs.symbolId,
 		pageScales: markup.pageScales,
@@ -1817,6 +1818,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			cloudShape={markupPrefs.cloudShape}
 			stampPreset={markupPrefs.stampPreset}
 			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
+			wires={{ straight: markupPrefs.wireStraight, onStraightChange: (wireStraight) => updateMarkupPrefs({ wireStraight }) }}
 			shapes={{
 				kind: markupPrefs.shapeKind,
 				onKindChange: (shapeKind) => updateMarkupPrefs({ shapeKind }),
@@ -2165,6 +2167,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 										activeLayerOpacity={markupLayers.activeOpacity}
 										draftStore={markupDraftStore}
 										ghostStore={symbolPlacement.ghostStore}
+										showWireTerminals={drawingTool === 'wire'}
 										selectedMarkup={selectedMarkup && selectedMarkup.page === sheet.page && previewMarkupId !== selectedMarkup.id ? selectedMarkup : null}
 										groupSelection={groupSelectionByPage.get(sheet.page) ?? NO_MARKUPS}
 										groupDraftStore={groupDraftStore}

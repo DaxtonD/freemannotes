@@ -30,6 +30,8 @@ import {
 import type { MarkupDraftStore, MarkupGroupDraftStore } from './markupStore';
 import { SymbolParts, symbolById } from './markupSymbols';
 import { symbolLabelPlacement, symbolTerminalPoints } from './symbolLabels';
+import { symbolTerminals, wireDotRadius, wireInfo } from './wires';
+import type { WireEndMark } from './markupTypes';
 import { circuitLineSegments } from './circuitColors';
 import type { CircuitColors } from './markupTypes';
 import {
@@ -44,6 +46,7 @@ import {
 	type CommentMarkup,
 	type Markup,
 	type StampMarkup,
+	type SymbolMarkup,
 	type TextMarkup,
 	type TypedMarkup,
 } from './markupTypes';
@@ -135,8 +138,8 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 		...(dashArray ? { strokeDasharray: dashArray.join(' ') } : {}),
 	};
 	switch (markup.kind) {
-		case 'ink':
-			return (
+		case 'ink': {
+			const path = (
 				<path
 					d={inkMarkupPath(markup)}
 					{...stroke}
@@ -144,6 +147,26 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 					strokeOpacity={markup.highlighter ? HIGHLIGHTER_OPACITY : undefined}
 				/>
 			);
+			const info = wireInfo(markup);
+			if (!info || (!info.fromEnd && !info.toEnd)) return path;
+			// A wire's ends: a junction dot where it tees onto another wire, a hollow ring where the
+			// symbol it was on has gone (wires.ts keeps these marks up to date).
+			const n = markup.points.length;
+			const ends: Array<{ key: string; mark: WireEndMark | undefined; x: number; y: number }> = [
+				{ key: 'from', mark: info.fromEnd, x: markup.points[0], y: markup.points[1] },
+				{ key: 'to', mark: info.toEnd, x: markup.points[n - 2], y: markup.points[n - 1] },
+			];
+			return (
+				<g>
+					{path}
+					{ends.map((end) => (end.mark === 'tee'
+						? <circle key={end.key} cx={end.x} cy={end.y} r={wireDotRadius(markup.width)} fill={markup.color} />
+						: end.mark === 'loose'
+							? <circle key={end.key} cx={end.x} cy={end.y} r={wireDotRadius(markup.width)} fill="#ffffff" stroke={markup.color} strokeWidth={Math.max(markup.width * 0.75, 0.75)} />
+							: null))}
+				</g>
+			);
+		}
 		case 'line':
 			return <line x1={markup.x1} y1={markup.y1} x2={markup.x2} y2={markup.y2} {...stroke} />;
 		case 'strut':
@@ -579,6 +602,9 @@ export function MarkupSelectionLayer(props: { markup: Markup; pageWidth: number;
 				<line x1={markup.x1} y1={markup.y1} x2={markup.x2} y2={markup.y2} className={styles.selectionOutline} vectorEffect="non-scaling-stroke" />
 			) : markup.kind === 'measure' ? (
 				<path d={pointsPath(markup.points, markup.mode === 'area')} className={styles.selectionOutline} vectorEffect="non-scaling-stroke" />
+			) : markup.kind === 'ink' && markup.wire ? (
+				// A wire's route, not a box round it: a box round an L takes in half the rung.
+				<path d={pointsPath(markup.points, false)} className={styles.selectionOutline} vectorEffect="non-scaling-stroke" />
 			) : (
 				<rect
 					x={bounds.x - pad}
@@ -616,6 +642,32 @@ export function MarkupSelectionLayer(props: { markup: Markup; pageWidth: number;
 		</svg>
 	);
 }
+
+/**
+ * While the Wire tool is out: every symbol's terminals on the page, the same orange dots a selected
+ * symbol shows, so you can see where a wire will attach before you start dragging. A fixed size on
+ * screen at any zoom, like the selection handles.
+ */
+export const MarkupTerminalLayer = React.memo(function MarkupTerminalLayer(props: { items: readonly Markup[]; pageWidth: number; pageHeight: number; cssWidth: number }): React.JSX.Element | null {
+	const symbols = props.items.filter((item): item is SymbolMarkup => item.kind === 'symbol');
+	if (symbols.length === 0) return null;
+	const radius = 4 * (props.pageWidth / Math.max(1, props.cssWidth));
+	return (
+		<svg className={`${styles.layer} ${styles.layerSelection}`} viewBox={`0 0 ${props.pageWidth} ${props.pageHeight}`} preserveAspectRatio="none" aria-hidden="true">
+			{symbols.flatMap((symbol) => symbolTerminals(symbol).map((point, index) => (
+				<circle
+					key={`${symbol.id}:${index}`}
+					data-wire-terminal={`${symbol.id}:${index}`}
+					cx={point.x}
+					cy={point.y}
+					r={radius}
+					className={styles.symbolTerminal}
+					vectorEffect="non-scaling-stroke"
+				/>
+			)))}
+		</svg>
+	);
+});
 
 /**
  * The line being calibrated against a known dimension. Unlike markup it stays the same thin line at

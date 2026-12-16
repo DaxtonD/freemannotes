@@ -827,6 +827,15 @@ export function markupHandles(markup: Markup, unitsPerPx = 1): Array<{ handle: M
 				{ handle: 'e', x: markup.x + markup.w, y: markup.y + markup.h / 2 },
 			];
 		case 'ink':
+			// A wire is edited by its two ends, which attach to terminals; its corners follow from them
+			// (wires.ts). Checked by its field rather than through wires.ts, which imports this file.
+			if (isStraightInk(markup) && markup.wire && markup.points.length >= 4) {
+				const n = markup.points.length;
+				return [
+					{ handle: 'start', x: markup.points[0], y: markup.points[1] },
+					{ handle: 'end', x: markup.points[n - 2], y: markup.points[n - 1] },
+				];
+			}
 			// A polygon or polyline is edited a corner at a time; a freehand stroke is stretched as a whole.
 			return isStraightInk(markup) ? vertexHandles(markup.points) : cornerHandles(pointExtents(markup.points));
 		case 'cloud':

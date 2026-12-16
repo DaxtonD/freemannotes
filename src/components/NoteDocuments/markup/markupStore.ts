@@ -12,6 +12,7 @@ import {
 } from '../../../core/markupSync';
 import { compareMarkupStack, createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupReply, type PageScale } from './markupTypes';
 import { remoteMarkupChanges, type RemoteMarkupChange } from './hiddenLayerNotices';
+import { followWires, isWire } from './wires';
 import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
 import { isPdfBookmark, MAX_BOOKMARK_NAME_LENGTH, sameBookmarks, sortBookmarks, type PdfBookmark } from './markupBookmarks';
 import { isBlankPage, newBlankPageNumber, resizeBlankPageIn, type BlankPage, type BlankPaper, type ResizeBlankPageArgs } from './markupSheets';
@@ -616,6 +617,17 @@ export function useDocMarkup(
 	return useMarkupHandle(source, activeLayerRef, editorRef);
 }
 
+/**
+ * Wires on anything just saved or deleted, routed again in the same transaction (wires.ts), so a
+ * moved symbol and its wires are one Undo step and one update for collaborators. Signed like any
+ * other save. Most documents have no wires at all, and then this is one look through the list.
+ */
+function followAttachedWires(handle: MarkupDocHandle, changedIds: readonly string[], editor: MarkupAuthor | null | undefined): void {
+	const items = Array.from(handle.items.values()).filter(isMarkup);
+	if (!items.some(isWire)) return;
+	for (const wire of followWires(changedIds, items, Date.now())) handle.items.set(wire.id, stampEditor(wire, editor));
+}
+
 /** The markup as saved: signed by whoever is saving it (comments carry their own author and aren't on layers). */
 function stampEditor<T extends Markup>(markup: T, editor: MarkupAuthor | null | undefined): T {
 	if (!editor || markup.kind === 'comment') return markup;
@@ -722,7 +734,10 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		if (!handle || handle.destroyed) return;
 		const active = activeLayerRef?.current ?? BASE_LAYER_ID;
 		const editor = editorRef?.current;
-		handle.doc.transact(() => handle.items.set(markup.id, stampEditor(stampLayer(markup, handle.items.get(markup.id), active), editor)), LOCAL_ORIGIN);
+		handle.doc.transact(() => {
+			handle.items.set(markup.id, stampEditor(stampLayer(markup, handle.items.get(markup.id), active), editor));
+			followAttachedWires(handle, [markup.id], editor);
+		}, LOCAL_ORIGIN);
 	}, [activeLayerRef, editorRef]);
 
 	const addMany = React.useCallback((markups: readonly Markup[]): void => {
@@ -736,6 +751,7 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		const editor = editorRef?.current;
 		handle.doc.transact(() => {
 			for (const markup of markups) handle.items.set(markup.id, stampEditor(stampLayer(markup, handle.items.get(markup.id), active), editor));
+			followAttachedWires(handle, markups.map((markup) => markup.id), editor);
 		}, LOCAL_ORIGIN);
 	}, [activeLayerRef, editorRef]);
 
@@ -752,13 +768,20 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		if (!handle || handle.destroyed || layerId === BASE_LAYER_ID) return;
 		// Resolved the same way the page draws them, so what goes is exactly what was on it.
 		const known = new Set(orderedLayers(handle.layers.values()).map((layer) => layer.id));
+		const editor = editorRef?.current;
 		handle.doc.transact(() => {
+			const deleted: string[] = [];
 			for (const [id, item] of Array.from(handle.items.entries())) {
-				if (item && item.kind !== 'comment' && layerOf(item, known) === layerId) handle.items.delete(id);
+				if (item && item.kind !== 'comment' && layerOf(item, known) === layerId) {
+					handle.items.delete(id);
+					deleted.push(id);
+				}
 			}
 			handle.layers.delete(layerId);
+			// A wire on another layer that was attached to something on this one keeps a loose end.
+			followAttachedWires(handle, deleted, editor);
 		}, LOCAL_ORIGIN);
-	}, []);
+	}, [editorRef]);
 
 	const moveToLayer = React.useCallback((ids: readonly string[], layerId: string): void => {
 		const handle = handleRef.current;
@@ -842,14 +865,17 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		const handle = handleRef.current;
 		if (!handle || handle.destroyed || ids.length === 0) return;
 		const removed = new Set(ids);
-		// One transaction, so an eraser swipe across five markups is one undo step.
+		const editor = editorRef?.current;
+		// One transaction, so an eraser swipe across five markups is one undo step. Wires on what
+		// went keep a loose end where it was, in the same step, so Undo reattaches them too.
 		handle.doc.transact(() => {
 			for (const id of ids) handle.items.delete(id);
 			for (const [replyId, reply] of handle.replies.entries()) {
 				if (reply && removed.has(reply.commentId)) handle.replies.delete(replyId);
 			}
+			followAttachedWires(handle, ids, editor);
 		}, LOCAL_ORIGIN);
-	}, []);
+	}, [editorRef]);
 
 	const addBlankPage = React.useCallback((args: AddBlankPageArgs): number | null => {
 		const handle = handleRef.current;

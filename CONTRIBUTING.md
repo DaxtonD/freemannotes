@@ -1475,6 +1475,37 @@ than dropping the markup, with the one exception noted under rotation.
     (`data-layer-edge-pulse`). Testing the live path needs two people, or a Node y-websocket client
     in the room acting as one; a real second account isn't made by the e2e journeys.
 
+- **Wires** (`wires.ts`, the `'wire'` tool, `J`). Not a new kind: a wire is straight `ink`
+  (`straight: true`) with a `wire: WireInfo` field, so an app from before wires draws a polyline.
+  Read it through `wireInfo()` / `isWire()`; `isMarkup` doesn't check the field.
+  - **Anchors:** `from` / `to` are `{ id, terminal }` (an index into `symbolTerminals()`: a schematic
+    symbol's `terminals`, else the middle of each side) or `{ id, along }` (a tee, 0 to 1 along
+    another wire). `route` is `'h'` / `'v'` (square, first run that way, one bend) or `'straight'`.
+    The points are always what's drawn; the anchors are what's followed.
+  - **Following:** `followWires(changedIds, items, now)` routes again every wire attached, directly
+    or through tees, to what changed (and the changed wires themselves). The store runs it inside
+    the same transaction as `add`, `addMany`, `removeMany` and `deleteLayer`
+    (`followAttachedWires`), so a moved symbol and its wires are one Undo and one update for
+    collaborators. Each wire is visited at most three times, so wires teed onto each other can't loop.
+  - **Loose ends keep their ids.** Deleting a symbol doesn't touch the wire's anchor; `rerouteWire`
+    can't resolve it, leaves that end where it was and marks it `toEnd: 'loose'`. Undo of the
+    delete puts the symbol back and the next follow reattaches it. `fromEnd` / `toEnd` (`'tee'`,
+    `'loose'`) are kept by the store so the page, the card thumbnail and the PDF export draw the
+    dots and rings without looking anything up.
+  - **A dragged wire snaps back.** A wire saved on its own is routed again from its anchors, so
+    dragging a connected wire as a whole puts its ends back on their terminals (free ends move).
+    Dragging an end handle (`dragWireEnd`, wires have only `start` / `end` handles) is how it gets
+    a new anchor or lets go.
+  - **Paste** remaps anchors onto the pasted copies (`remapWireAnchors` in `prepareMarkupPaste`) and
+    drops ones whose target wasn't copied, or a pasted wire would leap back to the originals.
+  - Snapping: terminals beat tees; a tee can't land near a wire's own ends or on the wire being
+    dragged. Reach is `WIRE_REACH_MOUSE_PX` / `WIRE_REACH_TOUCH_PX` in `useMarkupDrawing.ts`. New
+    wires take the weight of the symbol or wire they start on (`wireWidthFor`), so the Wire tool
+    offers colours only. `MarkupTerminalLayer` shows every terminal while the tool is out
+    (`data-wire-terminal`, which `e2e/drawing-wires.spec.ts` uses).
+  - Not yet: live following while a symbol is mid-drag (wires catch up on drop), sliding a run,
+    tap-then-tap on phones. Rails, wire numbers and the title block are release 4b and 4c.
+
 One thing is drawings-only:
 
 - **Fill bucket** (`'bucket'` tool). The toolbar leaves it out unless a caller's `tools` list names

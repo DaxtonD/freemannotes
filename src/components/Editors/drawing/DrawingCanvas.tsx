@@ -48,7 +48,7 @@ import { DrawingPageSize } from './DrawingPageSize';
 const SIMPLE_TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'bucket', 'text'];
 /** Advanced: everything PDF markup has but callouts, comments, stamps and Count circuits
  *  (drawings-on-markup-plan.md), plus the bucket. Calibrating is reached from the scale panel. */
-const ADVANCED_TOOLS: readonly MarkupTool[] = [...SIMPLE_TOOLS, 'shape', 'cloud', 'move', 'symbol', 'length', 'path', 'area'];
+const ADVANCED_TOOLS: readonly MarkupTool[] = [...SIMPLE_TOOLS, 'shape', 'cloud', 'move', 'symbol', 'wire', 'length', 'path', 'area'];
 
 function toolKeysFor(tools: readonly MarkupTool[]): Record<string, MarkupTool | undefined> {
 	const offered = new Set<MarkupTool>(tools);
@@ -343,6 +343,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		textStyle: { color: markupPrefs.textColor, fontSize: markupPrefs.textSize },
 		cloudShape: markupPrefs.cloudShape,
 		shapeKind: markupPrefs.shapeKind,
+		wireStraight: markupPrefs.wireStraight,
 		stamp: stampChoice,
 		symbolId: markupPrefs.symbolId,
 		pageScales: markup.pageScales,
@@ -535,6 +536,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			cloudShape={markupPrefs.cloudShape}
 			stampPreset={markupPrefs.stampPreset}
 			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
+			wires={{ straight: markupPrefs.wireStraight, onStraightChange: (wireStraight) => updateMarkupPrefs({ wireStraight }) }}
 			shapes={{
 				kind: markupPrefs.shapeKind,
 				onKindChange: (shapeKind) => updateMarkupPrefs({ shapeKind }),
@@ -702,6 +704,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 										layerPaint={markupLayers.paint}
 										activeLayerOpacity={markupLayers.activeOpacity}
 										draftStore={markupDraftStore}
+										showWireTerminals={drawingTool === 'wire'}
 										selectedMarkup={selectedMarkup && selectedMarkup.page === sheet.page && previewMarkupId !== selectedMarkup.id ? selectedMarkup : null}
 										groupSelection={groupSelectionByPage.get(sheet.page) ?? NO_MARKUPS}
 										groupDraftStore={groupDraftStore}

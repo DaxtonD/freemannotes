@@ -50,6 +50,8 @@ export type MarkupPrefs = {
 	shapeKind: ShapeKind;
 	/** New rectangles get rounded corners. */
 	rectRounded: boolean;
+	/** New wires: square (one bend, the default) or straight from end to end. */
+	wireStraight: boolean;
 };
 
 /** PDF markup, or the drawing editor: each remembers its own tools and colours on this device. */
@@ -58,7 +60,7 @@ const STORAGE_KEYS: Record<MarkupPrefsScope, string> = {
 	documents: 'freemannotes.markupPrefs.v1',
 	drawings: 'freemannotes.drawingPrefs.v1',
 };
-const TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'shape', 'text', 'cloud', 'callout', 'move', 'stamp', 'symbol', 'comment', 'length', 'path', 'area', 'bucket'];
+const TOOLS: readonly MarkupTool[] = ['select', 'pen', 'highlighter', 'eraser', 'line', 'arrow', 'rect', 'ellipse', 'shape', 'text', 'cloud', 'callout', 'move', 'stamp', 'symbol', 'comment', 'length', 'path', 'area', 'bucket', 'wire'];
 const CLOUD_SHAPES: readonly CloudShape[] = ['rect', 'freeform'];
 const STAMP_PRESETS: readonly StampPreset[] = MARKUP_STAMPS.map((entry) => entry.preset);
 
@@ -85,6 +87,7 @@ const DOCUMENT_DEFAULT_PREFS: MarkupPrefs = {
 	lineDash: null,
 	shapeKind: 'triangle',
 	rectRounded: false,
+	wireStraight: false,
 };
 
 // A drawing opens with the pen out, in black ink: red is a markup colour, for writing on someone
@@ -126,6 +129,7 @@ function readPrefs(scope: MarkupPrefsScope): MarkupPrefs {
 			lineDash: parsed.lineDash === 'dashed' || parsed.lineDash === 'dotted' ? parsed.lineDash : null,
 			shapeKind: pick(parsed.shapeKind, SHAPE_KINDS, DEFAULT_PREFS.shapeKind),
 			rectRounded: parsed.rectRounded === true,
+			wireStraight: parsed.wireStraight === true,
 		};
 	} catch {
 		return DEFAULT_PREFS;

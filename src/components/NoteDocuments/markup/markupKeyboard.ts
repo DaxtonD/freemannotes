@@ -29,6 +29,8 @@ export const MARKUP_TOOL_KEYS: Record<string, MarkupTool | undefined> = {
 	d: 'length',
 	w: 'path',
 	q: 'area',
+	// J, as in join (wires.ts): W was already the measured path.
+	j: 'wire',
 };
 
 const MARKUP_NUDGE: Record<string, [number, number] | undefined> = {

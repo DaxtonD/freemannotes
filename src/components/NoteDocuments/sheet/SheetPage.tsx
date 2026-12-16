@@ -11,6 +11,7 @@ import {
 	MarkupMarqueeLayer,
 	MarkupPinLayer,
 	MarkupSelectionLayer,
+	MarkupTerminalLayer,
 	MarkupTextEditor,
 	MarkupTextLayer,
 	type LayerPaint,
@@ -131,6 +132,8 @@ export type SheetPageProps = {
 	ghostStore?: MarkupDraftStore;
 	/** The selected markup, when it's on this page and it's the only one selected. */
 	selectedMarkup: Markup | null;
+	/** The Wire tool is out: show every symbol's terminals (markup/wires.ts). */
+	showWireTerminals?: boolean;
 	/** Several selected on this page: outlined as a group, with no resize handles. */
 	groupSelection: readonly Markup[];
 	/** Holds a group mid-move; the layer reads it directly so a drag doesn't re-render the page. */
@@ -479,6 +482,9 @@ export const SheetPage = React.memo(function SheetPage(props: SheetPageProps): R
 			) : null}
 			{shouldRender ? (
 				<MarkupGroupPreviewLayer store={props.groupDraftStore} page={pageNumber} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} opacity={props.activeLayerOpacity} />
+			) : null}
+			{shouldRender && props.showWireTerminals ? (
+				<MarkupTerminalLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />
 			) : null}
 			{shouldRender && props.selectedMarkup ? (
 				<MarkupSelectionLayer markup={props.selectedMarkup} pageWidth={props.pageWidth} pageHeight={props.pageHeight} cssWidth={props.cssWidth} />

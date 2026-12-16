@@ -1,5 +1,6 @@
 import { createMarkupId, isMarkup, type Markup, type PageScale } from './markupTypes';
 import { clampMoveToPage, markupsBounds, translateMarkup } from './markupGeometry';
+import { remapWireAnchors } from './wires';
 
 /**
  * Cut / copy / paste for PDF markup.
@@ -144,6 +145,8 @@ export function prepareMarkupPaste(args: {
 	const now = Date.now();
 
 	const markups: Markup[] = [];
+	// Copied id to pasted id, so pasted wires stay on the pasted symbols (wires.ts remapWireAnchors).
+	const newIdFor = new Map<string, string>();
 	let skippedMeasurements = 0;
 	for (const source of clipboard.markups) {
 		if (source.kind === 'measure' && !scaleMatches) {
@@ -155,8 +158,10 @@ export function prepareMarkupPaste(args: {
 		// over from the original, and a millisecond apart so they don't tie (ties break by random id).
 		const copy = { ...moved, id: createMarkupId(), page: targetPage, createdAt: now + markups.length, updatedAt: now } as Markup;
 		delete copy.order;
+		newIdFor.set(source.id, copy.id);
 		markups.push(copy);
 	}
+	markups.splice(0, markups.length, ...remapWireAnchors(markups, newIdFor));
 	if (center && markups.length > 0) {
 		const box = markupsBounds(markups);
 		if (box) {

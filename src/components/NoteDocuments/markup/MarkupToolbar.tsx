@@ -71,7 +71,10 @@ type IconKind =
 	| 'move'
 	| 'measureLength'
 	| 'measurePath'
-	| 'measureArea';
+	| 'measureArea'
+	| 'wire'
+	| 'wireSquare'
+	| 'wireStraight';
 
 // The cloud icons are drawn with the same scallop code as the real thing.
 const CLOUD_RECT_ICON = cloudPath(rectCloudPoints({ x: 2.5, y: 3.5, w: 11, h: 9 }), 3.2);
@@ -138,6 +141,16 @@ function ShapeIcon(props: { kind: IconKind }): React.JSX.Element {
 				</>
 			) : null}
 			{kind === 'measureArea' ? <polygon points="3,12.5 4.5,4 12,3 13.5,11" fill="currentColor" fillOpacity="0.25" /> : null}
+			{/* A wire: a square run between two terminals. */}
+			{kind === 'wire' ? (
+				<>
+					<polyline points="3.5,12.5 8,12.5 8,3.5 12.5,3.5" />
+					<circle cx="2.6" cy="12.5" r="1.6" fill="currentColor" />
+					<circle cx="13.4" cy="3.5" r="1.6" fill="currentColor" />
+				</>
+			) : null}
+			{kind === 'wireSquare' ? <polyline points="2.5,12.5 8,12.5 8,3.5 13.5,3.5" /> : null}
+			{kind === 'wireStraight' ? <line x1="2.5" y1="12.5" x2="13.5" y2="3.5" /> : null}
 			{kind === 'move' ? (
 				<>
 					<circle cx="4" cy="12" r="2.2" />
@@ -171,6 +184,8 @@ const TOOLS: readonly ToolEntry[] = [
 	{ tool: 'move', labelKey: 'documents.markupMove', shortcut: 'M', icon: <ShapeIcon kind="move" /> },
 	{ tool: 'stamp', labelKey: 'documents.markupStamp', shortcut: 'S', icon: <FontAwesomeIcon icon={faStamp} /> },
 	{ tool: 'symbol', labelKey: 'documents.markupSymbol', shortcut: 'Y', icon: <FontAwesomeIcon icon={faShapes} /> },
+	// J, as in join: W was already the measured path.
+	{ tool: 'wire', labelKey: 'documents.markupWire', shortcut: 'J', icon: <ShapeIcon kind="wire" /> },
 	{ tool: 'length', labelKey: 'documents.markupLength', shortcut: 'D', icon: <ShapeIcon kind="measureLength" /> },
 	{ tool: 'path', labelKey: 'documents.markupPath', shortcut: 'W', icon: <ShapeIcon kind="measurePath" /> },
 	{ tool: 'area', labelKey: 'documents.markupArea', shortcut: 'Q', icon: <ShapeIcon kind="measureArea" /> },
@@ -187,7 +202,7 @@ const TOOL_GROUPS: ReadonlyArray<{ id: string; tools: readonly MarkupTool[] }> =
 	{ id: 'measure', tools: ['length', 'path', 'area', 'count'] },
 	{ id: 'notes', tools: ['text', 'callout', 'comment'] },
 	{ id: 'stamp', tools: ['stamp'] },
-	{ id: 'symbol', tools: ['symbol'] },
+	{ id: 'symbol', tools: ['symbol', 'wire'] },
 ];
 
 const toolEntry = (tool: MarkupTool): ToolEntry => TOOLS.find((entry) => entry.tool === tool) ?? TOOLS[0];
@@ -293,6 +308,11 @@ type MarkupToolbarProps = {
 	 * The Shapes tool's choices and, for a polygon or polyline being placed, its points so far with
 	 * Remove last point and Finish. Left out, the tool has no choices row.
 	 */
+	/** The Wire tool's route for new wires: square (one bend) or straight. */
+	wires?: {
+		straight: boolean;
+		onStraightChange: (straight: boolean) => void;
+	};
 	shapes?: {
 		kind: ShapeKind;
 		onKindChange: (kind: ShapeKind) => void;
@@ -522,6 +542,28 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 						</button>
 					</>
 				) : null}
+			</div>,
+		);
+	}
+	if (tool === 'wire' && props.wires) {
+		const wires = props.wires;
+		addDivider();
+		options.push(
+			<div key="wire-route" className={styles.group} role="radiogroup" aria-label={t('documents.markupWireRoute')}>
+				{([false, true] as const).map((straight) => (
+					<button
+						key={straight ? 'straight' : 'square'}
+						type="button"
+						role="radio"
+						aria-checked={wires.straight === straight}
+						className={`${styles.tool}${wires.straight === straight ? ` ${styles.toolActive}` : ''}`}
+						onClick={() => wires.onStraightChange(straight)}
+						aria-label={t(straight ? 'documents.markupWireStraight' : 'documents.markupWireSquare')}
+						title={t(straight ? 'documents.markupWireStraight' : 'documents.markupWireSquare')}
+					>
+						<ShapeIcon kind={straight ? 'wireStraight' : 'wireSquare'} />
+					</button>
+				))}
 			</div>,
 		);
 	}
