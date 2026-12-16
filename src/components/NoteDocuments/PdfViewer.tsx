@@ -31,6 +31,7 @@ import type { MarkupTextEditorHandlers } from './markup/MarkupLayer';
 import { BASE_LAYER_ID, layerOf, sortByLayer, withLayer } from './markup/markupLayers';
 import { useMarkupLayers } from './markup/useMarkupLayers';
 import { useAddRails } from './markup/useAddRails';
+import { renumberWires } from './markup/wireNumbers';
 import { useHiddenLayerNotices } from './markup/useHiddenLayerNotices';
 import { HiddenLayerBanner } from './markup/HiddenLayerBanner';
 import { MarkupLayersTab } from './markup/MarkupLayersTab';
@@ -1833,6 +1834,12 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			cloudShape={markupPrefs.cloudShape}
 			stampPreset={markupPrefs.stampPreset}
 			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
+			// Selected rails' Renumber: every wire on that page numbered afresh, as one Undo step.
+			onRenumberWires={() => {
+				if (!selectedMarkup) return;
+				const renumbered = renumberWires(markup.items, selectedMarkup.page, Date.now());
+				if (renumbered.length > 0) markup.addMany(renumbered);
+			}}
 			wires={{ straight: markupPrefs.wireStraight, onStraightChange: (wireStraight) => updateMarkupPrefs({ wireStraight }), onAddRails: addRails }}
 			shapes={{
 				kind: markupPrefs.shapeKind,

@@ -46,8 +46,12 @@ export function wireInfo(markup: Markup): WireInfo | null {
 	if (isAnchor(raw.to)) info.to = raw.to;
 	if (raw.fromEnd === 'tee' || raw.fromEnd === 'loose') info.fromEnd = raw.fromEnd;
 	if (raw.toEnd === 'tee' || raw.toEnd === 'loose') info.toEnd = raw.toEnd;
+	if (typeof raw.number === 'string' && raw.number.trim()) info.number = raw.number.trim().slice(0, MAX_WIRE_NUMBER);
 	return info;
 }
+
+/** Long enough for "1001A"; short enough to sit on a rung. */
+export const MAX_WIRE_NUMBER = 12;
 
 export type WireMarkup = InkMarkup & { straight: true; wire: WireInfo };
 
@@ -227,6 +231,7 @@ export function rerouteWire<T extends WireMarkup>(wire: T, lookup: (id: string) 
 	if (info.to) nextInfo.to = info.to;
 	if (fromEnd) nextInfo.fromEnd = fromEnd;
 	if (toEnd) nextInfo.toEnd = toEnd;
+	if (info.number) nextInfo.number = info.number;
 	return { ...wire, points, wire: nextInfo };
 }
 
@@ -281,7 +286,8 @@ export function followWires(changedIds: Iterable<string>, items: Iterable<Markup
 /**
  * Pasted or duplicated markup keeps its wires attached among the copies: an anchor on something
  * copied along with it points at the copy, and one on something left behind is dropped (that end
- * stays put, free). Without this a pasted wire would leap back to the originals.
+ * stays put, free). Without this a pasted wire would leap back to the originals. Wire numbers
+ * aren't copied: the copies are new wires, and the numbering pass gives them their own.
  */
 export function remapWireAnchors(markups: readonly Markup[], newIdFor: ReadonlyMap<string, string>): Markup[] {
 	return markups.map((markup) => {
@@ -325,6 +331,8 @@ export function dragWireEnd<T extends WireMarkup>(wire: T, which: 'start' | 'end
 	const toEnd = which === 'end' ? (snap.kind === 'tee' ? 'tee' : undefined) : info.toEnd;
 	if (fromEnd) next.fromEnd = fromEnd;
 	if (toEnd) next.toEnd = toEnd;
+	// Kept for now; the store's numbering pass changes it if the end moved it to another net.
+	if (info.number) next.number = info.number;
 	return { ...wire, points: wireRoutePoints(start, end, info.route), wire: next };
 }
 

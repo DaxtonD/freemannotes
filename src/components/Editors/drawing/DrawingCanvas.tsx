@@ -11,6 +11,7 @@ import { createPdfPageRenderer, pdfRenderBudget } from '../../NoteDocuments/pdfP
 import { BASE_LAYER_ID } from '../../NoteDocuments/markup/markupLayers';
 import { useMarkupLayers } from '../../NoteDocuments/markup/useMarkupLayers';
 import { useAddRails } from '../../NoteDocuments/markup/useAddRails';
+import { renumberWires } from '../../NoteDocuments/markup/wireNumbers';
 import { useHiddenLayerNotices } from '../../NoteDocuments/markup/useHiddenLayerNotices';
 import { HiddenLayerBanner } from '../../NoteDocuments/markup/HiddenLayerBanner';
 import { MarkupToolbar, type MarkupStylePatch } from '../../NoteDocuments/markup/MarkupToolbar';
@@ -551,6 +552,12 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			cloudShape={markupPrefs.cloudShape}
 			stampPreset={markupPrefs.stampPreset}
 			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
+			// Selected rails' Renumber: every wire on that page numbered afresh, as one Undo step.
+			onRenumberWires={() => {
+				if (!selectedMarkup) return;
+				const renumbered = renumberWires(markup.items, selectedMarkup.page, Date.now());
+				if (renumbered.length > 0) markup.addMany(renumbered);
+			}}
 			wires={{ straight: markupPrefs.wireStraight, onStraightChange: (wireStraight) => updateMarkupPrefs({ wireStraight }), onAddRails: addRails }}
 			shapes={{
 				kind: markupPrefs.shapeKind,

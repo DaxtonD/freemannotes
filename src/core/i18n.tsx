@@ -691,6 +691,8 @@ const FALLBACK_MESSAGES: Dictionary = {
 		markupRailRight: 'Right rail',
 		markupRailsTransformer: 'Transformer',
 		markupRailsTransformerHint: 'A control transformer feeding the rails across the top',
+		markupRenumberWires: 'Renumber',
+		markupRenumberWiresHint: 'Number every wire on this page again, top to bottom',
 		markupSymbols: 'Symbols',
 		markupSymbolLibrary: 'Symbol library',
 		markupSymbolRotate: 'Turn the next symbol',

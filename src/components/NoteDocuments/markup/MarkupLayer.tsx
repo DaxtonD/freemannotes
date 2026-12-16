@@ -31,6 +31,7 @@ import type { MarkupDraftStore, MarkupGroupDraftStore } from './markupStore';
 import { SymbolParts, symbolById } from './markupSymbols';
 import { symbolLabelPlacement, symbolTerminalPoints } from './symbolLabels';
 import { symbolTerminals, wireDotRadius, wireInfo } from './wires';
+import { wireNumberPlacement } from './wireNumbers';
 import { railsCoreLines, railsLabels, railsLabelSize, railsPath, type RailsMarkup } from './railsShape';
 import type { WireEndMark } from './markupTypes';
 import { circuitLineSegments } from './circuitColors';
@@ -171,7 +172,9 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 				/>
 			);
 			const info = wireInfo(markup);
-			if (!info || (!info.fromEnd && !info.toEnd)) return path;
+			if (!info || (!info.fromEnd && !info.toEnd && !info.number)) return path;
+			// Its wire number, over the rung (wireNumbers.ts).
+			const label = info.number ? wireNumberPlacement(markup.points, markup.width) : null;
 			// A wire's ends: a junction dot where it tees onto another wire, a hollow ring where the
 			// symbol it was on has gone (wires.ts keeps these marks up to date).
 			const n = markup.points.length;
@@ -187,6 +190,11 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 						: end.mark === 'loose'
 							? <circle key={end.key} cx={end.x} cy={end.y} r={wireDotRadius(markup.width)} fill="#ffffff" stroke={markup.color} strokeWidth={Math.max(markup.width * 0.75, 0.75)} />
 							: null))}
+					{label ? (
+						<text x={label.x} y={label.y} textAnchor={label.anchor} fill={markup.color} fontSize={label.size} fontWeight={700} fontFamily={MARKUP_FONT} data-wire-number="">
+							{info.number}
+						</text>
+					) : null}
 				</g>
 			);
 		}

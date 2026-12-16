@@ -324,6 +324,8 @@ type MarkupToolbarProps = {
 	 * The Shapes tool's choices and, for a polygon or polyline being placed, its points so far with
 	 * Remove last point and Finish. Left out, the tool has no choices row.
 	 */
+	/** Selected rails: number every wire on their page afresh, in reading order (wireNumbers.ts). */
+	onRenumberWires?: () => void;
 	/** The Wire tool's route for new wires: square (one bend) or straight. */
 	wires?: {
 		straight: boolean;
@@ -859,6 +861,11 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 					>
 						<span>{t('documents.markupRailsTransformer')}</span>
 					</button>
+					{props.onRenumberWires ? (
+						<button type="button" className={styles.libraryButton} onClick={props.onRenumberWires} title={t('documents.markupRenumberWiresHint')}>
+							<span>{t('documents.markupRenumberWires')}</span>
+						</button>
+					) : null}
 				</div>,
 			);
 		}

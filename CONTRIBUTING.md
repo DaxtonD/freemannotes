@@ -1527,6 +1527,17 @@ than dropping the markup, with the one exception noted under rotation.
   - Selected rails get Left rail / Right rail fields (`SymbolLabelField` with a caption) and a
     Transformer toggle through `styleControls.rails` and the `railsLeft` / `railsRight` /
     `railsTransformer` patch.
+- **Wire numbers** (`wireNumbers.ts`, `wire.number`). Only on pages with rails. `wireNets` is a
+  union-find: a wire joins the wires it tees onto, everything on the same symbol terminal
+  (`terminal:<id>:<n>`) and everything on the same rail (`rail:<id>:<side>`); a symbol between two
+  wires separates them. `numberWires` runs in the store's `followAttachedWires`, on the pages the
+  save or delete touched, after the wires are routed: a rail net takes the rail's label; other nets,
+  in reading order, keep the lowest number their wires already have unless an earlier net took it
+  (a split); the rest get the next free number above the oldest pair's left label when that's a
+  whole number (else from 1). `renumberWires` (Renumber) is the same without keeping anything.
+  Rerouting and end drags carry `number` through; paste drops it so copies are numbered as new.
+  Two devices offline can both hand out the same next number; Renumber fixes that, nothing does it
+  automatically yet. `wireNumberPlacement` is the one spot for the page and the PDF export.
 
 One thing is drawings-only:
 

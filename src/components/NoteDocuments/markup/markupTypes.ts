@@ -120,6 +120,11 @@ export type WireInfo = {
 	 */
 	fromEnd?: WireEndMark;
 	toEnd?: WireEndMark;
+	/**
+	 * Its wire number (wireNumbers.ts): the same on every wire of a connected net, given by the
+	 * markup store on pages with rails, and kept once given. A string so "100A" or "X1" fit.
+	 */
+	number?: string;
 };
 
 /** Lines, arrows, and move markers (a dashed arrow from where a thing is to where it goes). */
