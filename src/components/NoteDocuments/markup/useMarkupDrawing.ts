@@ -691,7 +691,15 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 		const suppressGhostClick = (): void => {
 			suppressTouchClickUntil = performance.now() + GHOST_CLICK_MS;
 		};
+		// Fingers on the glass, so a second one landing reads as a pinch. Forgotten when a finger
+		// lifts ANYWHERE: once a pinch starts, the first finger's capture is let go (cancelGesture),
+		// so a finger lifted over the tool bar sends its pointerup to the tool bar. Listening only on
+		// the page missed it, the finger stayed "down" forever, and every later touch read as the
+		// second finger of a pinch: no panning, no picking, until a tool change reset this (his report).
 		const activeTouches = new Set<number>();
+		const forgetTouch = (event: PointerEvent): void => {
+			if (event.pointerType === 'touch') activeTouches.delete(event.pointerId);
+		};
 		let frame = 0;
 
 		const toPage = (host: HTMLElement, size: PageSize, clientX: number, clientY: number): { x: number; y: number; unitsPerPx: number } => {
@@ -1414,7 +1422,6 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 		};
 
 		const onPointerUp = (event: PointerEvent): void => {
-			if (event.pointerType === 'touch') activeTouches.delete(event.pointerId);
 			if (pan && event.pointerId === pan.pointerId) {
 				const finished = pan;
 				release(event.pointerId);
@@ -1521,7 +1528,6 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 		};
 
 		const onPointerCancel = (event: PointerEvent): void => {
-			if (event.pointerType === 'touch') activeTouches.delete(event.pointerId);
 			const owns = (stroke && stroke.pointerId === event.pointerId)
 				|| (edit && edit.pointerId === event.pointerId)
 				|| (pan && pan.pointerId === event.pointerId)
@@ -1576,6 +1582,8 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 		if (rotateDragRef) rotateDragRef.current = rotateDrag;
 
 		scroller.addEventListener('pointerdown', onPointerDown);
+		window.addEventListener('pointerup', forgetTouch, true);
+		window.addEventListener('pointercancel', forgetTouch, true);
 		scroller.addEventListener('pointermove', onPointerMove);
 		scroller.addEventListener('pointerup', onPointerUp);
 		scroller.addEventListener('pointercancel', onPointerCancel);
@@ -1584,6 +1592,8 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 		window.addEventListener('keyup', onKeyUp);
 		return () => {
 			scroller.removeEventListener('pointerdown', onPointerDown);
+			window.removeEventListener('pointerup', forgetTouch, true);
+			window.removeEventListener('pointercancel', forgetTouch, true);
 			scroller.removeEventListener('pointermove', onPointerMove);
 			scroller.removeEventListener('pointerup', onPointerUp);
 			scroller.removeEventListener('pointercancel', onPointerCancel);
