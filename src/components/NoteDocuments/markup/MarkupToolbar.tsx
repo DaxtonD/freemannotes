@@ -53,6 +53,7 @@ import { SymbolGlyph, symbolById, symbolName, type SymbolDefinition } from './ma
 import { CustomColorSwatch } from './CustomColorSwatch';
 import styles from './Markup.module.css';
 import { SymbolLabelField } from './SymbolLabelField';
+import { MAX_RAIL_LABEL } from './rails';
 
 type IconKind =
 	| 'line'
@@ -74,7 +75,8 @@ type IconKind =
 	| 'measureArea'
 	| 'wire'
 	| 'wireSquare'
-	| 'wireStraight';
+	| 'wireStraight'
+	| 'rails';
 
 // The cloud icons are drawn with the same scallop code as the real thing.
 const CLOUD_RECT_ICON = cloudPath(rectCloudPoints({ x: 2.5, y: 3.5, w: 11, h: 9 }), 3.2);
@@ -151,6 +153,8 @@ function ShapeIcon(props: { kind: IconKind }): React.JSX.Element {
 			) : null}
 			{kind === 'wireSquare' ? <polyline points="2.5,12.5 8,12.5 8,3.5 13.5,3.5" /> : null}
 			{kind === 'wireStraight' ? <line x1="2.5" y1="12.5" x2="13.5" y2="3.5" /> : null}
+			{/* Rails: two uprights with a rung between them. */}
+			{kind === 'rails' ? <path d="M3.5 2.5V13.5M12.5 2.5V13.5M3.5 8H12.5" /> : null}
 			{kind === 'move' ? (
 				<>
 					<circle cx="4" cy="12" r="2.2" />
@@ -245,10 +249,22 @@ export type MarkupStyleControls = {
 	rounded?: boolean;
 	/** Schematic symbols: their label (empty: none). Left out, there's no Label field. */
 	label?: string;
+	/** Rails: each rail's label and the transformer across the top. Left out, none of that shows. */
+	rails?: { left: string; right: string; transformer: boolean };
 };
 
 /** A change from the colour, fill, size or line-style controls. fill: null takes the fill away; dash: null is solid. */
-export type MarkupStylePatch = { color?: string; size?: number; fill?: string | null; dash?: LineStyle | null; rounded?: boolean; label?: string };
+export type MarkupStylePatch = {
+	color?: string;
+	size?: number;
+	fill?: string | null;
+	dash?: LineStyle | null;
+	rounded?: boolean;
+	label?: string;
+	railsLeft?: string;
+	railsRight?: string;
+	railsTransformer?: boolean;
+};
 
 const LINE_STYLE_CHOICES: ReadonlyArray<{ dash: LineStyle | null; labelKey: string }> = [
 	{ dash: null, labelKey: 'documents.markupLineSolid' },
@@ -312,6 +328,8 @@ type MarkupToolbarProps = {
 	wires?: {
 		straight: boolean;
 		onStraightChange: (straight: boolean) => void;
+		/** Puts a pair of ladder rails in the clear part of the page in view (rails.ts). */
+		onAddRails?: () => void;
 	};
 	shapes?: {
 		kind: ShapeKind;
@@ -566,6 +584,16 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 				))}
 			</div>,
 		);
+		if (wires.onAddRails) {
+			const onAddRails = wires.onAddRails;
+			addDivider();
+			options.push(
+				<button key="add-rails" type="button" className={styles.libraryButton} onClick={onAddRails} title={t('documents.markupAddRailsHint')}>
+					<ShapeIcon kind="rails" />
+					<span>{t('documents.markupAddRails')}</span>
+				</button>,
+			);
+		}
 	}
 	if (tool === 'stamp') {
 		addDivider();
@@ -811,6 +839,25 @@ export function MarkupToolbar(props: MarkupToolbarProps): React.JSX.Element {
 						title={t('documents.markupRoundedCorners')}
 					>
 						<ShapeIcon kind="roundedRect" />
+					</button>
+				</div>,
+			);
+		}
+		const rails = styleControls.rails;
+		if (rails) {
+			addDivider();
+			options.push(
+				<div key="rails" className={styles.group}>
+					<SymbolLabelField t={t} caption={t('documents.markupRailLeft')} maxLength={MAX_RAIL_LABEL} value={rails.left} onCommit={(railsLeft) => props.onStyleChange({ railsLeft })} />
+					<SymbolLabelField t={t} caption={t('documents.markupRailRight')} maxLength={MAX_RAIL_LABEL} value={rails.right} onCommit={(railsRight) => props.onStyleChange({ railsRight })} />
+					<button
+						type="button"
+						aria-pressed={rails.transformer}
+						className={`${styles.libraryButton}${rails.transformer ? ` ${styles.libraryButtonActive}` : ''}`}
+						onClick={() => props.onStyleChange({ railsTransformer: !rails.transformer })}
+						title={t('documents.markupRailsTransformerHint')}
+					>
+						<span>{t('documents.markupRailsTransformer')}</span>
 					</button>
 				</div>,
 			);

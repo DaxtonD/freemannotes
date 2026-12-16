@@ -6,7 +6,15 @@ import styles from './SymbolLabelField.module.css';
 // leave the field, not on every letter: each save is a markup change, and "CR12" typed a letter at
 // a time would be four undo steps and four syncs. Escape puts it back as it was.
 
-export function SymbolLabelField(props: { t: (key: string) => string; value: string; onCommit: (label: string) => void }): React.JSX.Element {
+export function SymbolLabelField(props: {
+	t: (key: string) => string;
+	value: string;
+	onCommit: (label: string) => void;
+	/** What the field says it's for. Left out, "Label" (a symbol's). Rails use it for each rail's label. */
+	caption?: string;
+	/** Longest it takes. Left out, a symbol label's limit. */
+	maxLength?: number;
+}): React.JSX.Element {
 	const { t, value, onCommit } = props;
 	const [draft, setDraft] = React.useState(value);
 	// Another symbol selected, Undo, or a collaborator's edit: show the label as it now is.
@@ -18,11 +26,11 @@ export function SymbolLabelField(props: { t: (key: string) => string; value: str
 	};
 	return (
 		<label className={styles.field}>
-			<span className={styles.caption}>{t('documents.symbolLabel')}</span>
+			<span className={styles.caption}>{props.caption ?? t('documents.symbolLabel')}</span>
 			<input
 				className={styles.input}
 				value={draft}
-				maxLength={MAX_SYMBOL_LABEL}
+				maxLength={props.maxLength ?? MAX_SYMBOL_LABEL}
 				spellCheck={false}
 				autoCapitalize="characters"
 				enterKeyHint="done"

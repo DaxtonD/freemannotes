@@ -1,7 +1,8 @@
 import { fromBoxFrame, roundUnit } from './markupGeometry';
 import { symbolById } from './markupSymbols';
 import { symbolTerminalPoints } from './symbolLabels';
-import type { InkMarkup, Markup, SymbolMarkup, WireAnchor, WireEndMark, WireInfo } from './markupTypes';
+import { isRailsMarkup, type InkMarkup, type Markup, type SymbolMarkup, type WireAnchor, type WireEndMark, type WireInfo } from './markupTypes';
+import { nearestOnRails, railPoint } from './railsShape';
 
 // Wires (drawings release 4): lines that hold onto symbols. A wire is a straight-ink polyline, so
 // an app from before wires still draws it, plus a `wire` field saying what each end is attached
@@ -29,6 +30,8 @@ function isAnchor(value: unknown): value is WireAnchor {
 	const anchor = value as { id?: unknown; terminal?: unknown; along?: unknown };
 	if (typeof anchor.id !== 'string' || !anchor.id) return false;
 	if (typeof anchor.terminal === 'number') return Number.isInteger(anchor.terminal) && anchor.terminal >= 0;
+	const side = (value as { side?: unknown }).side;
+	if (side !== undefined && side !== 'left' && side !== 'right') return false;
 	return typeof anchor.along === 'number' && Number.isFinite(anchor.along) && anchor.along >= 0 && anchor.along <= 1;
 }
 
@@ -145,6 +148,7 @@ export function anchorPoint(anchor: WireAnchor, page: number, lookup: (id: strin
 		if (target.kind !== 'symbol') return null;
 		return symbolTerminals(target)[anchor.terminal] ?? null;
 	}
+	if (isRailsMarkup(target)) return railPoint(target, anchor.side ?? 'left', anchor.along);
 	if (!isWire(target)) return null;
 	return pointAlong(target.points, anchor.along);
 }
@@ -172,6 +176,16 @@ export function snapWireEnd(items: readonly Markup[], page: number, x: number, y
 	}
 	if (best) return best;
 	for (const item of items) {
+		// A rail: anywhere down either one (a rung ending on a rail is the whole point of rails).
+		if (item.page === page && isRailsMarkup(item)) {
+			const near = nearestOnRails(item, x, y);
+			if (near.distance <= reach && near.distance < bestDistance) {
+				bestDistance = near.distance;
+				const along = Math.round(near.along * 10000) / 10000;
+				best = { ...railPoint(item, near.side, along), kind: 'tee', anchor: { id: item.id, along, side: near.side } };
+			}
+			continue;
+		}
 		if (item.page !== page || item.id === excludeId || !isWire(item)) continue;
 		const near = nearestAlong(item.points, x, y);
 		if (near.distance > reach || Math.min(near.fromStart, near.toEnd) <= Math.max(reach, TEE_CLEAR_OF_ENDS)) continue;
@@ -277,7 +291,8 @@ export function remapWireAnchors(markups: readonly Markup[], newIdFor: ReadonlyM
 			if (!anchor) return undefined;
 			const id = newIdFor.get(anchor.id);
 			if (!id) return undefined;
-			return 'terminal' in anchor ? { id, terminal: anchor.terminal } : { id, along: anchor.along };
+			if ('terminal' in anchor) return { id, terminal: anchor.terminal };
+			return anchor.side ? { id, along: anchor.along, side: anchor.side } : { id, along: anchor.along };
 		};
 		const next: WireInfo = { route: info.route };
 		const from = remap(info.from);
@@ -324,9 +339,9 @@ export function wireWidthFor(ends: readonly WireSnap[], items: readonly Markup[]
 		const id = end.anchor.id;
 		const target = items.find((item) => item.id === id);
 		if (!target) continue;
-		// Teed onto a wire: the same weight as the wire it joins.
+		// Teed onto a wire or a rail: the same weight as what it joins.
 		if ('along' in end.anchor) {
-			if (isWire(target)) return target.width;
+			if (isWire(target) || isRailsMarkup(target)) return target.width;
 			continue;
 		}
 		if (target.kind !== 'symbol') continue;

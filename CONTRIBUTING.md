@@ -1506,7 +1506,27 @@ than dropping the markup, with the one exception noted under rotation.
   - Mid-drag, `followersOf` in useMarkupDrawing runs the same followWires on the preview and
     shows the wires that would follow through the group preview layer (originals hidden), so they
     move with the symbol instead of jumping on the drop. Not yet: sliding a run,
-    tap-then-tap on phones. Rails, wire numbers and the title block are release 4b and 4c.
+    tap-then-tap on phones. Wire numbers and the title block are release 4b-2 and 4c.
+- **Rails** (`rails.ts` placement, `railsShape.ts` geometry, `useAddRails.ts`). A rail pair is a
+  `rect` with `rails: { left, right, transformer? }` (`isRailsMarkup` in markupTypes, so geometry
+  code can leave rails out without importing rails.ts): its left and right edges are the rails,
+  so move and corner-resize come with the box, and an older app draws a rectangle.
+  - Left out of: turning (`isRotatable`, and no rotate handle), fill, rounded corners, and the
+    touch rule that a finger inside a selected box moves it (`insideOwnBox`). Hit testing is only
+    the two rails, plus the transformer band across the top when there is one (`railsHit`).
+  - `railsShape.ts` imports nothing but types, because markupGeometry.ts (hit testing) imports it
+    and wires.ts imports markupGeometry. `railsPath` is one path: both rails, or with a
+    transformer the leads, six arches (sweep 1, y down, bulges up) and the core lines above.
+  - Wires tee onto a rail with anchor `{ id, along, side }` (`nearestOnRails`, `railPoint`), drawn
+    and followed like any tee. In `snapWireEnd` a terminal in reach always wins; after that the
+    nearest rail or wire middle does.
+  - Add rails: `visiblePageRegion` (sheet/) finds the page taking up most of the scroller and the
+    part of it on screen; `railsPlacement` puts the pair in `largestClearRect` (a grid of occupied
+    cells, then the largest all-clear rectangle by the histogram method) at about half the page,
+    with room over the top for labels and a transformer; `railsWeight` matches the newest symbol.
+  - Selected rails get Left rail / Right rail fields (`SymbolLabelField` with a caption) and a
+    Transformer toggle through `styleControls.rails` and the `railsLeft` / `railsRight` /
+    `railsTransformer` patch.
 
 One thing is drawings-only:
 

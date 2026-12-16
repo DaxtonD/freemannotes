@@ -1,10 +1,13 @@
 import { calloutStrokeWidth, roundUnit } from './markupGeometry';
 import { styleForTool, type MarkupPrefs } from './markupPrefs';
 import type { MarkupStyleControls, MarkupStylePatch } from './MarkupToolbar';
+import { MAX_RAIL_LABEL } from './rails';
 import {
 	isDashableKind,
 	isFillableMarkup,
 	isLabelledSymbol,
+	isRailsMarkup,
+	type RailsInfo,
 	isRoundable,
 	markupDash,
 	markupFill,
@@ -46,6 +49,14 @@ export function markupStyleControls(args: {
 					size: 0,
 					...(isFillableMarkup(selectedMarkup) ? { fill: markupFill(selectedMarkup) } : {}),
 					...(isLabelledSymbol(selectedMarkup) ? { label: selectedMarkup.label ?? '' } : {}),
+				};
+			} else if (isRailsMarkup(selectedMarkup)) {
+				// Rails: colour and weight, each rail's label, and the transformer on or off.
+				styleControls = {
+					family: 'pen',
+					color: selectedMarkup.color,
+					size: selectedMarkup.width,
+					rails: { left: selectedMarkup.rails.left, right: selectedMarkup.rails.right, transformer: selectedMarkup.rails.transformer === true },
 				};
 			} else if (selectedMarkup.kind === 'stamp' || selectedMarkup.kind === 'strut' || selectedMarkup.kind === 'comment') {
 				styleControls = { family: 'colors', color: selectedMarkup.color, size: 0 };
@@ -106,6 +117,15 @@ export function changeMarkupStyle(patch: MarkupStylePatch, args: {
 			// No fill is no field at all, the same as a box drawn before fill existed.
 			if (patch.fill) next.fill = patch.fill;
 			else delete next.fill;
+		}
+		if (isRailsMarkup(next) && (patch.railsLeft !== undefined || patch.railsRight !== undefined || patch.railsTransformer !== undefined)) {
+			// Each rail's label (empty: none shown), and the transformer across the top, on or off.
+			const rails: RailsInfo = { ...next.rails };
+			if (patch.railsLeft !== undefined) rails.left = patch.railsLeft.trim().slice(0, MAX_RAIL_LABEL);
+			if (patch.railsRight !== undefined) rails.right = patch.railsRight.trim().slice(0, MAX_RAIL_LABEL);
+			if (patch.railsTransformer === true) rails.transformer = true;
+			else if (patch.railsTransformer === false) delete rails.transformer;
+			next.rails = rails;
 		}
 		if (patch.label !== undefined && isLabelledSymbol(next)) {
 			// No label is no field at all, like a symbol placed before labels existed.

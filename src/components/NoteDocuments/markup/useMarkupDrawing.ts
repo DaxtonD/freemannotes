@@ -36,6 +36,7 @@ import {
 	compareMarkupStack,
 	createMarkupId,
 	isPointShape,
+	isRailsMarkup,
 	isRotatable,
 	markupFill,
 	stampDefinition,
@@ -101,6 +102,8 @@ const WIRE_REACH_TOUCH_PX = 24;
 /** Is the point inside a box-shaped markup's own (unturned) box? False for anything without one. */
 function insideOwnBox(markup: Markup, px: number, py: number): boolean {
 	if (!('x' in markup) || !('y' in markup) || !('w' in markup) || !('h' in markup)) return false;
+	// Between selected rails is the ladder's rungs, not something to grab the rails by.
+	if (isRailsMarkup(markup)) return false;
 	const local = toBoxFrame(markup, px, py);
 	return local.x >= markup.x && local.x <= markup.x + markup.w && local.y >= markup.y && local.y <= markup.y + markup.h;
 }

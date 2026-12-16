@@ -100,10 +100,11 @@ export type InkMarkup = MarkupBase & {
 
 /**
  * What a wire's end is attached to: a symbol's terminal (its index in symbolTerminals), or a point
- * a fraction of the way along another wire (a tee). The ids stay when the thing they name is
+ * a fraction of the way along another wire (a tee), or down a rail (`side` says which of a rail
+ * pair's two, `along` from its top). The ids stay when the thing they name is
  * deleted, so Undo of the delete reconnects the wire by itself; until then that end is loose.
  */
-export type WireAnchor = { id: string; terminal: number } | { id: string; along: number };
+export type WireAnchor = { id: string; terminal: number } | { id: string; along: number; side?: 'left' | 'right' };
 
 /** How a wire end is drawn: a junction dot where it tees onto a wire, a hollow ring where it lost its symbol. */
 export type WireEndMark = 'tee' | 'loose';
@@ -150,7 +151,23 @@ export type BoxMarkup = MarkupBase & {
 	shape?: BoxShape;
 	/** A plain rectangle only: rounded corners. Older apps draw them square. */
 	rounded?: boolean;
+	/**
+	 * Rectangles only: a pair of ladder rails (rails.ts). The box's left and right edges are the
+	 * rails, its top and bottom their ends, so moving and resizing the pair come with the box, and
+	 * an app from before rails draws a plain rectangle where they are. Read it through railsInfo().
+	 */
+	rails?: RailsInfo;
 };
+
+/** A rail pair's details: the labels on top of each rail (wire numbers, usually) and whether a
+ *  control transformer's secondary feeds them across the top. */
+export type RailsInfo = { left: string; right: string; transformer?: boolean };
+
+/** A rail pair (rails.ts). Checked here, by shape, so geometry code can leave rails out without importing rails.ts. */
+export function isRailsMarkup(markup: Markup): markup is BoxMarkup & { kind: 'rect'; rails: RailsInfo } {
+	if (markup.kind !== 'rect' || !markup.rails || typeof markup.rails !== 'object') return false;
+	return typeof markup.rails.left === 'string' && typeof markup.rails.right === 'string';
+}
 
 /** A box drawn as something other than a rectangle (BoxMarkup.shape). */
 export type BoxShape = 'triangle' | 'diamond';
@@ -446,7 +463,8 @@ export function restackOrders(items: readonly Markup[], ids: ReadonlySet<string>
 export type RotatableMarkup = BoxMarkup | TextMarkup | SymbolMarkup;
 
 export function isRotatable(markup: Markup): markup is RotatableMarkup {
-	return markup.kind === 'rect' || markup.kind === 'ellipse' || markup.kind === 'text' || markup.kind === 'symbol';
+	// Rails stand upright: a ladder on its side is a different drawing.
+	return (markup.kind === 'rect' && !isRailsMarkup(markup)) || markup.kind === 'ellipse' || markup.kind === 'text' || markup.kind === 'symbol';
 }
 
 /** An angle the way it's stored: degrees clockwise, from 0 up to (not including) 360, to a tenth. */
@@ -467,7 +485,7 @@ export function markupRotation(markup: Markup): number {
 export type FillableMarkup = BoxMarkup | InkMarkup | SymbolMarkup;
 
 export function isFillableMarkup(markup: Markup): markup is FillableMarkup {
-	return markup.kind === 'rect'
+	return (markup.kind === 'rect' && !isRailsMarkup(markup))
 		|| markup.kind === 'ellipse'
 		|| (markup.kind === 'ink' && isPolygon(markup))
 		|| (markup.kind === 'symbol' && symbolHasBody(symbolById(markup.symbol)));
@@ -503,7 +521,7 @@ export function markupBoxShape(markup: Markup): BoxShape | null {
 
 /** A plain rectangle, the only thing that takes rounded corners. */
 export function isRoundable(markup: Markup): markup is BoxMarkup & { kind: 'rect' } {
-	return markup.kind === 'rect' && markupBoxShape(markup) === null;
+	return markup.kind === 'rect' && markupBoxShape(markup) === null && !isRailsMarkup(markup);
 }
 
 export function markupRounded(markup: Markup): boolean {

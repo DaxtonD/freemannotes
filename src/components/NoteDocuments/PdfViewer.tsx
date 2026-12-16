@@ -30,6 +30,7 @@ import { fetchNoteDocumentOcrLayout, type NoteDocumentOcrLayout } from '../../co
 import type { MarkupTextEditorHandlers } from './markup/MarkupLayer';
 import { BASE_LAYER_ID, layerOf, sortByLayer, withLayer } from './markup/markupLayers';
 import { useMarkupLayers } from './markup/useMarkupLayers';
+import { useAddRails } from './markup/useAddRails';
 import { useHiddenLayerNotices } from './markup/useHiddenLayerNotices';
 import { HiddenLayerBanner } from './markup/HiddenLayerBanner';
 import { MarkupLayersTab } from './markup/MarkupLayersTab';
@@ -1159,6 +1160,20 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		() => markup.items.filter((item) => !isHiddenMarkup(item)),
 		[isHiddenMarkup, markup.items],
 	);
+	// The Wire tool's Add rails: a pair in the clear part of the page in view (markup/useAddRails.ts).
+	const addRails = useAddRails({
+		scrollerRef,
+		sizeOf: (page) => sheetSizeByPage.get(page),
+		items: pickableMarkupItems,
+		color: markupPrefs.penColor,
+		penWidth: markupPrefs.penWidth,
+		add: markup.add,
+		onPlaced: (id) => {
+			selectMarkupTool('select');
+			selectOnlyMarkup(id);
+		},
+	});
+
 	useMarkupDrawing({
 		scrollerRef,
 		tool: drawingTool,
@@ -1818,7 +1833,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 			cloudShape={markupPrefs.cloudShape}
 			stampPreset={markupPrefs.stampPreset}
 			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
-			wires={{ straight: markupPrefs.wireStraight, onStraightChange: (wireStraight) => updateMarkupPrefs({ wireStraight }) }}
+			wires={{ straight: markupPrefs.wireStraight, onStraightChange: (wireStraight) => updateMarkupPrefs({ wireStraight }), onAddRails: addRails }}
 			shapes={{
 				kind: markupPrefs.shapeKind,
 				onKindChange: (shapeKind) => updateMarkupPrefs({ shapeKind }),

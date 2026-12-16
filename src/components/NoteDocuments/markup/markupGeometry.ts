@@ -1,6 +1,8 @@
+import { railsHit } from './railsShape';
 import {
 	isFillableMarkup,
 	isPolygon,
+	isRailsMarkup,
 	isRotatable,
 	isStraightInk,
 	markupBoxShape,
@@ -490,6 +492,9 @@ export function hitTestMarkup(markup: Markup, pageX: number, pageY: number, tole
 			// Solid, like a stamp: anywhere on the band counts, it's often only a few units across.
 			return distanceToSegment(px, py, markup.x1, markup.y1, markup.x2, markup.y2) <= reach + markup.thickness / 2;
 		case 'rect': {
+			// Rails are their two rails (and the transformer over them), not a box: a tap between them
+			// reaches the rungs.
+			if (isRailsMarkup(markup)) return railsHit(markup, px, py, reach);
 			// A triangle or diamond is its own outline, not its box's. (Rounded corners stay on the
 			// square test: the corner is at most a few units in, well inside an eraser's reach.)
 			const shape = markupBoxShape(markup);
@@ -810,6 +815,8 @@ export function markupHandles(markup: Markup, unitsPerPx = 1): Array<{ handle: M
 					{ handle: 'se', x: x + w, y: y + h },
 				];
 			const turned = local.map((handle) => ({ handle: handle.handle, ...fromBoxFrame(markup, handle.x, handle.y) }));
+			// Rails don't turn: just the corners, which lengthen and widen the pair.
+			if (isRailsMarkup(markup)) return turned;
 			return [...turned, { handle: 'rotate', ...rotateHandleStalk(markup, unitsPerPx).to }];
 		}
 		case 'line':

@@ -31,11 +31,13 @@ import type { MarkupDraftStore, MarkupGroupDraftStore } from './markupStore';
 import { SymbolParts, symbolById } from './markupSymbols';
 import { symbolLabelPlacement, symbolTerminalPoints } from './symbolLabels';
 import { symbolTerminals, wireDotRadius, wireInfo } from './wires';
+import { railsCoreLines, railsLabels, railsLabelSize, railsPath, type RailsMarkup } from './railsShape';
 import type { WireEndMark } from './markupTypes';
 import { circuitLineSegments } from './circuitColors';
 import type { CircuitColors } from './markupTypes';
 import {
 	HIGHLIGHTER_OPACITY,
+	isRailsMarkup,
 	isRotatable,
 	lineDashArray,
 	markupDash,
@@ -119,6 +121,27 @@ function StampShape(props: { markup: StampMarkup; hideMainText?: boolean }): Rea
 					{footer}
 				</text>
 			) : null}
+		</g>
+	);
+}
+
+type ShapeStroke = { stroke: string; strokeWidth: number; strokeLinecap: 'round'; strokeLinejoin: 'round'; strokeDasharray?: string };
+
+/** A rail pair (railsShape.ts): the two rails, a transformer's secondary across the top if it has one, and each rail's label. */
+function RailsShape(props: { markup: RailsMarkup; stroke: ShapeStroke }): React.JSX.Element {
+	const { markup, stroke } = props;
+	const size = railsLabelSize(markup);
+	return (
+		<g>
+			<path d={railsPath(markup)} {...stroke} fill="none" />
+			{railsCoreLines(markup).map((line) => (
+				<line key={line.y} x1={line.x1} y1={line.y} x2={line.x2} y2={line.y} {...stroke} />
+			))}
+			{railsLabels(markup).map((label) => (
+				<text key={label.side} x={label.x} y={label.y} textAnchor="middle" fill={markup.color} fontSize={size} fontWeight={700} fontFamily={MARKUP_FONT}>
+					{label.text}
+				</text>
+			))}
 		</g>
 	);
 }
@@ -207,6 +230,7 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 			);
 		}
 		case 'rect': {
+			if (isRailsMarkup(markup)) return <RailsShape markup={markup} stroke={stroke} />;
 			// A triangle, a diamond or rounded corners: an outline drawn inside the same box.
 			const outline = boxShapePath(markup);
 			if (outline) return <path d={outline} {...stroke} fill={markupFill(markup) ?? 'none'} transform={turnTransform(markup)} />;

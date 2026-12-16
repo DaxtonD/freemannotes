@@ -122,6 +122,37 @@ test('a wire joins two terminals, follows a moved symbol, goes loose when it is 
 		await expect(wires).toHaveCount(1);
 	});
 
+	await test.step('Add rails puts a pair in the clear; a rung tees onto a rail and follows the pair', async () => {
+		await canvas.getByRole('button', { name: 'Wire', exact: true }).first().click();
+		await canvas.getByRole('button', { name: 'Add rails' }).click();
+		// Selected straight away, its labels ready to change.
+		await expect(canvas.getByRole('textbox', { name: 'Left rail' })).toHaveValue('100');
+		await expect(canvas.getByRole('textbox', { name: 'Right rail' })).toHaveValue('200');
+		const railsGroup = sheet.locator('svg[class*="_layer_"]:not([class*="Draft"]) > g > g:has(> path):has(> text)');
+		await expect(railsGroup).toHaveCount(1);
+		await expect(railsGroup.locator('text').filter({ hasText: /^100$/ })).toHaveCount(1);
+		// The transformer across the top: its coil is six arches in the rails' path.
+		const railsPath = railsGroup.locator('> path');
+		await expect.poll(async () => ((await railsPath.getAttribute('d')) ?? '').split('A').length - 1).toBe(0);
+		await canvas.getByRole('button', { name: 'Transformer' }).click();
+		await expect.poll(async () => ((await railsPath.getAttribute('d')) ?? '').split('A').length - 1).toBe(6);
+
+		// A rung from the coil's free terminal onto the left rail: a tee, with its dot.
+		await canvas.getByRole('button', { name: 'Wire', exact: true }).first().click();
+		const coilLeft = await centre(terminals.nth(0));
+		const rail = await railsPath.boundingBox();
+		const onRail = { x: rail!.x + 1, y: rail!.y + rail!.height * 0.6 };
+		await drag(page, coilLeft, onRail);
+		const dot = wireGroups.locator('circle:not([fill="#ffffff"])');
+		await expect(dot).toHaveCount(1);
+		const before = await centre(dot);
+
+		// Moving the pair (grabbed by its left rail) takes the rung's end with it.
+		await canvas.getByRole('button', { name: 'Select', exact: true }).first().click();
+		await drag(page, { x: onRail.x, y: onRail.y + 20 }, { x: onRail.x - 30, y: onRail.y + 20 });
+		await expect.poll(async () => (await centre(dot)).x).toBeLessThan(before.x - 20);
+	});
+
 	await test.step('Cancel throws the drawing away', async () => {
 		await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 		await expect(page.locator(EDITOR_OPEN)).toHaveCount(0);
