@@ -31,7 +31,7 @@ import type { CloudShape } from './markupPrefs';
 import type { MarkupDraftStore } from './markupStore';
 import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSymbols';
 import { newSymbolLabel } from './symbolLabels';
-import { dragWireEnd, isWire, routeForDrag, snapWireEnd, wireRoutePoints, wireWidthFor, type WireSnap } from './wires';
+import { dragWireEnd, followWires, isWire, routeForDrag, snapWireEnd, wireRoutePoints, wireWidthFor, type WireSnap } from './wires';
 import {
 	compareMarkupStack,
 	createMarkupId,
@@ -213,6 +213,11 @@ type EditDrag = {
 	 */
 	group: readonly Markup[] | null;
 	groupPreview: readonly Markup[] | null;
+	/**
+	 * Wires attached to what's being dragged, routed to follow it while it moves (wires.ts). Drawn
+	 * by the group preview layer with their originals hidden, so they don't jump on the drop.
+	 */
+	followers: readonly Markup[];
 };
 
 /** A rubber-band selection being dragged out over blank page. */
@@ -706,6 +711,19 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			if (frame) return;
 			frame = window.requestAnimationFrame(publishDraft);
 		};
+
+		/**
+		 * The wires that would follow `moved` (markups mid-drag, as they'd be dropped), routed to
+		 * where they'd go: what the store will save on the drop, shown now. Nothing to do (no wires
+		 * in sight, most PDFs) is one look through the list.
+		 */
+		const followersOf = (moved: readonly Markup[]): Markup[] => {
+			const items = latest.current.pickableItems;
+			if (!items.some(isWire)) return [];
+			const movedById = new Map(moved.map((item) => [item.id, item]));
+			const current = items.map((item) => movedById.get(item.id) ?? item);
+			return followWires(movedById.keys(), current, Date.now()).filter((item) => !movedById.has(item.id));
+		};
 		const clearDraft = (): void => {
 			if (frame) window.cancelAnimationFrame(frame);
 			frame = 0;
@@ -748,7 +766,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			if (edit) {
 				release(edit.pointerId);
 				if (edit.preview) latest.current.onPreview(null);
-				if (edit.groupPreview) latest.current.onPreviewMany([]);
+				if (edit.groupPreview || edit.followers.length > 0) latest.current.onPreviewMany([]);
 				edit = null;
 			}
 			if (marquee) {
@@ -1015,7 +1033,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 						dropTarget: { host: point.host, page: point.page, size: point.size },
 						preview: null,
 						group,
-						groupPreview: null,
+						groupPreview: null, followers: [],
 					};
 					return;
 				}
@@ -1048,7 +1066,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 						dropTarget: { host: point.host, page: point.page, size: point.size },
 						preview: null,
 						group: null,
-						groupPreview: null,
+						groupPreview: null, followers: [],
 					};
 					return;
 				}
@@ -1100,7 +1118,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 				dropTarget: { host: point.host, page: point.page, size: point.size },
 				preview: null,
 				group: null,
-				groupPreview: null,
+				groupPreview: null, followers: [],
 			};
 		};
 
@@ -1308,7 +1326,8 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 						edit.size.height,
 					);
 					edit.groupPreview = group.map((item) => translateMarkup(item, moved.dx, moved.dy));
-					latest.current.onPreviewMany(edit.groupPreview);
+					edit.followers = followersOf(edit.groupPreview);
+					latest.current.onPreviewMany(edit.followers.length > 0 ? [...edit.groupPreview, ...edit.followers] : edit.groupPreview);
 					return;
 				}
 				if (!edit.preview) latest.current.onPreview(edit.original.id);
@@ -1345,6 +1364,14 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 						edit.preview = dragWireEnd(edit.original, edit.handle, point.x, point.y, items, reach);
 					} else {
 						edit.preview = resizeMarkup(edit.original, edit.handle, point.x, point.y, event.shiftKey);
+					}
+				}
+				// Its wires come along while it moves, not in a jump when it's dropped.
+				if (edit.preview) {
+					const followers = followersOf([edit.preview]);
+					if (followers.length > 0 || edit.followers.length > 0) {
+						edit.followers = followers;
+						latest.current.onPreviewMany(followers);
 					}
 				}
 				scheduleDraft();
@@ -1438,8 +1465,10 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 					return;
 				}
 				if (finished.preview) {
+					// The store routes the wires again as it saves (the same followWires), in the same Undo step.
 					latest.current.onUpdate({ ...finished.preview, updatedAt: Date.now() });
 					latest.current.onPreview(null);
+					if (finished.followers.length > 0) latest.current.onPreviewMany([]);
 				} else if (finished.handle === null && finished.original.kind === 'comment') {
 					// A tap on a pin opens it; a drag only moves it.
 					if (event.pointerType === 'touch') suppressGhostClick();

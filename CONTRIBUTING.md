@@ -1503,7 +1503,9 @@ than dropping the markup, with the one exception noted under rotation.
     wires take the weight of the symbol or wire they start on (`wireWidthFor`), so the Wire tool
     offers colours only. `MarkupTerminalLayer` shows every terminal while the tool is out
     (`data-wire-terminal`, which `e2e/drawing-wires.spec.ts` uses).
-  - Not yet: live following while a symbol is mid-drag (wires catch up on drop), sliding a run,
+  - Mid-drag, `followersOf` in useMarkupDrawing runs the same followWires on the preview and
+    shows the wires that would follow through the group preview layer (originals hidden), so they
+    move with the symbol instead of jumping on the drop. Not yet: sliding a run,
     tap-then-tap on phones. Rails, wire numbers and the title block are release 4b and 4c.
 
 One thing is drawings-only:

@@ -91,9 +91,17 @@ test('a wire joins two terminals, follows a moved symbol, goes loose when it is 
 		expect(Math.abs(end.y - contactLeft.y)).toBeLessThan(2);
 	});
 
-	await test.step('moving the contact takes the wire with it', async () => {
+	await test.step('moving the contact takes the wire with it, while it moves and after', async () => {
 		await canvas.getByRole('button', { name: 'Select', exact: true }).first().click();
-		await drag(page, contactSpot, { x: contactSpot.x + 40, y: contactSpot.y + 90 });
+		// Mid-drag the wire is drawn as a preview following the contact, its saved copy hidden.
+		await page.mouse.move(contactSpot.x, contactSpot.y);
+		await page.mouse.down();
+		await page.mouse.move(contactSpot.x + 20, contactSpot.y + 45, { steps: 6 });
+		await expect(sheet.locator('svg[class*="_layerDraft_"] path')).not.toHaveCount(0);
+		await expect(wires).toHaveCount(0);
+		await page.mouse.move(contactSpot.x + 40, contactSpot.y + 90, { steps: 6 });
+		await page.mouse.up();
+		await expect(wires).toHaveCount(1);
 		await canvas.getByRole('button', { name: 'Wire', exact: true }).first().click();
 		const contactLeft = await centre(terminals.nth(2));
 		await expect.poll(async () => {
