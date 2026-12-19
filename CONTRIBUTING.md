@@ -46,6 +46,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [Browser extension](#browser-extension)
   - [Adding or changing conversion logic](#adding-or-changing-conversion-logic)
 - [Moving Code Out of App.tsx](#moving-code-out-of-apptsx)
+- [The Screenshot Demo](#the-screenshot-demo)
 - [Running Tests](#running-tests)
 
 ---
@@ -2659,6 +2660,40 @@ runs. Code at the top level of `App.tsx` runs after all of its imports have load
 a new module runs part-way through them. So anything that **does** something at load time (reads
 `history.state`, touches the URL, writes storage) stays in `App.tsx`, as the overlay-restore read
 does.
+
+## The Screenshot Demo
+
+`npm run demo:fill` builds a separate copy of the app with nine made-up people in it: a family, a small
+electrical contractor, and some friends going camping. They have workspaces, labels, collections, shared notes,
+mentions, reminders, unanswered invitations and an inbox with a past. It takes under a minute. `npm run demo` then
+runs it on <http://localhost:27030>, using whatever is in `dist/`, so build first.
+
+| Command | Does |
+|---|---|
+| `npm run demo:fill` | Fills an empty demo. Add `-- --start-over` to wipe it and fill it again |
+| `npm run demo` | Runs it until Ctrl+C |
+| `npm run demo:save` | Keeps one copy of everything, hand-added photos and drawings included |
+| `npm run demo:restore` | Goes back to that copy |
+
+The accounts and their shared password are in `demo-data/GUIDE.md`, along with the notes that are waiting for a photo,
+a PDF or a drawing. `demo-data/` is ignored by git and by Docker.
+
+How it's put together (`scripts/demo/`):
+
+- **Nothing is written to the database behind the app's back.** People register, invite and accept through the API, and
+  notes go in over the same sockets a browser uses, built by the real `noteModel.ts` (`appCode.cjs` bundles it for Node).
+  So the inbox, the bell and the access rules are the app's own. The one exception is `history.cjs`, which moves dates
+  into the past afterwards.
+- **The content is plain text** in `scripts/demo/content/`, in a small markup explained at the top of `writing.cjs`.
+- **It borrows the database server from `.env`, and only ever touches `freemandemo` and `freemandemo_saved`.** That
+  login can usually drop every other database on the server too, so the two names are constants and everything that
+  drops or copies checks them first. Don't make them configurable, and don't write a test that calls the dropping
+  functions with a real name to prove they refuse: if the check ever broke, the test would do the damage.
+- **Email, push and Redis are blanked out**, and every address is `@example.com`.
+- **Starting over refuses if you've added anything by hand.** It compares the demo with `filled.json`, its own record of
+  what it made.
+
+A bug fix doesn't need a refill: rebuild and run it again.
 
 ## Running Tests
 

@@ -101,3 +101,6 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+
+# The demo copy of the app (scripts/demo): its uploads, password, saved copies and guide
+demo-data/
