@@ -1,0 +1,349 @@
+/* A drawing's tool bar on a phone (MarkupPhoneBar.tsx): one row that always fits, trays above it. */
+
+.stack {
+	position: relative;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	flex: 0 0 auto;
+	min-width: 0;
+	background: var(--color-surface);
+	color: var(--color-text);
+}
+
+/* The short second row: what the tool or the selection has of its own. Rarely wider than the
+   screen; when it is (a long list of recent symbols), it scrolls. */
+.context {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	padding: 6px max(10px, env(safe-area-inset-right, 0px)) 6px max(10px, env(safe-area-inset-left, 0px));
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	scrollbar-width: none;
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+}
+
+.context::-webkit-scrollbar {
+	display: none;
+}
+
+.rowWrap {
+	position: relative;
+}
+
+.row {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 2px;
+	padding: 7px max(6px, env(safe-area-inset-right, 0px)) calc(7px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
+	background: var(--color-surface);
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+}
+
+.slot {
+	position: relative;
+	flex: 1 1 44px;
+	min-width: 0;
+	max-width: 56px;
+	height: 48px;
+	padding: 0;
+	border: 0;
+	border-radius: 12px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: transparent;
+	color: var(--color-text);
+	font-size: 18px;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+/* The drawn icons are 16 px for the desktop bar; a thumb-sized button wants them a little bigger. */
+.slot svg[width='16'],
+.tileIcon svg[width='16'],
+.wideChoice svg[width='16'] {
+	width: 20px;
+	height: 20px;
+}
+
+.slotActive {
+	background: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-2));
+}
+
+/* Its tray is up, but it isn't the tool that's out. */
+.slotOpen {
+	box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+/* "There's more behind this one." */
+.corner {
+	position: absolute;
+	right: 6px;
+	bottom: 6px;
+	width: 0;
+	height: 0;
+	border-left: 5px solid transparent;
+	border-bottom: 5px solid currentColor;
+	opacity: 0.55;
+}
+
+.rule {
+	flex: 0 0 auto;
+	width: 1px;
+	height: 28px;
+	background: color-mix(in srgb, var(--color-border) 80%, transparent);
+}
+
+.action {
+	flex: 1 1 44px;
+	min-width: 0;
+	max-width: 64px;
+	height: 50px;
+	padding: 0;
+	border: 0;
+	border-radius: 12px;
+	display: inline-flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	background: transparent;
+	color: var(--color-text);
+	font-size: 17px;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.action:active,
+.slot:active {
+	background: var(--color-surface-2);
+}
+
+.actionText {
+	max-width: 100%;
+	overflow: hidden;
+	font-size: 10.5px;
+	font-weight: 600;
+	line-height: 1.1;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.actionDanger {
+	color: color-mix(in srgb, #dc2626 78%, var(--color-text));
+}
+
+.styleButton {
+	flex: 0 0 auto;
+	width: 46px;
+	height: 46px;
+	padding: 0;
+	border-radius: 50%;
+	border: 1px solid var(--color-border);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: var(--color-surface);
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.styleButtonOpen {
+	box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.styleButton:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+/* A near-black pen on a dark theme needs an edge to be seen at all. */
+.styleDot {
+	display: block;
+	width: 28px;
+	height: 28px;
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text) 35%, transparent);
+}
+
+/* Over the page, not pushing it: the drawing under it doesn't jump when a tray opens. */
+.tray {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 100%;
+	max-height: min(62vh, 460px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 16px max(14px, env(safe-area-inset-right, 0px)) 14px max(14px, env(safe-area-inset-left, 0px));
+	border-radius: 20px 20px 0 0;
+	background: var(--color-surface);
+	box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.18);
+	animation: trayIn 140ms ease-out;
+}
+
+@keyframes trayIn {
+	from {
+		transform: translateY(14px);
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tray {
+		animation: none;
+	}
+}
+
+.trayHead {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.trayTitle {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 700;
+}
+
+.trayHint {
+	font-size: 12px;
+	color: var(--color-text-muted);
+	text-align: right;
+}
+
+.tiles {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+}
+
+/* Landscape: the same tiles in fewer rows, so the tray doesn't cover the page. */
+@media (min-width: 600px) {
+	.tiles {
+		grid-template-columns: repeat(6, minmax(0, 1fr));
+	}
+}
+
+.tile {
+	min-width: 0;
+	min-height: 72px;
+	padding: 8px 4px;
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	background: color-mix(in srgb, var(--color-surface) 60%, var(--color-input-bg));
+	color: var(--color-text);
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.tileActive {
+	border-color: transparent;
+	background: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-2));
+}
+
+.tileIcon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 22px;
+	font-size: 19px;
+}
+
+.tileLabel {
+	max-width: 100%;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.15;
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+.pair {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 14px 16px;
+}
+
+.pair > .section {
+	flex: 1 1 150px;
+}
+
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+
+.sectionTitle {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--color-text-muted);
+}
+
+.sectionRow {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+/* Beats .swatch in Markup.module.css, which is sized for the long bar. */
+.swatch.swatch {
+	width: 38px;
+	height: 38px;
+}
+
+.choice {
+	flex: 1 1 44px;
+	max-width: 64px;
+	height: 44px;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: transparent;
+	color: var(--color-text);
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.wideChoice {
+	align-self: flex-start;
+	height: 44px;
+	padding: 0 14px;
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	background: transparent;
+	color: var(--color-text);
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.choiceActive {
+	border-color: transparent;
+	background: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-2));
+}

@@ -14,7 +14,8 @@ import { useAddRails } from '../../NoteDocuments/markup/useAddRails';
 import { renumberWires } from '../../NoteDocuments/markup/wireNumbers';
 import { useHiddenLayerNotices } from '../../NoteDocuments/markup/useHiddenLayerNotices';
 import { HiddenLayerBanner } from '../../NoteDocuments/markup/HiddenLayerBanner';
-import { MarkupToolbar, type MarkupStylePatch } from '../../NoteDocuments/markup/MarkupToolbar';
+import { MarkupToolbar, type MarkupStylePatch, type MarkupToolbarProps } from '../../NoteDocuments/markup/MarkupToolbar';
+import { MarkupPhoneBar, type PhoneTray } from '../../NoteDocuments/markup/MarkupPhoneBar';
 import { changeMarkupStyle, markupStyleControls } from '../../NoteDocuments/markup/markupStyleControls';
 import { MAX_RECENT_SYMBOLS, styleForTool, useMarkupPrefs } from '../../NoteDocuments/markup/markupPrefs';
 import { MarkupLayersPanel } from '../../NoteDocuments/markup/MarkupPanel';
@@ -148,6 +149,8 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	const thumbnailCacheRef = React.useRef<PdfThumbnailCache>(new Map());
 	const [navigatorOpen, setNavigatorOpen] = React.useState(false);
 	const [bookmarksOpen, setBookmarksOpen] = React.useState(false);
+	/** The phone tool bar's open tray (MarkupPhoneBar). Held here so phone Back closes it like a sheet. */
+	const [phoneTray, setPhoneTray] = React.useState<PhoneTray | null>(null);
 	const navigatorOpenRef = React.useRef(navigatorOpen);
 	navigatorOpenRef.current = navigatorOpen;
 	const bookmarksOpenRef = React.useRef(bookmarksOpen);
@@ -521,12 +524,18 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 	};
 
 	// Phone Back closes whichever sheet is up (Layers, pages, bookmarks) instead of the drawing.
-	const sheetUp = navigatorOpen || bookmarksOpen || (advanced && layersOpen);
+	const sheetUp = navigatorOpen || bookmarksOpen || (advanced && layersOpen) || phoneTray !== null;
 	const sheetBack = useSheetBackEntry(isCoarsePointer, sheetUp, () => {
 		setLayersOpen(false);
 		setBookmarksOpen(false);
 		setNavigatorOpen(false);
+		setPhoneTray(null);
 	});
+	// One thing up at a time: a sheet opening over a tray puts the tray away.
+	const otherSheetUp = navigatorOpen || bookmarksOpen || (advanced && layersOpen);
+	React.useEffect(() => {
+		if (otherSheetUp) setPhoneTray(null);
+	}, [otherSheetUp]);
 	const { onLayersOpenChange } = props;
 	React.useEffect(() => {
 		onLayersOpenChange?.(advanced && layersOpen);
@@ -540,72 +549,76 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 			beforeLeave: sheetBack.beforeLeave,
 		};
 	}
-	const toolbar = canEdit && markupTool ? (
-		<MarkupToolbar
-			measure={measureBits.measure}
-			panel={measureBits.panel}
-			placement={isCoarsePointer ? 'bottom' : 'top'}
-			tool={markupTool}
-			hand={isCoarsePointer ? { active: handActive, onSelect: selectHand } : undefined}
-			tools={offeredTools}
-			hideUndoRedo
-			styleControls={styleControls}
-			cloudShape={markupPrefs.cloudShape}
-			stampPreset={markupPrefs.stampPreset}
-			onCloudShapeChange={(cloudShape) => updateMarkupPrefs({ cloudShape })}
-			// Selected rails' Renumber: every wire on that page numbered afresh, as one Undo step.
-			onRenumberWires={() => {
-				if (!selectedMarkup) return;
-				const renumbered = renumberWires(markup.items, selectedMarkup.page, Date.now());
-				if (renumbered.length > 0) markup.addMany(renumbered);
-			}}
-			wires={{ straight: markupPrefs.wireStraight, onStraightChange: (wireStraight) => updateMarkupPrefs({ wireStraight }), onAddRails: addRails }}
-			shapes={{
-				kind: markupPrefs.shapeKind,
-				onKindChange: (shapeKind) => updateMarkupPrefs({ shapeKind }),
-				polyPoints: measuring.polyPoints,
-				onFinishPoly: () => polyControlsRef.current?.finish(),
-				onUndoPolyPoint: () => polyControlsRef.current?.undoPoint(),
-			}}
-			onStampPresetChange={(stampPreset) => updateMarkupPrefs({ stampPreset })}
-			symbolId={markupPrefs.symbolId}
-			recentSymbols={markupPrefs.recentSymbols}
-			symbolRotation={symbolPlacement.rotation}
-			onRotateSymbol={symbolPlacement.canRotate ? symbolPlacement.rotate : null}
-			onSymbolChange={(symbolId) => updateMarkupPrefs({
-				symbolId,
-				recentSymbols: [symbolId, ...markupPrefs.recentSymbols.filter((id) => id !== symbolId)].slice(0, MAX_RECENT_SYMBOLS),
-			})}
-			canRotate={canRotateSelection}
-			onRotateSelection={rotateSelectedMarkup}
-			onRestack={restackSelection}
-			hasSelection={markupTool === 'select' && selectedMarkupIds.size > 0}
-			canCopy={activeTool === 'select' && selectionHasCopyable}
-			canUndo={markup.canUndo}
-			canRedo={markup.canRedo}
-			isCoarsePointer={isCoarsePointer}
-			t={t}
-			onToolChange={selectMarkupTool}
-			onStyleChange={handleMarkupStyleChange}
-			onDeleteSelection={deleteSelectedMarkup}
-			marqueeEnabled={marqueeEnabled}
-			onMarqueeEnabledChange={setMarqueeEnabled}
-			canPaste={clipboardReady}
-			onCut={cutSelectedMarkup}
-			onCopy={copySelectedMarkup}
-			onPaste={pasteMarkup}
-			onUndo={markupUndo}
-			onRedo={markupRedo}
-			// Layers are Advanced-only: the chip is the way into them, as in PDF markup.
-			layers={advanced ? {
-				entries: markupLayers.entries,
-				activeId: markupLayers.view.active,
-				onOpen: openLayers,
-				onMoveSelection: moveSelectionToLayer,
-				hiddenCount: markupLayers.hiddenLayerIds.size,
-				pulse: hiddenLayerNotices.pulse,
-			} : null}
-		/>
+	const toolbarProps: MarkupToolbarProps | null = canEdit && markupTool ? {
+		measure: measureBits.measure,
+		panel: measureBits.panel,
+		placement: isCoarsePointer ? 'bottom' : 'top',
+		tool: markupTool,
+		hand: isCoarsePointer ? { active: handActive, onSelect: selectHand } : undefined,
+		tools: offeredTools,
+		hideUndoRedo: true,
+		styleControls,
+		cloudShape: markupPrefs.cloudShape,
+		stampPreset: markupPrefs.stampPreset,
+		onCloudShapeChange: (cloudShape) => updateMarkupPrefs({ cloudShape }),
+		// Selected rails' Renumber: every wire on that page numbered afresh, as one Undo step.
+		onRenumberWires: () => {
+			if (!selectedMarkup) return;
+			const renumbered = renumberWires(markup.items, selectedMarkup.page, Date.now());
+			if (renumbered.length > 0) markup.addMany(renumbered);
+		},
+		wires: { straight: markupPrefs.wireStraight, onStraightChange: (wireStraight) => updateMarkupPrefs({ wireStraight }), onAddRails: addRails },
+		shapes: {
+			kind: markupPrefs.shapeKind,
+			onKindChange: (shapeKind) => updateMarkupPrefs({ shapeKind }),
+			polyPoints: measuring.polyPoints,
+			onFinishPoly: () => polyControlsRef.current?.finish(),
+			onUndoPolyPoint: () => polyControlsRef.current?.undoPoint(),
+		},
+		onStampPresetChange: (stampPreset) => updateMarkupPrefs({ stampPreset }),
+		symbolId: markupPrefs.symbolId,
+		recentSymbols: markupPrefs.recentSymbols,
+		symbolRotation: symbolPlacement.rotation,
+		onRotateSymbol: symbolPlacement.canRotate ? symbolPlacement.rotate : null,
+		onSymbolChange: (symbolId) => updateMarkupPrefs({
+			symbolId,
+			recentSymbols: [symbolId, ...markupPrefs.recentSymbols.filter((id) => id !== symbolId)].slice(0, MAX_RECENT_SYMBOLS),
+		}),
+		canRotate: canRotateSelection,
+		onRotateSelection: rotateSelectedMarkup,
+		onRestack: restackSelection,
+		hasSelection: markupTool === 'select' && selectedMarkupIds.size > 0,
+		canCopy: activeTool === 'select' && selectionHasCopyable,
+		canUndo: markup.canUndo,
+		canRedo: markup.canRedo,
+		isCoarsePointer,
+		t,
+		onToolChange: selectMarkupTool,
+		onStyleChange: handleMarkupStyleChange,
+		onDeleteSelection: deleteSelectedMarkup,
+		marqueeEnabled,
+		onMarqueeEnabledChange: setMarqueeEnabled,
+		canPaste: clipboardReady,
+		onCut: cutSelectedMarkup,
+		onCopy: copySelectedMarkup,
+		onPaste: pasteMarkup,
+		onUndo: markupUndo,
+		onRedo: markupRedo,
+		// Layers are Advanced-only: the chip is the way into them, as in PDF markup.
+		layers: advanced ? {
+			entries: markupLayers.entries,
+			activeId: markupLayers.view.active,
+			onOpen: openLayers,
+			onMoveSelection: moveSelectionToLayer,
+			hiddenCount: markupLayers.hiddenLayerIds.size,
+			pulse: hiddenLayerNotices.pulse,
+		} : null,
+	} : null;
+	// A phone gets one row that fits, with trays; a desktop gets the whole bar laid out.
+	const toolbar = toolbarProps ? (
+		isCoarsePointer
+			? <MarkupPhoneBar {...toolbarProps} tray={phoneTray} onTrayChange={setPhoneTray} onClearSelection={() => selectOnlyMarkup(null)} />
+			: <MarkupToolbar {...toolbarProps} />
 	) : null;
 
 	const layersPanel = advanced && layersOpen ? (

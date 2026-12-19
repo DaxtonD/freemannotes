@@ -1559,6 +1559,17 @@ than dropping the markup, with the one exception noted under rotation.
   boxes, text and symbols by their angle, everything made of points by turning the points, and
   several things about the middle of them all. Rails, stamps and a wire on its own don't turn.
 
+**Two tool bars, one set of parts.** `MarkupToolbar.tsx` is the long bar: desktop, and PDF markup on a
+phone. `MarkupPhoneBar.tsx` is a drawing's bar on a phone: one row that fits 360 px (`phoneSlots.ts` says
+which tools share a spot), trays over the page for the choices, and the row swaps to actions while
+something is selected. `DrawingCanvas.tsx` builds one `toolbarProps` for both. Icons and the tool table are
+in `markupToolbarParts.tsx`; controls that belong to a tool or selection (symbol library, wire route,
+page scale, Finish, labels) are in `markupToolbarContext.tsx`, so a new one shows up in both. A new tool
+needs a place in `TOOLS`, in `TOOL_GROUPS` and in `SLOTS`; `tests/phone-slots.test.js` fails if a drawing
+offers one the phone bar can't reach. The open tray is state in `DrawingCanvas`, so phone Back closes it
+through `useSheetBackEntry`. Taps on the bar go through `useDirectTaps.ts`, because Chrome on Android
+drops the click of a tap that follows a drag.
+
 One thing is drawings-only:
 
 - **Fill bucket** (`'bucket'` tool). The toolbar leaves it out unless a caller's `tools` list names
