@@ -72,6 +72,7 @@ import {
 } from '../../core/noteCardCompletedExpansion';
 import { readEffectiveNoteColorToken, resolveThemeNoteColorModel } from '../../core/noteColors';
 import { useLiveAvatarUrlLookup } from '../../core/liveUserAvatarCache';
+import { useBannerColorsCard } from '../../core/noteBannerCardColors';
 import { useDisplayedNoteBannerFile } from '../../core/noteBannerDefaults';
 import { resolveNoteBannerReadableColors, useNoteBannerReadableColors } from '../../core/noteBannerReadability';
 import { getNoteBannerPresentationStyle, transformNoteBannerSampleColor, useThemedNoteBannerImageUrl } from '../../core/noteBannerTheme';
@@ -1318,7 +1319,10 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 		[props.themeId, resolvedColor?.accentColor, resolvedColor?.cardBackground, resolvedColor?.headerBackground, resolvedColor?.textColor]
 	);
 	const bannerTitlePosition = props.bannerTitlePosition === 'below' ? 'below' : 'above';
-	const rawHeaderBannerTitleColors = useNoteBannerReadableColors(headerBannerUrl, { startY: 0.62, endY: 1 });
+	// Off (the default), the banner is a picture on an ordinary card: nothing below samples it, and
+	// the title row, body and border keep the theme's colours or the note's own.
+	const bannerColorsCard = useBannerColorsCard();
+	const rawHeaderBannerTitleColors = useNoteBannerReadableColors(bannerColorsCard ? headerBannerUrl : null, { startY: 0.62, endY: 1 });
 	const headerBannerTitleColors = React.useMemo(() => {
 		if (!rawHeaderBannerTitleColors) return null;
 		if (!resolvedColor) return rawHeaderBannerTitleColors;
@@ -1340,7 +1344,7 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 					color: headerBannerTitleColors.textColor,
 					order: bannerTitlePosition === 'above' ? 0 : 1,
 				}
-				: undefined
+				: { order: bannerTitlePosition === 'above' ? 0 : 1 }
 		),
 		[bannerTitlePosition, headerBannerTitleColors]
 	);
@@ -2381,7 +2385,7 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 	const disableCompletedChecklistCheckbox = !allowCompletedItemInteractions;
 	const headerTitleValue = title.trim().length > 0 ? title : t('note.untitled');
 	const headerTitleRow = headerBannerUrl ? (
-		<div className={styles.headerBannerTitleRow} style={headerBannerTitleStyle}>
+		<div className={`${styles.headerBannerTitleRow}${bannerColorsCard ? '' : ` ${styles.headerBannerTitleRowPlain}`}`} style={headerBannerTitleStyle}>
 			<span className={styles.headerTitle} title={headerTitleValue}>
 				{headerTitleValue}
 			</span>
@@ -2420,7 +2424,7 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 	return (
 		<article
 			ref={cardRef}
-			className={`${styles.card}${showLinkedDrawingPreview || showImageGridPreview ? ` ${styles.mediaPreviewCard}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview ? ` ${styles.checklistCard}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview && (!showCompleted || completedChecklistItems.length === 0) ? ` ${styles.checklistCardCollapsed}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview && showCompleted && completedChecklistItems.length > 0 ? ` ${styles.checklistCardCompletedExpanded}` : ''}${props.isMoreMenuOpen ? ` ${styles.moreMenuOpen}` : ''}${props.isTrashView ? ` ${styles.trashCard}` : ''}${headerBannerUrl ? ` ${styles.cardWithBannerHighlight}` : ''}${hasChangeTreatment ? ` ${styles.cardChanged}` : ''}`}
+			className={`${styles.card}${showLinkedDrawingPreview || showImageGridPreview ? ` ${styles.mediaPreviewCard}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview ? ` ${styles.checklistCard}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview && (!showCompleted || completedChecklistItems.length === 0) ? ` ${styles.checklistCardCollapsed}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview && showCompleted && completedChecklistItems.length > 0 ? ` ${styles.checklistCardCompletedExpanded}` : ''}${props.isMoreMenuOpen ? ` ${styles.moreMenuOpen}` : ''}${props.isTrashView ? ` ${styles.trashCard}` : ''}${headerBannerUrl && bannerColorsCard ? ` ${styles.cardWithBannerHighlight}` : ''}${hasChangeTreatment ? ` ${styles.cardChanged}` : ''}`}
 			style={cardStyle}
 			data-note-card="true"
 			data-drag-handle={props.useWholeCardDragHandle ? 'true' : undefined}

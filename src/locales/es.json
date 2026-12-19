@@ -1841,6 +1841,8 @@
     "defaultsOn": "Activado",
     "defaultsOff": "Desactivado",
     "defaultsToggleHint": "Las notas sin banner reciben uno elegido según su título, o según el tipo de nota.",
+    "cardColorToggle": "Colorear las tarjetas según su banner",
+    "cardColorToggleHint": "La tarjeta toma los colores de su banner. Las notas con color propio lo conservan.",
     "loading": "Cargando banners…",
     "failed": "No se pudieron cargar los banners",
     "empty": "No hay banners disponibles.",

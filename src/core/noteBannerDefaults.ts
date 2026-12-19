@@ -1,5 +1,6 @@
 import React from 'react';
 import type * as Y from 'yjs';
+import { createLocalToggle } from './localToggle';
 import { guessNoteBannerCategory, type NoteBannerCategory } from './noteBannerCategoryGuess';
 import { readEffectiveNoteBannerFile, readSharedNoteBannerFile } from './noteBanners';
 import { getUserNoteBannerFile, hasUserNoteBannerPref, subscribeNoteBannerPrefs } from './noteBannerPreferences';
@@ -20,41 +21,11 @@ import { getUserNoteBannerFile, hasUserNoteBannerPref, subscribeNoteBannerPrefs 
 // preferences, and that plumbing (App.tsx, the API, a migration) costs far more than a switch that
 // almost nobody will flip. Easy to move there later if it ever needs to follow you around.
 
-const STORAGE_KEY = 'freemannotes.defaultNoteBanners.v1';
-const listeners = new Set<() => void>();
-let enabledCache: boolean | null = null;
+const toggle = createLocalToggle('freemannotes.defaultNoteBanners.v1', true);
 
-export function areDefaultNoteBannersEnabled(): boolean {
-	if (enabledCache === null) {
-		try {
-			enabledCache = window.localStorage.getItem(STORAGE_KEY) !== '0';
-		} catch {
-			enabledCache = true;
-		}
-	}
-	return enabledCache;
-}
-
-export function setDefaultNoteBannersEnabled(enabled: boolean): void {
-	enabledCache = enabled;
-	try {
-		window.localStorage.setItem(STORAGE_KEY, enabled ? '1' : '0');
-	} catch {
-		// Storage blocked: it still holds for this session.
-	}
-	for (const listener of listeners) listener();
-}
-
-export function subscribeDefaultNoteBanners(listener: () => void): () => void {
-	listeners.add(listener);
-	return () => {
-		listeners.delete(listener);
-	};
-}
-
-export function useDefaultNoteBannersEnabled(): boolean {
-	return React.useSyncExternalStore(subscribeDefaultNoteBanners, areDefaultNoteBannersEnabled, areDefaultNoteBannersEnabled);
-}
+export const areDefaultNoteBannersEnabled = toggle.get;
+export const setDefaultNoteBannersEnabled = toggle.set;
+export const useDefaultNoteBannersEnabled = toggle.use;
 
 /** When the title and text say nothing: the banner for the kind of note it is. */
 const TYPE_DEFAULTS: Record<'text' | 'checklist' | 'drawing', NoteBannerCategory> = {

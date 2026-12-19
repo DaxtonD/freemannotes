@@ -2,6 +2,7 @@ import React from 'react';
 import type { LocaleCode } from '../../core/i18n';
 import type { ThemeId } from '../../core/theme';
 import type { NoteCardBannerTitlePosition } from '../../core/deviceAppearancePreferences';
+import { doesBannerColorCard, setBannerColorsCard } from '../../core/noteBannerCardColors';
 import { areDefaultNoteBannersEnabled, setDefaultNoteBannersEnabled } from '../../core/noteBannerDefaults';
 import styles from './PreferencesModal.module.css';
 
@@ -171,6 +172,7 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 		noteCardMaxHeightPx: props.noteCardMaxHeightPx,
 		noteCardBannerTitlePosition: props.noteCardBannerTitlePosition,
 		defaultBanners: areDefaultNoteBannersEnabled(),
+		bannerColorsCard: doesBannerColorCard(),
 	}));
 	const [displaySizeInitial, setDisplaySizeInitial] = React.useState(() => ({
 		noteCardFontScale: props.noteCardFontScale,
@@ -178,13 +180,15 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 		noteCardMaxHeightPx: props.noteCardMaxHeightPx,
 		noteCardBannerTitlePosition: props.noteCardBannerTitlePosition,
 		defaultBanners: areDefaultNoteBannersEnabled(),
+		bannerColorsCard: doesBannerColorCard(),
 	}));
 	const hasDisplaySizeChanges = (
 		displaySizeDraft.noteCardFontScale !== displaySizeInitial.noteCardFontScale ||
 		displaySizeDraft.noteEditorFontScale !== displaySizeInitial.noteEditorFontScale ||
 		displaySizeDraft.noteCardMaxHeightPx !== displaySizeInitial.noteCardMaxHeightPx ||
 		displaySizeDraft.noteCardBannerTitlePosition !== displaySizeInitial.noteCardBannerTitlePosition ||
-		displaySizeDraft.defaultBanners !== displaySizeInitial.defaultBanners
+		displaySizeDraft.defaultBanners !== displaySizeInitial.defaultBanners ||
+		displaySizeDraft.bannerColorsCard !== displaySizeInitial.bannerColorsCard
 	);
 
 	// Reset to the default pane each time the modal OPENS.
@@ -229,6 +233,7 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 			noteCardMaxHeightPx: props.noteCardMaxHeightPx,
 			noteCardBannerTitlePosition: props.noteCardBannerTitlePosition,
 			defaultBanners: areDefaultNoteBannersEnabled(),
+			bannerColorsCard: doesBannerColorCard(),
 		};
 		setDisplaySizeInitial(initial);
 		setDisplaySizeDraft(initial);
@@ -241,6 +246,7 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 		props.onNoteCardMaxHeightPxChange(displaySizeInitial.noteCardMaxHeightPx);
 		props.onNoteCardBannerTitlePositionChange(displaySizeInitial.noteCardBannerTitlePosition);
 		setDefaultNoteBannersEnabled(displaySizeInitial.defaultBanners);
+		setBannerColorsCard(displaySizeInitial.bannerColorsCard);
 	};
 
 	if (!props.isOpen) return null;
@@ -412,6 +418,24 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 											<option value="off">{props.t('noteBanners.defaultsOff')}</option>
 										</select>
 										<small className={styles.fieldHint}>{props.t('noteBanners.defaultsToggleHint')}</small>
+									</label>
+
+									{/* Cards coloured from their banner (core/noteBannerCardColors.ts): this device only too. */}
+									<label className={styles.field}>
+										<span>{props.t('noteBanners.cardColorToggle')}</span>
+										<select
+											value={displaySizeDraft.bannerColorsCard ? 'on' : 'off'}
+											data-banner-card-color-toggle=""
+											onChange={(event) => {
+												const value = event.target.value === 'on';
+												setDisplaySizeDraft((draft) => ({ ...draft, bannerColorsCard: value }));
+												setBannerColorsCard(value);
+											}}
+										>
+											<option value="off">{props.t('noteBanners.defaultsOff')}</option>
+											<option value="on">{props.t('noteBanners.defaultsOn')}</option>
+										</select>
+										<small className={styles.fieldHint}>{props.t('noteBanners.cardColorToggleHint')}</small>
 									</label>
 
 									<div className={styles.displaySizeSaveRow}>

@@ -239,11 +239,25 @@
 	z-index: 1;
 }
 
+/* The card isn't coloured from its banner (core/noteBannerCardColors.ts, the default): the title row
+   is the plain card's soft header, in the theme's colours or the note's own. */
+.headerBannerTitleRowPlain {
+	background: linear-gradient(
+		180deg,
+		var(--note-color-header-bg, color-mix(in srgb, var(--color-surface-2) 86%, var(--color-text) 14%)),
+		var(--note-color-card-bg, var(--color-surface))
+	);
+}
+
 /* Title below the banner: the banner is the card's top, so the fade moves onto it, layered over
    the theme wash that ::after already carries, and the title row goes flat. It fades out by 70%
    of the banner's height, which on a phone is about the depth of the title row it replaces. */
 .headerWithBanner[data-banner-title='below'] .headerBannerTitleRow {
 	background-image: none;
+}
+
+.headerWithBanner[data-banner-title='below'] .headerBannerTitleRowPlain {
+	background: var(--note-color-card-bg, var(--color-surface));
 }
 
 .headerWithBanner[data-banner-title='below'] .headerBannerMedia::after {

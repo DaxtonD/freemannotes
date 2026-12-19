@@ -1332,6 +1332,8 @@ const FALLBACK_MESSAGES: Dictionary = {
 		defaultsOn: 'On',
 		defaultsOff: 'Off',
 		defaultsToggleHint: 'Notes without a banner get one picked from their title, or from what kind of note they are.',
+		cardColorToggle: 'Color cards from their banner',
+		cardColorToggleHint: "The card takes on its banner's colors. Notes with a color of their own keep it.",
 		loading: 'Loading banner images…',
 		failed: 'Failed to load banner images',
 		empty: 'No banner images are available.',
