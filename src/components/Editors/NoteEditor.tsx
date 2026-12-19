@@ -1004,6 +1004,10 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		restoreDockOpenedRef.current = true;
 		setMediaDockTab(MEDIA_DOCK_LAST_TAB);
 		setMediaDockOpen(true);
+		// All the way up, as every other way of opening it does. Right after a note opens, the effect
+		// that moves the sheet stands down (so the tap that opened the note can't drag it), and with
+		// only "open" set the note went blurry behind a sheet that never came up.
+		setMediaSheetProgress(1);
 	}, [props.restoreDocumentId]);
 	// More-menu state (editor 3-dot button):
 	// - Desktop: anchored popover positioned relative to the trigger button rect.
@@ -1113,7 +1117,8 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 			setIsMediaSheetDragging(false);
 		}
 		prevEditorNoteIdRef.current = props.noteId;
-		setMediaDockTab(readStoredMediaDockTab(props.noteId));
+		// Not over the Documents tab a restore has just asked for: nothing would be there to open it.
+		if (!restoreDockOpenedRef.current || switchedNote) setMediaDockTab(readStoredMediaDockTab(props.noteId));
 		// Suppress drag gestures for 450ms after every open/switch so the touch that
 		// opened this note cannot accidentally trigger the media sheet drag.
 		mediaSheetGestureSuppressUntilRef.current = (

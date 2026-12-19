@@ -107,11 +107,14 @@ export type NoteSearchResponse = {
 	count: number;
 };
 
-export async function listNoteImages(docId: string): Promise<NoteImageListResponse> {
+/** A list is a few hundred bytes; this is how long a first try gets. Retries get longer (noteMediaStore). */
+export const NOTE_IMAGE_LIST_TIMEOUT_MS = 4000;
+
+export async function listNoteImages(docId: string, options: { timeoutMs?: number } = {}): Promise<NoteImageListResponse> {
 	const traceId = getMoveDebugTraceIdForDocId(docId);
 	return fetchJson(appendMoveDebugQuery(`/api/note-media?docId=${encodeURIComponent(docId)}`, traceId), {}, {
 		requestName: 'note-media-list',
-		timeoutMs: 4000,
+		timeoutMs: options.timeoutMs ?? NOTE_IMAGE_LIST_TIMEOUT_MS,
 	});
 }
 

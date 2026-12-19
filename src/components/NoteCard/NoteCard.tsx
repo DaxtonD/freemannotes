@@ -43,6 +43,7 @@ import { subscribeAttachedDrawingAccessRecovered } from '../../core/attachedDraw
 import {
 	filterRemoteNoteImagesByPendingDeletes,
 	getCachedRemoteNoteImages,
+	hasCachedRemoteNoteImages,
 	getNoteMediaChangedEventName,
 	readQueuedNoteImageDeletions,
 	readQueuedNoteImages,
@@ -1093,7 +1094,8 @@ function useNoteCardImages(
 				readStoredNoteImagePreviewRows(resolvedDocId),
 			]);
 			const remoteImages = filterRemoteNoteImagesByPendingDeletes(
-				storedRemote.length > 0 ? storedRemote : getCachedRemoteNoteImages(resolvedDocId),
+				// What was fetched this session is newer than what's stored; the store catches up behind it.
+				hasCachedRemoteNoteImages(resolvedDocId) ? getCachedRemoteNoteImages(resolvedDocId) : storedRemote,
 				queuedDeletes
 			);
 			const sources = buildNoteCardImagePreviewSources({ remoteImages, queuedRows, previewRows });

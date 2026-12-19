@@ -1482,6 +1482,17 @@ metadataWss.on('connection', (conn, req) => {
 
 	metadataClientSessionMap.set(conn, { userId: session.userId });
 
+	// The only thing a client ever says here: "are you still there?" (src/core/socketLiveness.ts). A
+	// page can't see the protocol pings above, so it needs an answer it can read.
+	conn.on('message', (data) => {
+		if (!data || data.length > 64) return;
+		try {
+			if (JSON.parse(String(data)).type === 'ping') conn.send(JSON.stringify({ type: 'pong' }));
+		} catch {
+			// Not for us.
+		}
+	});
+
 	conn.on('close', () => {
 		metadataClientSessionMap.delete(conn);
 	});

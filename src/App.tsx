@@ -197,7 +197,7 @@ import { beginMoveDebugTrace, logMoveDebugClient } from './core/moveDebugTrace';
 import { createViewTransitionTraceId, recordViewTransitionTrace } from './core/viewTransitionDebug';
 import { flushPendingNoteMoves, queuePendingNoteMove, removePendingNoteMove } from './core/noteMoveQueue';
 import {
-	emitNoteMediaChanged,
+	catchUpRemoteNoteImages,
 	filterRemoteNoteImagesByPendingDeletes,
 	getCachedRemoteNoteImages,
 	hasQueuedNoteImageUploads,
@@ -236,7 +236,8 @@ import {
 	stopMarkupBackgroundSync,
 } from './core/markupSync';
 import { acknowledgePwaUpdated, applyPwaUpdate, clearPrivateServiceWorkerCaches, deferPwaUpdate, promptInstallApp, PWA_SYNC_REQUEST_EVENT, setPwaUpdateBlocked, usePwaState } from './core/pwa';
-import { clearSessionRestoreNote, readSessionRestoreNote, setSessionRestoreNote } from './core/sessionRestore';
+import { createSocketLiveness } from './core/socketLiveness';
+import { clearSessionRestoreNote, pageWasRestored, readSessionRestoreNote, setSessionRestoreNote } from './core/sessionRestore';
 import { onPushReceived } from './core/pushManager';
 import { acknowledgeReminderNotifications, fetchFiredReminders, fetchNoteReminderStates, fetchPendingReminderCount, syncNoteReminder, type FiredReminder, type NoteReminderState } from './core/pushApi';
 import {
@@ -1207,6 +1208,8 @@ export function App(): React.JSX.Element {
 	const selectedNoteIdRef = React.useRef(selectedNoteId);
 	const [pendingMentionScrollNodeId, setPendingMentionScrollNodeId] = React.useState<string | null>(null);
 	selectedNoteIdRef.current = selectedNoteId;
+	/** The open note's room, for the metadata socket's handlers. Filled in further down, once it's known. */
+	const openNoteDocIdRef = React.useRef('');
 	// The document currently open in a viewer on top of the note, if any. A ref rather than
 	// state because the only readers are the session-restore writes, which run from event
 	// handlers and must not drag a re-render along with them.
@@ -3043,15 +3046,21 @@ export function App(): React.JSX.Element {
 		return () => window.removeEventListener('keydown', handleKeyDown);
 	}, [handleNoteNavBack, handleNoteNavForward, isMobileViewport]);
 
-	// Restore the last open note after an OS-initiated page discard (Android/iOS kills the
-	// PWA process; sessionStorage is gone but localStorage survives). Fires once per session
-	// after auth and workspace are confirmed. Skipped if overlay history already restored a note.
+	// Restore the last open note when the browser brings a page back that it had dropped to save
+	// memory. Fires once per session after auth and workspace are confirmed. Skipped if overlay
+	// history already restored a note. NOT when the app was closed and opened again: that starts on
+	// the notes (his report, 2026-12-18), which is what pageWasRestored tells apart.
 	// sessionRestoreAttemptedRef is declared next to the tracking effect above — it has to be,
 	// or that effect clears the key before this one reads it.
 	React.useEffect(() => {
 		if (authStatus !== 'authed' || !authWorkspaceId || sessionRestoreAttemptedRef.current) return;
 		sessionRestoreAttemptedRef.current = true;
 		if (selectedNoteId) return;
+		if (!pageWasRestored()) {
+			// Opened fresh. Forget the last note too, or a refresh later on would bring it back.
+			clearSessionRestoreNote();
+			return;
+		}
 		const entry = readSessionRestoreNote(authWorkspaceId);
 		if (!entry) return;
 		// The document is handed to the panel as a one-shot request rather than opened from
@@ -7632,6 +7641,33 @@ export function App(): React.JSX.Element {
 			}, 2000);
 		};
 
+		// A message sent while the connection was down is gone for good, and they're the only way a
+		// photo, a file or a link somebody else added to the open note reaches this screen (the words
+		// have their own connection). So ask again for the note you're looking at.
+		const catchUpOpenNote = () => {
+			const openNoteDocId = openNoteDocIdRef.current;
+			if (!openNoteDocId) return;
+			void catchUpRemoteNoteImages(openNoteDocId);
+			emitNoteDocumentsChanged(openNoteDocId);
+			emitNoteLinksChanged(openNoteDocId, 'remote');
+		};
+
+		// The socket can be dead without knowing it (socketLiveness.ts). Let go of it and open another;
+		// its own close event, whenever that comes, finds the new one in its place and does nothing.
+		const liveness = createSocketLiveness({
+			onDead: () => {
+				const dead = socket;
+				socket = null;
+				try {
+					dead?.close();
+				} catch {
+					// It was dead anyway.
+				}
+				clearReconnectTimer();
+				connect();
+			},
+		});
+
 		const connect = () => {
 			if (disposed || socket) return;
 			if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -7645,9 +7681,11 @@ export function App(): React.JSX.Element {
 			nextSocket.addEventListener('open', () => {
 				clearReconnectTimer();
 				refreshWorkspaceMetadata(true);
+				catchUpOpenNote();
 			});
 
 			nextSocket.addEventListener('message', (event) => {
+				if (socket === nextSocket) liveness.heard();
 				try {
 					const payload = JSON.parse(String(event.data || '')) as {
 						type?: string;
@@ -7867,7 +7905,7 @@ export function App(): React.JSX.Element {
 							// workspace UI repeatedly during large delete bursts.
 							const timer = window.setTimeout(() => {
 								pendingNoteMediaTimers.delete(payload.docId as string);
-								emitNoteMediaChanged(payload.docId as string);
+								void catchUpRemoteNoteImages(payload.docId as string);
 							}, 150);
 							pendingNoteMediaTimers.set(payload.docId, timer);
 							return;
@@ -8056,18 +8094,32 @@ export function App(): React.JSX.Element {
 			});
 		};
 
-		const handleOnline = () => {
-			if (socket) return;
-			clearReconnectTimer();
-			connect();
+		/** Connected? If it looks it, make sure: back online or back on screen is exactly when it may not be. */
+		const checkConnection = () => {
+			const current = socket;
+			if (!current) {
+				clearReconnectTimer();
+				connect();
+			} else if (current.readyState === WebSocket.OPEN) {
+				liveness.ask(() => current.send(JSON.stringify({ type: 'ping' })));
+			}
+		};
+		const handleVisible = () => {
+			if (document.visibilityState !== 'visible') return;
+			// Straight away, whatever the check finds: anything missed was missed while you were away.
+			catchUpOpenNote();
+			checkConnection();
 		};
 
 		connect();
-		window.addEventListener('online', handleOnline);
+		window.addEventListener('online', checkConnection);
+		document.addEventListener('visibilitychange', handleVisible);
 
 		return () => {
 			disposed = true;
-			window.removeEventListener('online', handleOnline);
+			window.removeEventListener('online', checkConnection);
+			document.removeEventListener('visibilitychange', handleVisible);
+			liveness.stop();
 			clearReconnectTimer();
 			if (refreshMetadataTimer !== null) {
 				window.clearTimeout(refreshMetadataTimer);
@@ -10402,6 +10454,7 @@ export function App(): React.JSX.Element {
 			return authWorkspaceId ? `${authWorkspaceId}:${selectedNoteId}` : selectedNoteId;
 		}
 	}, [authWorkspaceId, manager, manualRoomAliases, selectedNoteId, selectedNoteSharedPlacement]);
+	openNoteDocIdRef.current = selectedNoteRoomId;
 	const selectedMovedSharedPlacement = React.useMemo(() => {
 		if (!selectedNoteId || selectedNoteId.startsWith('shared-placement:')) return null;
 		return activeWorkspaceSharedPlacements.find((placement) => placement.sourceNoteId === selectedNoteId) ?? null;

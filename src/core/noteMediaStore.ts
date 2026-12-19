@@ -1,5 +1,5 @@
 import { clearPendingAttachmentNames, getPendingAttachmentName, withAttachmentExtension } from './attachmentNames';
-import { deleteNoteImage, importNoteImageUrl, listNoteImages, uploadNoteImages, type NoteImageRecord } from './noteMediaApi';
+import { deleteNoteImage, importNoteImageUrl, listNoteImages, NOTE_IMAGE_LIST_TIMEOUT_MS, uploadNoteImages, type NoteImageRecord } from './noteMediaApi';
 import { shouldTreatConnectionAsOffline } from './networkQuality';
 import { requestPwaBackgroundSync } from './pwa';
 
@@ -871,11 +871,22 @@ export function filterRemoteNoteImagesByPendingDeletes(images: readonly NoteImag
 	return images.filter((image) => !hiddenIds.has(image.id));
 }
 
+/**
+ * How many times each note's images have been announced as changed. A list asked for before the
+ * latest announcement was written before it, so it can't be trusted to include it.
+ */
+const remoteImageRevisions = new Map<string, number>();
+const imageRevision = (docId: string): number => remoteImageRevisions.get(docId) ?? 0;
+
 export async function refreshRemoteNoteImages(
 	docId: string,
-	options: { force?: boolean; minIntervalMs?: number } = {}
+	options: { force?: boolean; minIntervalMs?: number; timeoutMs?: number } = {}
 ): Promise<readonly NoteImageRecord[]> {
-	if (!docId || isOffline()) {
+	// The browser's own "no network", not isOffline(): that one also says yes on a POOR connection,
+	// so one photo that took too long to load stopped this asking the server anything for the rest
+	// of the session, and photos other people added never appeared until the app was restarted (his
+	// report, 2026-12-18). Going easy on a poor link is for the photos; the list is tiny.
+	if (!docId || isBrowserOffline()) {
 		const stored = await readStoredRemoteNoteImages(docId);
 		if (stored.length > 0) {
 			remoteCache.set(docId, stored);
@@ -899,7 +910,14 @@ export async function refreshRemoteNoteImages(
 	}
 	const work = (async () => {
 		try {
-			const response = await listNoteImages(docId);
+			let revision = imageRevision(docId);
+			let response = await listNoteImages(docId, { timeoutMs: options.timeoutMs });
+			// Another photo was announced while this answer was on its way: it was written too early
+			// to have it, and everyone who asked meanwhile is waiting on this same request.
+			while (imageRevision(docId) !== revision) {
+				revision = imageRevision(docId);
+				response = await listNoteImages(docId, { timeoutMs: options.timeoutMs });
+			}
 			const cachedImages = remoteCache.get(docId) || await readStoredRemoteNoteImages(docId);
 			const preserveMovedCache = shouldPreserveMovedCache(docId) && cachedImages.length > 0;
 			const fetchedImages = applyRemoteFileNameOverrides(response.images);
@@ -939,6 +957,56 @@ export async function refreshRemoteNoteImages(
 		return await work;
 	} finally {
 		pendingRemoteRefreshes.delete(docId);
+	}
+}
+
+const CATCH_UP_FIRST_RETRY_MS = 2_000;
+const CATCH_UP_MAX_RETRY_MS = 60_000;
+const CATCH_UP_MAX_TIMEOUT_MS = 30_000;
+
+/** After `ms`, or as soon as the browser says it's back online. */
+function waitToRetry(ms: number): Promise<void> {
+	return new Promise((resolve) => {
+		const done = (): void => {
+			window.clearTimeout(timer);
+			window.removeEventListener('online', done);
+			resolve();
+		};
+		const timer = window.setTimeout(done, ms);
+		window.addEventListener('online', done);
+	});
+}
+
+/**
+ * The server says this note's photos changed (someone else added or removed one, or we've just got
+ * the live connection back and may have missed that). Fetch the list first and THEN tell the
+ * screens: a card re-reads what's stored here, so telling it before the new list had arrived
+ * showed it the old one. On a bad signal it keeps trying, a little longer each time, until it has
+ * the list or a newer announcement takes over.
+ */
+export async function catchUpRemoteNoteImages(docId: string): Promise<void> {
+	if (!docId) return;
+	const revision = imageRevision(docId) + 1;
+	remoteImageRevisions.set(docId, revision);
+	if (!remoteCache.has(docId)) {
+		// Nobody here has looked at this note's photos. If something does, it fetches for itself.
+		emitNoteMediaChanged(docId);
+		return;
+	}
+	let wait = CATCH_UP_FIRST_RETRY_MS;
+	let timeoutMs = NOTE_IMAGE_LIST_TIMEOUT_MS;
+	while (imageRevision(docId) === revision) {
+		if (!isBrowserOffline()) {
+			try {
+				await refreshRemoteNoteImages(docId, { timeoutMs });
+				emitNoteMediaChanged(docId);
+				return;
+			} catch {
+				timeoutMs = Math.min(CATCH_UP_MAX_TIMEOUT_MS, timeoutMs * 2);
+			}
+		}
+		await waitToRetry(wait);
+		wait = Math.min(CATCH_UP_MAX_RETRY_MS, wait * 2);
 	}
 }
 
