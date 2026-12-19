@@ -2,7 +2,7 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
-## Unreleased (on dev)
+## 1.39.0 - 2026-12-18
 
 ### Changed
 
@@ -10,6 +10,7 @@ Every notable change to this project, logged here in more or less chronological 
 - **Drawing cards show the drawing, cropped to what's drawn.** The thumbnail is drawn straight from the markup instead of booting all of Excalidraw just to paint a card, so a grid full of drawings loads faster.
 - **A drawing exports as a PDF**, one page per page, through the same writer that exports marked-up documents.
 - **A drawing's tool bar on a phone is one row now, and it doesn't scroll.** It had grown into two rows you swiped back and forth through, hunting for the one thing you wanted, which is a fine way to run a filing cabinet. Now it's seven tools and a colour button, and they all fit. Tap a tool that's already on and its choices open above it, all at once and with names; what you pick is what that spot on the bar becomes. Colour, width, line style and fill share one panel. Pick something on the page and the row swaps to what you can do with it (turn, copy, front, back, delete), and the X swaps it back. Start drawing with a panel still open and it gets out of the way without making you tap twice. PDF markup on a phone keeps its old bar for now.
+- **Cards don't change colour to match their banner any more.** A banner used to repaint its whole card: body, title row and border. That was charming when a few notes had one. Then we gave every note a banner, and the grid turned into a paint swatch book. Now the banner is a picture on a normal card, in your theme's colours or the note's own. If you liked the swatch book, **Color cards from their banner** in Appearance, right under "Banners for every note", puts it back exactly as it was, on this device.
 - **Every editor says Cancel and Done, in words.** The ✕ and the floppy disk are gone. Nobody has seen a floppy disk since the last time someone defragmented, and a ✕ that sometimes meant "throw this away" and sometimes meant "close, it's saved" was a coin toss. Notes, checklists and drawings all work the same now. A **new** one has Cancel (throws it away) and, once there's something worth keeping, Done. An **open** one saves as you go, so it only has Done. On a phone they sit bottom right where the icons were (top right on a drawing, whose bottom edge is its tool bar); on a desktop they've moved up to the title row.
 - **The app got a lot lighter.** Excalidraw took about 5.8 MB of JavaScript, a stylesheet loaded on every start, and 234 font files (209 of them slices of one Chinese font) that every phone downloaded on install. That's 14 MB less for a jobsite hotspot to choke on. The drawing libraries and the server code behind them went too.
 
