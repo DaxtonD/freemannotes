@@ -1,5 +1,5 @@
 import { test, expect } from './support/fixtures';
-import { login } from './support/app';
+import { ensureWritableWorkspace, login, loginReusingSession } from './support/app';
 
 /**
  * A fresh install opens onto a grid that stays put.
@@ -41,8 +41,17 @@ const FIRST_SCREEN_PX = 900;
 /** A card may grow or shrink a little when its own document replaces the digest's description. */
 const MAX_SETTLE_MOVE_PX = 80;
 
-test('a fresh install opens onto a grid that stays put', async ({ page }) => {
-	test.setTimeout(180_000);
+test('a fresh install opens onto a grid that stays put', async ({ page, browser }) => {
+	test.setTimeout(300_000);
+	// The account is sometimes left in Shared With Me (see ensureWritableWorkspace), and a fresh
+	// install opens wherever the account is: onto an empty grid, with nothing to check. Put it back in
+	// its own workspace from another browser first, so this one is still a device that's seen nothing.
+	const elsewhere = await browser.newContext();
+	const setup = await elsewhere.newPage();
+	await loginReusingSession(setup);
+	await ensureWritableWorkspace(setup);
+	await setup.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
+	await elsewhere.close();
 	await page.addInitScript(() => {
 		const start = performance.now();
 		const recording: Recording = { frames: [], splash: [] };
@@ -88,7 +97,11 @@ test('a fresh install opens onto a grid that stays put', async ({ page }) => {
 
 	const revealAt = splash.find((entry) => entry.state === 'fading')?.t ?? splash.find((entry, index) => index > 0 && entry.state === 'gone')?.t;
 	expect(revealAt, 'the splash lifted').toBeDefined();
-	const after = frames.filter((frame) => frame.t >= revealAt!);
+	// What was on screen as the splash lifted, then every change since. A frame is only recorded when
+	// the cards change, so a grid that's already in place and never moves again (the whole point) has
+	// none after the splash; the last one from before it is what you're looking at.
+	const standing = frames.filter((frame) => frame.t < revealAt!).slice(-1);
+	const after = [...standing, ...frames.filter((frame) => frame.t >= revealAt!)];
 	expect(after.length, 'cards were on screen after the splash').toBeGreaterThan(0);
 
 	const onFirstScreen = (card: Card): boolean => card[2] < FIRST_SCREEN_PX && card[2] + card[4] > 0;
