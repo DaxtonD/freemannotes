@@ -8,7 +8,7 @@ require('ts-node/register/transpile-only');
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { numberWires, renumberWires, wireNets, wireNumberPlacement } = require('../src/components/NoteDocuments/markup/wireNumbers.ts');
+const { numberWires, renumberWires, wireNets } = require('../src/components/NoteDocuments/markup/wireNumbers.ts');
 
 const rails = { id: 'rails', kind: 'rect', page: 1, color: '#000000', width: 2, x: 100, y: 100, w: 400, h: 300, rails: { left: '100', right: '200' }, createdAt: 1, updatedAt: 1 };
 const symbol = (id, x, y) => ({ id, kind: 'symbol', page: 1, color: '#000000', width: 2, x, y, w: 100, h: 60, symbol: 'schCoil', createdAt: 1, updatedAt: 1 });
@@ -60,8 +60,11 @@ describe('numbering', () => {
 
 	it('numbers stick: a new rung gets the next free number, the old ones are left alone', () => {
 		const numbered = ladder.map((item) => (item.wire ? { ...item, wire: { ...item.wire, number: { w1: '100', w2: '200', w3: '100', w4: '107', w5: '200' }[item.id] } } : item));
-		const extra = wire('w6', [120, 380, 300, 380], {});
-		assert.deepEqual(numbers(numberWires([...numbered, extra], 1, 6)), { w6: '101' });
+		// A third rung: the left rail, through contact C, to a wire not finished yet.
+		const c = symbol('c', 150, 350);
+		const feed = wire('w7', [100, 380, 150, 380], { from: onRail('left', 0.93), to: terminal('c', 0), number: '100' });
+		const extra = wire('w6', [250, 380, 300, 380], { from: terminal('c', 1) });
+		assert.deepEqual(numbers(numberWires([...numbered, c, feed, extra], 1, 6)), { w6: '101' });
 	});
 
 	it('a wire on the same terminal joins that net and takes its number', () => {
@@ -73,20 +76,27 @@ describe('numbering', () => {
 	});
 
 	it('two nets joined keep the lower number; a net split in two gives the second part a new one', () => {
-		const one = wire('x1', [120, 390, 200, 390], { number: '105' });
-		const two = wire('x2', [300, 390, 400, 390], { number: '103' });
+		// Between coil A (off the left rail) and lamp L (off the right).
+		const ends = [rails, a, lamp,
+			wire('r1', [100, 150, 200, 150], { from: onRail('left', 1 / 6), to: terminal('a', 0), number: '100' }),
+			wire('r2', [450, 300, 500, 300], { from: terminal('lamp', 1), to: onRail('right', 2 / 3), number: '200' }),
+		];
+		const one = wire('x1', [300, 150, 320, 150], { from: terminal('a', 1), number: '105' });
+		const two = wire('x2', [330, 300, 350, 300], { to: terminal('lamp', 0), number: '103' });
 		const join = wire('x3', [150, 390, 350, 390], { from: { id: 'x1', along: 0.5 }, to: { id: 'x2', along: 0.5 } });
-		const joined = numbers(numberWires([rails, one, two, join], 1, 7));
+		const joined = numbers(numberWires([...ends, one, two, join], 1, 7));
 		assert.deepEqual(joined, { x1: '103', x3: '103' });
-		const split = numbers(numberWires([rails, { ...one, wire: { ...one.wire, number: '103' } }, two], 1, 8));
+		const split = numbers(numberWires([...ends, { ...one, wire: { ...one.wire, number: '103' } }, two], 1, 8));
 		assert.equal(Object.keys(split).length, 1, 'only one of the two changes');
 		assert.equal(Object.values(split)[0], '101');
 	});
 
 	it('Renumber starts over in reading order, rails keeping theirs', () => {
 		const messy = ladder.map((item) => (item.wire ? { ...item, wire: { ...item.wire, number: '999' } } : item));
-		const extra = wire('w0', [120, 110, 300, 110], {});
-		const result = numbers(renumberWires([...messy, extra], 1, 9));
+		const top = symbol('top', 150, 80);
+		const feed = wire('w00', [100, 110, 150, 110], { from: onRail('left', 0.03), to: terminal('top', 0) });
+		const extra = wire('w0', [250, 110, 300, 110], { from: terminal('top', 1) });
+		const result = numbers(renumberWires([...messy, top, feed, extra], 1, 9));
 		assert.equal(result.w0, '101', 'the top one first');
 		assert.equal(result.w4, '102');
 		assert.equal(result.w1, '100');
@@ -94,14 +104,51 @@ describe('numbering', () => {
 	});
 });
 
-describe('where the number goes', () => {
-	it('over the middle of the longest level run, else beside the longest run', () => {
-		const level = wireNumberPlacement([0, 100, 0, 50, 200, 50], 2);
-		assert.equal(level.anchor, 'middle');
-		assert.equal(level.x, 100);
-		assert.ok(level.y < 50);
-		const upright = wireNumberPlacement([10, 0, 10, 100], 2);
-		assert.equal(upright.anchor, 'start');
-		assert.ok(upright.x > 10);
+describe('only the control circuit is numbered (his motor starter, 2026-12-18)', () => {
+	// L1 and L2 feed the transformer's primary (H1, H2); its secondary (X1, X2) feeds the rails.
+	const transformer = { ...symbol('t', 300, 0), h: 100, symbol: 'schTransformer' };
+	const breaker = { ...symbol('cb', 0, 0), h: 80, symbol: 'schBreaker2' };
+	const line = [
+		wire('l1', [100, 30, 300, 10], { from: terminal('cb', 1), to: terminal('t', 0) }),
+		wire('l2', [100, 70, 300, 90], { from: terminal('cb', 3), to: terminal('t', 1) }),
+		wire('in', [-100, 30, 0, 30], { to: terminal('cb', 0) }),
+	];
+	const control = [
+		wire('x1', [400, 10, 100, 100], { from: terminal('t', 2), to: onRail('left', 0) }),
+		wire('x2', [400, 90, 500, 100], { from: terminal('t', 3), to: onRail('right', 0) }),
+	];
+	const starter = [...ladder, transformer, breaker, ...line, ...control];
+
+	it('the secondary side is numbered and the line side is not', () => {
+		const result = numbers(numberWires(starter, 1, 5));
+		assert.equal(result.x1, '100');
+		assert.equal(result.x2, '200');
+		assert.equal(result.w4, '101');
+		for (const id of ['l1', 'l2', 'in']) assert.equal(result[id], undefined, id);
+	});
+
+	it('numbers already on the line side are taken off', () => {
+		const before = starter.map((item) => (['l1', 'l2', 'in'].includes(item.id) ? { ...item, wire: { ...item.wire, number: '105' } } : item));
+		const changed = numberWires(before, 1, 5);
+		for (const id of ['l1', 'l2', 'in']) {
+			const wireNow = changed.find((item) => item.id === id);
+			assert.ok(wireNow, `${id} is saved again`);
+			assert.equal('number' in wireNow.wire, false, id);
+		}
+	});
+
+	it('a second pair of rails used as the line side is not numbered either', () => {
+		const supply = { ...rails, id: 'supply', x: -300, w: 100, rails: { left: 'L1', right: 'L2' }, createdAt: 0 };
+		const fed = [
+			wire('s1', [-300, 100, 0, 30], { from: { id: 'supply', side: 'left', along: 0 }, to: terminal('cb', 0) }),
+			wire('s2', [-200, 100, 0, 70], { from: { id: 'supply', side: 'right', along: 0 }, to: terminal('cb', 2) }),
+		];
+		const result = numbers(numberWires([...starter.filter((item) => item.id !== 'in'), supply, ...fed], 1, 5));
+		for (const id of ['s1', 's2', 'l1', 'l2']) assert.equal(result[id], undefined, id);
+		assert.equal(result.w4, '101', 'and the count starts from the control rails, not from L1');
+	});
+
+	it('a wire not traced to the rails yet has no number', () => {
+		assert.equal(numbers(numberWires([...ladder, wire('loose', [600, 600, 700, 600], {})], 1, 5)).loose, undefined);
 	});
 });

@@ -57,7 +57,7 @@ import { OverlaySetupPanel } from './markup/OverlaySetupPanel';
 import { useOverlaySetup } from './markup/useOverlaySetup';
 import type { VisibleOverlay } from './markup/SheetOverlayLayer';
 import { useOverlayView } from './markup/useOverlayView';
-import { createMarkupId, isRotatable, stampDefinition, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupTool, type TypedMarkup } from './markup/markupTypes';
+import { createMarkupId, stampDefinition, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupTool, type TypedMarkup } from './markup/markupTypes';
 import { useMarkupDrawing, type MarkupStampChoice, type MarqueeRect, type PolyControls } from './markup/useMarkupDrawing';
 import { useMarkupEditing } from './markup/useMarkupEditing';
 import { handleMarkupKeyDown, MARKUP_TOOL_KEYS } from './markup/markupKeyboard';
@@ -622,6 +622,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 		cutSelectedMarkup,
 		deleteSelectedMarkup,
 		groupDraftStore,
+		canRotateSelection,
 		groupSelectionByPage,
 		handleEraseCommit,
 		handleGroupPreview,
@@ -1857,7 +1858,7 @@ export function PdfViewer(props: PdfViewerProps): React.JSX.Element {
 				symbolId,
 				recentSymbols: [symbolId, ...markupPrefs.recentSymbols.filter((id) => id !== symbolId)].slice(0, MAX_RECENT_SYMBOLS),
 			})}
-			canRotate={markupTool === 'select' && Boolean(selectedMarkup && isRotatable(selectedMarkup))}
+			canRotate={canRotateSelection}
 			onRotateSelection={rotateSelectedMarkup}
 			onRestack={restackSelection}
 			hasSelection={markupTool === 'select' && selectedMarkupIds.size > 0}

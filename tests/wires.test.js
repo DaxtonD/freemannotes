@@ -129,8 +129,9 @@ describe('wires follow what they are on', () => {
 		const newAb = updated.find((item) => item.id === 'ab');
 		const newTee = updated.find((item) => item.id === 'tee');
 		assert.deepEqual(newAb.points, [100, 130, 400, 130]);
-		// Halfway along the longer wire now: x 250.
-		assert.deepEqual(newTee.points, [250, 330, 250, 130]);
+		// The wire it's on got longer; the tee stays at x 300, where it was put.
+		assert.deepEqual(newTee.points, [250, 330, 300, 330, 300, 130]);
+		assert.ok(Math.abs(newTee.wire.to.along - 2 / 3) < 0.001);
 		assert.equal(newTee.wire.toEnd, 'tee');
 	});
 

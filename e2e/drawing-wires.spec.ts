@@ -128,10 +128,9 @@ test('a wire joins two terminals, follows a moved symbol, goes loose when it is 
 		// Selected straight away, its labels ready to change.
 		await expect(canvas.getByRole('textbox', { name: 'Left rail' })).toHaveValue('100');
 		await expect(canvas.getByRole('textbox', { name: 'Right rail' })).toHaveValue('200');
-		// The rails: a path and their labels (a numbered wire is a path and its number, so not that).
-		const railsGroup = sheet.locator('svg[class*="_layer_"]:not([class*="Draft"]) > g > g:has(> path):has(> text):not(:has(> text[data-wire-number]))');
+		const railsGroup = sheet.locator('svg[class*="_layer_"]:not([class*="Draft"]) [data-rails]');
 		await expect(railsGroup).toHaveCount(1);
-		await expect(railsGroup.locator('text').filter({ hasText: /^100$/ })).toHaveCount(1);
+		await expect(sheet.locator('svg[class*="_layer_"]:not([class*="Draft"]) [data-rail-label]').filter({ hasText: /^100$/ })).toHaveCount(1);
 		// The transformer across the top: its coil is six arches in the rails' path.
 		const railsPath = railsGroup.locator('> path');
 		await expect.poll(async () => ((await railsPath.getAttribute('d')) ?? '').split('A').length - 1).toBe(0);

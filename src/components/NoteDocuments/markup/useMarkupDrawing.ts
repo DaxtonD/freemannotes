@@ -14,7 +14,6 @@ import {
 	pickMarkup,
 	rectCloudPoints,
 	resizeMarkup,
-	turnQuarter,
 	roundUnit,
 	simplifyPoints,
 	snapSegmentEnd,
@@ -27,17 +26,18 @@ import {
 	type MarkupHandle,
 	toBoxFrame,
 } from './markupGeometry';
+import { canTurnQuarter, turnSelectionQuarter } from './markupTurn';
 import type { CloudShape } from './markupPrefs';
 import type { MarkupDraftStore } from './markupStore';
 import { BOX_STROKE_INCHES, pageUnitsPerRealInch, symbolById } from './markupSymbols';
 import { newSymbolLabel } from './symbolLabels';
-import { dragWireEnd, followWires, isWire, routeForDrag, snapWireEnd, wireRoutePoints, wireWidthFor, type WireSnap } from './wires';
+import { routeWires } from './wireRouting';
+import { dragWireEnd, isWire, routeForDrag, snapWireEnd, wireRoutePoints, wireWidthFor, type WireSnap } from './wires';
 import {
 	compareMarkupStack,
 	createMarkupId,
 	isPointShape,
 	isRailsMarkup,
-	isRotatable,
 	markupFill,
 	stampDefinition,
 	TEXT_PADDING_UNITS,
@@ -734,7 +734,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			if (!items.some(isWire)) return [];
 			const movedById = new Map(moved.map((item) => [item.id, item]));
 			const current = items.map((item) => movedById.get(item.id) ?? item);
-			return followWires(movedById.keys(), current, Date.now()).filter((item) => !movedById.has(item.id));
+			return routeWires(movedById.keys(), current, Date.now()).filter((item) => !movedById.has(item.id));
 		};
 		const clearDraft = (): void => {
 			if (frame) window.cancelAnimationFrame(frame);
@@ -1483,7 +1483,7 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 					return;
 				}
 				if (finished.preview) {
-					// The store routes the wires again as it saves (the same followWires), in the same Undo step.
+					// The store routes the wires again as it saves (the same routeWires), in the same Undo step.
 					latest.current.onUpdate({ ...finished.preview, updatedAt: Date.now() });
 					latest.current.onPreview(null);
 					if (finished.followers.length > 0) latest.current.onPreviewMany([]);
@@ -1563,14 +1563,14 @@ export function useMarkupDrawing(options: UseMarkupDrawingOptions): void {
 			delete scroller.dataset.spacePan;
 		};
 
-		// "Pick it up, turn it, put it down": a Space tap while dragging a symbol (or a box, or text)
+		// "Pick it up, turn it, put it down": a Space tap while dragging something (markupTurn.ts)
 		// turns it 90° (useSymbolPlacement decides it was a tap and calls this). A press that hasn't
 		// moved yet still counts: the turned copy becomes the preview, and letting go saves it.
 		const rotateDrag = (): boolean => {
-			if (!edit || edit.group || edit.handle !== null || !isRotatable(edit.original)) return false;
-			edit.original = turnQuarter(edit.original);
-			if (edit.preview && isRotatable(edit.preview)) {
-				edit.preview = turnQuarter(edit.preview);
+			if (!edit || edit.group || edit.handle !== null || !canTurnQuarter([edit.original])) return false;
+			edit.original = turnSelectionQuarter([edit.original])[0];
+			if (edit.preview) {
+				edit.preview = turnSelectionQuarter([edit.preview])[0];
 			} else {
 				latest.current.onPreview(edit.original.id);
 				edit.preview = edit.original;

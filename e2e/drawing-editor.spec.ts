@@ -67,6 +67,25 @@ test('a new drawing opens with the pen out, draws, adds a page, and keeps what w
 		await expect(strokes(firstSheet)).toHaveCount(1);
 	});
 
+	await test.step('Space turns a pen stroke too, not only symbols and boxes', async () => {
+		await canvas.getByRole('button', { name: 'Select', exact: true }).first().click();
+		const stroke = strokes(firstSheet).first();
+		const before = (await stroke.boundingBox())!;
+		// On the line itself: an unfilled stroke has no inside to press.
+		const middle = await stroke.evaluate((element) => {
+			const path = element as SVGPathElement;
+			const point = path.getPointAtLength(path.getTotalLength() / 2);
+			const matrix = path.getScreenCTM()!;
+			return { x: point.x * matrix.a + matrix.e, y: point.y * matrix.d + matrix.f };
+		});
+		await page.mouse.click(middle.x, middle.y);
+		await page.keyboard.press('Space');
+		await expect.poll(async () => Math.round((await stroke.boundingBox())!.width)).toBe(Math.round(before.height));
+		await page.keyboard.press('Control+z');
+		await expect.poll(async () => Math.round((await stroke.boundingBox())!.width)).toBe(Math.round(before.width));
+		await page.keyboard.press('Escape');
+	});
+
 	await test.step('a rectangle with a fill picked from the Fill row comes out filled', async () => {
 		await canvas.getByRole('button', { name: 'Rectangle', exact: true }).first().click();
 		await canvas.getByRole('radio', { name: 'Fill 1', exact: true }).click();

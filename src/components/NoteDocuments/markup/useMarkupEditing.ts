@@ -3,11 +3,12 @@ import type { useI18n } from '../../../core/i18n';
 import type { PageLayout } from '../sheet/sheetLayout';
 import { currentCircuitColors, hasCircuitLines } from './circuitColors';
 import { copyableMarkups, prepareMarkupPaste, readMarkupClipboard, writeMarkupClipboard } from './markupClipboard';
-import { clampMoveToPage, fitStampWidth, markupsBounds, roundUnit, translateMarkup, turnQuarter, withHeightKeepingTopLeft } from './markupGeometry';
+import { clampMoveToPage, fitStampWidth, markupsBounds, roundUnit, translateMarkup, withHeightKeepingTopLeft } from './markupGeometry';
+import { canTurnQuarter, turnSelectionQuarter } from './markupTurn';
 import { layerOf, withLayer } from './markupLayers';
 import type { MarkupTextEditorHandlers } from './MarkupLayer';
 import { createMarkupGroupDraftStore, type PdfMarkup } from './markupStore';
-import { isRotatable, restackOrders, stampDefinition, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
+import { restackOrders, stampDefinition, type Markup, type MarkupTool, type TypedMarkup } from './markupTypes';
 import type { MarqueeRect } from './useMarkupDrawing';
 import type { useMarkupLayers } from './useMarkupLayers';
 
@@ -320,11 +321,12 @@ export function useMarkupEditing(options: MarkupEditingOptions) {
 	}, [putMarkups]);
 
 	const rotateSelectedMarkup = React.useCallback((): void => {
-		const id = selectedMarkupIdRef.current;
-		const target = id ? markupItemsRef.current.find((item) => item.id === id) : undefined;
-		if (!target || !isRotatable(target)) return;
-		putMarkup({ ...turnQuarter(target), updatedAt: Date.now() });
-	}, [putMarkup]);
+		const ids = selectedMarkupIdsRef.current;
+		const turned = turnSelectionQuarter(markupItemsRef.current.filter((item) => ids.has(item.id)));
+		if (turned.length === 0) return;
+		const updatedAt = Date.now();
+		putMarkups(turned.map((item) => ({ ...item, updatedAt })));
+	}, [putMarkups]);
 
 	// "Move to layer": the selection goes, and with it the selection itself — it's no longer on the
 	// layer being drawn on, so the pointer can't touch it. The notice says where it went.
@@ -421,6 +423,11 @@ export function useMarkupEditing(options: MarkupEditingOptions) {
 	);
 
 	const selectedMarkup = selectedMarkupId ? markup.items.find((item) => item.id === selectedMarkupId) ?? null : null;
+	/** Whether Space or the Rotate button would turn what's selected. */
+	const canRotateSelection = React.useMemo(
+		() => markupTool === 'select' && selectedMarkupIds.size > 0 && canTurnQuarter(markup.items.filter((item) => selectedMarkupIds.has(item.id))),
+		[markup.items, markupTool, selectedMarkupIds],
+	);
 
 	return {
 		clipboardReady,
@@ -430,6 +437,7 @@ export function useMarkupEditing(options: MarkupEditingOptions) {
 		cutSelectedMarkup,
 		deleteSelectedMarkup,
 		groupDraftStore,
+		canRotateSelection,
 		groupSelectionByPage,
 		handleEraseCommit,
 		handleGroupPreview,

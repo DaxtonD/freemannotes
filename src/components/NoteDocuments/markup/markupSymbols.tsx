@@ -53,6 +53,11 @@ export type SymbolDefinition = {
 	run?: { thickness: number };
 	/** Where wires attach, in the symbol's own box units (schematic symbols; wires are release 4). */
 	terminals?: readonly (readonly [number, number])[];
+	/**
+	 * A transformer's two sides, as indexes into `terminals`. They're separate circuits: wire numbers
+	 * don't cross from one to the other (wireNumbers.ts).
+	 */
+	windings?: { primary: readonly number[]; secondary: readonly number[] };
 	/** A new one is labelled with this and the next free number in the drawing: CR1, CR2… */
 	labelPrefix?: string;
 	/** The label group this symbol owns (a coil owns its contacts' label). */

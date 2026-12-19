@@ -31,6 +31,7 @@ type Extra = {
 	labelPrefix?: string;
 	labelGroup?: string;
 	labelFrom?: string;
+	windings?: SymbolDefinition['windings'];
 };
 
 function S(id: string, tags: string, parts: SymbolPart[], extra: Extra = {}): SymbolDefinition {
@@ -47,6 +48,7 @@ function S(id: string, tags: string, parts: SymbolPart[], extra: Extra = {}): Sy
 		...(extra.labelPrefix ? { labelPrefix: extra.labelPrefix } : {}),
 		...(extra.labelGroup ? { labelGroup: extra.labelGroup } : {}),
 		...(extra.labelFrom ? { labelFrom: extra.labelFrom } : {}),
+		...(extra.windings ? { windings: extra.windings } : {}),
 	};
 }
 
@@ -198,7 +200,9 @@ export const SCHEMATIC_SYMBOLS: readonly SymbolDefinition[] = [
 		L(70, 10, 100, 10), L(70, 10, 70, 14), L(70, 90, 100, 90), L(70, 86, 70, 90),
 		P('M70 14 A9 9 0 0 0 70 32 A9 9 0 0 0 70 50 A9 9 0 0 0 70 68 A9 9 0 0 0 70 86'),
 		L(46, 12, 46, 88), L(54, 12, 54, 88),
-	], { h: 100, terminals: [[0, 10], [0, 90], [100, 10], [100, 90]], labelPrefix: 'T' }),
+		// Marked the way the nameplate is: H for the line side, X for the control side.
+		T(11, 24, 13, 'H1'), T(11, 76, 13, 'H2'), T(89, 24, 13, 'X1'), T(89, 76, 13, 'X2'),
+	], { h: 100, terminals: [[0, 10], [0, 90], [100, 10], [100, 90]], labelPrefix: 'T', windings: { primary: [0, 1], secondary: [2, 3] } }),
 	S('schMotor1', 'motor single phase', [...leads(30, 70), C(50, 30, 20), T(50, 30, 20, 'M')], { labelPrefix: 'MTR' }),
 	S('schMotor3', 'motor three phase 3 phase', [L(30, 0, 30, 45.4), L(50, 0, 50, 36), L(70, 0, 70, 45.4), C(50, 62, 26), T(50, 56, 22, 'M'), T(50, 76, 13, '3~')], { h: 90, terminals: [[30, 0], [50, 0], [70, 0]], labelPrefix: 'MTR' }),
 	S('schPilotLamp', 'pilot light lamp indicator', [...leads(36, 64), { type: 'circle', cx: 50, cy: 30, r: 14, body: true }, ...LAMP_RAYS], { labelPrefix: 'PL' }),

@@ -115,6 +115,11 @@ export type WireInfo = {
 	/** 'h' or 'v': square, its first run going that way, one bend. 'straight': point to point. */
 	route: 'h' | 'v' | 'straight';
 	/**
+	 * Routed with a step in it (two bends, not one) to keep off another wire or its own symbol
+	 * (wireRouting.ts). Where the step is, is read from the points: the middle run of the three.
+	 */
+	jog?: true;
+	/**
 	 * Kept by the markup store in the same change that causes them (wires.ts followWires), so the
 	 * page, the card thumbnail and the PDF export draw the ends without looking anything up.
 	 */

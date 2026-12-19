@@ -466,7 +466,7 @@ export const SheetPage = React.memo(function SheetPage(props: SheetPageProps): R
 					aria-hidden="true"
 				/>
 			))) : null}
-			{showContent ? <MarkupLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} paint={props.layerPaint} /> : null}
+			{showContent ? <MarkupLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} measure={measure} paint={props.layerPaint} paper={props.pageColor} /> : null}
 			{showContent ? <MarkupTextLayer items={props.markups} pageWidth={props.pageWidth} pageHeight={props.pageHeight} paint={props.layerPaint} /> : null}
 			{showContent ? (
 				<MarkupPinLayer items={props.markups} pending={props.pendingComment ?? null} activeId={props.activeCommentId ?? null} pageWidth={props.pageWidth} pageHeight={props.pageHeight} />

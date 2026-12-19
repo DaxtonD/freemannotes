@@ -12,7 +12,8 @@ import {
 } from '../../../core/markupSync';
 import { compareMarkupStack, createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupReply, type PageScale } from './markupTypes';
 import { remoteMarkupChanges, type RemoteMarkupChange } from './hiddenLayerNotices';
-import { followWires, isWire } from './wires';
+import { isWire } from './wires';
+import { routeWires } from './wireRouting';
 import { numberWires } from './wireNumbers';
 import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
 import { isPdfBookmark, MAX_BOOKMARK_NAME_LENGTH, sameBookmarks, sortBookmarks, type PdfBookmark } from './markupBookmarks';
@@ -626,7 +627,7 @@ export function useDocMarkup(
 function followAttachedWires(handle: MarkupDocHandle, changedIds: readonly string[], editor: MarkupAuthor | null | undefined, pages: Iterable<number> = []): void {
 	let items = Array.from(handle.items.values()).filter(isMarkup);
 	if (!items.some(isWire)) return;
-	const followed = followWires(changedIds, items, Date.now());
+	const followed = routeWires(changedIds, items, Date.now());
 	for (const wire of followed) handle.items.set(wire.id, stampEditor(wire, editor));
 	// Then the wire numbers on every page this touched (wireNumbers.ts), from the wires as just routed:
 	// a new rung gets its number, a joined net the lower of its two, in the same Undo step.

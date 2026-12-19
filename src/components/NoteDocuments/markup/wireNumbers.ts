@@ -1,4 +1,5 @@
 import { isRailsMarkup, type Markup, type RailsInfo } from './markupTypes';
+import { symbolById } from './markupSymbols';
 import { isWire, wireInfo, type WireMarkup } from './wires';
 
 // Wire numbers (drawings release 4b): every wire in a connected net carries the same number, the
@@ -11,6 +12,11 @@ import { isWire, wireInfo, type WireMarkup } from './wires';
 // its wires had, two nets joined keep the lower, and a new net takes the next free number above the
 // left rail's. Renumber starts over in reading order, when you want it tidy. Only pages with rails
 // are numbered: a ladder is what has wire numbers.
+//
+// And only the control circuit on that page (his report, 2026-12-18: a motor starter's line side
+// and control side both came out numbered). That's the wires you can trace to the rails, going
+// through devices but not across a transformer: its windings are two circuits. Anything on a
+// transformer's primary (H1, H2) is the power side and isn't numbered.
 
 export type WireNet = {
 	wires: WireMarkup[];
@@ -94,6 +100,72 @@ export function wireNets(items: readonly Markup[], page: number): WireNet[] {
 	return Array.from(byRoot.values()).sort((a, b) => a.top - b.top || a.left - b.left);
 }
 
+/**
+ * The nets that are part of the control circuit, the only ones that get numbers: traceable to the
+ * rails through devices (a contact, a coil, an overload), without crossing a transformer. A pair of
+ * rails used as the line side itself, feeding a primary and nothing's secondary, isn't control either.
+ */
+function controlCircuit(nets: readonly WireNet[], items: readonly Markup[], page: number): { nets: Set<WireNet>; railIds: Set<string> } {
+	const symbols = new Map<string, string>();
+	const rails = new Map<string, RailsInfo>();
+	for (const item of items) {
+		if (item.page !== page) continue;
+		if (item.kind === 'symbol') symbols.set(item.id, item.symbol);
+		else if (isRailsMarkup(item)) rails.set(item.id, item.rails);
+	}
+	// What each net touches: a device joins every net on it, a transformer only the nets on one winding.
+	type Circuit = { nets: WireNet[]; rails: Set<string>; primary: boolean; secondary: boolean };
+	const circuitOf = new Map<string, Circuit>();
+	const circuits = new Set<Circuit>();
+	for (const net of nets) {
+		let circuit: Circuit = { nets: [net], rails: new Set(), primary: false, secondary: false };
+		circuits.add(circuit);
+		const touches = new Set<string>();
+		for (const wire of net.wires) {
+			const info = wireInfo(wire);
+			for (const anchor of [info?.from, info?.to]) {
+				if (!anchor) continue;
+				if (rails.has(anchor.id)) {
+					touches.add(`rails:${anchor.id}`);
+					circuit.rails.add(anchor.id);
+					if (rails.get(anchor.id)?.transformer === true) circuit.secondary = true;
+				} else if ('terminal' in anchor && symbols.has(anchor.id)) {
+					const windings = symbolById(symbols.get(anchor.id) as string)?.windings;
+					if (!windings) {
+						touches.add(`symbol:${anchor.id}`);
+						continue;
+					}
+					const side = windings.primary.includes(anchor.terminal) ? 'primary' : 'secondary';
+					circuit[side] = true;
+					touches.add(`symbol:${anchor.id}:${side}`);
+				}
+			}
+		}
+		for (const key of touches) {
+			const joined = circuitOf.get(key);
+			if (joined && joined !== circuit) {
+				// Two circuits that turn out to be one: fold the smaller in.
+				const [into, from] = joined.nets.length >= circuit.nets.length ? [joined, circuit] : [circuit, joined];
+				into.nets.push(...from.nets);
+				for (const id of from.rails) into.rails.add(id);
+				into.primary ||= from.primary;
+				into.secondary ||= from.secondary;
+				for (const [other, owner] of circuitOf) if (owner === from) circuitOf.set(other, into);
+				circuits.delete(from);
+				circuit = into;
+			}
+			circuitOf.set(key, circuit);
+		}
+	}
+	const control = { nets: new Set<WireNet>(), railIds: new Set<string>() };
+	for (const circuit of circuits) {
+		if (circuit.rails.size === 0 || (circuit.primary && !circuit.secondary)) continue;
+		for (const net of circuit.nets) control.nets.add(net);
+		for (const id of circuit.rails) control.railIds.add(id);
+	}
+	return control;
+}
+
 const isWhole = (value: string): boolean => /^\d+$/.test(value);
 
 /** Lower first: as numbers when both are, else as text. */
@@ -108,14 +180,19 @@ function numberBase(rails: readonly RailsOnPage[]): number {
 	return isWhole(left) ? Number(left) : 0;
 }
 
-function withNumber(wire: WireMarkup, number: string, now: number): WireMarkup {
-	return { ...wire, wire: { ...(wireInfo(wire) ?? wire.wire), number }, updatedAt: now };
+function withNumber(wire: WireMarkup, number: string | undefined, now: number): WireMarkup {
+	const info = { ...(wireInfo(wire) ?? wire.wire) };
+	if (number) info.number = number;
+	else delete info.number;
+	return { ...wire, wire: info, updatedAt: now };
 }
 
 function assign(items: readonly Markup[], page: number, now: number, keepExisting: boolean): Markup[] {
 	const rails = railsOn(items, page);
 	if (rails.length === 0) return [];
-	const nets = wireNets(items, page);
+	const every = wireNets(items, page);
+	const control = controlCircuit(every, items, page);
+	const nets = every.filter((net) => control.nets.has(net));
 	const used = new Set<string>();
 	for (const pair of rails) {
 		for (const label of [pair.rails.left.trim(), pair.rails.right.trim()]) if (label) used.add(label);
@@ -138,7 +215,7 @@ function assign(items: readonly Markup[], page: number, now: number, keepExistin
 			}
 		}
 	}
-	let next = numberBase(rails) + 1;
+	let next = numberBase(rails.filter((pair) => control.railIds.has(pair.id))) + 1;
 	for (const net of nets) {
 		if (chosen.has(net)) continue;
 		while (used.has(String(next))) next += 1;
@@ -149,6 +226,11 @@ function assign(items: readonly Markup[], page: number, now: number, keepExistin
 	for (const net of nets) {
 		const number = chosen.get(net) as string;
 		for (const wire of net.wires) if (wireInfo(wire)?.number !== number) changed.push(withNumber(wire, number, now));
+	}
+	// Off the control circuit: no number, including one it was given before it was cut off from it.
+	for (const net of every) {
+		if (control.nets.has(net)) continue;
+		for (const wire of net.wires) if (wireInfo(wire)?.number) changed.push(withNumber(wire, undefined, now));
 	}
 	return changed;
 }
@@ -164,27 +246,4 @@ export function numberWires(items: readonly Markup[], page: number, now: number)
 /** Renumber: every net on the page numbered afresh in reading order (rails keep theirs). */
 export function renumberWires(items: readonly Markup[], page: number, now: number): Markup[] {
 	return assign(items, page, now, false);
-}
-
-/**
- * Where a wire's number goes: over the middle of its longest level run (a rung reads left to
- * right), or beside the middle of its longest run when it has no level one.
- */
-export function wireNumberPlacement(points: readonly number[], width: number): { x: number; y: number; size: number; anchor: 'middle' | 'start' } {
-	const size = Math.max(6, width * 3.5);
-	let level: { length: number; x: number; y: number } | null = null;
-	let longest: { length: number; x: number; y: number } | null = null;
-	for (let index = 0; index + 3 < points.length; index += 2) {
-		const x1 = points[index];
-		const y1 = points[index + 1];
-		const x2 = points[index + 2];
-		const y2 = points[index + 3];
-		const length = Math.hypot(x2 - x1, y2 - y1);
-		const middle = { length, x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
-		if (Math.abs(y2 - y1) < 0.01 && (!level || length > level.length)) level = middle;
-		if (!longest || length > longest.length) longest = middle;
-	}
-	if (level) return { x: level.x, y: level.y - width - size * 0.3, size, anchor: 'middle' };
-	const at = longest ?? { x: points[0], y: points[1] };
-	return { x: at.x + width + size * 0.3, y: at.y + size * 0.35, size, anchor: 'start' };
 }

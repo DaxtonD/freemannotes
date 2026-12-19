@@ -1109,7 +1109,7 @@ A note nobody gave a banner shows one anyway (`src/core/noteBannerDefaults.ts`).
 - the preview under the mouse, a second draft store drawn at half opacity and built by the same `newSymbol` the click uses, so they can't disagree;
 - the Space handling.
 
-Space is already the hold-to-pan key in markup mode (`spaceHeldRef`), so **a Space press is a turn only if no pointer went down while it was held**, decided on keyup. That keyup calls `preventDefault`, because a toolbar button that still has focus would otherwise be clicked by the same Space. With the select tool, the tap turns a symbol mid-drag through `rotateDragRef`, which the drawing hook fills in, or else the selected symbol. Phones get the toolbar's Turn button instead. Press-and-hold-to-place was ruled out, because it fights one-finger scrolling.
+Space is already the hold-to-pan key in markup mode (`spaceHeldRef`), so **a Space press is a turn only if no pointer went down while it was held**, decided on keyup. That keyup calls `preventDefault`, because a toolbar button that still has focus would otherwise be clicked by the same Space. With the select tool, the tap turns whatever is mid-drag through `rotateDragRef`, which the drawing hook fills in, or else the selection (`markupTurn.ts`). Phones get the toolbar's Turn button instead. Press-and-hold-to-place was ruled out, because it fights one-finger scrolling.
 
 ## PDF Viewer: Drawing Pages
 
@@ -1537,7 +1537,27 @@ than dropping the markup, with the one exception noted under rotation.
   whole number (else from 1). `renumberWires` (Renumber) is the same without keeping anything.
   Rerouting and end drags carry `number` through; paste drops it so copies are numbered as new.
   Two devices offline can both hand out the same next number; Renumber fixes that, nothing does it
-  automatically yet. `wireNumberPlacement` is the one spot for the page and the PDF export.
+  automatically yet. **Only the control circuit is numbered** (`controlCircuit`): nets traceable to
+  a rail pair through devices, where a transformer (`windings` on its SymbolDefinition) joins only
+  the nets on one winding. A circuit on a primary and on nobody's secondary is the line side and
+  gets none, even off rails of its own, and the count starts from the control rails' left label.
+- **Keeping wires apart** (`wireRouting.ts`). `routeWires` is what the store and a mid-drag preview
+  call: `followWires`, then every square wire the change touched is checked. One lying along
+  another net's wire or a rail it isn't on, or running back through its own symbol, takes the
+  cheapest of the two one-bend routes and a spread of stepped ones (`wire.jog`, two bends; where the
+  step is, is read from the points, so moving and turning carry it along). Same-net overlaps and
+  crossings are fine, but not a crossing exactly at another circuit's connection (`joints`: a tee, a
+  rail's end, a terminal), which reads as joined. A plain route that's clear again always wins, so a step is never permanent.
+  A tee keeps its spot on the wire it's on, not its fraction of the way along (`keepTeeInPlace`), and
+  one on a rail slides so the wire meets the rail level instead of running along it (`meetRails`).
+- **Labels** (`labelLayout.ts`). `pageLabels(items)` lays out every rail and symbol label and wire number on a
+  page together, each in the first spot nothing runs through, with a paper-coloured `backing` when
+  there isn't one. `MarkupLabels` draws them after all the shapes; the thumbnail and `drawLabels` in
+  the export use the same layout. `MarkupShape` draws no labels, so anything that draws shapes on
+  its own (drafts, group previews) has to add `MarkupLabels` too.
+- **The quarter turn** (`markupTurn.ts`). `turnSelectionQuarter` is Space and the Rotate button:
+  boxes, text and symbols by their angle, everything made of points by turning the points, and
+  several things about the middle of them all. Rails, stamps and a wire on its own don't turn.
 
 One thing is drawings-only:
 

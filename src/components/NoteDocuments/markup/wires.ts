@@ -46,6 +46,7 @@ export function wireInfo(markup: Markup): WireInfo | null {
 	if (isAnchor(raw.to)) info.to = raw.to;
 	if (raw.fromEnd === 'tee' || raw.fromEnd === 'loose') info.fromEnd = raw.fromEnd;
 	if (raw.toEnd === 'tee' || raw.toEnd === 'loose') info.toEnd = raw.toEnd;
+	if (raw.jog === true && route !== 'straight') info.jog = true;
 	if (typeof raw.number === 'string' && raw.number.trim()) info.number = raw.number.trim().slice(0, MAX_WIRE_NUMBER);
 	return info;
 }
@@ -74,13 +75,25 @@ export function symbolTerminals(markup: SymbolMarkup): Point[] {
 
 const samePoint = (a: Point, b: Point): boolean => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
 
+/** Where a stepped wire's middle run is: its x when it leaves sideways, its y when it leaves up or down. Null without a step. */
+export function wireJogAt(points: readonly number[], route: WireInfo['route']): number | null {
+	if (points.length !== 8 || route === 'straight') return null;
+	return route === 'h' ? points[2] : points[3];
+}
+
 /**
  * A wire's points from one end to the other. Square: along `route` first, one bend, then the
- * other way (no bend when the ends already line up). Straight: end to end.
+ * other way (no bend when the ends already line up). Straight: end to end. With `jogAt`, square
+ * with a step: along `route` to there, across, then along `route` again.
  */
-export function wireRoutePoints(start: Point, end: Point, route: WireInfo['route']): number[] {
+export function wireRoutePoints(start: Point, end: Point, route: WireInfo['route'], jogAt: number | null = null): number[] {
 	const s = { x: roundUnit(start.x), y: roundUnit(start.y) };
 	const e = { x: roundUnit(end.x), y: roundUnit(end.y) };
+	if (jogAt !== null && route !== 'straight') {
+		const at = roundUnit(jogAt);
+		const stepped = route === 'h' ? [s, { x: at, y: s.y }, { x: at, y: e.y }, e] : [s, { x: s.x, y: at }, { x: e.x, y: at }, e];
+		return stepped.filter((point, index) => index === 0 || !samePoint(point, stepped[index - 1])).flatMap((point) => [point.x, point.y]);
+	}
 	const corner = route === 'straight' ? null : route === 'h' ? { x: e.x, y: s.y } : { x: s.x, y: e.y };
 	const points = corner && !samePoint(corner, s) && !samePoint(corner, e) ? [s, corner, e] : [s, e];
 	return points.flatMap((point) => [point.x, point.y]);
@@ -213,24 +226,43 @@ function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
 	return a.length === b.length && a.every((value, index) => Math.abs(value - b[index]) < 0.005);
 }
 
+/**
+ * A tee keeps its place when the wire it's on is routed again: the same spot if that wire still
+ * runs through it, else the nearest point on it. A fraction of the way along would slide the dot
+ * down the rung every time the wire it's on got longer.
+ */
+function keepTeeInPlace(anchor: WireAnchor | undefined, wire: WireMarkup, at: Point, lookup: (id: string) => Markup | undefined): WireAnchor | undefined {
+	if (!anchor || 'terminal' in anchor || anchor.id === wire.id) return anchor;
+	const host = lookup(anchor.id);
+	if (!host || host.page !== wire.page || !isWire(host)) return anchor;
+	const now = pointAlong(host.points, anchor.along);
+	if (Math.hypot(now.x - at.x, now.y - at.y) < 0.05) return anchor;
+	// Finer than a new tee's fraction: on a long wire, a ten-thousandth is a visible kink.
+	return { id: anchor.id, along: Math.round(nearestAlong(host.points, at.x, at.y).along * 1e7) / 1e7 };
+}
+
 /** A wire routed again from its anchors (a loose or free end stays where it is). The same object when nothing changed. */
 export function rerouteWire<T extends WireMarkup>(wire: T, lookup: (id: string) => Markup | undefined): T {
 	const info = wireInfo(wire);
 	if (!info) return wire;
 	const n = wire.points.length;
-	const fromPoint = info.from ? anchorPoint(info.from, wire.page, lookup, wire.id) : null;
-	const toPoint = info.to ? anchorPoint(info.to, wire.page, lookup, wire.id) : null;
+	const from = keepTeeInPlace(info.from, wire, { x: wire.points[0], y: wire.points[1] }, lookup);
+	const to = keepTeeInPlace(info.to, wire, { x: wire.points[n - 2], y: wire.points[n - 1] }, lookup);
+	const fromPoint = from ? anchorPoint(from, wire.page, lookup, wire.id) : null;
+	const toPoint = to ? anchorPoint(to, wire.page, lookup, wire.id) : null;
 	const start = fromPoint ?? { x: wire.points[0], y: wire.points[1] };
 	const end = toPoint ?? { x: wire.points[n - 2], y: wire.points[n - 1] };
-	const points = wireRoutePoints(start, end, info.route);
-	const fromEnd = endMark(info.from, fromPoint);
-	const toEnd = endMark(info.to, toPoint);
-	if (sameNumbers(points, wire.points) && fromEnd === info.fromEnd && toEnd === info.toEnd) return wire;
+	const points = wireRoutePoints(start, end, info.route, info.jog ? wireJogAt(wire.points, info.route) : null);
+	const fromEnd = endMark(from, fromPoint);
+	const toEnd = endMark(to, toPoint);
+	const sameAnchors = from === info.from && to === info.to;
+	if (sameAnchors && sameNumbers(points, wire.points) && fromEnd === info.fromEnd && toEnd === info.toEnd) return wire;
 	const nextInfo: WireInfo = { route: info.route };
-	if (info.from) nextInfo.from = info.from;
-	if (info.to) nextInfo.to = info.to;
+	if (from) nextInfo.from = from;
+	if (to) nextInfo.to = to;
 	if (fromEnd) nextInfo.fromEnd = fromEnd;
 	if (toEnd) nextInfo.toEnd = toEnd;
+	if (info.jog && points.length === 8) nextInfo.jog = true;
 	if (info.number) nextInfo.number = info.number;
 	return { ...wire, points, wire: nextInfo };
 }
@@ -301,6 +333,7 @@ export function remapWireAnchors(markups: readonly Markup[], newIdFor: ReadonlyM
 			return anchor.side ? { id, along: anchor.along, side: anchor.side } : { id, along: anchor.along };
 		};
 		const next: WireInfo = { route: info.route };
+		if (info.jog) next.jog = true;
 		const from = remap(info.from);
 		const to = remap(info.to);
 		if (from) next.from = from;

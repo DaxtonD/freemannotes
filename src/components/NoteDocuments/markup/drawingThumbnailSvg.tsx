@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type * as Y from 'yjs';
 import { readDrawingBackgroundColorFromMetadata } from '../../../core/drawingBackground';
-import { MarkupShape, turnTransform } from './MarkupLayer';
+import { MarkupLabels, MarkupShape, turnTransform } from './MarkupLayer';
 import { markupsBounds } from './markupGeometry';
 import { buildSheets, isBlankPage, type BlankPage } from './markupSheets';
 import { drawingBlankPages, drawingMarkups } from './drawingPages';
@@ -98,11 +98,12 @@ export function drawingThumbnailSvg(doc: Y.Doc): string | null {
 	const left = bounds.x + bounds.w / 2 - width / 2;
 	const top = bounds.y + bounds.h / 2 - height / 2;
 	const highlights = items.filter(isHighlight);
+	const paper = readDrawingBackgroundColorFromMetadata(doc.getMap('metadata'));
 	const shapes = items.filter((item) => !isHighlight(item) && item.kind !== 'text');
 	const texts = items.filter((item): item is TextMarkup => item.kind === 'text');
 	const picture = (
 		<svg xmlns="http://www.w3.org/2000/svg" viewBox={`${left} ${top} ${width} ${height}`} width={width} height={height}>
-			<rect x={left} y={top} width={width} height={height} fill={readDrawingBackgroundColorFromMetadata(doc.getMap('metadata'))} />
+			<rect x={left} y={top} width={width} height={height} fill={paper} />
 			{/* Highlighter under everything else, multiplied like it is on the page. */}
 			{highlights.length > 0 ? (
 				<g style={{ mixBlendMode: 'multiply' }}>
@@ -110,6 +111,7 @@ export function drawingThumbnailSvg(doc: Y.Doc): string | null {
 				</g>
 			) : null}
 			{shapes.map((item) => <MarkupShape key={item.id} markup={item} />)}
+			<MarkupLabels items={items} paper={paper} />
 			{texts.map((item) => <ThumbnailText key={item.id} markup={item} />)}
 		</svg>
 	);

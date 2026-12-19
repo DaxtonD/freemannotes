@@ -22,7 +22,7 @@ import { MarkupLayersTab } from '../../NoteDocuments/markup/MarkupLayersTab';
 import { useMarkupMeasure } from '../../NoteDocuments/markup/useMarkupMeasure';
 import { createMarkupDraftStore, useDocMarkup } from '../../NoteDocuments/markup/markupStore';
 import { buildSheets, type BlankPaper, type Sheet } from '../../NoteDocuments/markup/markupSheets';
-import { isRotatable, stampDefinition, type Markup, type MarkupAuthor, type MarkupTool } from '../../NoteDocuments/markup/markupTypes';
+import { stampDefinition, type Markup, type MarkupAuthor, type MarkupTool } from '../../NoteDocuments/markup/markupTypes';
 import { useMarkupDrawing, type MarkupStampChoice, type PolyControls } from '../../NoteDocuments/markup/useMarkupDrawing';
 import { useSymbolPlacement } from '../../NoteDocuments/markup/useSymbolPlacement';
 import { useMarkupEditing } from '../../NoteDocuments/markup/useMarkupEditing';
@@ -237,6 +237,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 		cutSelectedMarkup,
 		deleteSelectedMarkup,
 		groupDraftStore,
+		canRotateSelection,
 		groupSelectionByPage,
 		handleEraseCommit,
 		handleGroupPreview,
@@ -575,7 +576,7 @@ export function DrawingCanvas(props: DrawingCanvasProps): React.JSX.Element {
 				symbolId,
 				recentSymbols: [symbolId, ...markupPrefs.recentSymbols.filter((id) => id !== symbolId)].slice(0, MAX_RECENT_SYMBOLS),
 			})}
-			canRotate={markupTool === 'select' && Boolean(selectedMarkup && isRotatable(selectedMarkup))}
+			canRotate={canRotateSelection}
 			onRotateSelection={rotateSelectedMarkup}
 			onRestack={restackSelection}
 			hasSelection={markupTool === 'select' && selectedMarkupIds.size > 0}

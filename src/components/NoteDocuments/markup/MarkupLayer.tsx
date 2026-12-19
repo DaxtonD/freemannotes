@@ -29,10 +29,10 @@ import {
 } from './markupMeasure';
 import type { MarkupDraftStore, MarkupGroupDraftStore } from './markupStore';
 import { SymbolParts, symbolById } from './markupSymbols';
-import { symbolLabelPlacement, symbolTerminalPoints } from './symbolLabels';
+import { pageLabels } from './labelLayout';
+import { symbolTerminalPoints } from './symbolLabels';
 import { symbolTerminals, wireDotRadius, wireInfo } from './wires';
-import { wireNumberPlacement } from './wireNumbers';
-import { railsCoreLines, railsLabels, railsLabelSize, railsPath, type RailsMarkup } from './railsShape';
+import { railsCoreLines, railsPath, type RailsMarkup } from './railsShape';
 import type { WireEndMark } from './markupTypes';
 import { circuitLineSegments } from './circuitColors';
 import type { CircuitColors } from './markupTypes';
@@ -128,20 +128,14 @@ function StampShape(props: { markup: StampMarkup; hideMainText?: boolean }): Rea
 
 type ShapeStroke = { stroke: string; strokeWidth: number; strokeLinecap: 'round'; strokeLinejoin: 'round'; strokeDasharray?: string };
 
-/** A rail pair (railsShape.ts): the two rails, a transformer's secondary across the top if it has one, and each rail's label. */
+/** A rail pair (railsShape.ts): the two rails, and a transformer's secondary across the top if it has one. Its labels are MarkupLabels'. */
 function RailsShape(props: { markup: RailsMarkup; stroke: ShapeStroke }): React.JSX.Element {
 	const { markup, stroke } = props;
-	const size = railsLabelSize(markup);
 	return (
-		<g>
+		<g data-rails="">
 			<path d={railsPath(markup)} {...stroke} fill="none" />
 			{railsCoreLines(markup).map((line) => (
 				<line key={line.y} x1={line.x1} y1={line.y} x2={line.x2} y2={line.y} {...stroke} />
-			))}
-			{railsLabels(markup).map((label) => (
-				<text key={label.side} x={label.x} y={label.y} textAnchor="middle" fill={markup.color} fontSize={size} fontWeight={700} fontFamily={MARKUP_FONT}>
-					{label.text}
-				</text>
 			))}
 		</g>
 	);
@@ -172,9 +166,8 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 				/>
 			);
 			const info = wireInfo(markup);
-			if (!info || (!info.fromEnd && !info.toEnd && !info.number)) return path;
-			// Its wire number, over the rung (wireNumbers.ts).
-			const label = info.number ? wireNumberPlacement(markup.points, markup.width) : null;
+			// Its wire number isn't drawn here: MarkupLabels puts every label over every wire.
+			if (!info || (!info.fromEnd && !info.toEnd)) return path;
 			// A wire's ends: a junction dot where it tees onto another wire, a hollow ring where the
 			// symbol it was on has gone (wires.ts keeps these marks up to date).
 			const n = markup.points.length;
@@ -190,11 +183,6 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 						: end.mark === 'loose'
 							? <circle key={end.key} cx={end.x} cy={end.y} r={wireDotRadius(markup.width)} fill="#ffffff" stroke={markup.color} strokeWidth={Math.max(markup.width * 0.75, 0.75)} />
 							: null))}
-					{label ? (
-						<text x={label.x} y={label.y} textAnchor={label.anchor} fill={markup.color} fontSize={label.size} fontWeight={700} fontFamily={MARKUP_FONT} data-wire-number="">
-							{info.number}
-						</text>
-					) : null}
 				</g>
 			);
 		}
@@ -306,53 +294,65 @@ export function MarkupShape(props: { markup: Markup; measure?: MeasureContext })
 			// Drawn upright in its own unrotated box, then turned about its centre — the box itself
 			// never changes shape for a rotation, see SymbolMarkup's own comment.
 			const definition = symbolById(markup.symbol);
-			// The label is drawn outside the turn, so it always reads left to right (symbolLabels.ts).
-			const label = symbolLabelPlacement(markup);
-			// A fragment, not a wrapping group: the symbol stays layer > g > g > svg, which tests and
-			// selection code find it by, and the label is a sibling.
+			// Its label is drawn by MarkupLabels, over the wires and never turned with it.
 			return (
-				<>
-					<g transform={turnTransform(markup)}>
-						<svg
-							x={markup.x}
-							y={markup.y}
-							width={markup.w}
-							height={markup.h}
-							viewBox={definition ? `0 0 ${definition.w} ${definition.h}` : '0 0 100 100'}
-							preserveAspectRatio="none"
-							overflow="visible"
-						>
-							{definition ? (
-								<SymbolParts definition={definition} color={markup.color} bodyFill={markupFill(markup)} />
-							) : (
-								<g fill="none" stroke={markup.color} strokeWidth={4}>
-									<rect x={4} y={4} width={92} height={92} strokeDasharray="10 8" />
-									<text x={50} y={50} fontSize={48} textAnchor="middle" dominantBaseline="central" fill={markup.color} stroke="none">?</text>
-								</g>
-							)}
-						</svg>
-					</g>
-					{label ? (
-						<text
-							x={label.x}
-							y={label.y}
-							fontSize={label.size}
-							textAnchor={label.anchor}
-							dominantBaseline="central"
-							fontWeight={700}
-							fontFamily={MARKUP_FONT}
-							fill={markup.color}
-							stroke="none"
-						>
-							{markup.label}
-						</text>
-					) : null}
-				</>
+				<g transform={turnTransform(markup)}>
+					<svg
+						x={markup.x}
+						y={markup.y}
+						width={markup.w}
+						height={markup.h}
+						viewBox={definition ? `0 0 ${definition.w} ${definition.h}` : '0 0 100 100'}
+						preserveAspectRatio="none"
+						overflow="visible"
+					>
+						{definition ? (
+							<SymbolParts definition={definition} color={markup.color} bodyFill={markupFill(markup)} />
+						) : (
+							<g fill="none" stroke={markup.color} strokeWidth={4}>
+								<rect x={4} y={4} width={92} height={92} strokeDasharray="10 8" />
+								<text x={50} y={50} fontSize={48} textAnchor="middle" dominantBaseline="central" fill={markup.color} stroke="none">?</text>
+							</g>
+						)}
+					</svg>
+				</g>
 			);
 		}
 		default:
 			return null;
 	}
+}
+
+/**
+ * The symbol labels and wire numbers among `items`, where labelLayout.ts puts them. Drawn after the
+ * shapes, so a wire never covers one. `opacityOf` fades each with its own layer.
+ */
+export function MarkupLabels(props: { items: readonly Markup[]; paper?: string; opacityOf?: (id: string) => number | undefined }): React.JSX.Element | null {
+	const labels = React.useMemo(() => pageLabels(props.items), [props.items]);
+	if (labels.length === 0) return null;
+	return (
+		<g data-markup-labels="">
+			{labels.map((label) => (
+				<g key={`${label.kind}:${label.id}:${label.text}:${label.anchor}:${label.x}`} opacity={props.opacityOf?.(label.id)}>
+					{label.backing ? <rect x={label.backing.x} y={label.backing.y} width={label.backing.w} height={label.backing.h} rx={label.size * 0.2} fill={props.paper ?? '#ffffff'} /> : null}
+					<text
+						x={label.x}
+						y={label.y}
+						fontSize={label.size}
+						textAnchor={label.anchor}
+						dominantBaseline="central"
+						fontWeight={700}
+						fontFamily={MARKUP_FONT}
+						fill={label.color}
+						stroke="none"
+						{...(label.kind === 'wire' ? { 'data-wire-number': '' } : label.kind === 'rail' ? { 'data-rail-label': '' } : { 'data-symbol-label': '' })}
+					>
+						{label.text}
+					</text>
+				</g>
+			))}
+		</g>
+	);
 }
 
 /** A faded layer's opacity as a style, or nothing at full strength (so unlayered pages are unchanged). */
@@ -480,6 +480,8 @@ type PageLayerProps = {
 	/** The page's scale, for measurement labels. */
 	measure?: MeasureContext;
 	paint?: LayerPaint;
+	/** The page's colour, for the patch behind a label that has nowhere clear to go. White when left out. */
+	paper?: string;
 };
 
 const isHighlight = (item: Markup): boolean => item.kind === 'ink' && Boolean(item.highlighter);
@@ -501,6 +503,9 @@ export const MarkupLayer = React.memo(function MarkupLayer(props: PageLayerProps
 	const highlightGroups = groups.map((group) => ({ ...group, items: group.items.filter(isHighlight) })).filter((group) => group.items.length > 0);
 	const otherGroups = groups.map((group) => ({ ...group, items: group.items.filter((item) => !isHighlight(item)) })).filter((group) => group.items.length > 0);
 	const viewBox = `0 0 ${pageWidth} ${pageHeight}`;
+	const { paint } = props;
+	const opacityById = new Map<string, number>();
+	if (paint) for (const group of otherGroups) if (group.opacity !== undefined) for (const item of group.items) opacityById.set(item.id, group.opacity);
 	return (
 		<>
 			{highlightGroups.length > 0 ? (
@@ -519,6 +524,7 @@ export const MarkupLayer = React.memo(function MarkupLayer(props: PageLayerProps
 							{group.items.map((item) => <MarkupShape key={item.id} markup={item} measure={props.measure} />)}
 						</g>
 					))}
+					<MarkupLabels items={items} paper={props.paper} opacityOf={(id) => opacityById.get(id)} />
 				</svg>
 			) : null}
 		</>
@@ -605,9 +611,16 @@ export function MarkupDraftLayer(props: { store: MarkupDraftStore; page: number;
 		>
 			<g opacity={opacity}>
 				<MarkupShape markup={draft} measure={props.measure} />
+				<DraftLabels draft={draft} />
 			</g>
 		</svg>
 	);
+}
+
+/** The one being dragged keeps its label with it. */
+function DraftLabels(props: { draft: Markup }): React.JSX.Element | null {
+	const items = React.useMemo(() => [props.draft], [props.draft]);
+	return <MarkupLabels items={items} />;
 }
 
 /** Dashed outline and drag handles around the selected markup. Handles keep a fixed on-screen size. */
@@ -951,6 +964,7 @@ export function MarkupGroupPreviewLayer(props: { store: MarkupGroupDraftStore; p
 		<svg className={`${styles.layer} ${styles.layerDraft}`} viewBox={`0 0 ${props.pageWidth} ${props.pageHeight}`} preserveAspectRatio="none" aria-hidden="true">
 			<g opacity={fade(props.opacity)}>
 				{items.map((item) => <MarkupShape key={item.id} markup={item} measure={props.measure} />)}
+				<MarkupLabels items={items} />
 			</g>
 		</svg>
 	);
