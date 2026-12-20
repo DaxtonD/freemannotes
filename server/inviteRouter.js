@@ -583,7 +583,8 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 						},
 						include: {
 							workspace: { select: { id: true, name: true } },
-							creator: { select: { id: true, name: true, email: true } },
+							// profileImage so the bell can show who's asking, the way note invitations do.
+							creator: { select: { id: true, name: true, email: true, profileImage: true } },
 						},
 						orderBy: [{ createdAt: 'desc' }],
 					});
@@ -602,6 +603,7 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 									id: invite.creator.id,
 									name: invite.creator.name,
 									email: invite.creator.email,
+									profileImage: invite.creator.profileImage || null,
 								}
 								: null,
 						})),

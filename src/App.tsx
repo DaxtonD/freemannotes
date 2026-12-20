@@ -2348,13 +2348,15 @@ export function App(): React.JSX.Element {
 	// rid of a note they don't own. Mirrors CollaboratorModal.tsx's own
 	// handleRemove (resolve selfCollaboratorId, revoke, fall back to queuing for
 	// offline replay) without requiring that modal to be open first.
-	const leaveSharedNoteFromMenu = React.useCallback((noteAliasId: string, docId: string) => {
-		if (!authUserId) return;
+	// Returns whether the leave went ahead (false = signed out, or they said no to the
+	// confirm), so a caller holding the note open knows whether to close it.
+	const leaveSharedNoteFromMenu = React.useCallback((noteAliasId: string, docId: string): boolean => {
+		if (!authUserId) return false;
 		// Leaving is one-way — only the owner can invite you back — and it's reached from
 		// a menu entry that sits exactly where "Move to trash" sits on your own notes.
-		// Worth one question. Both entry points (grid menu, editor menu) funnel through
-		// here, so this is the only place it has to be asked.
-		if (typeof window !== 'undefined' && !window.confirm(t('share.leaveNoteConfirm'))) return;
+		// Worth one question. Every entry point (grid menu, editor menu, Bubble view's
+		// cross-workspace editor) funnels through here, so this is the only place it's asked.
+		if (typeof window !== 'undefined' && !window.confirm(t('share.leaveNoteConfirm'))) return false;
 		void (async () => {
 			try {
 				const snapshot = await syncNoteShareCollaborators(authUserId, docId, { suppressError: true })
@@ -2376,6 +2378,7 @@ export function App(): React.JSX.Element {
 				showBriefDialog(t('share.removeFailed'));
 			}
 		})();
+		return true;
 	}, [authUserId, finishLeavingSharedNote, showBriefDialog, t]);
 
 	const openNoteImageModal = React.useCallback((noteId: string, docId: string, title?: string, noteType?: 'text' | 'checklist' | 'drawing') => {
@@ -12300,6 +12303,9 @@ export function App(): React.JSX.Element {
 					onShowBriefDialog={showBriefDialog}
 					initialShowCompleted={checklistShowCompletedPref}
 					allowQuickDelete={quickDeleteChecklistPref}
+					onLeaveSharedNote={crossWorkspacePlacement
+						? () => leaveSharedNoteFromMenu(crossWorkspacePlacement.aliasId, crossWorkspacePlacement.roomId)
+						: undefined}
 					onClose={closeCrossWorkspaceNote}
 				/>
 			) : null}

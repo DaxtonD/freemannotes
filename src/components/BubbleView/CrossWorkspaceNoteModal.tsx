@@ -57,6 +57,14 @@ export type CrossWorkspaceNoteModalProps = {
 	onShowBriefDialog?: (message: string) => void;
 	initialShowCompleted?: boolean;
 	allowQuickDelete?: boolean;
+	/**
+	 * Set when this note was shared WITH you. Then "delete" means leaving it, and returns
+	 * whether you went through with it. Without this the delete wrote trashed:true into the
+	 * note's own doc - which is the OWNER's document - so leaving a shared note from Bubble
+	 * view put it in the owner's trash, and everyone else's, while you stayed a collaborator.
+	 * The grid and the main editor already routed this to leaving; Bubble view never did.
+	 */
+	onLeaveSharedNote?: () => boolean;
 	onClose: () => void;
 };
 
@@ -79,6 +87,7 @@ export function CrossWorkspaceNoteModal({
 	onShowBriefDialog,
 	initialShowCompleted,
 	allowQuickDelete,
+	onLeaveSharedNote,
 	onClose,
 }: CrossWorkspaceNoteModalProps): React.JSX.Element {
 	const { t } = useI18n();
@@ -244,6 +253,11 @@ export function CrossWorkspaceNoteModal({
 			initialShowCompleted={initialShowCompleted}
 			allowQuickDelete={allowQuickDelete}
 			onDelete={async (_deletedNoteId) => {
+				if (onLeaveSharedNote) {
+					// Not ours to trash: leave it instead. Stay open if they backed out of the confirm.
+					if (onLeaveSharedNote()) onClose();
+					return;
+				}
 				// Soft-delete via the Y.Doc so the WS provider syncs the trashed
 				// flag to the server. The note will appear in that workspace's trash.
 				//

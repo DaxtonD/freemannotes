@@ -740,6 +740,18 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 
 					jsonResponse(res, 201, { invitation: mapInvitation(invitation) });
 
+					// The note's title, for the inbox card and the push. Without it the invitee's
+					// card said "shared a note with you" and never which one - the emitter has
+					// always taken a title, this route just never looked one up. Same lookup
+					// as the accept route; a failure only costs the name, not the invitation.
+					let sharedNoteTitle = null;
+					if (invitee.user) {
+						try {
+							const sharedDoc = await prisma.document.findUnique({ where: { docId: access.docId }, select: { state: true } });
+							if (sharedDoc?.state) sharedNoteTitle = readDocumentTitle(sharedDoc.state) || null;
+						} catch { /* non-fatal */ }
+					}
+
 					// Fire push notification to the invitee if they are a registered user.
 					// Suppress for mention-sourced invitations — the push was already sent
 					// by YjsPersistenceAdapter when the invitation was created.
@@ -749,7 +761,9 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 							await sendPushToUser(prisma, invitee.user.id, {
 								type: 'note-share',
 								title: '📝 Note Share Invitation',
-								body: `${actor.name || 'Someone'} shared a note with you.`,
+								body: sharedNoteTitle
+									? `${actor.name || 'Someone'} shared "${sharedNoteTitle}" with you.`
+									: `${actor.name || 'Someone'} shared a note with you.`,
 								data: { type: 'note-share', docId: access.docId, url: '/' },
 							});
 						} catch (pushErr) {
@@ -767,6 +781,7 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 								sourceDocId: access.docId,
 								sourceWorkspaceId: access.sourceWorkspaceId,
 								sourceNoteId: access.sourceNoteId,
+								noteTitle: sharedNoteTitle,
 							});
 						} catch (emitErr) {
 							console.warn('[activity] note_shared emit failed:', emitErr.message);

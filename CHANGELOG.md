@@ -8,6 +8,12 @@ Every notable change to this project, logged here in more or less chronological 
 
 - **You choose the DNS servers in Docker Compose.** We had Google's hard-coded, which is a funny thing to find in an app about keeping your notes to yourself. They're still the defaults, so nothing changes unless you set `DNS_SERVER_1` and `DNS_SERVER_2`.
 
+### Fixed
+
+- **Leaving a shared note from Bubble view leaves it.** It used to put the note in the owner's trash, and everyone else's, while you stayed on it as a collaborator: the exact opposite of leaving. The grid and the editor learned this months ago. Bubble view never got the memo.
+- **Workspace invitations in the bell show who sent them.** Note invitations had the sender's picture all along. Workspace ones got a lonely letter in a circle.
+- **"Shared a note with you" now says which note.** In the inbox and in the notification. The code that writes the card always had room for a title; nobody ever handed it one.
+
 ## 1.41.0 - 2026-12-19
 
 ### Added

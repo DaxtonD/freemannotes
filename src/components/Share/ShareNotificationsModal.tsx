@@ -520,12 +520,18 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 					<div className={`${styles.section} ${styles.notificationList}`}>
 						{workspaceInvites.map((invite) => {
 							const inviterName = invite.inviter?.name || invite.inviter?.email || t('share.unknownInviter');
+							// Same picture lookup as the note invitations below: the server's copy, else this device's cached one.
+							const inviterAvatar = invite.inviter?.profileImage ?? getCachedAvatarUrl(invite.inviter?.id) ?? null;
 							return (
 								<div key={invite.id} className={`${styles.notificationCard} ${styles.notificationCardCompact}`}>
 									<div className={styles.notificationHeader}>
-										<div className={`${styles.notificationAvatarFallback} ${styles.notificationAvatarCompact}`} aria-hidden="true">
-											{inviterName.slice(0, 1).toUpperCase()}
-										</div>
+										{inviterAvatar ? (
+											<img className={`${styles.notificationAvatar} ${styles.notificationAvatarCompact}`} src={inviterAvatar} alt="" />
+										) : (
+											<div className={`${styles.notificationAvatarFallback} ${styles.notificationAvatarCompact}`} aria-hidden="true">
+												{inviterName.slice(0, 1).toUpperCase()}
+											</div>
+										)}
 										<div className={styles.notificationCopy}>
 											<div className={`${styles.rowMessage} ${styles.notificationMessageCompact}`}>
 												<strong>{t('invite.joinWorkspaceLabel')}:</strong> {invite.workspaceName}

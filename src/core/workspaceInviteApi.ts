@@ -9,7 +9,7 @@ export type WorkspacePendingInvite = {
 	email: string;
 	createdAt: string;
 	expiresAt: string;
-	inviter: { id: string; name: string; email: string } | null;
+	inviter: { id: string; name: string; email: string; profileImage?: string | null } | null;
 };
 
 type ListResponse = {
