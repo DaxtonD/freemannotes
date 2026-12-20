@@ -737,7 +737,7 @@ A few `console.debug` / `console.log` calls in the codebase have no enable/disab
 
 | Log prefix | File | Why it's unconditional |
 |---|---|---|
-| `[Import]` | `src/core/import/ImportPipeline.ts` | Only fires during an actual workspace import (a rare, deliberate action), so it was left unconditional rather than gated behind a flag. |
+| `[import]`, `[export]` | `src/core/import/`, `src/core/export/`, `server/workspaceImport.js` | Only when something goes wrong during an import or export somebody started themselves. |
 | `[InboxView.onOpenNote]` | `src/App.tsx` | Single low-frequency line — only fires when opening a note from the Inbox view. |
 
 ---
@@ -2774,6 +2774,23 @@ Five conventions that keep it from rotting:
 Also worth knowing before writing a journey that cares which workspace it starts in: it may not be the one you expect. A few seconds after start-up the app quietly activates each of your other workspaces on the server to preload them, then activates yours again. A test that finishes inside that window (and plenty do) leaves the server remembering the other one, and a fresh browser context, with no device-side choice of its own, signs in there. Find rows by their `is-active` class, not by assuming position.
 
 `fullyParallel` is off and `workers` is 1, because every journey logs into the same account against the same database and two of them creating notes at once would fight over the note grid and the Yjs registry. Parallelism would buy seconds and cost a trustworthy suite.
+
+## Import and Export
+
+**One Markdown converter each way, and they have to agree.** `src/core/markdown/` holds the grammar (`markdownParser.ts`, which paste uses too), the reader (`fromMarkdown.ts`) and the writer (`toMarkdown.ts`). There used to be four converters and no two agreed on what `__text__` meant. `tests/markdown-round-trip.test.js` writes and rereads 4,000 made-up notes, so teach it any new formatting you add. Copying out of a note still goes through Turndown (`clipboardConversion.ts`).
+
+**A paragraph is a line here.** The editor gives paragraphs no gap, so a Markdown line break comes in as a new paragraph and a Markdown blank line as an empty one. Export does the reverse.
+
+**Export** (`src/core/export/`, `server/workspaceExport.js`): the server hands over the notes as they are and the browser writes the files. Anything that can't be fetched is named in the ZIP and on screen. The server merges a note's saved copy with its live one, because a room counts as open before it has loaded.
+
+**Import** (`src/core/import/`, `server/workspaceImport.js`): each file in `platforms/` turns one app's export into `ParsedNote`s, and everything after that is shared. To add an app, write the parser, add it to `parseImport.ts` and `detectPlatform.ts`, and add a made-up export to `tests/import-platforms.test.js`.
+
+- `sourceKey` says which note this was in the other app. It must stay the same from one export to the next, because it's what stops a second import from doubling everything.
+- Every request can be sent twice. A note that already exists is never written over.
+- Photos go through the ordinary upload queue. `files_pending` stays set until they're in it, so an import that dies in between gets its photos on the next run.
+- To change a room from the server, use `changeRoom` (`server/roomWriter.js`). Writing only to the database gets undone by the next open tab that saves.
+
+**Testing code that reaches `richText.ts` or `noteModel.ts`:** ts-node can't load either. `scripts/testing/bundleClient.cjs` bundles them first, so a test can use the real note schema.
 
 ## Global Search
 

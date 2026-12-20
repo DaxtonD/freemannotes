@@ -269,15 +269,6 @@ export type NoteGridProps = {
 	onListScrollAnchorApplied?: () => void;
 	loadDrawingDoc?: (noteId: string, drawingId: string) => Promise<Y.Doc | null>;
 	/**
-	 * When true the workspace was just freshly imported and all note docs need
-	 * to arrive via WS before the grid is usable. Extends the shimmer stall
-	 * timeout so the grid stays behind the shimmer until all docs have synced,
-	 * rather than giving up after the normal 20s of silence.
-	 */
-	isPostImportSync?: boolean;
-	/** Fires the first time allDocsLoaded becomes true (per mount). */
-	onAllDocsLoaded?: () => void;
-	/**
 	 * Notes that exist in the registry but must NOT be rendered yet, because they arrived from
 	 * somebody else while the user was looking at the grid. Rendering them on arrival is the
 	 * layout shift the pending-changes mechanism exists to prevent; they appear on flush.
@@ -1407,12 +1398,6 @@ export function NoteGrid(props: NoteGridProps): React.JSX.Element {
 	// Prevents allDocsLoaded from reverting to false after the initial load completes
 	// (e.g. creating a new note later should not restart the startup gate).
 	const initialLoadCompleteRef = React.useRef(false);
-	// Post-import guard: tracks whether pendingNoteWsSync has risen above 0 at
-	// least once. In post-import mode all note docs start with empty IDB, but
-	// there's a race where registryWsSynced fires before the async getDocWithSync
-	// calls finish adding rooms to noIdbContentRooms — so pendingNoteWsSync is
-	// briefly 0 even though sync hasn't started. We wait for it to go > 0 first.
-	const postImportWsSyncSeenRef = React.useRef(false);
 	// On fresh login, IDB docs hydrate almost instantly (empty IDB), but content
 	// arrives later over WebSocket. Keep the shimmer up until the registry room
 	// has completed its first WS sync so cards render with real content heights.
@@ -1489,8 +1474,7 @@ export function NoteGrid(props: NoteGridProps): React.JSX.Element {
 	// reasoning: a slow connection that is still delivering never trips it, a dead one releases in
 	// 20s. Too short fails towards claiming everything has loaded while notes are still on their
 	// way; too long only keeps card animations off for longer on a dead connection.
-	// Freshly imported workspaces keep their 3 minutes: every note there must arrive first.
-	const SHIMMER_STALL_TIMEOUT_MS = props.isPostImportSync ? 3 * 60 * 1000 : 20000;
+	const SHIMMER_STALL_TIMEOUT_MS = 20000;
 
 // ── Deciding which notes get a live connection ───────────────────────────────
 //
@@ -1900,8 +1884,6 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			readyNotifiedRef.current = false;
 			viewportReadyNotifiedRef.current = false;
 			initialLoadCompleteRef.current = false;
-			onAllDocsLoadedFiredRef.current = false;
-			postImportWsSyncSeenRef.current = false;
 			setAllDocsLoaded(false);
 			setInitialDataSettled(false);
 			setInitialLayoutSettled(false);
@@ -3744,28 +3726,6 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			setAllDocsLoaded(false);
 			return;
 		}
-		// Post-import race guard: in post-import mode all 1300+ note docs have empty
-		// IDB. The async getDocWithSync calls register them in noIdbContentRooms
-		// (raising pendingNoteWsSync) but that's async — registryWsSynced can fire
-		// while pendingNoteWsSync is still 0. Track whether it has ever gone > 0;
-		// until it does, hold the shimmer so the race window doesn't prematurely
-		// clear it.
-		if (connection.pendingNoteWsSync > 0) {
-			if (!postImportWsSyncSeenRef.current) {
-			}
-			postImportWsSyncSeenRef.current = true;
-		}
-		if (
-			props.isPostImportSync &&
-			!initialLoadCompleteRef.current &&
-			noteOrder != null &&
-			connection.registryWsSynced &&
-			orderedIds.length > 0 &&
-			!postImportWsSyncSeenRef.current
-		) {
-			setAllDocsLoaded(false);
-			return;
-		}
 		// Fresh-login guard: hold the shimmer while note rooms that had empty IDB are
 		// still waiting for their first WS sync. On a fresh install every note doc is
 		// a stub Y.Doc (no IDB data); getDocWithSync resolves immediately and adds the
@@ -3796,14 +3756,6 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			setAllDocsLoaded(true);
 		}
 	}, [noteOrder, orderedIds, unresolvedOrderedIds.length, allDocsLoaded, connection.registryWsSynced, connection.state, wsSyncJustFired, shimmerStalled, connection.pendingNoteWsSync]);
-
-	const onAllDocsLoadedFiredRef = React.useRef(false);
-	React.useEffect(() => {
-		if (!allDocsLoaded || onAllDocsLoadedFiredRef.current) return;
-		onAllDocsLoadedFiredRef.current = true;
-		props.onAllDocsLoaded?.();
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [allDocsLoaded]);
 
 	React.useEffect(() => {
 		props.onSyncProgress?.(connection.pendingNoteWsSync, {

@@ -1,113 +1,103 @@
-import type { ParsedNote, ParsedWorkspace, RawFile, TitleToIdMap } from '../ImportTypes';
-import { markdownToProsemirror, parseFrontmatter } from '../markdownToProsemirror';
 import { makeNoteId } from '../../noteModel';
+import { FileIndex, NoteFiles } from '../fileIndex';
+import { markdownToNoteJson } from '../../markdown/fromMarkdown';
+import { noLeftovers, type ParsedImport, type ParsedNote, type RawFile } from '../ImportTypes';
+import { breathe } from '../readFiles';
 
-interface JoplinMeta {
-	id?: string;
-	parent_id?: string;
-	title?: string;
-	created_time?: string;
-	updated_time?: string;
-	is_todo?: string | number;
-	todo_completed?: string | number;
-	type_?: string | number;
+// Joplin's RAW export: one file per thing, and everything is a thing. Notes, notebooks, tags, photos
+// and even "this note has this tag" are each a file named after an id. The details are at the END of
+// the file, after the text, as "name: value" lines.
+
+const TYPE = { note: 1, folder: 2, resource: 4, tag: 5, noteTag: 6 } as const;
+
+type JoplinItem = { file: RawFile; id: string; title: string; body: string; meta: Record<string, string> };
+
+/** Splits a file into its first line (the title), the text, and the details at the bottom. */
+export function readJoplinItem(file: RawFile, text: string): JoplinItem | null {
+	const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+	const meta: Record<string, string> = {};
+	let end = lines.length;
+	while (end > 0) {
+		const pair = /^([a-z_]+):(?: (.*))?$/.exec(lines[end - 1]);
+		if (!pair) break;
+		meta[pair[1]] = pair[2] ?? '';
+		end -= 1;
+	}
+	if (!meta.id || !meta.type_) return null;
+	const content = lines.slice(0, end);
+	return { file, id: meta.id, title: (content[0] ?? '').trim(), body: content.slice(1).join('\n').trim(), meta };
 }
 
-/**
- * Parse a Joplin export (JEX format extracted, or raw MD export).
- *
- * Joplin exports Markdown files named with their UUID. Each file contains
- * YAML-like frontmatter with `id`, `parent_id`, `title`, and timestamps.
- * Folder notes have `type_: 2`.
- */
-export async function parseJoplin(files: RawFile[]): Promise<ParsedWorkspace[]> {
-	const mdFiles = files.filter((f) => f.ext === 'md');
+const dateOf = (item: JoplinItem, name: string): number | undefined => {
+	const time = Date.parse(item.meta[`user_${name}`] || item.meta[name] || '');
+	return Number.isFinite(time) && time > 0 ? time : undefined;
+};
 
-	// ── Pass 1: enumerate all items (notes + folders) ───────────────────────
-	type JoplinItem = {
-		file: RawFile;
-		joplinId: string;
-		parentId: string | null;
-		title: string;
-		isFolder: boolean;
-		noteId: string; // Freeman Notes ID
-		createdAt?: number;
+export async function parseJoplin(files: RawFile[]): Promise<ParsedImport> {
+	const leftovers = noLeftovers();
+	const items = new Map<string, JoplinItem>();
+	for (const [position, file] of files.filter((candidate) => candidate.ext === 'md').entries()) {
+		if (position % 50 === 49) await breathe();
+		const item = readJoplinItem(file, await file.text());
+		if (item) items.set(item.id, item);
+		else leftovers.unreadable.push(file.name);
+	}
+	const ofType = (type: number): JoplinItem[] => [...items.values()].filter((item) => Number(item.meta.type_) === type);
+
+	const folderPath = (id: string): string[] => {
+		const path: string[] = [];
+		const seen = new Set<string>();
+		for (let folder = items.get(id); folder && !seen.has(folder.id); folder = items.get(folder.meta.parent_id)) {
+			seen.add(folder.id);
+			if (folder.title) path.unshift(folder.title);
+		}
+		return path;
 	};
-
-	const items: JoplinItem[] = [];
-	const joplinIdToItem = new Map<string, JoplinItem>();
-	const titleToId: TitleToIdMap = new Map();
-
-	for (const file of mdFiles) {
-		const raw = await file.text();
-		const { meta, body } = parseFrontmatter(raw);
-		const jMeta = meta as JoplinMeta;
-
-		const joplinId = String(jMeta.id ?? '').trim();
-		const parentId = String(jMeta.parent_id ?? '').trim() || null;
-		const title = String(jMeta.title ?? file.name.replace(/\.md$/i, '')).trim();
-		const typeNum = Number(jMeta.type_ ?? 1);
-		const isFolder = typeNum === 2;
-		const noteId = makeNoteId('joplin');
-		const createdAt = jMeta.created_time ? Date.parse(String(jMeta.created_time)) || undefined : undefined;
-
-		const item: JoplinItem = { file, joplinId, parentId, title, isFolder, noteId, createdAt };
-		items.push(item);
-		if (joplinId) {
-			joplinIdToItem.set(joplinId, item);
-			titleToId.set(title.toLowerCase(), noteId);
-		}
+	const labels = new Map<string, string[]>();
+	for (const link of ofType(TYPE.noteTag)) {
+		const tag = items.get(link.meta.tag_id)?.title;
+		if (tag) labels.set(link.meta.note_id, [...(labels.get(link.meta.note_id) ?? []), tag]);
 	}
+	const resources = new Map(ofType(TYPE.resource).map((item) => [item.id, item]));
+	const index = new FileIndex(files);
+	const noteIds = new Map(ofType(TYPE.note).map((item) => [item.id, makeNoteId('joplin')]));
 
-	// ── Build folder hierarchy ───────────────────────────────────────────────
-	// Top-level folders (parentId is '' or points to a non-existent item) become workspaces.
-	function getFolderPath(joplinId: string, depth = 0): string[] {
-		if (depth > 10) return [];
-		const item = joplinIdToItem.get(joplinId);
-		if (!item || !item.isFolder) return [];
-		if (!item.parentId || !joplinIdToItem.has(item.parentId)) return [item.title];
-		return [...getFolderPath(item.parentId, depth + 1), item.title];
-	}
-
-	// ── Pass 2: parse note content ───────────────────────────────────────────
-	const workspaceMap = new Map<string, ParsedNote[]>();
-
-	for (const item of items) {
-		if (item.isFolder) continue;
-
-		const raw = await item.file.text();
-		const { meta, body } = parseFrontmatter(raw);
-		const jMeta = meta as JoplinMeta;
-
-		// Determine workspace from folder hierarchy
-		const parentPath = item.parentId ? getFolderPath(item.parentId) : [];
-		const workspaceName = parentPath.length > 0 ? parentPath[0] : 'Imported Notes';
-
-		const isTodo = Number(jMeta.is_todo) === 1;
-		const labelNames: string[] = [];
-
-		let note: ParsedNote;
-
-		if (isTodo) {
-			// Joplin todo is a single-item checklist
-			const completed = Number(jMeta.todo_completed) > 0;
-			note = {
-				noteId: item.noteId,
-				title: item.title,
-				type: 'checklist',
-				items: [{ id: makeNoteId('item'), text: body.trim(), completed, parentId: null }],
-				labelNames,
-				createdAt: item.createdAt,
-			};
-		} else {
-			const rich = markdownToProsemirror(body, titleToId);
-			note = { noteId: item.noteId, title: item.title, type: 'text', richContent: rich, labelNames, createdAt: item.createdAt };
-		}
-
-		const existing = workspaceMap.get(workspaceName) ?? [];
-		existing.push(note);
-		workspaceMap.set(workspaceName, existing);
-	}
-
-	return [...workspaceMap.entries()].map(([name, notes]) => ({ name, notes }));
+	const notes: ParsedNote[] = ofType(TYPE.note).map((item) => {
+		const noteFiles = new NoteFiles(index, item.file.path, leftovers);
+		const isTodo = item.meta.is_todo === '1';
+		const richContent = markdownToNoteJson(item.body, {
+			// Joplin points at notes and photos the same way: ":/" and an id.
+			resolveNoteLink: (target) => {
+				const id = target.replace(/^:\//, '');
+				const noteId = noteIds.get(id);
+				return noteId ? { id: noteId, label: items.get(id)?.title } : null;
+			},
+			onFile: ({ target }) => {
+				if (!target.startsWith(':/')) return false;
+				const resource = resources.get(target.slice(2).replace(/[?#].*$/, ''));
+				if (!resource) { leftovers.missingFiles.push(target); return false; }
+				const extension = resource.meta.file_extension ? `.${resource.meta.file_extension}` : '';
+				return noteFiles.add(`${resource.id}${extension}`, resource.title || resource.meta.filename || undefined);
+			},
+		});
+		return {
+			noteId: noteIds.get(item.id)!,
+			sourceKey: `joplin:${item.id}`,
+			title: item.title,
+			type: 'text',
+			richContent,
+			createdAt: dateOf(item, 'created_time'),
+			updatedAt: dateOf(item, 'updated_time'),
+			labels: labels.get(item.id) ?? [],
+			collectionPath: folderPath(item.meta.parent_id),
+			colorToken: null,
+			pinned: false,
+			// A to-do that's ticked off is done with, which is what the archive is for.
+			archived: isTodo && Number(item.meta.todo_completed) > 0,
+			webLinks: [],
+			files: noteFiles.files,
+		};
+	});
+	notes.sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+	return { platform: 'joplin', suggestedName: 'Joplin', notes, leftovers };
 }

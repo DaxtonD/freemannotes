@@ -14,6 +14,7 @@ import {
 } from '../../core/workspaceMetadataStore';
 import { getWorkspaceDisplayName, isPersonalWorkspace } from '../../core/workspaceDisplay';
 import { fetchWithTimeout } from '../../core/network';
+import { WorkspaceExportButton } from './WorkspaceExportButton';
 import styles from './WorkspaceSwitcherModal.module.css';
 
 export type WorkspaceListItem = {
@@ -60,7 +61,6 @@ type Props = {
 	 * can re-enable WebSocket sync once the session cookie is up-to-date.
 	 */
 	onWorkspaceActivationComplete?: (workspaceId: string) => void;
-	onExportWorkspace?: (workspaceId: string, workspaceName: string) => void;
 };
 
 function mapWorkspaces(value: unknown): WorkspaceListItem[] {
@@ -682,15 +682,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 														{props.t('workspace.rename')}
 													</button>
 												) : null}
-												{props.onExportWorkspace ? (
-													<button
-														type="button"
-														disabled={busy}
-														onClick={() => props.onExportWorkspace!(ws.id, getWorkspaceDisplayName(ws, props.t))}
-													>
-														{props.t('importExport.exportWorkspace')}
-													</button>
-												) : null}
+												<WorkspaceExportButton workspaceId={ws.id} workspaceName={getWorkspaceDisplayName(ws, props.t)} disabled={busy} t={props.t} />
 												{canDelete ? (
 														<button
 															type="button"

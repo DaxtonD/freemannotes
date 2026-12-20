@@ -71,9 +71,8 @@ import { NoteLabelsModal } from './components/Workspaces/NoteLabelsModal';
 import { QuickReminderModal } from './components/Workspaces/QuickReminderModal';
 import { ReminderModal } from './components/Workspaces/ReminderModal';
 import { WorkspaceSwitcherModal } from './components/Workspaces/WorkspaceSwitcherModal';
-import { ImportSection } from './components/Import/ImportModal';
-import { ImportVerificationModal } from './components/Import/ImportVerificationModal';
-import { exportNote, exportWorkspace } from './core/export/exportNote';
+import { ImportFlow } from './components/Import/ImportFlow';
+import { exportNote } from './core/export/exportNote';
 import { TextEditor } from './components/Editors/TextEditor';
 import { NoteGrid, type NoteGridCollaboratorFilter } from './components/NoteGrid/NoteGrid';
 import { captureTopVisibleListScrollAnchor, type ListScrollAnchor } from './components/NoteGrid/listScrollAnchor';
@@ -806,7 +805,6 @@ export function App(): React.JSX.Element {
 	// flickers or re-triggers). The localStorage key prevents re-showing across sessions.
 	const pwaInstallShownThisSessionRef = React.useRef(false);
 	const [isImportFlowOpen, setIsImportFlowOpen] = React.useState(false);
-	const [importParseResult, setImportParseResult] = React.useState<import('./core/import/ImportTypes').ParseResult | null>(null);
 	const [isWorkspaceSwitcherOpen, setIsWorkspaceSwitcherOpen] = React.useState(_restoredOverlay?.isWorkspaceSwitcherOpen ?? false);
 	const [activeWorkspaceName, setActiveWorkspaceName] = React.useState<string | null>(null);
 	// Seed from localStorage so the sidebar workspace list is populated on the
@@ -1048,9 +1046,6 @@ export function App(): React.JSX.Element {
 	// Post-import sync tracking: the workspace that was just imported into.
 	// While the active workspace matches this ID, NoteGrid uses an extended shimmer
 	// timeout and we overlay a "Syncing notes…" screen above the grid.
-	const [pendingImportWorkspaceId, setPendingImportWorkspaceId] = React.useState<string | null>(null);
-	const [pendingImportNoteCount, setPendingImportNoteCount] = React.useState(0);
-	const [importSyncPending, setImportSyncPending] = React.useState(0);
 	/**
 	 * Changes made by other people that have NOT been applied to the grid yet.
 	 *
@@ -11118,21 +11113,6 @@ export function App(): React.JSX.Element {
 
 	return (
 		<>
-		{authWorkspaceId != null && authWorkspaceId === pendingImportWorkspaceId && (
-			<div aria-live="polite" className="import-sync-overlay" style={{ left: isMobileViewport ? 0 : sidebarIsCollapsed ? 72 : 320 }}>
-				<div className="import-sync-content">
-					<div className="import-sync-spinner" />
-					<p className="import-sync-title">{t('importExport.importSyncing')}</p>
-					{pendingImportNoteCount > 0 && (
-						<p className="import-sync-progress">
-							{t('importExport.importSyncProgress')
-								.replace('{synced}', String(Math.max(0, pendingImportNoteCount - importSyncPending)))
-								.replace('{total}', String(pendingImportNoteCount))}
-						</p>
-					)}
-				</div>
-			</div>
-		)}
 		{!splashGone && (
 			<div
 				className={`splash-overlay${gridReady ? ' splash-fade-out' : ''}`}
@@ -11982,23 +11962,13 @@ export function App(): React.JSX.Element {
 						listScrollAnchor={listScrollAnchor}
 						onListScrollAnchorApplied={handleListScrollAnchorApplied}
 						loadDrawingDoc={loadDrawingDoc}
-						isPostImportSync={authWorkspaceId != null && authWorkspaceId === pendingImportWorkspaceId}
 						withheldNoteIds={withheldNoteIds}
 						heldRemovedNoteIds={heldRemovedNoteIds}
 						onNoteTrashedRemotely={handleNoteTrashedRemotely}
 						onWithheldNoteResolved={handleWithheldNoteResolved}
 						onNoteRestored={handleNoteRestored}
 						pendingCardChanges={pendingCardChanges}
-						onAllDocsLoaded={() => {
-							if (authWorkspaceId != null && authWorkspaceId === pendingImportWorkspaceId) {
-								setPendingImportWorkspaceId(null);
-								setImportCompletedNotification({ count: pendingImportNoteCount });
-							}
-						}}
 						onSyncProgress={(pending, detail) => {
-							if (authWorkspaceId != null && authWorkspaceId === pendingImportWorkspaceId) {
-								setImportSyncPending(pending);
-							}
 							if (detail) {
 								setStartupSyncStatus({
 									pending,
@@ -12679,41 +12649,20 @@ export function App(): React.JSX.Element {
 				supporterShowPublic={authSupporterShowPublic}
 				onSupporterVisibilityChange={(showPublic) => setAuthSupporterShowPublic(showPublic)}
 				onInboxCleared={bumpInboxRefreshToken}
-				onImportRequested={import.meta.env.DEV ? () => setIsImportFlowOpen(true) : undefined}
+				onImportRequested={() => setIsImportFlowOpen(true)}
 			/>
 
-			{isImportFlowOpen && !importParseResult && (
-				<div
-					style={{ position: 'fixed', inset: 0, background: 'var(--color-overlay)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, zIndex: 260 }}
-					role="presentation"
-				>
-					<div style={{ width: 'min(520px, 100%)', background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 12, padding: 24, boxShadow: '0 24px 50px rgba(0,0,0,0.35)' }}>
-						<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-							<h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>{t('importExport.importSectionTitle')}</h3>
-							<button type="button" style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: '1rem', color: 'var(--color-text-muted)' }} onClick={() => setIsImportFlowOpen(false)} aria-label={t('common.close')}>✕</button>
-						</div>
-						<ImportSection onReview={(result) => setImportParseResult(result)} />
-					</div>
-				</div>
-			)}
-
-			{importParseResult && (
-				<ImportVerificationModal
-					result={importParseResult}
-					existingWorkspaces={sidebarWorkspaces as import('./components/Workspaces/WorkspaceSwitcherModal').WorkspaceListItem[]}
-					activeWorkspaceId={authWorkspaceId ?? ''}
-					onClose={() => { setImportParseResult(null); setIsImportFlowOpen(false); }}
-					onImported={(count, targetWorkspaceId) => {
-						setImportParseResult(null);
-						setIsImportFlowOpen(false);
-						if (count > 0 && targetWorkspaceId) {
-							setPendingImportWorkspaceId(targetWorkspaceId);
-							setPendingImportNoteCount(count);
-							setImportSyncPending(count);
-						}
-					}}
+			{isImportFlowOpen && authUserId ? (
+				<ImportFlow
+					workspaces={sidebarWorkspaces as import('./components/Workspaces/WorkspaceSwitcherModal').WorkspaceListItem[]}
+					userId={authUserId}
+					deviceId={deviceId}
+					onClose={() => setIsImportFlowOpen(false)}
+					onImported={() => void loadSidebarWorkspacesRef.current()}
+					onFinishedUnseen={(count) => setImportCompletedNotification({ count })}
+					onOpenWorkspace={(workspaceId) => void activateWorkspaceFromSidebar(workspaceId)}
 				/>
-			)}
+			) : null}
 
 			<CollectionManagementModal
 				isOpen={isCollectionManagementOpen}
@@ -13056,7 +13005,6 @@ export function App(): React.JSX.Element {
 						manager.setWebsocketEnabled(true, 'onWorkspaceActivationComplete');
 					}
 				}}
-				onExportWorkspace={(wsId, wsName) => void exportWorkspace(wsId, wsName)}
 			/>
 
 			<UserManagementModal

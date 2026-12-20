@@ -1,113 +1,128 @@
-import type { ParsedNote, ParsedWorkspace, RawFile } from '../ImportTypes';
-import { markdownToProsemirror } from '../markdownToProsemirror';
 import { makeNoteId } from '../../noteModel';
+import type { NoteColorToken } from '../../noteColors';
+import { plainTextToNoteJson } from '../../markdown/fromMarkdown';
+import { FileIndex, NoteFiles } from '../fileIndex';
+import { noLeftovers, type ParsedImport, type ParsedNote, type RawFile } from '../ImportTypes';
+import { breathe } from '../readFiles';
+import { keepHtmlToJson } from './keepHtml';
 
-interface KeepListItem {
-	text: string;
-	isChecked: boolean;
-}
+// Google Keep, from Google Takeout: one .json file per note, its photos beside it, and a copy of
+// each note as a web page that we don't need.
+//
+// Keep's text is plain text. Someone who typed "*good*" meant the stars, so none of this goes
+// through Markdown, and every line stays the line it was.
 
-interface KeepAttachment {
-	filePath: string;
-	mimetype: string;
-}
-
-interface KeepNote {
+type KeepNote = {
 	title?: string;
 	textContent?: string;
-	listContent?: KeepListItem[];
-	labels?: Array<{ name: string }>;
+	textContentHtml?: string;
+	listContent?: Array<{ text?: string; textHtml?: string; isChecked?: boolean }>;
+	labels?: Array<{ name?: string }>;
 	color?: string;
 	isTrashed?: boolean;
 	isArchived?: boolean;
+	isPinned?: boolean;
 	createdTimestampUsec?: number;
 	userEditedTimestampUsec?: number;
-	attachments?: KeepAttachment[];
-}
-
-// Keep color name → Freeman Notes color token
-const KEEP_COLOR_MAP: Record<string, string> = {
-	RED: 'red',
-	PINK: 'pink',
-	PURPLE: 'purple',
-	BLUE: 'blue',
-	TEAL: 'teal',
-	GREEN: 'green',
-	YELLOW: 'yellow',
-	ORANGE: 'orange',
-	BROWN: 'brown',
-	GRAY: 'gray',
-	GRAPHITE: 'graphite',
+	attachments?: Array<{ filePath?: string; mimetype?: string }>;
+	annotations?: Array<{ source?: string; url?: string }>;
 };
 
-/**
- * Parse a Google Keep Takeout export.
- *
- * Keep exports all notes as individual JSON files in a flat directory.
- * Each JSON file has: title, textContent OR listContent, labels, color, timestamps.
- */
-export interface GoogleKeepParseResult {
-	workspaces: ParsedWorkspace[];
-	imageCount: number;
+// Keep has two blues. The one it calls BLUE is the pale one.
+const COLORS: Record<string, NoteColorToken> = {
+	RED: 'red', ORANGE: 'orange', YELLOW: 'yellow', GREEN: 'green', TEAL: 'teal', BLUE: 'sky', CERULEAN: 'blue',
+	PURPLE: 'purple', PINK: 'pink', BROWN: 'brown', GRAY: 'gray',
+};
+
+/** Does this look like a Keep note, whatever folder it turned up in? */
+export function isKeepNote(data: unknown): data is KeepNote {
+	if (!data || typeof data !== 'object') return false;
+	return 'userEditedTimestampUsec' in data || 'createdTimestampUsec' in data || ('isTrashed' in data && 'isArchived' in data);
 }
 
-export async function parseGoogleKeep(files: RawFile[]): Promise<ParsedWorkspace[]> {
-	const { workspaces } = await parseGoogleKeepWithStats(files);
-	return workspaces;
-}
+const toMilliseconds = (usec: number | undefined): number | undefined => (Number(usec) > 0 ? Math.floor(Number(usec) / 1000) : undefined);
 
-export async function parseGoogleKeepWithStats(files: RawFile[]): Promise<GoogleKeepParseResult> {
-	const jsonFiles = files.filter((f) => f.ext === 'json' && !f.name.startsWith('Labels.'));
-
+export async function parseGoogleKeep(files: RawFile[]): Promise<ParsedImport> {
+	const leftovers = noLeftovers();
+	const index = new FileIndex(files);
 	const notes: ParsedNote[] = [];
-	let imageCount = 0;
+	const keys = new Set<string>();
+	const jsonFiles = files.filter((file) => file.ext === 'json');
 
-	for (let i = 0; i < jsonFiles.length; i++) {
-		// Yield to the event loop every 50 files so JSZip decompression work
-		// doesn't starve the browser's rendering and input queues.
-		if (i > 0 && i % 50 === 0) {
-			await new Promise<void>((r) => setTimeout(r, 0));
-		}
-		const file = jsonFiles[i];
+	for (const [position, file] of jsonFiles.entries()) {
+		if (position % 50 === 49) await breathe();
+		let data: unknown;
 		try {
-			const text = await file.text();
-			const data: KeepNote = JSON.parse(text);
+			data = JSON.parse(await file.text());
+		} catch {
+			leftovers.unreadable.push(file.name);
+			continue;
+		}
+		// A whole Takeout has other people's .json in it too.
+		if (!isKeepNote(data)) continue;
+		if (data.isTrashed) { leftovers.trashed += 1; continue; }
 
-			// Skip trashed notes
-			if (data.isTrashed) continue;
+		const text = (data.textContent ?? '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+		const list = data.listContent ?? [];
+		const noteFiles = new NoteFiles(index, file.path, leftovers);
+		for (const attachment of data.attachments ?? []) addAttachment(attachment.filePath ?? '', file, index, noteFiles, leftovers.missingFiles);
+		const title = (data.title ?? '').trim();
+		if (!title && !text.trim() && !list.some((item) => item.text?.trim()) && noteFiles.files.length === 0) { leftovers.empty += 1; continue; }
 
-			const title = (data.title || '').trim();
-			const labelNames = (data.labels ?? []).map((l) => l.name).filter(Boolean);
-			const colorToken = data.color ? (KEEP_COLOR_MAP[data.color.toUpperCase()] ?? null) : null;
-			const createdAt = data.createdTimestampUsec ? Math.floor(data.createdTimestampUsec / 1000) : undefined;
+		// Keep has no ids in its export, and it renames a note's file when the title changes. The
+		// moment it was made, down to the microsecond, is the one thing about a note that never moves.
+		let sourceKey = `keep:${data.createdTimestampUsec || file.name}`;
+		if (keys.has(sourceKey)) sourceKey += `:${file.name}`;
+		keys.add(sourceKey);
 
-			// Count image attachments (not yet importable, but reported to the user)
-			if (data.attachments && data.attachments.length > 0) {
-				imageCount += data.attachments.filter(
-					(a) => a.mimetype?.startsWith('image/')
-				).length;
-			}
-
-			const noteId = makeNoteId('keep');
-
-			if (data.listContent && data.listContent.length > 0) {
-				// Checklist note
-				const items = data.listContent.map((item) => ({
-					id: makeNoteId('item'),
-					text: item.text,
-					completed: item.isChecked,
-					parentId: null as string | null,
-				}));
-				notes.push({ noteId, title: title || 'Untitled', type: 'checklist', items, labelNames, colorToken, createdAt });
-			} else {
-				// Text note
-				const body = (data.textContent || '').trim();
-				const rich = markdownToProsemirror(body);
-				notes.push({ noteId, title: title || body.slice(0, 60) || 'Untitled', type: 'text', richContent: rich, labelNames, colorToken, createdAt });
-			}
-		} catch { /* skip malformed JSON */ }
+		const createdAt = toMilliseconds(data.createdTimestampUsec);
+		const updatedAt = toMilliseconds(data.userEditedTimestampUsec);
+		notes.push({
+			noteId: makeNoteId('keep'),
+			sourceKey,
+			title,
+			...(list.length > 0
+				? {
+					type: 'checklist' as const,
+					items: list.map((item) => ({
+						id: makeNoteId('item'),
+						text: item.text ?? '',
+						completed: item.isChecked === true,
+						parentId: null,
+						richContent: lineContent(item.text ?? '', item.textHtml),
+					})),
+				}
+				: { type: 'text' as const, richContent: keepHtmlToJson(data.textContentHtml, text) ?? plainTextToNoteJson(text) }),
+			createdAt: createdAt ?? updatedAt,
+			updatedAt: updatedAt ?? createdAt,
+			labels: [...new Set((data.labels ?? []).map((label) => label.name?.trim() ?? '').filter(Boolean))],
+			collectionPath: [],
+			colorToken: COLORS[String(data.color ?? '').toUpperCase()] ?? null,
+			pinned: data.isPinned === true,
+			archived: data.isArchived === true,
+			webLinks: [...new Set((data.annotations ?? []).filter((note) => note.source === 'WEBLINK').map((note) => note.url ?? '').filter((url) => /^https?:/i.test(url)))],
+			files: noteFiles.files,
+		});
 	}
 
-	if (notes.length === 0) return { workspaces: [], imageCount };
-	return { workspaces: [{ name: 'Google Keep', notes }], imageCount };
+	// The way Keep shows them: last touched first.
+	notes.sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
+	return { platform: 'keep', suggestedName: 'Google Keep', notes, leftovers };
+}
+
+/** Keep sometimes says "photo.jpg" for a file it saved as "photo.jpeg". */
+function addAttachment(path: string, note: RawFile, index: FileIndex, noteFiles: NoteFiles, missing: string[]): void {
+	const stem = path.replace(/\.[^.]+$/, '');
+	for (const candidate of [path, `${stem}.jpg`, `${stem}.jpeg`, `${stem}.png`, `${stem}.gif`, `${stem}.webp`, `${stem}.3gp`, `${stem}.aac`]) {
+		const file = candidate ? index.find(candidate, note.path) : null;
+		if (file) { noteFiles.addFile(file); return; }
+	}
+	if (path) missing.push(path);
+}
+
+function lineContent(text: string, html: string | undefined) {
+	const rich = keepHtmlToJson(html, text);
+	// One line of a checklist has no room for a heading.
+	const content = rich ? rich.content?.flatMap((block) => block.content ?? []) : plainTextToNoteJson(text.replace(/\s*\n\s*/g, ' ')).content?.[0]?.content;
+	return { type: 'doc', content: [content && content.length > 0 ? { type: 'paragraph', content } : { type: 'paragraph' }] };
 }

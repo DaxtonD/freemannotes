@@ -1,0 +1,8 @@
+/* Sits in the row of workspace buttons, so it takes a line of its own under them. */
+.status {
+	flex-basis: 100%;
+	margin: 4px 0 0;
+	font-size: 0.85rem;
+	line-height: 1.4;
+	color: var(--color-text-muted);
+}

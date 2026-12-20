@@ -6,6 +6,7 @@ import type { PDFDocumentLoadingTask } from 'pdfjs-dist';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { resolveNoteDocumentBlob, resolveNoteDocumentViewBlob } from '../../core/noteDocumentStore';
 import type { PageViewportSource } from './markup/exportMarkupPdf';
+import { loadPdfjs } from './markup/loadPdfjs';
 import type { BlankPage } from './markup/markupSheets';
 import { DEFAULT_OVERLAY_OPACITY, type SheetOverlay } from './markup/markupOverlays';
 import type { Markup, MarkupReply, PageScale } from './markup/markupTypes';
@@ -67,13 +68,6 @@ type DocumentShareMenuProps = {
 const MENU_MIN_SPACE_PX = 280;
 const VIEWPORT_MARGIN_PX = 8;
 const EMPTY_MARKUP: DocumentMarkupContent = { items: [], replies: [], pageScales: new Map(), blankPages: [], overlays: [] };
-
-async function loadPdfjs(): Promise<typeof import('pdfjs-dist')> {
-	const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
-	// The viewer sets this too when it loads; whichever gets there first is fine.
-	if (!pdfjs.GlobalWorkerOptions.workerSrc) pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-	return pdfjs;
-}
 
 const isOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
 

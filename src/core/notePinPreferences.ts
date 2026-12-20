@@ -139,8 +139,18 @@ export function setUserNotePinned(docId: string, userId: string | null | undefin
 	notifyListeners();
 }
 
+/** Pins several notes at once (an import), as one request. */
+export function pinNotes(deviceId: string, docIds: readonly string[]): void {
+	for (const docId of docIds) setUserNotePinned(docId, null, true);
+	sendPins(deviceId);
+}
+
 function syncUserNotePins(deviceId: string, docId: string, pinned: boolean): void {
 	setUserNotePinned(docId, null, pinned);
+	sendPins(deviceId);
+}
+
+function sendPins(deviceId: string): void {
 	void updateUserPreferences(deviceId, {
 		notePinsByDocId: getNotePinPrefsSnapshot(),
 	}).then((pref) => {

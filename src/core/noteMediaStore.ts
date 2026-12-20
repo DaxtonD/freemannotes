@@ -605,6 +605,8 @@ export async function queueNoteImagesForUpload(args: {
 	docId: string;
 	files: readonly File[];
 	fileNames?: readonly string[];
+	/** False returns once the photos are safe on this device, and lets them upload in their own time. */
+	waitForUpload?: boolean;
 }): Promise<QueuedNoteImageRow[]> {
 	const userId = String(args.userId || '').trim();
 	const docId = String(args.docId || '').trim();
@@ -633,7 +635,9 @@ export async function queueNoteImagesForUpload(args: {
 	queuedCountByDocId.set(docId, (queuedCountByDocId.get(docId) || 0) + rows.length);
 	emitNoteMediaChanged(docId);
 	void requestPwaBackgroundSync();
-	await scheduleQueuedNoteImageFlush(userId);
+	const uploading = scheduleQueuedNoteImageFlush(userId);
+	if (args.waitForUpload !== false) await uploading;
+	else void uploading.catch(() => undefined);
 	return rows;
 }
 

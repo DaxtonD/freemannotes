@@ -1,57 +1,56 @@
-import type { ParsedNote, ParsedWorkspace, RawFile } from '../ImportTypes';
-import { markdownToProsemirror } from '../markdownToProsemirror';
 import { makeNoteId } from '../../noteModel';
+import { markdownToNoteJson } from '../../markdown/fromMarkdown';
+import { noLeftovers, type ParsedImport, type ParsedNote, type RawFile } from '../ImportTypes';
 
-/**
- * Parse a OneNote export (DOCX file per notebook section).
- *
- * Uses mammoth.js to convert DOCX → HTML, then strips HTML to plain text
- * that we convert through our Markdown pipeline.
- */
-export async function parseOneNote(files: RawFile[]): Promise<ParsedWorkspace[]> {
-	const docxFiles = files.filter((f) => f.ext === 'docx');
-	if (docxFiles.length === 0) return [];
+// OneNote exports pages as Word documents. Each "Heading 1" starts a new note.
+//
+// Step 7 of the import plan does this properly. For now it's what it always was, minus the part where
+// two files at once imported nothing.
 
+export async function parseOneNote(files: RawFile[]): Promise<ParsedImport> {
+	const leftovers = noLeftovers();
 	const notes: ParsedNote[] = [];
-
-	for (const file of docxFiles) {
+	for (const file of files.filter((candidate) => candidate.ext === 'docx')) {
 		try {
 			const mammoth = await import('mammoth');
-			const bytes = await file.bytes?.();
-			if (!bytes) continue;
-
-			// mammoth.convertToHtml is the stable API; convertToMarkdown is not in all versions
-			const htmlResult = await mammoth.convertToHtml({ arrayBuffer: bytes });
-			const md = htmlResult.value
-				.replace(/<h1[^>]*>(.*?)<\/h1>/gi, '# $1\n')
-				.replace(/<h2[^>]*>(.*?)<\/h2>/gi, '## $1\n')
-				.replace(/<h3[^>]*>(.*?)<\/h3>/gi, '### $1\n')
+			const { value: html } = await mammoth.convertToHtml({ arrayBuffer: await (await file.blob()).arrayBuffer() });
+			const markdown = html
+				.replace(/<h([1-6])[^>]*>(.*?)<\/h\1>/gi, (_all, level: string, text: string) => `\n\n${'#'.repeat(Number(level))} ${text}\n\n`)
 				.replace(/<strong[^>]*>(.*?)<\/strong>/gi, '**$1**')
 				.replace(/<em[^>]*>(.*?)<\/em>/gi, '*$1*')
-				.replace(/<li[^>]*>(.*?)<\/li>/gi, '- $1\n')
+				.replace(/<li[^>]*>(.*?)<\/li>/gi, '\n- $1')
+				.replace(/<\/(ul|ol)>/gi, '\n\n')
 				.replace(/<p[^>]*>(.*?)<\/p>/gi, '$1\n\n')
 				.replace(/<[^>]+>/g, '')
-				.replace(/&amp;/g, '&')
+				.replace(/&nbsp;/g, ' ')
 				.replace(/&lt;/g, '<')
 				.replace(/&gt;/g, '>')
-				.replace(/&nbsp;/g, ' ')
+				.replace(/&amp;/g, '&')
 				.trim();
-
-			// Split into sections by H1 headings (OneNote pages)
-			const sections = md.split(/^# /m).filter(Boolean);
-
-			for (const section of sections) {
-				const firstNewline = section.indexOf('\n');
-				const title = firstNewline > 0 ? section.slice(0, firstNewline).trim() : section.trim().slice(0, 80);
-				const body = firstNewline > 0 ? section.slice(firstNewline + 1).trim() : '';
-
-				const noteId = makeNoteId('onenote');
-				const rich = markdownToProsemirror(body);
-				notes.push({ noteId, title: title || 'Untitled', type: 'text', richContent: rich });
-			}
-		} catch { /* skip files mammoth can't parse */ }
+			const fileTitle = file.name.replace(/\.docx$/i, '');
+			const sections = markdown.split(/^# /m);
+			const intro = sections.shift()?.trim();
+			if (intro) sections.unshift(`${fileTitle}\n${intro}`);
+			sections.forEach((section, position) => {
+				const [title, ...body] = section.split('\n');
+				notes.push({
+					noteId: makeNoteId('onenote'),
+					sourceKey: `onenote:${file.path}:${position}`,
+					title: title.trim(),
+					type: 'text',
+					richContent: markdownToNoteJson(body.join('\n').trim()),
+					labels: [],
+					collectionPath: [],
+					colorToken: null,
+					pinned: false,
+					archived: false,
+					webLinks: [],
+					files: [],
+				});
+			});
+		} catch {
+			leftovers.unreadable.push(file.name);
+		}
 	}
-
-	if (notes.length === 0) return [];
-	return [{ name: 'OneNote Import', notes }];
+	return { platform: 'onenote', suggestedName: 'OneNote', notes, leftovers };
 }

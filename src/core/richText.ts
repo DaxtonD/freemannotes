@@ -1,4 +1,4 @@
-import { generateText, getRenderedAttributes, getSchema, type Editor, type Extensions, type JSONContent } from '@tiptap/core';
+import { getRenderedAttributes, getSchema, getText, getTextSerializersFromSchema, type Editor, type Extensions, type JSONContent } from '@tiptap/core';
 import Collaboration from '@tiptap/extension-collaboration';
 import Heading from '@tiptap/extension-heading';
 import Highlight from '@tiptap/extension-highlight';
@@ -10,7 +10,6 @@ import TaskList from '@tiptap/extension-task-list';
 import TextAlign from '@tiptap/extension-text-align';
 import Underline from '@tiptap/extension-underline';
 import StarterKit from '@tiptap/starter-kit';
-import MarkdownIt from 'markdown-it';
 import markdownItTaskLists from 'markdown-it-task-lists';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
@@ -31,6 +30,7 @@ import { getDeviceId } from './deviceId';
 import { getExternalLinkRel, getExternalLinkTarget } from './externalLinks';
 import { ReferenceExtension } from './extensions/ReferenceExtension';
 import { MarkdownShortcuts } from './extensions/MarkdownShortcuts';
+import { createMarkdownParser } from './markdown/markdownParser';
 import { highlightStyleAttribute } from './highlightColors';
 
 // Highlight, with every mark carrying its own measured text colour (highlightColors.ts says why).
@@ -59,11 +59,7 @@ export const RICHTEXT_INTERNAL_ORIGIN = 'freemannotes:richtext-internal';
 
 export type RichTextVariant = 'full' | 'minimal';
 
-const markdownParser = new MarkdownIt({
-	html: false,
-	linkify: true,
-	typographer: false,
-}).use(markdownItTaskLists, {
+const markdownParser = createMarkdownParser().use(markdownItTaskLists, {
 	enabled: true,
 	label: false,
 	labelAfter: false,
@@ -80,7 +76,6 @@ const MARKDOWN_BLOCK_PATTERN = /(^|\n)(#{1,6}\s|>\s|[-+*]\s|\d+[.)]\s|```|~~~|\|
 const MARKDOWN_INLINE_PATTERN = /(\*\*[^*\n][\s\S]*?\*\*|__[^_\n][\s\S]*?__|~~[^~\n][\s\S]*?~~|==[^=\n][\s\S]*?==|`[^`\n]+`|\[[^\]]+\]\([^\)]+\)|!\[[^\]]*\]\([^\)]+\)|(?:^|[\s(])\*(?=\S)[^*\n]*?\S\*(?=$|[\s).,;:!?])|(?:^|[\s(])_(?=\S)[^_\n]*?\S_(?=$|[\s).,;:!?]))/;
 const CLIPBOARD_BLOCK_SELECTOR = 'p,div,section,article,header,footer,aside,blockquote,pre,ul,ol,li,table,thead,tbody,tfoot,tr,hr,h1,h2,h3,h4,h5,h6';
 const CLIPBOARD_CELL_SELECTOR = 'th,td';
-const MARKDOWN_MARK_PATTERN = /==(?=\S)([\s\S]*?\S)==/g;
 
 // Meta key used to mark internally-generated regeneration transactions so the
 // plugin does not re-process its own output and loop indefinitely.
@@ -1749,8 +1744,18 @@ export function createRichTextExtensions(args: {
 // Exported so callers that need to round-trip a Y.XmlFragment through
 // prosemirror-json (e.g. the close-time URL auto-linker) can build the same
 // schema this module uses internally, without duplicating the extension list.
+//
+// Built once and kept. Putting it together takes a millisecond or so, which nobody notices on one
+// note and everybody notices on an import of five thousand checklist items.
+const schemaByVariant = new Map<RichTextVariant, ReturnType<typeof getSchema>>();
+
 export function getSchemaForVariant(variant: RichTextVariant) {
-	return getSchema(createRichTextExtensions({ variant }));
+	let schema = schemaByVariant.get(variant);
+	if (!schema) {
+		schema = getSchema(createRichTextExtensions({ variant }));
+		schemaByVariant.set(variant, schema);
+	}
+	return schema;
 }
 
 function makeParagraphNode(text: string): JSONContent {
@@ -1839,7 +1844,12 @@ export function getPlainTextFromRichJson(json: JSONContent, variant: RichTextVar
 	// trim() (not just trimEnd) prevents leading/trailing whitespace from
 	// leaking into the plain-text 'content' field and being re-seeded on a
 	// subsequent cache clear, which would compound blank-paragraph corruption.
-	return generateText(json, createRichTextExtensions({ variant }), { blockSeparator: variant === 'full' ? '\n' : '\n\n' }).trim();
+	const schema = getSchemaForVariant(variant);
+	// What TipTap's generateText does, minus building the schema again every time.
+	return getText(schema.nodeFromJSON(json), {
+		blockSeparator: variant === 'full' ? '\n' : '\n\n',
+		textSerializers: getTextSerializersFromSchema(schema),
+	}).trim();
 }
 
 export function getPlainTextFromRichFragment(fragment: Y.XmlFragment, variant: RichTextVariant): string {
@@ -2064,46 +2074,6 @@ function normalizeMarkdownTaskListHtml(html: string): string {
 	return doc.body.innerHTML;
 }
 
-function applyMarkdownMarkSyntax(html: string): string {
-	if (typeof DOMParser === 'undefined' || typeof NodeFilter === 'undefined') {
-		return html.replace(MARKDOWN_MARK_PATTERN, '<mark>$1</mark>');
-	}
-	const doc = new DOMParser().parseFromString(html, 'text/html');
-	const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-	const textNodes: Text[] = [];
-	let currentNode = walker.nextNode();
-	while (currentNode) {
-		if (currentNode instanceof Text) {
-			textNodes.push(currentNode);
-		}
-		currentNode = walker.nextNode();
-	}
-	for (const textNode of textNodes) {
-		if (textNode.parentElement?.closest('code, pre')) continue;
-		const value = textNode.data;
-		MARKDOWN_MARK_PATTERN.lastIndex = 0;
-		let match = MARKDOWN_MARK_PATTERN.exec(value);
-		if (!match) continue;
-		const fragment = doc.createDocumentFragment();
-		let lastIndex = 0;
-		do {
-			if (match.index > lastIndex) {
-				fragment.append(doc.createTextNode(value.slice(lastIndex, match.index)));
-			}
-			const mark = doc.createElement('mark');
-			mark.textContent = match[1];
-			fragment.append(mark);
-			lastIndex = match.index + match[0].length;
-			match = MARKDOWN_MARK_PATTERN.exec(value);
-		} while (match);
-		if (lastIndex < value.length) {
-			fragment.append(doc.createTextNode(value.slice(lastIndex)));
-		}
-		textNode.replaceWith(fragment);
-	}
-	return doc.body.innerHTML;
-}
-
 export function getVisibleClipboardTextFromHtml(html: string): string {
 	if (typeof DOMParser === 'undefined') return '';
 	const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -2159,7 +2129,7 @@ export function renderMarkdownToRichHtml(text: string): string | null {
 	if (!looksLikeMarkdown(normalized)) return null;
 	const rendered = markdownParser.render(normalized).trim();
 	if (rendered.length === 0) return null;
-	return applyMarkdownMarkSyntax(normalizeMarkdownTaskListHtml(rendered));
+	return normalizeMarkdownTaskListHtml(rendered);
 }
 
 export function wrapClipboardHtmlDocument(html: string): string {

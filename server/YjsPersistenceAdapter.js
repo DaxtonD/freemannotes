@@ -1280,6 +1280,36 @@ class YjsPersistenceAdapter {
 	}
 
 	/**
+	 * Notice the links in a note that was saved without going through a room (an import), so they
+	 * show up under "mentioned in" like any other. Best effort, as it is on a normal save.
+	 *
+	 * @param {string} docName — Yjs room name.
+	 * @param {import('yjs').Doc} yDoc
+	 * @param {string} workspaceId
+	 */
+	async recordReferences(docName, yDoc, workspaceId) {
+		await this._syncEntityReferences(docName, yDoc, workspaceId).catch((err) => {
+			console.warn(`[references] ${docName}:`, err?.message);
+		});
+	}
+
+	/**
+	 * The current state of a room somebody has open, or null when nobody does.
+	 *
+	 * PostgreSQL runs up to one debounce behind the live copy, so an export read from there alone
+	 * would miss the last few seconds of typing. The reverse is just as incomplete: a room is
+	 * registered before its saved copy has loaded, so a live copy can be empty for a moment. Merge
+	 * this with the saved state (Y.mergeUpdates) rather than choosing between them.
+	 *
+	 * @param {string} docName — Yjs room name.
+	 * @returns {Uint8Array | null}
+	 */
+	readLiveDocState(docName) {
+		const doc = this._activeDocs.get(docName);
+		return doc ? Y.encodeStateAsUpdate(doc) : null;
+	}
+
+	/**
 	 * Write a doc state blob directly to the Redis cache for a given room.
 	 * Used by the import router to keep the cache consistent after writing
 	 * directly to PostgreSQL, so the next WS bindState serves fresh data

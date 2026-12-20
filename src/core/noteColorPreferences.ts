@@ -111,6 +111,18 @@ export function setUserNoteColorToken(noteId: string, token: NoteColorToken | nu
 /** Saves the user's note color preference and pushes it to the user-preferences API. */
 export function saveUserNoteColorToken(deviceId: string, noteId: string, token: NoteColorToken | null): void {
 	setUserNoteColorToken(noteId, token);
+	sendColors(deviceId);
+}
+
+/** The same for several notes at once (an import), as one change and one request. */
+export function saveUserNoteColors(deviceId: string, colors: ReadonlyArray<{ noteId: string; color: NoteColorToken }>): void {
+	cache = { ...cache, ...Object.fromEntries(colors.map(({ noteId, color }) => [noteId, color])) };
+	persist();
+	notifyListeners();
+	sendColors(deviceId);
+}
+
+function sendColors(deviceId: string): void {
 	void updateUserPreferences(deviceId, {
 		noteColorsByNoteId: getUserNoteColorPrefsSnapshot(),
 	}).then((pref) => {

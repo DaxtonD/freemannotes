@@ -1,0 +1,254 @@
+.overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 260;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 20px;
+	background: var(--color-overlay);
+	overscroll-behavior: none;
+	touch-action: none;
+}
+
+.modal {
+	display: flex;
+	flex-direction: column;
+	width: min(560px, 100%);
+	max-height: calc(100dvh - 40px);
+	overflow: hidden;
+	overscroll-behavior: contain;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	box-shadow: 0 24px 50px rgba(0, 0, 0, 0.35);
+}
+
+.header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 14px 20px;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.title {
+	margin: 0;
+	font-size: 1.1rem;
+	font-weight: 700;
+}
+
+.body {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 16px 20px 20px;
+	overflow-y: auto;
+	/* A list too short to scroll would otherwise hand the swipe to the notes behind it. */
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+}
+
+.footer {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 10px;
+	padding: 12px 20px;
+	border-top: 1px solid var(--color-border);
+}
+
+.text {
+	margin: 0;
+	font-size: 0.9rem;
+	line-height: 1.5;
+	color: var(--color-text);
+}
+
+.hint,
+.status {
+	margin: 0;
+	font-size: 0.82rem;
+	line-height: 1.45;
+	color: var(--color-text-muted);
+}
+
+.status:empty {
+	display: none;
+}
+
+.dropZone {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	padding: 26px 20px;
+	text-align: center;
+	background: var(--color-surface-2);
+	border: 2px dashed var(--color-border);
+	border-radius: 10px;
+	transition: border-color 80ms, background 80ms;
+}
+
+.dropZoneActive {
+	background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-2));
+	border-color: var(--color-accent);
+}
+
+.dropIcon {
+	font-size: 1.7rem;
+	color: var(--color-text-muted);
+}
+
+.dropButtons {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 10px;
+}
+
+.mainButton,
+.quietButton,
+.dangerButton {
+	min-height: 38px;
+	padding: 8px 16px;
+	font-size: 0.88rem;
+	font-weight: 600;
+	color: var(--color-text);
+	white-space: nowrap;
+	cursor: pointer;
+	background: var(--color-surface-2);
+	border: 1px solid var(--color-border);
+	border-radius: 8px;
+}
+
+.mainButton {
+	color: var(--color-on-accent, #fff);
+	background: var(--color-accent);
+	border-color: transparent;
+}
+
+.dangerButton {
+	color: var(--color-danger);
+	border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border));
+}
+
+.mainButton:disabled,
+.quietButton:disabled {
+	cursor: not-allowed;
+	opacity: 0.5;
+}
+
+.facts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.fact {
+	padding: 4px 10px;
+	font-size: 0.84rem;
+	background: var(--color-surface-2);
+	border: 1px solid var(--color-border);
+	border-radius: 100px;
+}
+
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.fieldLabel {
+	margin: 0;
+	font-size: 0.84rem;
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.input {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 40px;
+	padding: 8px 10px;
+	/* Under 16px, iPhones zoom the whole page in when the box is tapped. */
+	font-size: 16px;
+	color: var(--color-text);
+	background: var(--color-surface-2);
+	border: 1px solid var(--color-border);
+	border-radius: 8px;
+}
+
+.leftovers {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 14px;
+	background: var(--color-surface-2);
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+}
+
+.details {
+	font-size: 0.9rem;
+	line-height: 1.5;
+}
+
+.details summary {
+	cursor: pointer;
+}
+
+.details ul {
+	max-height: 160px;
+	margin: 6px 0 0;
+	padding-left: 20px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	font-size: 0.82rem;
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+
+.bar {
+	width: 100%;
+	height: 10px;
+	accent-color: var(--color-accent);
+}
+
+.history {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-top: 14px;
+	border-top: 1px solid var(--color-border);
+}
+
+.historyList {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.historyRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 10px;
+}
+
+.historyText {
+	display: flex;
+	flex: 1 1 200px;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	font-size: 0.9rem;
+	overflow-wrap: anywhere;
+}

@@ -385,7 +385,25 @@ function sameBlankPages(left: readonly BlankPage[], right: readonly BlankPage[])
 	});
 }
 
-function readHandleContents(handle: MarkupDocHandle): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string>; layers: MarkupLayerDef[]; bookmarks: PdfBookmark[]; blankPages: BlankPage[]; overlays: SheetOverlay[] } {
+type MarkupMaps = Pick<MarkupDocHandle, 'items' | 'replies' | 'scales' | 'pageNames' | 'layers' | 'bookmarks' | 'blankPages' | 'overlays'>;
+
+function mapsOf(doc: Y.Doc): MarkupMaps {
+	return {
+		items: doc.getMap('markups'),
+		replies: doc.getMap('replies'),
+		scales: doc.getMap('scales'),
+		pageNames: doc.getMap('pageNames'),
+		layers: doc.getMap('layers'),
+		bookmarks: doc.getMap('bookmarks'),
+		blankPages: doc.getMap('blankPages'),
+		overlays: doc.getMap('overlays'),
+	};
+}
+
+/** Everything in a markup doc that was loaded some other way than opening its room (an export). */
+export const readMarkupContents = (doc: Y.Doc) => readHandleContents(mapsOf(doc));
+
+function readHandleContents(handle: MarkupMaps): { items: Markup[]; replies: MarkupReply[]; pageScales: Map<number, PageScale>; pageNames: Map<number, string>; layers: MarkupLayerDef[]; bookmarks: PdfBookmark[]; blankPages: BlankPage[]; overlays: SheetOverlay[] } {
 	// Bottom of the stack first: the page draws in this order and picks from the end.
 	const items = Array.from(handle.items.values())
 		.filter(isMarkup)

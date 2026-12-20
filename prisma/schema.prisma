@@ -74,6 +74,7 @@ model Workspace {
   noteImages NoteImage[]
   noteLinks NoteLink[]
   noteDocuments NoteDocument[]
+  noteImports NoteImport[]
 
   // Enforce unique workspace names to prevent accidental duplicates.
   @@unique([name])
@@ -203,6 +204,7 @@ model User {
   activityActions Activity[]
   activityTargets ActivityTarget[]
   activityReads   ActivityRead[]
+  noteImports NoteImport[]
 
   @@map("user")
 }
@@ -510,6 +512,7 @@ model Document {
   noteImages NoteImage[]
   noteLinks NoteLink[]
   noteDocuments NoteDocument[]
+  importItems NoteImportItem[]
 
   // Index for fast workspace-scoped queries (list all docs in a workspace).
   @@index([workspaceId])
@@ -985,4 +988,45 @@ model AssignmentIndex {
   @@unique([sourceDocId, checklistItemId, assignedUserId])
   @@index([assignedUserId])
   @@map("assignment_index")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// NoteImport / NoteImportItem – what was imported, from where, so it can be
+// undone and so running the same import twice doesn't make everything twice.
+// Read and written as plain SQL (server/importRecords.js); the migration that
+// adds them explains the columns.
+// ─────────────────────────────────────────────────────────────────────────
+model NoteImport {
+  id                   String    @id @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  workspaceId          String    @map("workspace_id") @db.Uuid
+  source               String
+  createdLabelIds      Json      @default("[]") @map("created_label_ids") @db.JsonB
+  createdCollectionIds Json      @default("[]") @map("created_collection_ids") @db.JsonB
+  undoneCount          Int       @default(0) @map("undone_count")
+  undoneAt             DateTime? @map("undone_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  items     NoteImportItem[]
+
+  @@index([userId, createdAt])
+  @@index([workspaceId])
+  @@map("note_import")
+}
+
+model NoteImportItem {
+  importId     String  @map("import_id") @db.Uuid
+  docId        String  @map("doc_id")
+  sourceKey    String  @map("source_key")
+  filesPending Boolean @default(false) @map("files_pending")
+
+  import   NoteImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  document Document   @relation(fields: [docId], references: [docId], onDelete: Cascade)
+
+  @@id([importId, docId])
+  @@index([docId])
+  @@index([sourceKey])
+  @@map("note_import_item")
 }
