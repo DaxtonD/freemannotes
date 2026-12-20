@@ -81,7 +81,7 @@ The bell holds whatever is waiting for your answer, and the inbox remembers ever
 ### Mark up PDFs
 
 Clouds, stamps, callouts, highlights, measurements and layers. Drag a box around part of an electrical plan and it
-lists the circuits for you, sorted by which ones can share a neutral.
+lists the circuits for you, sorted by which ones can share a neutral. I'm an electrician, so I built some of the markup features for the trades.
 
 ![An electrical floor plan with clouds, stamps and a measured pipe run, and a list of the circuits found in one apartment](screenshots/pdf-markup.webp)
 
