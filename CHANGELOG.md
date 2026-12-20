@@ -2,6 +2,25 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.40.0 - 2026-12-19
+
+### Added
+
+- **Import your notes.** Import was half built and hidden; now it's finished and it's in every build. Google Keep is the one we've beaten on properly: 1,343 real notes went in with their text, checklists, colours, pins, labels, archive, dates and photos, and every word came out the other side. Point it at your Takeout folder or zip and it tells you what it found, and what it can't bring along, before it touches anything. Put the notes in a new workspace or one you already have. Readers for Obsidian, Notion, Joplin, OneNote, Markdown and plain text are in there too. They've had a lot less abuse than Keep, so if one of them does something daft, tell us.
+- **Importing the same thing twice is fine.** It skips the notes you already have. If the tab dies half way, pick the same export again and it carries on, including photos that never made it. Changed your mind? Every import can be undone.
+- **Export a whole workspace.** You get a zip of Markdown files, with their photos, documents, labels and collections. The old one was, to be blunt, bad: it lost all the formatting, skipped every second note with the same name, and turned seven shared notes into one empty file called "Untitled". Notes can be exported and imported again without changing a thing. We checked that with a quarter of a million made-up notes, because we no longer trusted ourselves.
+
+### Fixed
+
+- **A big workspace no longer takes seven minutes and a tranquilizer to load on a new device.** After that 1,343-note import, the grid filled with grey cards that resized, jumped and vanished while you tried to scroll. The grid was working out the entire workspace again every time one note showed up, every note opened its own connection to the server, and 1,057 archived notes were drawn as normal ones until somebody told the grid otherwise. Now notes come a hundred at a time, whatever's on your screen first, and a card isn't drawn until we know what it is. The server hands over all 1,343 in under half a second.
+- **Importing doesn't rearrange the grid while it runs.** The new notes show up together when it's done.
+- **A huge workspace can't fill up the browser's storage any more.** The saved picture of the grid was up to 3.4 of the 5 million characters a browser allows, and once that's full every save fails without a word.
+
+### Changed
+
+- **The setup docs were checked against the code, line by line.** A fair few were wrong. DEPLOYMENT.md is rewritten and now mentions Gotenberg, which it had never heard of. The Unraid template lost two settings that did nothing.
+- **Redis really is optional in Docker Compose now.** Set an empty `REDIS_URL` and it's left alone. The container also warns you at startup if you're still using the example login secret.
+
 ## 1.39.0 - 2026-12-18
 
 ### Changed
