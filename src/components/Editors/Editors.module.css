@@ -262,6 +262,14 @@
 	flex-direction: column;
 	gap: 12px;
 	overflow: hidden;
+	/* overflow:hidden makes this a scroll container that can't scroll, so a swipe starting on
+	   anything in here that ISN'T its own scroller - the bottom dock, the blurred strip above
+	   an open media sheet, the sheet's handle - chained straight past it to the page and
+	   scrolled the note grid behind the editor. The overlay above can't catch it either:
+	   overflow:clip isn't a scroll container, so its overscroll-behavior does nothing. The
+	   editor lock leaves touch-action alone (the editor must scroll), so this is the stop.
+	   CLAUDE.md, "Scroll Lock": the shell needs the rule, not just the bodies. */
+	overscroll-behavior: contain;
 }
 
 /*
@@ -1592,6 +1600,8 @@
 .editorBlurred.mediaOpen .editorBlockLayer {
 	opacity: 1;
 	pointer-events: auto;
+	/* A blocker: no gesture that starts on it should pan anything, the grid least of all. */
+	touch-action: none;
 	background: color-mix(in srgb, var(--note-editor-surface, var(--color-surface)) 18%, transparent);
 	backdrop-filter: blur(5px);
 	-webkit-backdrop-filter: blur(5px);
