@@ -154,6 +154,7 @@ Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults a
 | `APP_PORT` | `27015` | Port on the host |
 | `PORT` / `HOST` | `27015` / `0.0.0.0` | Where the app listens inside the container |
 | `NODE_ENV` | `production` | Leave it |
+| `DNS_SERVER_1` / `DNS_SERVER_2` | `8.8.8.8` / `8.8.4.4` | Who the app asks when it looks up an address, such as a push service or your mail server. The defaults are Google's. Use your own (a router, a Pi-hole) if you'd rather not, or if the app has to find names that only exist on your network. Only one? Put it in both. Docker Compose only |
 | `UPLOAD_DIR` | `/app/uploads` | Uploads folder inside the container |
 | `PGTIMEZONE` | *(unset, UTC)* | Timezone for times shown in emails and by the server, such as `America/Regina` |
 | `DEBUG_LOGGING` | `0` | `1` writes detailed logs. Leave it off unless you're chasing something |
@@ -259,6 +260,8 @@ Use the template in `third-party/freemannotes.xml`. You need a PostgreSQL 16 con
 - **Set it too:** `APP_URL`, or links in invitations and notifications won't work
 - **Optional:** `REDIS_URL`, `GOTENBERG_URL` (Gotenberg is in Community Applications too), `SMTP_*`, `VAPID_*`
 
+The container uses your server's own DNS. To give it a different one, add `--dns=192.168.1.1` to **Extra Parameters** (next to `--init`, in the advanced view).
+
 Keep the uploads path on persistent storage. Behind a reverse proxy, see [Reverse Proxy](#reverse-proxy).
 
 ## Troubleshooting
@@ -268,6 +271,7 @@ Keep the uploads path on persistent storage. Behind a reverse proxy, see [Revers
 | Signing in does nothing, or you're signed out straight away | `AUTH_COOKIE_SECURE=true` on a plain `http://` address |
 | `Cross-site request blocked` | The proxy isn't passing the original `Host` header on |
 | The app loads but keeps reconnecting | WebSockets aren't getting through on `/yjs` and `/ws/metadata` |
+| `ENOTFOUND` or `EAI_AGAIN` in the log | The container can't look up an address. Set `DNS_SERVER_1` and `DNS_SERVER_2`, or `--dns` on Unraid |
 | A large upload fails at the same size every time | The proxy's upload limit, or Cloudflare's 100 MB |
 | `UPLOAD_DIR is not writable` in the log | The folder on the host belongs to somebody else. See [What Persists](#what-persists) |
 | A blank page, but `/healthz` is fine | `dist/` is incomplete, usually from an interrupted build. Build again |

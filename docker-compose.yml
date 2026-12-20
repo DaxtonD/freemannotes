@@ -120,9 +120,10 @@ services:
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
       FCM_CLIENT_EMAIL: ${FCM_CLIENT_EMAIL:-}
       FCM_PRIVATE_KEY: ${FCM_PRIVATE_KEY:-}
+    # Who the app asks when it looks up an address, such as a push service or your mail server.
     dns:
-      - 8.8.8.8
-      - 8.8.4.4
+      - ${DNS_SERVER_1:-8.8.8.8}
+      - ${DNS_SERVER_2:-8.8.4.4}
     ports:
       - "${APP_PORT:-27015}:${PORT:-27015}"
     healthcheck:

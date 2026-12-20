@@ -2,6 +2,12 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Changed
+
+- **You choose the DNS servers in Docker Compose.** We had Google's hard-coded, which is a funny thing to find in an app about keeping your notes to yourself. They're still the defaults, so nothing changes unless you set `DNS_SERVER_1` and `DNS_SERVER_2`.
+
 ## 1.41.0 - 2026-12-19
 
 ### Added
