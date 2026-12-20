@@ -7,6 +7,7 @@ Every notable change to this project, logged here in more or less chronological 
 ### Added
 
 - **Shortcuts on the app icon.** Long-press it on Android (or right-click it in the Windows taskbar) for New note, New checklist, New drawing and Quick reminder. It works offline too. Android refreshes installed apps on its own schedule, so the shortcuts can take a day to turn up; reinstalling shows them straight away. iPhones don't offer these for home-screen apps, sorry.
+- **Parts that touch are connected, like CAD.** In drawings and PDF markup, drop or move a symbol so one of its ends lands on another symbol's end, or on a rail, and it snaps the last few units and joins up. Pull them apart later and the connection stretches into a wire instead of quietly letting go. Undo takes back the move and the joint together. Deleted a joint because you wanted two parts to just sit next to each other? Nudging one won't sneak it back.
 
 ### Changed
 

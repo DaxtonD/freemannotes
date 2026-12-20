@@ -13,6 +13,7 @@ import {
 import { compareMarkupStack, createMarkupId, isMarkup, isMarkupReply, isPageScale, planCommentRenumbering, type CommentMarkup, type Markup, type MarkupAuthor, type MarkupReply, type PageScale } from './markupTypes';
 import { remoteMarkupChanges, type RemoteMarkupChange } from './hiddenLayerNotices';
 import { isWire } from './wires';
+import { kissingWires } from './wireKiss';
 import { routeWires } from './wireRouting';
 import { numberWires } from './wireNumbers';
 import { BASE_LAYER_ID, layerOf, orderedLayers, sameLayers, stampLayer, withLayer, type MarkupLayerDef } from './markupLayers';
@@ -658,6 +659,26 @@ function followAttachedWires(handle: MarkupDocHandle, changedIds: readonly strin
 	}
 }
 
+/**
+ * Saves a batch, plus the joints it makes: a symbol dropped or moved so a terminal touches another
+ * part's terminal or a rail is pulled onto it and wired there (wireKiss.ts). Must run inside the
+ * caller's transaction so it's the same Undo step as the move. Returns every id saved, new wires
+ * included, for followAttachedWires.
+ */
+function saveWithJoints(handle: MarkupDocHandle, markups: readonly Markup[], activeLayerId: string, editor: MarkupAuthor | null | undefined): string[] {
+	const lookup = (id: string): Markup | undefined => {
+		const item = handle.items.get(id);
+		return item && isMarkup(item) ? item : undefined;
+	};
+	const hasSymbol = markups.some((markup) => markup.kind === 'symbol');
+	const joints = hasSymbol
+		? kissingWires(markups, lookup, Array.from(handle.items.values()).filter(isMarkup), Date.now(), createMarkupId)
+		: { markups: markups as Markup[], wires: [] };
+	const all = [...joints.markups, ...joints.wires];
+	for (const markup of all) handle.items.set(markup.id, stampEditor(stampLayer(markup, handle.items.get(markup.id), activeLayerId), editor));
+	return all.map((markup) => markup.id);
+}
+
 /** The markup as saved: signed by whoever is saving it (comments carry their own author and aren't on layers). */
 function stampEditor<T extends Markup>(markup: T, editor: MarkupAuthor | null | undefined): T {
 	if (!editor || markup.kind === 'comment') return markup;
@@ -765,8 +786,8 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		const active = activeLayerRef?.current ?? BASE_LAYER_ID;
 		const editor = editorRef?.current;
 		handle.doc.transact(() => {
-			handle.items.set(markup.id, stampEditor(stampLayer(markup, handle.items.get(markup.id), active), editor));
-			followAttachedWires(handle, [markup.id], editor, [markup.page]);
+			const saved = saveWithJoints(handle, [markup], active, editor);
+			followAttachedWires(handle, saved, editor, [markup.page]);
 		}, LOCAL_ORIGIN);
 	}, [activeLayerRef, editorRef]);
 
@@ -780,8 +801,8 @@ function useMarkupHandle(source: MarkupHandleSource | null, activeLayerRef?: { r
 		// separate undo steps, which is maddening.
 		const editor = editorRef?.current;
 		handle.doc.transact(() => {
-			for (const markup of markups) handle.items.set(markup.id, stampEditor(stampLayer(markup, handle.items.get(markup.id), active), editor));
-			followAttachedWires(handle, markups.map((markup) => markup.id), editor, markups.map((markup) => markup.page));
+			const saved = saveWithJoints(handle, markups, active, editor);
+			followAttachedWires(handle, saved, editor, markups.map((markup) => markup.page));
 		}, LOCAL_ORIGIN);
 	}, [activeLayerRef, editorRef]);
 

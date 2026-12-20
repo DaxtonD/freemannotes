@@ -1609,6 +1609,16 @@ than dropping the markup, with the one exception noted under rotation.
   rail's end, a terminal), which reads as joined. A plain route that's clear again always wins, so a step is never permanent.
   A tee keeps its spot on the wire it's on, not its fraction of the way along (`keepTeeInPlace`), and
   one on a rail slides so the wire meets the rail level instead of running along it (`meetRails`).
+- **Touching parts connect** (`wireKiss.ts`). The store's `saveWithJoints` runs `kissingWires` on
+  every `add`/`addMany` with a symbol in it: a terminal that MOVED and now sits within 8% of the
+  symbol's longer side from another symbol's terminal, or a rail, pulls the whole batch onto the
+  nearest one and gets a zero-length wire anchored at both ends. It's a normal wire, so
+  `followWires` stretches it when the parts are pulled apart, and the numbering pass treats it as one
+  net. Same transaction as the move, so one Undo. Deliberately skipped: unmoved terminals (rename,
+  recolour, restack), pairs inside the same batch, pairs already touching before the change (so a
+  deleted joint stays deleted when you nudge one part), and pairs a wire already joins. Only the
+  moving device runs it, so collaborators can't each add the same joint. Not done: a rail or wire
+  moved onto a terminal; only a moved symbol looks.
 - **Labels** (`labelLayout.ts`). `pageLabels(items)` lays out every rail and symbol label and wire number on a
   page together, each in the first spot nothing runs through, with a paper-coloured `backing` when
   there isn't one. `MarkupLabels` draws them after all the shapes; the thumbnail and `drawLabels` in
