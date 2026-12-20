@@ -43,6 +43,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
 - [PDF Viewer: Drawing Pages](#pdf-viewer-drawing-pages)
 - [Photos as Documents](#photos-as-documents)
 - [Share Links](#share-links)
+- [The Archive](#the-archive)
 - [Switching Workspaces One-Handed](#switching-workspaces-one-handed)
 - [Opening a Note: the Card-to-Editor Grow](#opening-a-note-the-card-to-editor-grow)
 - [Notifications, the Inbox and the Bell](#notifications-the-inbox-and-the-bell)
@@ -1203,6 +1204,23 @@ immediately, because membership has nothing to choose between.
 short-circuits to `already-has-access` when the recipient is a member of the note's workspace,
 which is correct and silently makes any placement assertion meaningless. Assert
 `status === 'accepted'`, not just a 200 — "already has access" is also a 200.
+
+## The Archive
+
+`metadata.archived` lives in the note's own document, like `trashed`, so everybody holding that
+document holds the flag. Who it counts for is a separate question, and `src/core/noteArchive.ts` is
+the one place that answers it:
+
+- **In a workspace**, archiving is for everyone in it, the same as Trash.
+- **A note shared WITH you** (`shared-placement:` id) is never archived in your grid, whatever its
+  owner did, and never offers to be. It's their document. Them tidying up shouldn't make it vanish
+  from yours.
+
+So don't read `note.archived` straight into a filter. Use `isArchivedHere(noteId, archived)`.
+
+The views live in `getVisibleNotes`: a note is in exactly one of the grid, the Archive and the Trash,
+and `setNoteArchived` / `setNoteTrashed` each clear the other's flag. A card held on the grid because
+somebody else trashed it (`keepNoteIds`) is held on the grid only, never in the Archive.
 
 ## Switching Workspaces One-Handed
 

@@ -2,6 +2,17 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Added
+
+- **An Archive you can actually open.** The app has known what an archived note is for ages. What it never had was anywhere to see one, or a button to make one. We noticed when an import politely filed 1,057 notes into a room with no door. There's now an Archive in the sidebar, on the phone too, and Archive / Unarchive in every note's menu.
+- **Archiving a note you've shared only tidies your side.** The people you shared it with keep it where it was. Inside a workspace it's archived for everyone in it, the same way Trash works.
+
+### Fixed
+
+- **Bubble view leaves archived notes out**, like the grid does.
+
 ## 1.40.0 - 2026-12-19
 
 ### Added

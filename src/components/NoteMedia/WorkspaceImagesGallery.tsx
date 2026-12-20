@@ -6,6 +6,7 @@ import { useDocumentManager } from '../../core/DocumentManagerContext';
 import { getChecklistTextWithCountPrefix } from '../../core/checklistCounts';
 import { useI18n } from '../../core/i18n';
 import { getConnectionQuality, subscribeConnectionQualityChange } from '../../core/networkQuality';
+import { isArchivedHere } from '../../core/noteArchive';
 import { readNoteFromDoc } from '../../core/noteModel';
 import { getNotePinPrefsSnapshot, resolveUserNotePinned, subscribeNotePinPrefs } from '../../core/notePinPreferences';
 import { resolveNoteReminderAt } from '../../core/reminderLookup';
@@ -379,7 +380,7 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 				}),
 				lastAccessedAt: note.lastAccessedAt,
 				trashed: note.trashed,
-				archived: note.archived,
+				archived: isArchivedHere(id, note.archived),
 			};
 		});
 	}, [docsById, metadataVersion, orderedIds, pinPrefsSnapshot, props.authUserId, props.noteReminderByDocId, resolveMediaDocId, sharedPlacementByAlias]);

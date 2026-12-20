@@ -1105,7 +1105,7 @@
    App adds .is-bottom-up on a phone (not in Bubble view). Everything one hand
    reaches for most sits lowest: the current workspace at the very bottom, the
    last few used just above it, then the filters, with Images / Documents /
-   Trash as a row of tiles at the top. The rows' markup and logic are the same
+   Archive / Trash as a row of tiles at the top. The rows' markup and logic are the same
    as everywhere else; only order and direction change here:
    - the drawer is column-reverse, so the list sits at the bottom when it fits
      and starts scrolled to the bottom when it doesn't;
@@ -1120,7 +1120,7 @@
 .app-sidebar.is-bottom-up .app-sidebar-nav {
 	margin-top: 0;
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 2px;
 }
 
@@ -1141,7 +1141,8 @@
 
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="images"] { order: 1; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="documents"] { order: 2; }
-.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="trash"] { order: 3; }
+.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="archive"] { order: 3; }
+.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="trash"] { order: 4; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="collaborators"] { order: 10; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="sorting"] { order: 11; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="reminders"] { order: 12; }
@@ -1151,12 +1152,13 @@
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="workspaces"] { order: 21; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="notes"] { order: 22; }
 
-/* Images, Documents and Trash: rarely needed, so a row of shortcuts at the top.
+/* Images, Documents, Archive and Trash: rarely needed, so a row of shortcuts at the top.
    Each is a round tinted icon with its name under it, the way a phone's own
    quick actions look, rather than three boxes of text. These are the only
    sidebar rows that show their icon on a phone (the rest hide it). */
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="images"],
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="documents"],
+.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="archive"],
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="trash"] {
 	grid-column: auto;
 	margin-bottom: var(--space-3);
@@ -1164,14 +1166,16 @@
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] > .app-sidebar-link,
+.app-sidebar.is-bottom-up [data-sidebar-entry="archive"] > .app-sidebar-link,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] > .app-sidebar-link {
-	padding: 6px 2px;
+	padding: 6px 0;
 	flex-direction: column;
 	justify-content: center;
 	gap: 7px;
 	border-radius: var(--radius-lg);
 	background: transparent;
-	font-size: var(--font-size-sm);
+	/* Four across a drawer 320px wide at most: "Documents" only fits at this size. */
+	font-size: var(--font-size-xs);
 	font-weight: 500;
 	color: var(--color-text);
 	text-align: center;
@@ -1179,18 +1183,21 @@
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link:hover,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] > .app-sidebar-link:hover,
+.app-sidebar.is-bottom-up [data-sidebar-entry="archive"] > .app-sidebar-link:hover,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] > .app-sidebar-link:hover {
 	background: transparent;
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] .sidebar-disclosure,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] .sidebar-disclosure,
+.app-sidebar.is-bottom-up [data-sidebar-entry="archive"] .sidebar-disclosure,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] .sidebar-disclosure {
 	display: none;
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] .sidebar-icon,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] .sidebar-icon,
+.app-sidebar.is-bottom-up [data-sidebar-entry="archive"] .sidebar-icon,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] .sidebar-icon {
 	display: inline-flex;
 	width: 46px;
@@ -1214,6 +1221,7 @@
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link.is-active,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] > .app-sidebar-link.is-active,
+.app-sidebar.is-bottom-up [data-sidebar-entry="archive"] > .app-sidebar-link.is-active,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] > .app-sidebar-link.is-active {
 	background: transparent;
 	color: var(--color-accent);
@@ -1222,6 +1230,7 @@
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] .sidebar-label,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] .sidebar-label,
+.app-sidebar.is-bottom-up [data-sidebar-entry="archive"] .sidebar-label,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] .sidebar-label {
 	max-width: 100%;
 	overflow: hidden;

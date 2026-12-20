@@ -26,6 +26,7 @@ import {
 	faTrash,
 	faXmark,
 	faArrowsRotate,
+	faBoxArchive,
 } from '@fortawesome/free-solid-svg-icons';
 import { ChecklistEditor } from './components/Editors/ChecklistEditor';
 import { NoteEditor } from './components/Editors/NoteEditor';
@@ -96,7 +97,7 @@ import {
 import { useDocumentManager } from './core/DocumentManagerContext';
 import { fetchWithTimeout } from './core/network';
 import { type LocaleCode, useI18n } from './core/i18n';
-import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
+import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
 import { getNotePinPrefsSnapshot, moveUserNotePinPreference, replaceUserNotePinPrefs, resolveUserNotePinned, setUserNotePinnedOnDoc, setUserNotePinPreferenceScope } from './core/notePinPreferences';
 import { seedNoteCardCompletedExpandedByNoteId } from './core/noteCardCompletedExpansion';
 import { applyTheme, getStoredThemeId, getStoredThemeIdForUser, isLightTheme, persistThemeId, persistThemeIdForUser, THEMES, type ThemeId } from './core/theme';
@@ -108,6 +109,8 @@ import { useIsMobileLandscape } from './core/useIsMobileLandscape';
 import { getPasswordStrengthLabel, getPasswordStrengthScore } from './core/passwordStrength';
 import { createCollection, deleteCollection, getCollectionsRegistryDoc, readCollectionsFromDoc, subscribeCollections, updateCollection, type CollectionRecord, type CollectionTreeNode, buildCollectionTree, buildCollectionPathMap } from './services/collectionService';
 import { createLabel, deleteLabel, getLabelsRegistryDoc, readLabelsFromDoc, subscribeLabels, updateLabel, type LabelRecord } from './services/labelService';
+import { canArchiveNote, isArchivedHere } from './core/noteArchive';
+import { useNoteArchiving } from './core/useNoteArchiving';
 import { assignNoteBannerFile, assignNoteLabels, assignNoteToCollection, markNoteAccessed, readNoteMetadataState } from './services/noteService';
 import type { NoteGroupingMode, NoteSortMode, ReminderFilterMode, SortDirection } from './utilities/getVisibleNotes';
 import {
@@ -1844,7 +1847,7 @@ export function App(): React.JSX.Element {
 
 	React.useEffect(() => {
 		if (viewMode !== 'bubble') return;
-		if (sidebarView !== 'images' && sidebarView !== 'documents' && sidebarView !== 'trash') return;
+		if (sidebarView !== 'images' && sidebarView !== 'documents' && sidebarView !== 'trash' && sidebarView !== 'archive') return;
 		setActiveSharedFolder(null);
 		setSidebarView('notes');
 	}, [sidebarView, viewMode]);
@@ -5872,7 +5875,7 @@ export function App(): React.JSX.Element {
 		}
 		if (activeCollection) return 'No notes in this collection.';
 		if (activeFilterChips.length > 0) return 'No notes match current filters.';
-		if (sidebarView === 'archive') return 'No archived notes.';
+		if (sidebarView === 'archive') return t('grid.archiveEmpty');
 		if (sidebarView === 'trash') return 'Trash is empty.';
 		return 'No notes yet.';
 	}, [activeCollection, activeFilterChips.length, activeWorkspaceSystemKind, connection.state, sharedPlacementsHydrated, sharedWorkspacesPrefetchInformed, sidebarView, t]);
@@ -8966,6 +8969,7 @@ export function App(): React.JSX.Element {
 			{ id: 'reminders', label: t('app.sidebarReminders'), icon: faBell, kind: 'group' },
 			{ id: 'images', label: t('app.sidebarImages'), icon: faImage, kind: 'link' },
 			{ id: 'documents', label: t('app.sidebarDocuments'), icon: faFileLines, kind: 'link' },
+			{ id: 'archive', label: t('app.sidebarArchive'), icon: faBoxArchive, kind: 'link' },
 			{ id: 'trash', label: t('app.sidebarTrash'), icon: faTrash, kind: 'link' },
 		] as SidebarEntry[]).filter((entry) => {
 			if (viewMode !== 'bubble') return true;
@@ -8975,6 +8979,7 @@ export function App(): React.JSX.Element {
 				&& entry.id !== 'sorting'
 				&& entry.id !== 'images'
 				&& entry.id !== 'documents'
+				&& entry.id !== 'archive'
 				&& entry.id !== 'trash';
 		}),
 		[resolvedActiveWorkspaceName, sidebarView, t, viewMode]
@@ -10076,6 +10081,16 @@ export function App(): React.JSX.Element {
 		},
 		[authWorkspaceId, canEditActiveWorkspace, closeNoteEditor, leaveSharedNoteFromMenu, manager, persistNoteReminderState, sharedPlacements, showBriefDialog, t]
 	);
+	const setNoteArchived = useNoteArchiving({
+		manager,
+		canEditWorkspace: canEditActiveWorkspace,
+		showMessage: showBriefDialog,
+		onArchived: async (noteId) => {
+			// You've dealt with this note, so whatever was marked on it stops being news. Same as trashing.
+			setPendingNoteChanges((state) => resolveNoteChange(state, noteId));
+			if (selectedNoteIdRef.current === noteId) await closeNoteEditor();
+		},
+	});
 	const onDeleteSelectedNoteRef = React.useRef(onDeleteSelectedNote);
 	onDeleteSelectedNoteRef.current = onDeleteSelectedNote;
 
@@ -10866,7 +10881,7 @@ export function App(): React.JSX.Element {
 		} else if (result.group.kind === 'shared') {
 			setActiveSharedFolder(result.folderName ?? null);
 		}
-		setSidebarView(result.archived ? 'archive' : 'notes');
+		setSidebarView(isArchivedHere(result.openNoteId ?? result.docId, result.archived) ? 'archive' : 'notes');
 		if (result.openNoteId) {
 			openNoteEditor(result.openNoteId, { replaceTop: true });
 		}
@@ -11029,6 +11044,9 @@ export function App(): React.JSX.Element {
 		? true
 		: canEditCrossWorkspace;
 	const selectedNewNoteCollectionSeed = selectedNoteId ? pendingNewNoteCollectionSeedRef.current.get(selectedNoteId) ?? null : null;
+	const toggleSelectedNoteArchived = openDoc && selectedNoteId && canArchiveNote(selectedNoteId) && !selectedNoteReadOnly && !selectedNoteIsPendingNew
+		? () => void setNoteArchived(selectedNoteId, !readArchiveState(openDoc).archived)
+		: undefined;
 	const toggleSelectedNotePin = (): void => {
 		if (!openDoc || !selectedNoteId || !selectedNoteDocId) return;
 		const isPinned = resolveUserNotePinned({
@@ -11099,7 +11117,7 @@ export function App(): React.JSX.Element {
 	const showsEmptyTrashAction = sidebarView === 'trash' && canEditActiveWorkspace;
 	// The phone sidebar runs bottom-up, so what you reach for most sits under your thumb: the
 	// workspace you're in at the very bottom, the full workspace list just above it, then the
-	// filters, with Images/Documents/Trash as a row of shortcuts at the top. Groups open upward. The
+	// filters, with Images/Documents/Archive/Trash as a row of shortcuts at the top. Groups open upward. The
 	// layout itself is CSS on .is-bottom-up (order + column-reverse), so the rows' own logic is
 	// untouched. Bubble view keeps the old layout: its sidebar is three rows, with nothing to reorder.
 	// (Recent-workspace rows were tried here and taken out again: the + button's row already does
@@ -11424,6 +11442,7 @@ export function App(): React.JSX.Element {
 							const label = sidebarBottomUp && entry.id === 'workspaces' ? t('app.sidebarWorkspaces') : entry.label;
 							const isEntryActive =
 								(entry.id === 'trash' && sidebarView === 'trash') ||
+								(entry.id === 'archive' && sidebarView === 'archive') ||
 								(entry.id === 'images' && sidebarView === 'images') ||
 								(entry.id === 'documents' && sidebarView === 'documents') ||
 								(entry.id === 'notes' && sidebarView === 'notes');
@@ -11474,16 +11493,16 @@ export function App(): React.JSX.Element {
 											if ((entry.id === 'collections' || entry.id === 'labels') && sidebarUsesBubbleSummaryMenus) {
 												return;
 											}
-											if (entry.id === 'trash') {
+											if (entry.id === 'trash' || entry.id === 'archive') {
 												setActiveSharedFolder(null);
 												if (isMobileViewport) {
-													if (sidebarView !== 'trash') {
-														openMobileSidebarHistoryView('trash');
+													if (sidebarView !== entry.id) {
+														openMobileSidebarHistoryView(entry.id);
 													} else {
 														closeMobileSidebar();
 													}
 												} else {
-													setSidebarView('trash');
+													setSidebarView(entry.id);
 												}
 												return;
 											}
@@ -11632,7 +11651,7 @@ export function App(): React.JSX.Element {
 
 				<main className={`app-main${noteGridScopeRowEmpty ? ' is-plain-view' : ''}`}>
 					{/* Inbox now supports quick-create via the same sticky bar; bubble view keeps its scope/zoom chip but hides create buttons via the inner condition. */}
-					{(sidebarView === 'notes' || sidebarView === 'trash' || sidebarView === 'images' || sidebarView === 'documents') ? (
+					{(sidebarView === 'notes' || isSpecialScopeView) ? (
 						<div ref={topControlsRef} className="app-main-sticky">
 							{sidebarView === 'notes' && viewMode !== 'bubble' && activeWorkspaceSystemKind !== 'SHARED_WITH_ME' ? (
 						// Reserve the button-row height unconditionally so the grid
@@ -11898,14 +11917,16 @@ export function App(): React.JSX.Element {
 						onLeaveSharedNote={leaveSharedNoteFromMenu}
 						onMoveToWorkspace={(noteId, title) => openMoveNoteModal(noteId, title)}
 						onExportNote={(noteId) => void exportNote(manager, noteId)}
+						onSetNoteArchived={(noteId, archived) => void setNoteArchived(noteId, archived)}
 						onOpenAttachmentBrowser={openNoteAttachmentBrowser}
 						onSelectCollaboratorFilter={setNoteGridCollaboratorFilter}
+						// Tapping a chip on an archived card filters the archive, rather than leaving it.
 						onSelectCollectionFilter={(collectionId) => {
-							setSidebarView('notes');
+							if (sidebarView !== 'archive') setSidebarView('notes');
 							setActiveCollectionId(collectionId);
 						}}
 						onToggleLabelFilter={(labelId) => {
-							setSidebarView('notes');
+							if (sidebarView !== 'archive') setSidebarView('notes');
 							setActiveLabelIds((current) => current.includes(labelId) ? current.filter((entry) => entry !== labelId) : [...current, labelId]);
 						}}
 									canReorder={canEditActiveWorkspace && !noteGridCollaboratorFilter && !activeCollectionId && activeLabelIds.length === 0 && activeReminderFilter === 'all' && activeSortMode === 'manual' && activeSortGrouping === 'none' && sidebarView === 'notes'}
@@ -12493,6 +12514,7 @@ export function App(): React.JSX.Element {
 							onClose={closeNoteEditor}
 							onSave={selectedNoteIsPendingNew ? saveDrawingEditor : closeNoteEditor}
 							onDelete={onDeleteSelectedNote}
+							onToggleArchived={toggleSelectedNoteArchived}
 							onAddCollaborator={canOpenSelectedNoteCollaboratorModal ? () => openCollaboratorModalForNote(selectedNoteId, openDoc.getText('title').toString()) : undefined}
 							onAddImage={selectedNoteReadOnly ? undefined : () => {
 								if (!selectedNoteDocId) return;
@@ -12525,6 +12547,7 @@ export function App(): React.JSX.Element {
 						onClose={closeNoteEditor}
 						onSavePendingNew={selectedNoteIsPendingNew ? savePendingNewNoteAndClose : undefined}
 						onDelete={onDeleteSelectedNote}
+						onToggleArchived={toggleSelectedNoteArchived}
 						isPendingNew={selectedNoteIsPendingNew}
 						onAddCollaborator={canOpenSelectedNoteCollaboratorModal ? () => openCollaboratorModalForNote(selectedNoteId, openDoc.getText('title').toString()) : undefined}
 						onAddImage={selectedNoteReadOnly ? undefined : () => {

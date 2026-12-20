@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import { normalizeChecklistCountValue } from './checklistCounts';
 import { getNoteBannerWarmCacheEntry } from './noteBannerWarmCache';
 import { readNoteFromDoc } from './noteModel';
+import { isArchivedHere } from './noteArchive';
 import { resolveUserNotePinned } from './notePinPreferences';
 import { getUserNoteColorToken, hasUserNoteColorPref } from './noteColorPreferences';
 import { readEffectiveNoteColorToken } from './noteColors';
@@ -152,7 +153,7 @@ export function fitNotesToBudget(
 	notes: readonly WorkspaceRenderSnapshotNote[],
 	maxChars = MAX_NOTE_CHARS
 ): Pick<WorkspaceRenderSnapshot, 'notes' | 'archivedIds' | 'trashedIds'> {
-	const isHidden = (note: WorkspaceRenderSnapshotNote): boolean => note.archived || note.trashed;
+	const isHidden = (note: WorkspaceRenderSnapshotNote): boolean => isArchivedHere(note.id, note.archived) || note.trashed;
 	const kept: WorkspaceRenderSnapshotNote[] = [];
 	const archivedIds: string[] = [];
 	const trashedIds: string[] = [];
@@ -161,7 +162,7 @@ export function fitNotesToBudget(
 		if (chars < maxChars) chars += JSON.stringify(note).length;
 		if (chars < maxChars) kept.push(note);
 		else if (note.trashed) trashedIds.push(note.id);
-		else if (note.archived) archivedIds.push(note.id);
+		else if (isArchivedHere(note.id, note.archived)) archivedIds.push(note.id);
 	}
 	return { notes: kept, archivedIds, trashedIds };
 }

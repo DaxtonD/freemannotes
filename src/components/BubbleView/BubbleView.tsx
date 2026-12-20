@@ -463,7 +463,7 @@ async function loadInactiveWorkspaceNote(
 	try {
 		const metadata = doc.getMap<any>('metadata');
 		const isTrashed = Boolean(metadata.get('trashed'));
-		if (showTrashed ? !isTrashed : isTrashed) return null;
+		if (showTrashed ? !isTrashed : isTrashed || Boolean(metadata.get('archived'))) return null;
 		const reminderAt = resolveReminderAt(noteReminderByDocId, roomName, entry.noteId);
 		if (!matchesReminderFilter(reminderAt, reminderFilter, nowMs)) return null;
 		if (!hasRenderableBubbleNote(doc, entry.noteId)) return null;
@@ -736,7 +736,7 @@ function useBubbleNotes(
 							try { titleText.unobserve(onTitleChange); } catch { /* ignore */ }
 						});
 						const isTrashed = Boolean(meta.get('trashed'));
-						if (showTrashed ? !isTrashed : isTrashed) return null;
+						if (showTrashed ? !isTrashed : isTrashed || Boolean(meta.get('archived'))) return null;
 						const reminderAt = resolveReminderAt(noteReminderByDocId, manager.resolveRoomName(noteId), noteId);
 						if (!matchesReminderFilter(reminderAt, reminderFilter, nowMs)) return null;
 						if (!hasRenderableBubbleNote(doc, noteId)) return null;

@@ -1281,6 +1281,10 @@ const FALLBACK_MESSAGES: Dictionary = {
 		addUrlPreview: 'Add URL Preview',
 		addReminder: 'Add reminder',
 		moveToWorkspace: 'Move to workspace',
+		archiveNote: 'Archive',
+		unarchiveNote: 'Unarchive',
+		noteArchived: 'Note moved to Archive.',
+		noteUnarchived: 'Note is back with your notes.',
 		moveToTrash: 'Move to trash',
 		restoreNote: 'Restore note',
 		addToCollection: 'Add to collection',
@@ -1397,6 +1401,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		loadingNotes: 'Loading notes…',
 		notes: 'Notes',
 		notesGrid: 'Notes Grid',
+		archiveEmpty: 'No archived notes.',
 		workspaceNotYetSyncedOffline: "This workspace hasn't finished syncing to this device yet. Connect to the internet to load it.",
 	},
 	workspace: {

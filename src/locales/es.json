@@ -1309,6 +1309,7 @@
     "viewStrip": "Vista de tira",
     "viewBubble": "Vista de burbujas",
     "viewInbox": "Bandeja de entrada",
+    "archiveEmpty": "No hay notas archivadas.",
     "workspaceNotYetSyncedOffline": "Este espacio de trabajo aún no ha terminado de sincronizarse en este dispositivo. Conéctate a internet para cargarlo."
   },
   "workspace": {
@@ -1788,6 +1789,10 @@
     "addUrlPreview": "Añadir vista previa de URL",
     "addReminder": "Recordatorios",
     "moveToWorkspace": "Mover al espacio de trabajo",
+    "archiveNote": "Archivar",
+    "unarchiveNote": "Desarchivar",
+    "noteArchived": "Nota movida al archivo.",
+    "noteUnarchived": "La nota vuelve a estar con tus notas.",
     "moveToTrash": "Mover a la papelera",
     "restoreNote": "Restaurar nota",
     "addToCollection": "Añadir a colección",

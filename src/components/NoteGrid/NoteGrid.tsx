@@ -97,6 +97,7 @@ import { hasRenderableNoteContent } from '../../core/noteRenderable';
 import { useHeldNotes, useLoadedInBursts } from './arrivingNotes';
 import { digestShellCanRender } from '../../core/noteDigestProjection';
 import { readNoteCreatedBy, readNoteTrashedBy, readTrashState } from '../../core/noteModel';
+import { canArchiveNote, isArchivedHere } from '../../core/noteArchive';
 import {
 	buildNoteChangeChipRow,
 	type NoteChangeChipIdentity,
@@ -170,6 +171,7 @@ export type NoteGridProps = {
 	onAddDrawing?: (noteId: string, docId: string, title?: string) => void;
 	onMoveToWorkspace?: (noteId: string, title?: string) => void;
 	onExportNote?: (noteId: string) => void;
+	onSetNoteArchived?: (noteId: string, archived: boolean) => void;
 	onOpenAttachmentBrowser?: (
 		kind: NoteAttachmentBrowserKind,
 		noteId: string,
@@ -712,7 +714,7 @@ function createVisibleNoteSnapshotFromRenderSnapshot(note: WorkspaceRenderSnapsh
 		isPinned: note.isPinned,
 		lastAccessedAt: note.lastAccessedAt,
 		trashed: note.trashed,
-		archived: note.archived,
+		archived: isArchivedHere(note.id, note.archived),
 	};
 }
 
@@ -2713,7 +2715,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				}),
 				lastAccessedAt: note.lastAccessedAt,
 				trashed: note.trashed,
-				archived: note.archived,
+				archived: isArchivedHere(id, note.archived),
 			};
 		});
 	}, [digestShellById, docsById, hiddenSince, manager, metadataVersion, orderedIds, pinPrefsSnapshot, props.authUserId, props.noteReminderByDocId, resolveMediaDocId, sharedPlacementByAlias, workspaceRenderSnapshotNoteById]);
@@ -6268,6 +6270,10 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 						setMoreMenuNoteId(null);
 						setMoreMenuAnchorRect(null);
 						props.onExportNote?.(noteId);
+					} : undefined}
+					isArchived={noteSnapshotById.get(moreMenuNoteId)?.archived === true}
+					onToggleArchived={props.onSetNoteArchived && moreMenuCanEdit && canArchiveNote(moreMenuNoteId) ? () => {
+						props.onSetNoteArchived?.(moreMenuNoteId, noteSnapshotById.get(moreMenuNoteId)?.archived !== true);
 					} : undefined}
 					isSharedWithMe={sharedNoteIdSet.has(moreMenuNoteId)}
 					onTrash={sharedNoteIdSet.has(moreMenuNoteId) ? (

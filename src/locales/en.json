@@ -1309,6 +1309,7 @@
     "viewStrip": "Strip view",
     "viewBubble": "Bubble view",
     "viewInbox": "Inbox",
+    "archiveEmpty": "No archived notes.",
     "workspaceNotYetSyncedOffline": "This workspace hasn't finished syncing to this device yet. Connect to the internet to load it."
   },
   "workspace": {
@@ -1788,6 +1789,10 @@
     "addUrlPreview": "Add URL Preview",
     "addReminder": "Reminders",
     "moveToWorkspace": "Move to workspace",
+    "archiveNote": "Archive",
+    "unarchiveNote": "Unarchive",
+    "noteArchived": "Note moved to Archive.",
+    "noteUnarchived": "Note is back with your notes.",
     "moveToTrash": "Move to trash",
     "restoreNote": "Restore note",
     "addToCollection": "Add to collection",

@@ -82,7 +82,7 @@ import {
 } from '../../core/noteMediaStore';
 import { DocumentsPanel } from '../NoteDocuments/DocumentsPanel';
 import { MEDIA_DOCK_LAST_TAB, sanitizeMediaDockTab, isMediaDockTabTap, useMediaDockTabAutoScroll, type MediaDockTab } from './mediaDockTabs';
-import { readDrawingLinkState, removeCompletedChecklistItems } from '../../core/noteModel';
+import { readArchiveState, readDrawingLinkState, removeCompletedChecklistItems } from '../../core/noteModel';
 import { isReminderOverdue } from '../../core/reminderUrgency';
 import { NoteMediaPanel } from '../NoteMedia/NoteMediaPanel';
 import { NoteLinkPanel } from '../NoteLinks/NoteLinkPanel';
@@ -112,6 +112,7 @@ export type NoteEditorProps = {
 	onClose: () => void;
 	onSavePendingNew?: () => void | Promise<void>;
 	onDelete: (noteId: string) => Promise<void>;
+	onToggleArchived?: (() => void) | undefined;
 	onTogglePin?: (() => void) | undefined;
 	onAddCollaborator?: () => void;
 	onAddImage?: () => void;
@@ -4809,6 +4810,8 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 					setMoreMenuAnchorRect(null);
 					removeCompletedItems();
 				} : undefined}
+				isArchived={readArchiveState(props.doc).archived}
+				onToggleArchived={readOnly ? undefined : props.onToggleArchived}
 				isSharedWithMe={props.noteId.startsWith('shared-placement:')}
 				onTrash={!readOnly ? () => {
 					setIsMoreMenuOpen(false);

@@ -143,7 +143,9 @@ export function getVisibleNotes(notes: readonly VisibleNoteSnapshot[], filters: 
 		if (showTrashed) {
 			if (!note.trashed) return false;
 		} else if (showArchived) {
-			if (!held && (note.trashed || !note.archived)) return false;
+			// Holding is for the main grid, where the card was. A note somebody just trashed there was
+			// never in the archive, so it mustn't turn up here as a tombstone.
+			if (note.trashed || !note.archived) return false;
 		} else if (!held && (note.trashed || note.archived)) {
 			return false;
 		}

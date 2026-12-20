@@ -9,6 +9,7 @@ import {
 	faImage,
 } from '@fortawesome/free-solid-svg-icons';
 import { useI18n } from '../../core/i18n';
+import { isArchivedHere } from '../../core/noteArchive';
 import type { NoteSearchDocumentMatch, NoteSearchMatchKind, NoteSearchResult } from '../../core/noteMediaApi';
 import { formatRelativeReminderDate } from '../../core/relativeDate';
 import type { ThemeId } from '../../core/theme';
@@ -225,7 +226,7 @@ export function GlobalSearchResults(props: GlobalSearchResultsProps) {
 									    below and the context chips above, so the extra badges were just noise. */}
 									<span className="global-search-result-rail">
 										<span className="global-search-result-badge">{formatSearchMatchLabel(pickPrimarySearchMatchKind(result.matchKinds))}</span>
-										{result.archived ? <span className="global-search-result-badge global-search-result-badge--quiet">{t('search.archivedBadge')}</span> : null}
+										{isArchivedHere(result.openNoteId ?? result.docId, result.archived) ? <span className="global-search-result-badge global-search-result-badge--quiet">{t('search.archivedBadge')}</span> : null}
 										<span className="global-search-result-age">{formatRelativeReminderDate(result.updatedAt, t, { includeTime: false })}</span>
 									</span>
 								</button>

@@ -14,6 +14,7 @@ import { saveUserNoteBannerFile } from '../../core/noteBannerPreferences';
 import type { ThemeId } from '../../core/theme';
 import { useIsCoarsePointer } from '../../core/useIsCoarsePointer';
 import { readNoteMetadataState } from '../../services/noteService';
+import { readArchiveState } from '../../core/noteModel';
 import { writeNoteBannerWarmCacheFile } from '../../core/noteBannerWarmCache';
 import { NoteCardMoreMenu } from '../NoteCard/NoteCardMoreMenu';
 import { NoteColorPickerModal } from '../NoteCard/NoteColorPickerModal';
@@ -39,6 +40,7 @@ type DrawingEditorProps = {
 	onClose: () => void;
 	onSave: () => void | Promise<void>;
 	onDelete?: ((noteId: string) => void | Promise<void>) | undefined;
+	onToggleArchived?: (() => void) | undefined;
 	onAddCollaborator?: (() => void) | undefined;
 	onAddImage?: (() => void) | undefined;
 	onAddReminder?: (() => void) | undefined;
@@ -300,6 +302,8 @@ export function DrawingEditor(props: DrawingEditorProps): React.JSX.Element {
 					onAddReminder={fromMenu(props.onAddReminder)}
 					onAddToCollection={fromMenu(props.onAddToCollection)}
 					onAddLabels={fromMenu(props.onAddLabels)}
+					isArchived={readArchiveState(props.doc).archived}
+					onToggleArchived={fromMenu(readOnly ? undefined : props.onToggleArchived)}
 					isSharedWithMe={props.noteId.startsWith('shared-placement:')}
 					onTrash={fromMenu(!readOnly && props.onDelete ? () => void props.onDelete?.(props.noteId) : undefined)}
 				/>

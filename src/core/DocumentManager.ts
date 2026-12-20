@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import { WebsocketProvider } from 'y-websocket';
-import { touchUpdatedAt, setNoteTrashed, readTrashState, setNoteCollection, setNoteLabelIds, readCollectionState, readDrawingLinkState, readLabelState } from './noteModel';
+import { touchUpdatedAt, setNoteArchived, setNoteTrashed, readTrashState, setNoteCollection, setNoteLabelIds, readCollectionState, readDrawingLinkState, readLabelState } from './noteModel';
 import { RICHTEXT_INTERNAL_ORIGIN } from './richText';
 import { NOTE_ORDER_RECONCILE_ORIGIN } from './pendingNoteChanges';
 import { COLLECTIONS_REGISTRY_DOC_ID, createCollection, readCollectionsFromDoc, type CollectionRecord } from '../services/collectionService';
@@ -1228,6 +1228,12 @@ export class DocumentManager {
 		const key = this.normalizeNoteId(noteId);
 		const doc = await this.getDocWithSync(key);
 		setNoteTrashed(doc, false);
+	}
+
+	/** Archive a note, or bring it back. Like trashing, it stays in the order: the views decide who sees it. */
+	public async setNoteArchived(noteId: string, archived: boolean): Promise<void> {
+		const doc = await this.getDocWithSync(this.normalizeNoteId(noteId));
+		setNoteArchived(doc, archived);
 	}
 
 	/**

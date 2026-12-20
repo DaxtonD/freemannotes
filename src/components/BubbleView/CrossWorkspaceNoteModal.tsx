@@ -17,7 +17,9 @@ import * as Y from 'yjs';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import { WebsocketProvider } from 'y-websocket';
 import { NoteEditor } from '../Editors/NoteEditor';
-import { readNoteFromDoc, setNoteTrashed } from '../../core/noteModel';
+import { readArchiveState, readNoteFromDoc, setNoteArchived, setNoteTrashed } from '../../core/noteModel';
+import { canArchiveNote } from '../../core/noteArchive';
+import { useI18n } from '../../core/i18n';
 import { readNoteMetadataState } from '../../services/noteService';
 import { resolveUserNotePinned, setUserNotePinnedOnDoc } from '../../core/notePinPreferences';
 import type { ThemeId } from '../../core/theme';
@@ -79,6 +81,7 @@ export function CrossWorkspaceNoteModal({
 	allowQuickDelete,
 	onClose,
 }: CrossWorkspaceNoteModalProps): React.JSX.Element {
+	const { t } = useI18n();
 	const [doc, setDoc] = React.useState<Y.Doc | null>(null);
 	const [showLoading, setShowLoading] = React.useState(false);
 
@@ -250,6 +253,13 @@ export function CrossWorkspaceNoteModal({
 				// deleted" with nobody named on it.
 				setNoteTrashed(doc, true, undefined, authUserId ?? null);
 				onClose();
+			}}
+			onToggleArchived={readOnly || !canArchiveNote(noteId) ? undefined : () => {
+				// On the doc in hand, for the same reason as onDelete above.
+				const archived = !readArchiveState(doc).archived;
+				setNoteArchived(doc, archived);
+				onShowBriefDialog?.(t(archived ? 'noteMenu.noteArchived' : 'noteMenu.noteUnarchived'));
+				if (archived) onClose();
 			}}
 			onTogglePin={readOnly ? undefined : () => {
 				const isPinned = resolveUserNotePinned({

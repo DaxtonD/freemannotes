@@ -19,6 +19,8 @@ import {
 	faFileExport,
 	faFileLines,
 	faBroom,
+	faBoxArchive,
+	faBoxOpen,
 } from '@fortawesome/free-solid-svg-icons';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import { byPrefixAndName } from '../../core/byPrefixAndName';
@@ -53,6 +55,8 @@ export type NoteCardMoreMenuProps = {
 	onUncheckAll?: (() => void) | undefined;
 	onRemoveCompleted?: (() => void) | undefined;
 	onExportNote?: (() => void) | undefined;
+	isArchived?: boolean;
+	onToggleArchived?: (() => void) | undefined;
 	isTrashView?: boolean;
 	showAddImage?: boolean;
 	showAddDrawing?: boolean;
@@ -475,6 +479,17 @@ export function NoteCardMoreMenu(props: NoteCardMoreMenuProps): React.JSX.Elemen
 				action: () => {
 					props.onClose();
 					props.onExportNote?.();
+				},
+			}]
+			: []),
+		...(props.onToggleArchived && !isTrashView
+			? [{
+				key: 'archive',
+				labelKey: props.isArchived ? 'noteMenu.unarchiveNote' : 'noteMenu.archiveNote',
+				icon: props.isArchived ? faBoxOpen : faBoxArchive,
+				action: () => {
+					props.onClose();
+					props.onToggleArchived?.();
 				},
 			}]
 			: []),
