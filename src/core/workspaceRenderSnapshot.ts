@@ -129,9 +129,42 @@ export type WorkspaceRenderSnapshot = {
 	workspaceId: string;
 	orderedIds: string[];
 	notes: WorkspaceRenderSnapshotNote[];
+	/**
+	 * Archived and trashed notes that aren't in `notes`. Knowing that much is enough to keep them
+	 * off the grid while their documents load, and it costs an id instead of a whole note.
+	 */
+	archivedIds: string[];
+	trashedIds: string[];
 	scrollByView: Partial<Record<ViewMode, number>>;
 	savedAt: string;
 };
+
+/**
+ * localStorage holds about five million characters for the whole app, and a workspace of 1,343 notes
+ * made a snapshot of 3.4 million. Past the limit every write fails without a word, including the
+ * list of notes with edits the server hasn't seen. A million is around 400 notes, a good many
+ * screens more than anybody looks at before the real documents have loaded.
+ */
+const MAX_NOTE_CHARS = 1_000_000;
+
+/** Notes in the order the grid draws them, until the budget runs out. The ones it hides go last. */
+export function fitNotesToBudget(
+	notes: readonly WorkspaceRenderSnapshotNote[],
+	maxChars = MAX_NOTE_CHARS
+): Pick<WorkspaceRenderSnapshot, 'notes' | 'archivedIds' | 'trashedIds'> {
+	const isHidden = (note: WorkspaceRenderSnapshotNote): boolean => note.archived || note.trashed;
+	const kept: WorkspaceRenderSnapshotNote[] = [];
+	const archivedIds: string[] = [];
+	const trashedIds: string[] = [];
+	let chars = 0;
+	for (const note of [...notes.filter((entry) => !isHidden(entry)), ...notes.filter(isHidden)]) {
+		if (chars < maxChars) chars += JSON.stringify(note).length;
+		if (chars < maxChars) kept.push(note);
+		else if (note.trashed) trashedIds.push(note.id);
+		else if (note.archived) archivedIds.push(note.id);
+	}
+	return { notes: kept, archivedIds, trashedIds };
+}
 
 const VERSION = 1;
 const KEY_PREFIX = 'freemannotes.workspaceRenderSnapshot.v1.';
@@ -152,6 +185,8 @@ function asNumber(value: unknown, fallback = 0): number {
 	const next = Number(value);
 	return Number.isFinite(next) ? next : fallback;
 }
+
+const asIds = (value: unknown): string[] => (Array.isArray(value) ? value.map((id) => asString(id)).filter(Boolean) : []);
 
 function sanitizeJsonContent(value: unknown): JSONContent | null {
 	if (!value || typeof value !== 'object') return null;
@@ -261,6 +296,8 @@ export function readWorkspaceRenderSnapshot(workspaceId: string | null | undefin
 				? parsed.orderedIds.map((noteId) => asString(noteId)).filter(Boolean)
 				: [],
 			notes: sanitizeNotes(parsed.notes),
+			archivedIds: asIds(parsed.archivedIds),
+			trashedIds: asIds(parsed.trashedIds),
 			scrollByView: sanitizeScrollByView(parsed.scrollByView),
 			savedAt: asString(parsed.savedAt, new Date(0).toISOString()),
 		};
@@ -273,16 +310,22 @@ export function writeWorkspaceRenderSnapshot(args: {
 	workspaceId: string;
 	orderedIds: readonly string[];
 	notes: readonly WorkspaceRenderSnapshotNote[];
+	/** Already known to be hidden, from an earlier snapshot. */
+	archivedIds?: readonly string[];
+	trashedIds?: readonly string[];
 	scrollByView?: Partial<Record<ViewMode, number>>;
 }): void {
 	if (typeof window === 'undefined' || !args.workspaceId) return;
 	try {
 		const previous = readWorkspaceRenderSnapshot(args.workspaceId);
+		const fitted = fitNotesToBudget(args.notes);
 		const payload: WorkspaceRenderSnapshot = {
 			v: 1,
 			workspaceId: args.workspaceId,
 			orderedIds: args.orderedIds.map((noteId) => asString(noteId)).filter(Boolean),
-			notes: sanitizeNotes(args.notes),
+			notes: sanitizeNotes(fitted.notes),
+			archivedIds: [...new Set([...(args.archivedIds ?? []), ...fitted.archivedIds])],
+			trashedIds: [...new Set([...(args.trashedIds ?? []), ...fitted.trashedIds])],
 			scrollByView: {
 				...(previous?.scrollByView ?? {}),
 				...(args.scrollByView ?? {}),
@@ -304,6 +347,8 @@ export function writeWorkspaceRenderSnapshotScroll(workspaceId: string, viewMode
 			workspaceId,
 			orderedIds: previous.orderedIds,
 			notes: previous.notes,
+			archivedIds: previous.archivedIds,
+			trashedIds: previous.trashedIds,
 			scrollByView: {
 				...previous.scrollByView,
 				[viewMode]: Math.max(0, Math.round(scrollY)),

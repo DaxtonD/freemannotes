@@ -453,7 +453,11 @@ export function initDrawingNoteDoc(doc: Y.Doc, title: string): void {
  * @param doc - The Yjs document to read from.
  * @param id  - The note's external identifier (not stored inside the doc itself).
  */
-export function readNoteFromDoc(doc: Y.Doc, id: string): Note {
+/**
+ * Everything about a note except its body. The grid asks this of every note in the workspace whenever
+ * anything changes, and turning each body into text to then throw it away was most of the cost.
+ */
+export function readNoteFacts(doc: Y.Doc, id: string): Note {
 	const metadata = doc.getMap<any>('metadata');
 	const rawType = String(metadata.get('type') ?? 'text');
 	const type: NoteType = rawType === 'checklist'
@@ -487,7 +491,7 @@ export function readNoteFromDoc(doc: Y.Doc, id: string): Note {
 	const fallbackAccessedAt = Number.isFinite(createdAt) && createdAt > 0 ? new Date(createdAt).toISOString() : new Date(updatedAt || Date.now()).toISOString();
 	const lastAccessedAt = normalizeIsoString(metadata.get('lastAccessedAt')) ?? fallbackAccessedAt;
 
-	const base: Note = {
+	return {
 		id,
 		type,
 		title,
@@ -508,6 +512,11 @@ export function readNoteFromDoc(doc: Y.Doc, id: string): Note {
 		isPinned,
 		lastAccessedAt,
 	};
+}
+
+export function readNoteFromDoc(doc: Y.Doc, id: string): Note {
+	const base = readNoteFacts(doc, id);
+	const { type } = base;
 
 	if (type === 'text') {
 		const content = doc.getText('content').toString();

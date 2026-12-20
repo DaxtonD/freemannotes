@@ -2152,11 +2152,39 @@ bug rather than a performance tradeoff:
 
 - **the registries** — nothing renders without them
 - **a room with unsent local edits** — see the hazard below
-- **a room with no IndexedDB content** — a fresh device has nothing to draw, so there is no card
-  to be lazy about. Self-draining, and it keeps NoteGrid's `pendingNoteWsSync` shimmer gate
-  meaningful. A first login is therefore exactly as slow as before, on purpose.
+- **a room with no IndexedDB content that the bulk route couldn't fill** — see "A Device's First
+  Copy of a Note Comes in Bulk" below. Self-draining, and it keeps NoteGrid's `pendingNoteWsSync`
+  shimmer gate meaningful.
 - **the upgrade boot** — until the room markers have been initialised once, an empty marker set
-  cannot be told apart from "nothing to send"
+  cannot be told apart from "nothing to send". Rooms that started out empty on this device are
+  exempt: nothing can have been left behind in them
+
+### A Device's First Copy of a Note Comes in Bulk
+
+Somebody imported 1,343 Google Keep notes, 1,057 of them archived, and the grid spent seven minutes
+filling in while cards resized and vanished under them. Any new device opening a workspace that size
+did the same. Four things were wrong, and all four are easy to bring back:
+
+- **Every never-seen note opened its own live connection.** Now they queue for
+  `POST /api/notes/states` (`server/noteStates.js`), a hundred to a request, what's on screen first.
+  `firstLoadQueue.ts` decides what to ask for and when; `DocumentManager.mergeBulkLoad` merges the
+  answers. All 1,343 arrive in 0.37 s on a local server. A note the server had nothing for, or every
+  note if the server is too old to know the route, still gets a live connection.
+- **The grid redid the whole workspace for every arrival**, about 70 ms at that size. Documents now
+  reach React in bursts (`useLoadedInBursts`), the manager reports its pending count the same way,
+  `noteSnapshots` reads `readNoteFacts` rather than each note's whole body, and the saved snapshot is
+  built when it's written instead of on every render.
+- **A note nobody knew anything about was drawn as an ordinary one.** The grid now leaves it out until
+  it's known, and grows from the top down (`findHeldNotes.ts`). It stops waiting the moment waiting is
+  pointless: offline, requests failing, or 20 s of silence. Notes an import is still bringing in
+  appear together when it's done.
+- **What we did know was thrown away.** Digest shells were capped at 200 in memory as well as on disk,
+  and the saved snapshot of a big workspace was 3.4 of the 5 million characters localStorage has for
+  the whole app. Shells are capped on disk only, and the snapshot keeps a million characters of what
+  the grid draws first, plus the bare ids of what's archived or trashed.
+
+Not done: `preloadWorkspaceFromServer`, which fetches your *other* workspaces in the background,
+still opens a connection per note.
 
 ### The hazard that made this more than a subtraction
 

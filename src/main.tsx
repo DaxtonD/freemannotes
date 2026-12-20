@@ -4,6 +4,7 @@ import { App } from './App';
 import { loadImage } from './core/avatarProfileImage';
 import { DocumentManager } from './core/DocumentManager';
 import { DocumentManagerProvider } from './core/DocumentManagerContext';
+import { fetchNoteStates } from './core/noteStatesApi';
 import { initPwa } from './core/pwa';
 import { logClientEvent } from './core/debugLogger';
 import { StartupHydrationProvider } from './core/StartupHydrationContext';
@@ -96,6 +97,7 @@ function readCachedAuthUserId(): string | null {
 const manager = new DocumentManager(wsUrl, {
 	enableWebsocketSync: false,
 	initialWorkspaceId: readCachedWorkspaceId(),
+	loadNoteStates: fetchNoteStates,
 });
 
 const rootEl = document.getElementById('root');

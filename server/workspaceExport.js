@@ -179,4 +179,4 @@ async function buildExportNotes({ prisma, persistence, session, docIds, resolveA
 	return notes;
 }
 
-module.exports = { MAX_NOTES_PER_REQUEST, buildExportManifest, buildExportNotes, readRoomState };
+module.exports = { MAX_NOTES_PER_REQUEST, buildExportManifest, buildExportNotes, mergeStates, readRoomState };

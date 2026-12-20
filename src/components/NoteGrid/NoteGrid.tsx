@@ -40,7 +40,7 @@ import {
 	type NoteShareCollaboratorSnapshot,
 	type SharedNotePlacement,
 } from '../../core/noteShareApi';
-import { readDrawingLinkState, readNoteFromDoc, removeCompletedChecklistItems } from '../../core/noteModel';
+import { readDrawingLinkState, readNoteFacts, readNoteFromDoc, removeCompletedChecklistItems } from '../../core/noteModel';
 import type { ThemeId } from '../../core/theme';
 import { useConnectionStatus } from '../../core/useConnectionStatus';
 import { useIsCoarsePointer } from '../../core/useIsCoarsePointer';
@@ -94,6 +94,7 @@ import {
 	writeWorkspaceRenderSnapshot,
 } from '../../core/workspaceRenderSnapshot';
 import { hasRenderableNoteContent } from '../../core/noteRenderable';
+import { useHeldNotes, useLoadedInBursts } from './arrivingNotes';
 import { digestShellCanRender } from '../../core/noteDigestProjection';
 import { readNoteCreatedBy, readNoteTrashedBy, readTrashState } from '../../core/noteModel';
 import {
@@ -1656,6 +1657,9 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 	const [docsById, setDocsById] = React.useState<Record<string, Y.Doc>>({});
 	const docsByIdRef = React.useRef<Record<string, Y.Doc>>({});
 	const pendingDocLoadsRef = React.useRef<Set<string>>(new Set());
+	const addLoadedDoc = useLoadedInBursts<Y.Doc>((loaded) => {
+		setDocsById((previous) => ([...loaded].every(([id, doc]) => previous[id] === doc) ? previous : { ...previous, ...Object.fromEntries(loaded) }));
+	});
 	const versionRef = React.useRef(0);
 	const [metadataVersion, setMetadataVersion] = React.useState(0);
 	// Held in a ref on purpose: the metadata observer effect above re-subscribes EVERY loaded
@@ -1780,6 +1784,11 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		() => new Map((workspaceRenderSnapshot?.notes ?? []).map((note) => [note.id, note] as const)),
 		[workspaceRenderSnapshot]
 	);
+	// Notes this device last saw in the archive or the trash, when that's all it kept about them.
+	const hiddenSince = React.useMemo(() => ({
+		archived: new Set(workspaceRenderSnapshot?.archivedIds ?? []),
+		trashed: new Set(workspaceRenderSnapshot?.trashedIds ?? []),
+	}), [workspaceRenderSnapshot]);
 	// Card shells the SERVER described, for notes this device has never downloaded.
 	//
 	// Without these, an ordered note with no live doc and no render snapshot renders as a skeleton
@@ -2648,7 +2657,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				// the trash, so the first screen opened full of them and then lost them one at a
 				// time as each document landed, the whole grid closing up under each one.
 				const snapshotNote = workspaceRenderSnapshotNoteById.get(id) ?? digestShellById.get(id);
-				if (!snapshotNote) return createFallbackNoteSnapshot(id);
+				if (!snapshotNote) return { ...createFallbackNoteSnapshot(id), archived: hiddenSince.archived.has(id), trashed: hiddenSince.trashed.has(id) };
 				const placement = sharedPlacementByAlias.get(id) ?? null;
 				const docId = placement?.roomId || snapshotNote.docId || resolveMediaDocId(id);
 				// Warm boot renders snapshot shells before live Yjs docs; pin tier must come
@@ -2663,7 +2672,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 					}),
 				};
 			}
-			const note = readNoteFromDoc(doc, id);
+			const note = readNoteFacts(doc, id);
 			const placement = sharedPlacementByAlias.get(id) ?? null;
 			const snapshotNoteForFallback = workspaceRenderSnapshotNoteById.get(id);
 			const docId = placement?.roomId || snapshotNoteForFallback?.docId || resolveMediaDocId(id);
@@ -2707,8 +2716,31 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				archived: note.archived,
 			};
 		});
-	}, [digestShellById, docsById, manager, metadataVersion, orderedIds, pinPrefsSnapshot, props.authUserId, props.noteReminderByDocId, resolveMediaDocId, sharedPlacementByAlias, workspaceRenderSnapshotNoteById]);
+	}, [digestShellById, docsById, hiddenSince, manager, metadataVersion, orderedIds, pinPrefsSnapshot, props.authUserId, props.noteReminderByDocId, resolveMediaDocId, sharedPlacementByAlias, workspaceRenderSnapshotNoteById]);
 	const noteSnapshotById = React.useMemo(() => new Map(noteSnapshots.map((note) => [note.id, note] as const)), [noteSnapshots]);
+
+	// Notes still on their way, which aren't drawn until we know what they are. See findHeldNotes.ts.
+	const isNoteKnown = React.useCallback((id: string): boolean => {
+		void metadataVersion;
+		const liveDoc = docsById[id] ?? manager.peekDoc(id) ?? null;
+		if (liveDoc && hasRenderableNoteContent(liveDoc)) return true;
+		return workspaceRenderSnapshotNoteById.has(id) || digestShellById.has(id) || hiddenSince.archived.has(id) || hiddenSince.trashed.has(id);
+	}, [digestShellById, docsById, hiddenSince, manager, metadataVersion, workspaceRenderSnapshotNoteById]);
+	const isNoteArriving = React.useCallback(
+		(id: string): boolean => manager.isNoteArriving(id),
+		// These change whenever its answer might.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[connection.bulkLoadRunning, connection.pendingNoteWsSync, docsById, manager]
+	);
+	const wasNoteHereBefore = React.useCallback((id: string): boolean => workspaceRenderSnapshotNoteById.has(id), [workspaceRenderSnapshotNoteById]);
+	const heldNoteIds = useHeldNotes({
+		workspaceId: props.activeWorkspaceId,
+		orderedIds,
+		isKnown: isNoteKnown,
+		wasHereBefore: wasNoteHereBefore,
+		isArriving: isNoteArriving,
+		topDown: props.sortMode === 'manual' && props.sortGrouping === 'none',
+	});
 	// ── "We do not know what notes exist yet" ────────────────────────────────
 	//
 	// Distinct from "this workspace is empty", and conflating the two is a real bug rather than a
@@ -2724,14 +2756,19 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		orderedIds.length === 0
 		&& !connection.registryWsSynced
 		&& connection.state !== 'offline'
+	) || (
+		// Nothing to show yet, and notes are on their way.
+		heldNoteIds.size > 0 && heldNoteIds.size === orderedIds.length
 	);
 	const unresolvedOrderedIds = React.useMemo(
 		() => orderedIds.filter((id) => {
 			const liveDoc = docsById[id] ?? manager.peekDoc(id) ?? null;
 			if (liveDoc && hasRenderableNoteContent(liveDoc)) return false;
-			return !snapshotDocById.has(id);
+			return !snapshotDocById.has(id) && !hiddenSince.archived.has(id) && !hiddenSince.trashed.has(id);
 		}),
-		[docsById, manager, orderedIds, snapshotDocById]
+		// metadataVersion: a note's content can arrive in a document that's already in docsById.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[docsById, hiddenSince, manager, metadataVersion, orderedIds, snapshotDocById]
 	);
 
 	/**
@@ -2756,7 +2793,8 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			const liveDoc = docsById[id] ?? manager.peekDoc(id) ?? null;
 			return liveDoc && hasRenderableNoteContent(liveDoc) ? total + 1 : total;
 		}, 0),
-		[docsById, manager, orderedIds]
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[docsById, manager, metadataVersion, orderedIds]
 	);
 
 	// The stall watchdog (see SHIMMER_STALL_TIMEOUT_MS): every sign of progress starts the count
@@ -2817,9 +2855,12 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			prioritizePinned,
 		}).map((note) => note.id);
 		const unresolvedIds = !allDocsLoaded
-			? orderedIds.filter((id) => !(docsById[id] ?? manager.peekDoc(id)))
+			// Only notes nothing is known about. The filters above have already decided on the rest, and
+			// adding those back is how archived notes ended up on the grid.
+			? orderedIds.filter((id) => !(docsById[id] ?? manager.peekDoc(id)) && !isNoteKnown(id))
 			: [];
 		let mergedIds = unresolvedIds.length > 0 ? uniqueIds([...ids, ...unresolvedIds]) : ids;
+		if (heldNoteIds.size > 0) mergedIds = mergedIds.filter((id) => !heldNoteIds.has(id));
 		// getVisibleNotes has no concept of "Shared With Me" folders — that filtering
 		// happens one level up, in App.tsx's visibleSharedPlacements, which is what
 		// props.sharedNotes (and therefore sharedNoteIdSet) actually is. The underlying
@@ -2854,7 +2895,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		// ^ Suppress the draft note ID from the visible list so it never renders as
 		//   an empty card while the user is composing it in the editor overlay.
 		return mergedIds;
-	}, [allDocsLoaded, docsById, manager, noteSnapshots, orderedIds, props.activeCollectionId, props.activeLabelIds, props.heldRemovedNoteIds, props.hiddenNoteId, props.reminderFilter, props.sharedPlacementsHydrated, props.showArchived, props.showTrashed, props.sortDirection, props.sortMode, sharedNoteIdSet]);
+	}, [allDocsLoaded, docsById, heldNoteIds, isNoteKnown, manager, noteSnapshots, orderedIds, props.activeCollectionId, props.activeLabelIds, props.heldRemovedNoteIds, props.hiddenNoteId, props.reminderFilter, props.sharedPlacementsHydrated, props.showArchived, props.showTrashed, props.sortDirection, props.sortMode, sharedNoteIdSet]);
 
 	const baseVisibleIds = React.useMemo<string[]>(
 		() => buildFilteredVisibleIds(shouldPrioritizePinnedForDisplay, true),
@@ -2873,7 +2914,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		return baseVisibleIds
 			.map((noteId) => {
 				const placement = sharedPlacementByAlias.get(noteId) ?? null;
-				// Same fallback as snapshotNotesForPersistence/renderGridCard below: on a
+				// Same fallback as buildNotesForPersistence/renderGridCard below: on a
 				// fresh mount sharedPlacementByAlias is still empty (props.sharedNotes only
 				// populates after refreshNoteShareState's IDB read resolves), so a shared
 				// note's docId would otherwise come back '' on this very first render and
@@ -2926,12 +2967,13 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			const cached = await Promise.all(
 				visibleNoteEntriesForCollaboratorSync.map(async (entry) => ({
 					noteId: entry.noteId,
+					docId: entry.docId,
 					snapshot: await readCachedNoteShareCollaborators(props.authUserId || '', entry.docId),
 				}))
 			);
 			applySummaries(cached.map((entry) => ({
 				noteId: entry.noteId,
-				summary: snapshotToCollaboratorSummary(visibleNoteEntriesForCollaboratorSync.find((row) => row.noteId === entry.noteId)?.docId ?? '', entry.snapshot),
+				summary: snapshotToCollaboratorSummary(entry.docId, entry.snapshot),
 			})));
 
 			if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -3242,7 +3284,9 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		writeNoteOrderSnapshot(props.activeWorkspaceId, ids);
 	}, [noteOrder, storeVersion, props.activeWorkspaceId]);
 	const workspaceRenderSnapshotWriteTimerRef = React.useRef<number>(0);
-	const snapshotNotesForPersistence = React.useMemo(() => {
+	// Built when it's written, not whenever something changes: reading every note in a big workspace takes
+	// tens of milliseconds, and the write below waits for things to go quiet.
+	const buildNotesForPersistence = React.useCallback((): WorkspaceRenderSnapshotNote[] => {
 		return orderedIds
 			.map((id) => {
 				const liveDoc = docsById[id] ?? manager.peekDoc(id) ?? null;
@@ -3334,7 +3378,10 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			writeWorkspaceRenderSnapshot({
 				workspaceId: props.activeWorkspaceId || '',
 				orderedIds,
-				notes: snapshotNotesForPersistence,
+				notes: buildNotesForPersistence(),
+				// Documents that haven't loaded yet can't say where they belong, so keep what we had.
+				archivedIds: orderedIds.filter((id) => hiddenSince.archived.has(id) && !manager.peekDoc(id)?.getMap('metadata').has('archived')),
+				trashedIds: orderedIds.filter((id) => hiddenSince.trashed.has(id) && !manager.peekDoc(id)?.getMap('metadata').has('trashed')),
 			});
 		}, 180);
 		return () => {
@@ -3343,7 +3390,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				workspaceRenderSnapshotWriteTimerRef.current = 0;
 			}
 		};
-	}, [orderedIds, props.activeWorkspaceId, snapshotNotesForPersistence]);
+	}, [buildNotesForPersistence, hiddenSince, manager, orderedIds, props.activeWorkspaceId]);
 
 	React.useEffect(() => {
 		if (!notesList || !noteOrder) return;
@@ -3401,9 +3448,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				// the rooms DocumentManager connects regardless — anything with unsent local
 				// edits, anything with no local content at all, and the registries.
 				.getDocWithSync(id, { connect: false })
-				.then((doc) => {
-					setDocsById((previous) => (previous[id] === doc ? previous : { ...previous, [id]: doc }));
-				})
+				.then((doc) => addLoadedDoc(id, doc))
 				.catch((error) => {
 					console.error('[CRDT] Failed to load note doc:', id, error);
 				})
@@ -3411,7 +3456,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 					pendingDocLoadsRef.current.delete(id);
 				});
 		}
-	}, [manager, noteOrder, orderedIds, props.withheldNoteIds, sharedAliasSignature, sharedNoteIdSet]);
+	}, [addLoadedDoc, manager, noteOrder, orderedIds, props.withheldNoteIds, sharedAliasSignature, sharedNoteIdSet]);
 
 	/**
 	 * Tell App who made each held note, as soon as the note itself can say.
@@ -4127,6 +4172,8 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		// Only check the first viewportCapacity cards.
 		const viewportIds = viewportGateIds;
 		if (viewportIds.length === 0) { setViewportLayoutSettled(false); return; }
+		// Notes are still arriving and there's room on the screen for them.
+		if (heldNoteIds.size > 0 && viewportIds.length < viewportCapacity) { setViewportLayoutSettled(false); return; }
 		const viewportDrawable = !viewportDrawableSignature.includes('-');
 		if (!viewportDrawable) { setViewportLayoutSettled(false); return; }
 		// All viewport card heights must be measured.
@@ -4165,7 +4212,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [connection.registryWsSynced, connection.state, isGridVisible, noteOrder, orderedIds.length, orderSettled,
 		props.preferencesReady, props.viewMode, readViewportHeightSignature, shimmerStalled, viewportBannerAssetsReady,
-		viewportDrawableSignature, viewportGateIds, viewportHeightSignature, wsSyncJustFired]);
+		heldNoteIds.size > 0, viewportCapacity, viewportDrawableSignature, viewportGateIds, viewportHeightSignature, wsSyncJustFired]);
 
 	React.useEffect(() => {
 		if (!allDocsLoaded) {

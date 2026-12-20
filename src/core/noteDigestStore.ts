@@ -46,6 +46,13 @@ const VERSION = 1;
  */
 const MAX_SHELLS_PER_WORKSPACE = 200;
 
+/**
+ * Every shell this session has been told about. The cap above is about storage, and it used to apply
+ * here too: in a workspace of 1,343 notes the other 1,143 had no shell, so the grid knew nothing
+ * about them, not even that most were archived.
+ */
+const shellsInMemory = new Map<string, WorkspaceRenderSnapshotNote[]>();
+
 type NoteDigestShellStore = {
 	v: number;
 	workspaceId: string;
@@ -105,6 +112,8 @@ export function readNoteDigestShells(
 	workspaceId: string | null | undefined
 ): WorkspaceRenderSnapshotNote[] {
 	if (typeof window === 'undefined' || !workspaceId) return [];
+	const known = shellsInMemory.get(workspaceId);
+	if (known) return known;
 	try {
 		const raw = window.localStorage.getItem(storeKey(workspaceId));
 		if (!raw) return [];
@@ -132,6 +141,7 @@ export function writeNoteDigestShells(
 	shells: readonly WorkspaceRenderSnapshotNote[]
 ): void {
 	if (typeof window === 'undefined' || !workspaceId) return;
+	shellsInMemory.set(workspaceId, [...shells]);
 	try {
 		const payload: NoteDigestShellStore = {
 			v: VERSION,
@@ -142,7 +152,6 @@ export function writeNoteDigestShells(
 		window.localStorage.setItem(storeKey(workspaceId), JSON.stringify(payload));
 	} catch {
 		// Best effort only - a full quota costs a re-fetch, not correctness.
-		return;
 	}
 	notifyShellListeners();
 }
@@ -166,6 +175,7 @@ export function mergeNoteDigestEntries(
 
 export function clearNoteDigestShells(workspaceId: string): void {
 	if (typeof window === 'undefined' || !workspaceId) return;
+	shellsInMemory.delete(workspaceId);
 	try {
 		window.localStorage.removeItem(storeKey(workspaceId));
 	} catch {
@@ -174,9 +184,15 @@ export function clearNoteDigestShells(workspaceId: string): void {
 	notifyShellListeners();
 }
 
+/** Test seam: what a reload does. The shells on disk are all that's left. */
+export function forgetNoteDigestShellsInMemory(): void {
+	shellsInMemory.clear();
+}
+
 /** Must run on logout - the next user on this device must not see the last one's note titles. */
 export function clearAllNoteDigestShells(): void {
 	if (typeof window === 'undefined') return;
+	shellsInMemory.clear();
 	try {
 		const doomed: string[] = [];
 		for (let index = 0; index < window.localStorage.length; index++) {

@@ -48,6 +48,7 @@ const {
 const {
 	clearAllNoteDigestShells,
 	clearNoteDigestShells,
+	forgetNoteDigestShellsInMemory,
 	mergeNoteDigestEntries,
 	readNoteDigestShellById,
 	readNoteDigestShells,
@@ -294,7 +295,7 @@ describe('merging a digest page into the shell store', () => {
 });
 
 describe('the shell store', () => {
-	beforeEach(() => { store.clear(); });
+	beforeEach(() => { store.clear(); forgetNoteDigestShellsInMemory(); });
 
 	it('round-trips what it was given', () => {
 		const result = mergeNoteDigestEntries('ws-1', [digestEntry(), digestEntry({ id: 'note-2' })]);
@@ -349,11 +350,13 @@ describe('the shell store', () => {
 		assert.deepEqual(readNoteDigestShells('ws-1').map((shell) => shell.id), ['good']);
 	});
 
-	it('caps the store, keeping the most recently updated notes', () => {
+	it('knows every note this session, and saves only the most recently updated', () => {
 		// Those are the cards a person is most likely to see before their documents load.
 		const many = [];
 		for (let i = 0; i < 250; i++) many.push(digestEntry({ id: 'note-' + i, updatedAt: i }));
 		mergeNoteDigestEntries('ws-1', many);
+		assert.equal(readNoteDigestShells('ws-1').length, 250, 'a big workspace has no strangers in it');
+		forgetNoteDigestShellsInMemory();
 		const shells = readNoteDigestShells('ws-1');
 		assert.equal(shells.length, 200, 'capped');
 		const ids = new Set(shells.map((shell) => shell.id));

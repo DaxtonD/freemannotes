@@ -17,6 +17,7 @@ import {
 import { EMPTY_MOVE_NOTE_METADATA_MAPPING, type MoveNoteMetadataIdPair, type MoveNoteMetadataMapping } from './noteMoveMetadata';
 import { clearWorkspaceOfflineEdit, markWorkspaceOfflineEdit } from './workspaceOfflineEditMarkers';
 import { compareConnectionRank, computeConnectionPool } from './roomConnectionPool';
+import { FirstLoadQueue, type FirstLoadAnswer, type FirstLoadDeps } from './firstLoadQueue';
 import {
 	clearRoomOfflineEdit,
 	hasRoomOfflineEdit,
@@ -98,6 +99,9 @@ export type ConnectionSnapshot = {
 	// for each room is what delivers real content. NoteGrid gates the shimmer
 	// on this reaching zero so it never shows empty Untitled cards.
 	pendingNoteWsSync: number;
+	// True while notes this device has never had can be fetched in bulk: signed in, online, and the
+	// last request worked. While it's false nothing should wait for them (see isNoteArriving).
+	bulkLoadRunning: boolean;
 };
 
 export type DocumentManagerOptions = {
@@ -127,6 +131,12 @@ export type DocumentManagerOptions = {
 	 * gets torn down when setActiveWorkspaceId runs in a parent effect.
 	 */
 	initialWorkspaceId?: string | null;
+	/**
+	 * Fetches many notes in one request, for a device that has never had them. Passed in rather than
+	 * imported because this class makes no network calls of its own, only live connections. Without
+	 * it every such note gets a live connection, the way it was before.
+	 */
+	loadNoteStates?: FirstLoadDeps['load'];
 };
 
 export class DocumentManager {
@@ -218,6 +228,16 @@ export class DocumentManager {
 	// reads pendingNoteWsSync (= this.noIdbContentRooms.size) to hold the shimmer
 	// until all note content has arrived, preventing empty-card flashes.
 	private readonly noIdbContentRooms = new Set<string>();
+	/** Fetches those rooms in bulk instead of opening a live connection for each. See firstLoadQueue.ts. */
+	private readonly firstLoad: FirstLoadQueue | null;
+	private readonly bulkLoadOrigin = Symbol('DocumentManagerBulkLoad');
+	/**
+	 * Rooms that had nothing on this device when first opened this session. An edit can't have been
+	 * left behind in one of those, so the upgrade boot in shouldRoomConnect doesn't concern them.
+	 * Every note on a brand new device is one, and a connection each is what we're avoiding.
+	 */
+	private readonly startedEmptyRooms = new Set<string>();
+	private statusTimer: ReturnType<typeof setTimeout> | null = null;
 	/**
 	 * Rooms we have already pushed a repair diff for on the CURRENT connection.
 	 *
@@ -330,6 +350,7 @@ export class DocumentManager {
 		registryReady: false,
 		registryWsSynced: false,
 		pendingNoteWsSync: 0,
+		bulkLoadRunning: false,
 	};
 	// Cleanup function for the global visibility lifecycle listeners that
 	// trigger reconnect-on-foreground behavior. Stored so the manager can be
@@ -341,6 +362,14 @@ export class DocumentManager {
 		// Normalize trailing slashes to avoid duplicate room URLs.
 		this.websocketUrl = String(websocketUrl || 'ws://localhost:1234').replace(/\/+$/, '');
 		this.websocketEnabled = options?.enableWebsocketSync ?? true;
+		this.firstLoad = options?.loadNoteStates ? new FirstLoadQueue({
+			load: options.loadNoteStates,
+			compare: (left, right) => this.compareConnectionRank(left, right),
+			onAnswers: (answers) => this.mergeBulkLoad(answers),
+			onRefused: () => this.reconcileRoomConnections(),
+			onChange: () => this.emitConnectionStatus(),
+		}) : null;
+		this.firstLoad?.setEnabled(this.websocketEnabled && this.browserOnline);
 
 		initIndexedDbDebugLogging();
 
@@ -379,12 +408,14 @@ export class DocumentManager {
 				this.onlineReconnectTimer = window.setTimeout(() => {
 					this.onlineReconnectTimer = null;
 					if (!this.browserOnline || !this.websocketEnabled) return;
+					this.firstLoad?.setEnabled(true);
 					this.reconnectAllProviders('online-event');
 				}, 1500);
 			};
 			const onOffline = (): void => {
 				clearOnlineReconnectTimer();
 				this.browserOnline = false;
+				this.firstLoad?.setEnabled(false);
 				disconnectProvidersForOffline();
 				this.updateConnectionState();
 				this.emitConnectionStatus();
@@ -424,6 +455,11 @@ export class DocumentManager {
 
 			this.lifecycleCleanup = () => {
 				clearOnlineReconnectTimer();
+				this.firstLoad?.setEnabled(false);
+				if (this.statusTimer !== null) {
+					clearTimeout(this.statusTimer);
+					this.statusTimer = null;
+				}
 				if (this.watchdogTimer !== null) {
 					clearInterval(this.watchdogTimer);
 					this.watchdogTimer = null;
@@ -533,6 +569,7 @@ export class DocumentManager {
 			this.pendingSyncQueuedAt.clear();
 			this.wsEverSynced.clear();
 			this.noIdbContentRooms.clear();
+			this.firstLoad?.clear();
 			this.updatedAtDocs.clear();
 			this.localEditTrackedRooms.clear();
 			// The viewport belonged to the workspace we just left.
@@ -597,6 +634,7 @@ export class DocumentManager {
 			providers: this.websocketProviders.size,
 			workspace: (this.activeWorkspaceId ?? 'none').slice(0, 8),
 		});
+		this.firstLoad?.setEnabled(next && this.browserOnline);
 		if (!next && typeof window !== 'undefined' && this.onlineReconnectTimer !== null) {
 			window.clearTimeout(this.onlineReconnectTimer);
 			this.onlineReconnectTimer = null;
@@ -733,6 +771,27 @@ export class DocumentManager {
 	public peekDoc(noteId: string): Y.Doc | null {
 		const raw = this.normalizeNoteId(noteId);
 		return this.docs.get(this.roomNameFor(raw)) ?? null;
+	}
+
+	/**
+	 * Is this note's first copy still on its way, by a route that's working?
+	 *
+	 * True from the moment a note is listed until it has been read from this device or fetched in
+	 * bulk. The grid leaves such a note out instead of guessing what it looks like, so this has to
+	 * turn false as soon as waiting stops making sense: offline, requests failing, or a note that had
+	 * to be handed to a live connection. A shared note nobody has told us the room of isn't on its way
+	 * either.
+	 */
+	public isNoteArriving(noteId: string): boolean {
+		if (!this.firstLoad) return false;
+		// Before sign-in has finished nothing has been tried yet, so it's still on its way.
+		const notStartedYet = this.websocketFirstEnabledAt === null && this.browserOnline;
+		if (!this.firstLoad.running && !notStartedYet) return false;
+		const raw = this.normalizeNoteId(noteId);
+		if (raw.startsWith('shared-placement:') && !this.externalRoomAliases.has(raw)) return false;
+		const roomName = this.roomNameFor(raw);
+		if (this.firstLoad.has(roomName)) return true;
+		return !this.docs.has(roomName) || (this.providers.get(roomName) as { synced?: boolean } | undefined)?.synced !== true;
 	}
 
 	public resolveRoomName(noteId: string): string {
@@ -949,13 +1008,16 @@ export class DocumentManager {
 			recordSyncDiagRequested(roomName, hasIdbContent);
 			if (!hasIdbContent) {
 				this.noIdbContentRooms.add(roomName);
-				this.emitConnectionStatus();
+				this.startedEmptyRooms.add(roomName);
+				// Somebody opening this one note shouldn't wait behind a hundred others: it gets its
+				// live connection. Everybody else's copy comes in bulk.
+				if (options?.connect === false) this.firstLoad?.add(roomName);
+				this.queueConnectionStatus();
 			}
 		}
 		// Note the ordering: the no-IDB-content bookkeeping above runs first, so a room that
 		// has nothing locally is already in noIdbContentRooms by the time shouldRoomConnect
-		// is asked about it. A fresh device therefore still connects everything, which is
-		// both what it needs and what NoteGrid's shimmer gate counts on.
+		// is asked about it.
 		const wantsConnection = this.shouldRoomConnect(roomName);
 		recordSyncDiagConnectionIntent(roomName, wantsConnection);
 		if (wantsConnection) this.ensureWebsocketProvider(roomName, doc);
@@ -1476,6 +1538,9 @@ export class DocumentManager {
 		this.updatedAtDocs.delete(roomName);
 		this.localEditTrackedRooms.delete(roomName);
 		this.roomInterest.delete(roomName);
+		this.noIdbContentRooms.delete(roomName);
+		this.startedEmptyRooms.delete(roomName);
+		this.firstLoad?.remove(roomName);
 
 		this.wsCleanup.get(roomName)?.();
 		this.docCleanup.get(roomName)?.();
@@ -1511,6 +1576,8 @@ export class DocumentManager {
 		this.pendingSyncQueuedAt.clear();
 		this.wsEverSynced.clear();
 		this.noIdbContentRooms.clear();
+		this.startedEmptyRooms.clear();
+		this.firstLoad?.clear();
 		this.updatedAtDocs.clear();
 		this.localEditTrackedRooms.clear();
 		this.roomInterest.clear();
@@ -1988,9 +2055,10 @@ export class DocumentManager {
 	 *   - **A room with unsent local edits.** You edited it offline and nothing has pushed it
 	 *     yet. Leave this out and the edit sits in IndexedDB forever while the person you
 	 *     share it with sees nothing — no error, no badge, nothing wrong on screen.
-	 *   - **A room with no local content at all.** A first login on a new device has nothing
-	 *     to draw; there is no card to be lazy about. This set drains itself as each room
-	 *     syncs, so it costs a fresh device one slow boot and every later boot nothing.
+	 *   - **A room with no local content at all**, unless it's being fetched in bulk. A
+	 *     connection each is how 1,343 imported notes took seven minutes, so the bulk route
+	 *     (firstLoadQueue.ts) has first go. One the server had nothing for, or everything if the
+	 *     server can't do it, still connects. This set drains itself either way.
 	 *   - **The upgrade boot.** Until the room markers have been initialised once, an empty
 	 *     marker set is indistinguishable from "nothing to send", and an edit made offline
 	 *     BEFORE this shipped would be stranded behind a socket that now never opens. So the
@@ -1999,10 +2067,33 @@ export class DocumentManager {
 	 */
 	private shouldRoomConnect(roomName: string): boolean {
 		if (this.isRegistryRoom(roomName)) return true;
-		if (this.noIdbContentRooms.has(roomName)) return true;
 		if (hasRoomOfflineEdit(roomName)) return true;
-		if (!isRoomOfflineEditTrackingInitialised()) return true;
+		if (this.noIdbContentRooms.has(roomName) && !this.firstLoad?.has(roomName)) return true;
+		if (!isRoomOfflineEditTrackingInitialised() && !this.startedEmptyRooms.has(roomName)) return true;
 		return this.pooledRooms.has(roomName);
+	}
+
+	/**
+	 * Notes that came back in bulk. The same update a live connection would have sent, merged the same
+	 * way, so it doesn't matter if one of those got there first or somebody has typed in the meantime.
+	 * IndexedDB saves it like any other change.
+	 *
+	 * A note the server had nothing for (made on another device seconds ago, say) stays in
+	 * noIdbContentRooms, and since the queue has let go of it, it gets a live connection.
+	 */
+	private mergeBulkLoad(answers: readonly FirstLoadAnswer[]): void {
+		for (const { roomName, state } of answers) {
+			const doc = this.docs.get(roomName);
+			if (!doc) continue;
+			try {
+				if (state) Y.applyUpdate(doc, state, this.bulkLoadOrigin);
+			} catch (err) {
+				console.warn(`[yjs] bulk copy unreadable, leaving it to the live connection: ${roomName}`, err);
+			}
+			if (this.hasPersistedNoteContent(doc)) this.noIdbContentRooms.delete(roomName);
+		}
+		this.reconcileRoomConnections();
+		this.emitConnectionStatus();
 	}
 
 	private ensureWebsocketProvider(roomName: string, doc: Y.Doc): void {
@@ -2400,7 +2491,7 @@ export class DocumentManager {
 		if (elapsed < DocumentManager.LEGACY_FLUSH_CEILING_MS) {
 			// Fast path: if everything has actually synced there is nothing left to wait for.
 			for (const roomName of this.docs.keys()) {
-				if (!this.wsEverSynced.has(roomName)) return;
+				if (!this.wsEverSynced.has(roomName) && !this.startedEmptyRooms.has(roomName)) return;
 			}
 		}
 		markRoomOfflineEditTrackingInitialised();
@@ -2530,6 +2621,7 @@ export class DocumentManager {
 		if (now - this.lastReconnectAt < 250) return;
 		this.lastReconnectAt = now;
 
+		this.firstLoad?.retryNow();
 		const providers = Array.from(this.websocketProviders.values());
 		if (providers.length === 0) return;
 		recordSyncDiagLifecycle(`reconnect-all reason=${reason} providers=${providers.length}`);
@@ -2606,6 +2698,18 @@ export class DocumentManager {
 		}
 	}
 
+	/**
+	 * For news that comes in bursts. A big workspace finds it's missing its notes one at a time, and
+	 * telling the grid about each redrew the whole thing 1,343 times to say one thing.
+	 */
+	private queueConnectionStatus(): void {
+		if (this.statusTimer !== null) return;
+		this.statusTimer = setTimeout(() => {
+			this.statusTimer = null;
+			this.emitConnectionStatus();
+		}, 100);
+	}
+
 	private emitConnectionStatus(): void {
 		// Derive and sort snapshot IDs for stable identity semantics.
 		// Stable ordering prevents unnecessary React external-store emissions and keeps
@@ -2616,6 +2720,7 @@ export class DocumentManager {
 			.sort();
 		const nextHasPendingSync = nextPendingSyncNoteIds.length > 0;
 		const nextPendingNoteWsSync = this.noIdbContentRooms.size;
+		const nextBulkLoadRunning = this.firstLoad?.running ?? false;
 		const pendingUnchanged =
 			this.connectionSnapshot.pendingSyncNoteIds.length === nextPendingSyncNoteIds.length &&
 			this.connectionSnapshot.pendingSyncNoteIds.every((id, index) => id === nextPendingSyncNoteIds[index]);
@@ -2625,6 +2730,7 @@ export class DocumentManager {
 			this.connectionSnapshot.registryReady === this.registryHydrated &&
 			this.connectionSnapshot.registryWsSynced === this.registryWsSynced &&
 			this.connectionSnapshot.pendingNoteWsSync === nextPendingNoteWsSync &&
+			this.connectionSnapshot.bulkLoadRunning === nextBulkLoadRunning &&
 			pendingUnchanged
 		) {
 			return;
@@ -2637,6 +2743,7 @@ export class DocumentManager {
 			registryReady: this.registryHydrated,
 			registryWsSynced: this.registryWsSynced,
 			pendingNoteWsSync: nextPendingNoteWsSync,
+			bulkLoadRunning: nextBulkLoadRunning,
 		};
 
 		for (const listener of this.connectionSubscribers) {

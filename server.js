@@ -414,6 +414,8 @@ let activityRouter = null;
 
 /** @type {ReturnType<import('./server/importRouter').createImportRouter> | null} */
 let importRouter = null;
+/** @type {ReturnType<import('./server/noteStates').createNoteStatesRouter> | null} */
+let noteStatesRouter = null;
 
 /** @type {ReturnType<import('./server/supporterRouter').createSupporterRouter> | null} */
 let supporterRouter = null;
@@ -820,6 +822,15 @@ if (DATABASE_URL.length > 0) {
 		}
 
 		try {
+			const { createNoteStatesRouter } = require('./server/noteStates');
+			noteStatesRouter = createNoteStatesRouter(prisma, persistAdapter);
+			console.info('[server] Note states API router initialized');
+		} catch (err) {
+			console.error('[server] Failed to initialize Note states router:', err.message);
+			noteStatesRouter = null;
+		}
+
+		try {
 			const { createSupporterRouter } = require('./server/supporterRouter');
 			supporterRouter = createSupporterRouter({ prisma });
 			console.info('[server] Supporter API router initialized');
@@ -1129,6 +1140,11 @@ const server = http.createServer((req, res) => {
 
 		// ── Import / Export router ───────────────────────────────────────
 		if (importRouter && importRouter(req, res)) {
+			return;
+		}
+
+		// ── Notes in bulk, for a device that hasn't got them yet ─────────
+		if (noteStatesRouter && noteStatesRouter(req, res)) {
 			return;
 		}
 

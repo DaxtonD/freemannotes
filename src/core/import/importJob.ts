@@ -10,6 +10,8 @@ export type ImportJob = {
 	total: number;
 	progress: ImportProgress;
 	result: ImportResult | null;
+	/** The notes it's bringing in, so the grid can show them all at once instead of a batch at a time. */
+	noteIds: ReadonlySet<string>;
 };
 
 let job: ImportJob | null = null;
@@ -36,11 +38,11 @@ export function dismissImportJob(): void {
 export async function startImport(options: Omit<ImportOptions, 'onProgress' | 'signal'>): Promise<ImportResult | null> {
 	if (job?.state === 'running' || job?.state === 'undoing') return null;
 	const total = options.parsed.notes.length;
-	const running: ImportJob = { state: 'running', total, progress: { done: 0, total }, result: null };
+	const running: ImportJob = { state: 'running', total, progress: { done: 0, total }, result: null, noteIds: new Set(options.parsed.notes.map((note) => note.noteId)) };
 	setJob(running);
 	try {
 		const result = await runImport({ ...options, onProgress: (progress) => setJob({ ...running, progress }) }, importServices);
-		setJob({ state: 'done', total, progress: { done: total, total }, result });
+		setJob({ ...running, state: 'done', progress: { done: total, total }, result });
 		return result;
 	} catch (error) {
 		console.error('[import] stopped part way', error);
