@@ -14,20 +14,16 @@ It started out as a simple Google Keep clone. Then exploded to include all the f
 
 ## Why "Freeman"?
 
-Two reasons:
-
-* **Free** — Apps should be free, simple, fast, and yours
-* **Freeman** — Because sometimes the right answer is:
-  *"fine… I’ll solve it myself."*
+Many reasons. 1. I devoted a decent amount my life to the Freeman on the Land movement. It was an interesting endeavor which filled me with knowledge. I'm not passionate about it anymore but it had a memorable impact on my life. 2. Who doesn't like Half Life? 3. A good notes app should be free and allow you to take notes freely.
 
 ---
 
 ## What This Is
 
-Freeman Notes is a self-hosted, offline-first notes app that stays out of your way.
+Freeman Notes is a self-hosted, offline-first notes app.
 
-You open it. You write. It works.
-Simple when you want it to be, but a TON of capability underneath.
+I designed it to make note taking easy. No hoops to jump through...Just open the app and take a note.
+It's simple where you need it to be simple, but has a ton of features if you want to use them.
 
 Built with:
 
@@ -37,17 +33,15 @@ Built with:
 * Gotenberg for document conversion
 * Docker / Unraid-friendly setup
 
-And a lot of persistence.
-
 ---
 
 ## What It Does (So Far)
 
-* Fast, no-friction note creation
-* Rich text editing (without fighting you)
+* Fast note creation
+* Rich text editing. Supports markdown input if that's your jam.
 * Offline-first (works when your network doesn’t)
 * Real-time collaboration
-* Workspaces (not just one giant pile)
+* Workspaces
 * Collections + labels for actual organization
 * Drag-and-drop note layout
 * Image support with previews and OCR search
@@ -117,10 +111,7 @@ And I’m still going because I think this can be something genuinely solid.
 
 ## Where You Come In
 
-I can’t test everything.
-
-I don’t have:
-
+I can’t test everything and I don't have:
 * iOS devices
 * Safari testing
 * Every edge-case setup
