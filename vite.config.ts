@@ -288,6 +288,17 @@ export default defineConfig(({ mode, command }) => {
 						{ src: 'pwa-192x192-maskable.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
 						{ src: 'pwa-512x512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
 					],
+					// Long-press the icon on Android, right-click it in the Windows taskbar. iPhones
+					// don't do these for home-screen apps. src/core/useLaunchShortcut.ts reads the
+					// parameter. English only: a manifest can't follow the app's language setting.
+					// Android picks up changes when it next refreshes the installed app, which can
+					// take a day; reinstalling shows them at once.
+					shortcuts: [
+						{ name: 'New note', short_name: 'Note', url: '/?shortcut=new-note', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+						{ name: 'New checklist', short_name: 'Checklist', url: '/?shortcut=new-checklist', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+						{ name: 'New drawing', short_name: 'Drawing', url: '/?shortcut=new-drawing', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+						{ name: 'Quick reminder', short_name: 'Reminder', url: '/?shortcut=quick-reminder', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+					],
 				},
 				injectManifest: {
 					// mjs: the PDF viewer's pdf.js worker ships as an .mjs file. Without it in the

@@ -70,6 +70,7 @@ import { CollectionManagementModal } from './components/Workspaces/CollectionMan
 import { NoteCollectionModal } from './components/Workspaces/NoteCollectionModal';
 import { NoteLabelsModal } from './components/Workspaces/NoteLabelsModal';
 import { QuickReminderModal } from './components/Workspaces/QuickReminderModal';
+import { useLaunchShortcut } from './core/useLaunchShortcut';
 import { ReminderModal } from './components/Workspaces/ReminderModal';
 import { WorkspaceSwitcherModal } from './components/Workspaces/WorkspaceSwitcherModal';
 import { ImportFlow } from './components/Import/ImportFlow';
@@ -8921,6 +8922,13 @@ export function App(): React.JSX.Element {
 	const handleFabCreateDrawing = React.useCallback(() => {
 		void openCreateEditorForCurrentContext('drawing', { replaceTop: true });
 	}, [openCreateEditorForCurrentContext]);
+
+	// Home-screen shortcuts (long-press the icon): the same actions as the + button, once the
+	// active workspace and its role are known. See useLaunchShortcut for why that, not a timer.
+	useLaunchShortcut(authStatus === 'authed' && activeWorkspaceRole !== null, (shortcut) => {
+		if (shortcut === 'quick-reminder') setIsQuickReminderOpen(true);
+		else void openCreateEditorForCurrentContext(shortcut === 'new-checklist' ? 'checklist' : shortcut === 'new-drawing' ? 'drawing' : 'text');
+	});
 
 	const headerIconSrc = React.useMemo(() => {
 		return isLightTheme(themeId) ? APP_HEADER_LIGHT_ICON_SRC : APP_HEADER_DARK_ICON_SRC;

@@ -4,6 +4,10 @@ Every notable change to this project, logged here in more or less chronological 
 
 ## Unreleased (on dev)
 
+### Added
+
+- **Shortcuts on the app icon.** Long-press it on Android (or right-click it in the Windows taskbar) for New note, New checklist, New drawing and Quick reminder. It works offline too. Android refreshes installed apps on its own schedule, so the shortcuts can take a day to turn up; reinstalling shows them straight away. iPhones don't offer these for home-screen apps, sorry.
+
 ### Changed
 
 - **You choose the DNS servers in Docker Compose.** We had Google's hard-coded, which is a funny thing to find in an app about keeping your notes to yourself. They're still the defaults, so nothing changes unless you set `DNS_SERVER_1` and `DNS_SERVER_2`.
