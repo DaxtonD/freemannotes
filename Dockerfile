@@ -6,9 +6,8 @@ COPY prisma ./prisma/
 # `npm ci` runs postinstall, which now calls scripts/prisma-generate-if-needed.cjs.
 # Copy that helper before install so Docker builds do not fail on a missing file.
 COPY scripts/prisma-generate-if-needed.cjs ./scripts/prisma-generate-if-needed.cjs
-# The lockfile carries known peer-dependency mismatches (@atlaskit's drag-and-drop
-# flourish packages still declare React 18), so Docker must install from lock
-# without trying to re-resolve peers under npm 10.
+# The lockfile was made with --legacy-peer-deps, so it has to be installed that way
+# too. Without the flag npm adds about 80 peer packages nobody asked for.
 RUN npm ci --legacy-peer-deps
 # Generate Prisma client after npm ci (reads prisma/schema.prisma).
 RUN ./node_modules/.bin/prisma generate

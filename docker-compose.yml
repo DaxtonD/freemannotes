@@ -31,9 +31,9 @@ services:
       DB_SCHEMA_SYNC: ${DB_SCHEMA_SYNC:-deploy}
       # One-time recovery flag for P3005 after a failed first install.
       DB_BASELINE_ON_NON_EMPTY: ${DB_BASELINE_ON_NON_EMPTY:-}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      # "-" rather than ":-", so that REDIS_URL= (empty) really does mean "run without".
+      REDIS_URL: ${REDIS_URL-redis://redis:6379}
       PGTIMEZONE: ${PGTIMEZONE:-}
-      YPERSISTENCE: ${YPERSISTENCE:-}
       UPLOAD_DIR: ${UPLOAD_DIR:-/app/uploads}
       # Optional office-to-PDF conversion (see the gotenberg service below).
       GOTENBERG_URL: ${GOTENBERG_URL:-}
@@ -82,7 +82,6 @@ services:
       OCR_PYTHON_BIN: ${OCR_PYTHON_BIN:-/opt/ocr-venv/bin/python}
       OCR_DISABLED: ${OCR_DISABLED:-0}
       OCR_LOG_OUTPUT: ${OCR_LOG_OUTPUT:-0}
-      PADDLE_HOME: ${PADDLE_HOME:-/app/.paddleocr}
       PADDLE_PDX_MODEL_SOURCE: ${PADDLE_PDX_MODEL_SOURCE:-BOS}
       # How much of the machine OCR may use. The defaults are deliberately timid so a
       # small VPS still works — if you have cores sitting idle, raise them.
@@ -151,11 +150,11 @@ services:
       retries: 5
       start_period: 10s
 
-  # ─── Redis — recommended; required for multi-instance deployments ─────────
-  # Enables real-time reminder-fired WS events across all connected browser tabs
-  # so the notification bell badge updates immediately when a reminder fires.
-  # Also required for workspace metadata pub/sub in multi-instance/HA setups.
-  # Set REDIS_URL= (empty) in your .env to disable and run without Redis.
+  # ─── Redis — optional cache; required only for multi-instance deployments ──
+  # Caches open notes so they load faster and PostgreSQL does less. One copy of the
+  # app works fully without it, live sync and reminders included. Several copies
+  # sharing a database need it, to pass live updates between them.
+  # Set REDIS_URL= (empty) in .env.docker to have the app ignore it.
   redis:
     image: redis:7-alpine
     container_name: freemannotes-redis

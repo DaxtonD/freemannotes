@@ -12,9 +12,15 @@ else
 	echo "[entrypoint] Warning: UPLOAD_DIR is not writable by uid $(id -u):gid $(id -g): $UPLOAD_DIR" >&2
 fi
 
-if [ "${NODE_ENV:-production}" = "production" ] && [ "${AUTH_JWT_SECRET:-}" = "change-me-before-beta" ]; then
-	echo "[entrypoint] Warning: AUTH_JWT_SECRET is still using the default beta placeholder." >&2
-fi
+# Every placeholder our own examples hand out, plus nothing at all.
+case "${AUTH_JWT_SECRET:-}" in
+	"")
+		echo "[entrypoint] Warning: AUTH_JWT_SECRET is empty. Nobody will be able to sign in." >&2
+		;;
+	change-me-before-beta|change-me-in-production|replace-with-a-long-random-secret|replace-this*)
+		echo "[entrypoint] Warning: AUTH_JWT_SECRET is still a placeholder from the examples. Anyone can look it up and sign in as anybody. Set a long random value (openssl rand -hex 32)." >&2
+		;;
+esac
 
 if [ "${OCR_DISABLED:-0}" != "1" ]; then
 	# Validate the overridable OCR paths early so a broken beta deployment fails

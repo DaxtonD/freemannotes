@@ -4,16 +4,21 @@
   Freeman Notes — self-hosted, offline-first, real-time collaborative notes PWA.
 
   PREREQUISITES:
-    - A running PostgreSQL 16 container (e.g. Unraid's MariaDB or a postgres container).
-      Create a database + user for Freeman Notes before starting this container.
-    - Redis 7 container is strongly recommended for multi-tab real-time sync and reminders.
-      Set REDIS_URL="" to run without Redis (single-instance only).
+    - A running PostgreSQL 16 container (there are several in Community Applications).
+      MariaDB won't do, it isn't PostgreSQL. Create a user for Freeman Notes first.
+    - Redis 7 is optional. It keeps recently used notes in memory so they load faster, and is
+      only required when several copies of the app share one database. Leave REDIS_URL empty
+      to run without it.
     - Gotenberg 8 is optional. Set GOTENBERG_URL to open Word/Excel/PowerPoint files
       in the in-app viewer; without it they open as text.
 
   FIRST-RUN NOTE:
-    Freeman Notes automatically runs `prisma migrate deploy` on startup.
-    No manual database migration step is needed — just start the container.
+    Freeman Notes creates its database if it's missing and applies migrations on startup.
+    No manual database step is needed — just start the container. The first account to
+    register becomes the admin.
+
+  REVERSE PROXY:
+    /yjs and /ws/metadata both need WebSocket upgrades. More in DEPLOYMENT.md.
 -->
 <Container version="2">
   <Name>Freeman Notes</Name>
@@ -25,7 +30,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/DaxtonD/freemannotes/issues</Support>
   <Project>https://github.com/DaxtonD/freemannotes</Project>
-  <Overview>Freeman Notes is a self-hosted, offline-first, real-time collaborative note-taking PWA. Features include rich text notes, checklists with counts, drawings, PDF markup, @mentions, inbox activity feed, push notifications, themes, and full offline support via IndexedDB + Yjs CRDT sync.[br][br]Requires a PostgreSQL 16 database. Redis 7 is strongly recommended for real-time multi-tab sync.</Overview>
+  <Overview>Freeman Notes is a self-hosted, offline-first, real-time collaborative note-taking PWA. Features include rich text notes, checklists with counts, drawings, PDF markup, @mentions, inbox activity feed, reminders, push notifications, themes, and full offline support via IndexedDB + Yjs CRDT sync. Bring your notes in from Google Keep, Obsidian, Notion, Joplin or a folder of Markdown, and export everything whenever you like.[br][br]Requires a PostgreSQL 16 database. Redis 7 (faster loading) and Gotenberg 8 (office documents) are optional.</Overview>
   <Category>Productivity: Tools:</Category>
   <WebUI>http://[IP]:[PORT:27015]</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/DaxtonD/freemannotes/main/third-party/freemannotes.xml</TemplateURL>
@@ -37,35 +42,23 @@
   <DateInstalled/>
   <DonateText>If Freeman Notes is useful to you, a coffee is always appreciated!</DonateText>
   <DonateLink>https://buymeacoffee.com/DaxtonD</DonateLink>
-  <Requires>PostgreSQL 16 | Redis 7 (recommended) | Gotenberg 8 (optional, office documents)</Requires>
+  <Requires>PostgreSQL 16 | Redis 7 (optional, faster loading) | Gotenberg 8 (optional, office documents)</Requires>
 
   <!-- ═══════════════════════════════════════════════════════════════════════
        VOLUMES
        ═══════════════════════════════════════════════════════════════════════ -->
 
-  <!-- Persists uploaded images, OCR results, and attached documents. -->
+  <!-- Uploaded photos, documents and profile pictures. Everything else is in PostgreSQL. -->
   <Config
     Name="Uploads / Media Storage"
     Target="/app/uploads"
     Default="/mnt/user/appdata/freemannotes/uploads"
     Mode="rw"
-    Description="Where uploaded images and documents are stored. Must persist across container restarts."
+    Description="Where uploaded images and documents are stored. Must persist across container restarts. The container runs as user 1000: if the log says UPLOAD_DIR is not writable, run chown -R 1000:1000 on this folder."
     Type="Path"
     Display="always"
     Required="true"
     Mask="false">/mnt/user/appdata/freemannotes/uploads</Config>
-
-  <!-- PaddleOCR model cache — avoids re-downloading ~300 MB on every container recreate. -->
-  <Config
-    Name="OCR Model Cache"
-    Target="/app/.paddleocr"
-    Default="/mnt/user/appdata/freemannotes/paddleocr"
-    Mode="rw"
-    Description="Caches the PaddleOCR model (~300 MB). Strongly recommended to avoid re-downloading on every container recreate. Leave empty to use a Docker anonymous volume."
-    Type="Path"
-    Display="advanced"
-    Required="false"
-    Mask="false">/mnt/user/appdata/freemannotes/paddleocr</Config>
 
   <!-- ═══════════════════════════════════════════════════════════════════════
        PORTS
@@ -93,7 +86,7 @@
     Name="App URL"
     Target="APP_URL"
     Default=""
-    Description="Your public-facing URL. Required for invitation links, PWA deep links, and push notification payloads. Example: https://notes.yourdomain.com (no trailing slash)."
+    Description="Your public-facing URL. Invitation links, password resets and notifications all point to it. Example: https://notes.yourdomain.com (no trailing slash)."
     Type="Variable"
     Display="always"
     Required="false"
@@ -143,7 +136,7 @@
     Name="Document Upload Limit (MB)"
     Target="DOCUMENT_UPLOAD_MAX_MB"
     Default="100"
-    Description="Largest document a user can upload, in MB. Raise it for big print sets. Each upload is held in memory while it saves, and your reverse proxy's upload limit must allow it too (Cloudflare's free plan stops at 100 MB)."
+    Description="Largest document a user can upload, in MB. Raise it for big print sets. Your reverse proxy's upload limit must allow it too (Cloudflare's free plan stops at 100 MB)."
     Type="Variable"
     Display="always"
     Required="false"
@@ -153,15 +146,16 @@
        DATABASE
        ═══════════════════════════════════════════════════════════════════════ -->
 
-  <!-- Full PostgreSQL DSN. The database, user, and password must exist before starting.
+  <!-- Full PostgreSQL address. The user must exist before starting. The database is created if
+       that user is allowed to; otherwise create it first.
        Format: postgresql://USER:PASS@HOST:PORT/DBNAME?schema=public
-       If using Unraid's built-in PostgreSQL or another container, replace HOST with
-       the container name (if on the same Docker network) or the Unraid IP. -->
+       HOST is the PostgreSQL container's name if both are on the same custom Docker network,
+       or the Unraid server's IP. -->
   <Config
     Name="Database URL"
     Target="DATABASE_URL"
     Default="postgresql://freemannotes:changeme@postgres:5432/freemannotes?schema=public"
-    Description="PostgreSQL 16 connection string. Create the database and user first. Replace HOST with your Postgres container name or IP. Format: postgresql://USER:PASS@HOST:PORT/DBNAME?schema=public"
+    Description="PostgreSQL 16 connection string. Create the user first. Replace HOST with your Unraid server's IP, or the Postgres container's name if both are on the same custom network. Format: postgresql://USER:PASS@HOST:PORT/DBNAME?schema=public"
     Type="Variable"
     Display="always"
     Required="true"
@@ -193,12 +187,12 @@
     Required="false"
     Mask="false"></Config>
 
-  <!-- PostgreSQL timezone override (optional). -->
+  <!-- Display timezone (optional). Times are always stored as UTC. -->
   <Config
     Name="Postgres Timezone"
     Target="PGTIMEZONE"
     Default=""
-    Description="Optional PostgreSQL timezone string (e.g. America/New_York). Leave empty to use the database server's default timezone."
+    Description="Optional timezone for times shown in emails and by the server (e.g. America/New_York). Leave empty for UTC."
     Type="Variable"
     Display="advanced"
     Required="false"
@@ -208,16 +202,15 @@
        REDIS
        ═══════════════════════════════════════════════════════════════════════ -->
 
-  <!-- Redis is strongly recommended. It powers:
-       - Real-time reminder badge updates across all open browser tabs
-       - Yjs document cache (reduces Postgres load for active documents)
-       - Workspace metadata pub/sub for multi-instance deployments
-       Set to empty string ("") to disable Redis and run without it. -->
+  <!-- Optional. It caches open notes (less work for PostgreSQL, faster loads) and carries live
+       updates between copies of the app when several share one database. With a single
+       container everything, live sync and reminders included, works without it.
+       Don't share one Redis between two instances of Freeman Notes: give each its own. -->
   <Config
     Name="Redis URL"
     Target="REDIS_URL"
     Default=""
-    Description="Redis 7 connection string. Optional but recommended — enables real-time reminder badge sync across tabs, Yjs doc caching, and multi-instance pub/sub. Leave empty to run without Redis (all core features still work). Format: redis://HOST:PORT or redis://:PASSWORD@HOST:PORT"
+    Description="Redis 7 connection string. Optional: it caches notes so they load faster, and is only required when several copies of the app share one database. Leave empty to run without it; every feature still works. Format: redis://HOST:PORT or redis://:PASSWORD@HOST:PORT"
     Type="Variable"
     Display="always"
     Required="false"
@@ -266,13 +259,13 @@
        AUTHENTICATION
        ═══════════════════════════════════════════════════════════════════════ -->
 
-  <!-- IMPORTANT: Change this to a long random string before going live.
+  <!-- IMPORTANT: a long random string. Nobody can sign in while it's empty.
        Generate one with: openssl rand -hex 32 -->
   <Config
     Name="JWT Secret"
     Target="AUTH_JWT_SECRET"
     Default=""
-    Description="Secret used to sign session cookies. MUST be changed from the default before exposing to the internet. Generate with: openssl rand -hex 32"
+    Description="Secret used to sign session cookies. Use a long random value and keep it to yourself: anyone who knows it can sign in as anybody. Generate with: openssl rand -hex 32. Changing it later signs everyone out."
     Type="Variable"
     Display="always"
     Required="true"
@@ -296,7 +289,7 @@
     Name="Cookie Secure (HTTPS)"
     Target="AUTH_COOKIE_SECURE"
     Default=""
-    Description="Controls the Secure flag on the session cookie. 'true' = force Secure (HTTPS only). 'false' = force off. Leave empty for auto-detection from request headers (recommended behind a reverse proxy)."
+    Description="Controls the Secure flag on the session cookie. 'true' = force Secure (HTTPS only; on a plain http:// address nobody can stay signed in). 'false' = force off. Leave empty for auto-detection from your reverse proxy's X-Forwarded-Proto header (recommended)."
     Type="Variable"
     Display="always"
     Required="false"
@@ -338,7 +331,8 @@
 
   <!-- ═══════════════════════════════════════════════════════════════════════
        EMAIL (SMTP)
-       Used for: password-reset emails, mention invitation emails (fallback when push is unavailable).
+       Used for: workspace and account invitations, password resets, and reminders when push isn't
+       available.
        All fields are optional — leave blank to disable email delivery.
        ═══════════════════════════════════════════════════════════════════════ -->
 
@@ -346,7 +340,7 @@
     Name="SMTP Host"
     Target="SMTP_HOST"
     Default=""
-    Description="SMTP server hostname for outbound email (password resets, invite notifications). Leave empty to disable email. Example: smtp.gmail.com"
+    Description="SMTP server hostname for outbound email (invitations, password resets, email reminders). Leave empty to disable email. Example: smtp.gmail.com"
     Type="Variable"
     Display="always"
     Required="false"
@@ -387,7 +381,7 @@
     Name="SMTP Password"
     Target="SMTP_PASS"
     Default=""
-    Description="SMTP authentication password or app-specific password. Stored as a container secret."
+    Description="SMTP authentication password or app-specific password."
     Type="Variable"
     Display="always"
     Required="false"
@@ -434,7 +428,7 @@
     Name="VAPID Subject"
     Target="VAPID_SUBJECT"
     Default=""
-    Description="Contact URI for the VAPID subject claim. Required when VAPID keys are set. Use your email: mailto:you@example.com or your site URL: https://yourdomain.com"
+    Description="How the push service can reach you about your server. Use your email: mailto:you@example.com or your site URL: https://yourdomain.com"
     Type="Variable"
     Display="always"
     Required="false"
@@ -442,6 +436,8 @@
 
   <!-- ═══════════════════════════════════════════════════════════════════════
        PUSH NOTIFICATIONS — FCM (iOS via Firebase / Capacitor)
+       Needs a native iOS build of the app, which isn't part of this repository. Without one,
+       iPhones get email. If you're building one:
        First, pay Apple their annual ransom for the privilege of sending push
        notifications. Because apparently sending a notification to your own device 
        is a premium feature. Once you've paid the Apple tax go to your Firebase 
@@ -482,7 +478,7 @@
 
   <!-- ═══════════════════════════════════════════════════════════════════════
        NOTIFICATION DELIVERY MODES
-       Controls whether reminders and @mention alerts are sent as push, email, or both.
+       Controls whether reminders and other alerts are sent as push or email.
        auto = push if keys are configured, else email if SMTP is configured.
        push = push only (VAPID/FCM must be configured).
        email = email only (SMTP must be configured).
@@ -613,20 +609,10 @@
     Mask="false">0</Config>
 
   <Config
-    Name="PaddleOCR Model Home"
-    Target="PADDLE_HOME"
-    Default="/app/.paddleocr"
-    Description="Directory where PaddleOCR downloads and caches its models (~300 MB). Should match the Target of the 'OCR Model Cache' volume mount above."
-    Type="Variable"
-    Display="advanced"
-    Required="false"
-    Mask="false">/app/.paddleocr</Config>
-
-  <Config
     Name="PaddleOCR Model Source"
     Target="PADDLE_PDX_MODEL_SOURCE"
     Default="BOS"
-    Description="Where PaddleOCR downloads its model on first run. 'BOS' = Baidu Object Storage (default, fast in Asia). Leave as BOS unless you have network issues reaching it."
+    Description="Only matters for a custom OCR setup. The bundled one ships with its models inside the image and never downloads anything. 'BOS' = Baidu Object Storage."
     Type="Variable"
     Display="advanced"
     Required="false"
@@ -643,18 +629,18 @@
     Name="Trash Cleanup Interval (ms)"
     Target="TRASH_CLEANUP_INTERVAL_MS"
     Default="3600000"
-    Description="How often (in milliseconds) the server permanently deletes trashed notes past their retention period. Default: 3600000 (1 hour). Set to 0 to disable."
+    Description="How often (in milliseconds) the server permanently deletes trashed notes past their retention period. Default: 3600000 (1 hour). 0 means the default, not off."
     Type="Variable"
     Display="advanced"
     Required="false"
     Mask="false">3600000</Config>
 
-  <!-- Deletes orphaned workspace documents (e.g. after a workspace is removed). -->
+  <!-- Finishes off deleted workspaces once the grace period below has passed. -->
   <Config
     Name="Workspace Cleanup Interval (ms)"
     Target="WORKSPACE_CLEANUP_INTERVAL_MS"
     Default="3600000"
-    Description="How often (in milliseconds) the server purges orphaned workspace data. Default: 3600000 (1 hour)."
+    Description="How often (in milliseconds) the server looks for deleted workspaces that are past their grace period. Default: 3600000 (1 hour)."
     Type="Variable"
     Display="advanced"
     Required="false"

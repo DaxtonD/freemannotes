@@ -30,7 +30,7 @@ A few things worth being explicit about, because people ask:
   people use your modified version.
 - **We don't phone home.** No telemetry, no analytics, no licence check. The only outbound requests
   your server makes are the ones you configure: your database, optional Redis, optional Gotenberg,
-  push notifications if you turn them on, and fetching link previews for URLs your users paste.
+  your mail server and push notifications if you turn them on, and fetching link previews for URLs your users paste.
 
 ---
 

@@ -7,9 +7,11 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
 ## Table of Contents
 
 - [Branches and Deploy Channels](#branches-and-deploy-channels)
+  - [Running a staging container alongside production](#running-a-staging-container-alongside-production)
 - [Prerequisites](#prerequisites)
 - [Local Setup](#local-setup)
 - [Running the App](#running-the-app)
+  - [Testing Through a Reverse Proxy](#testing-through-a-reverse-proxy)
   - [Banner Artwork](#banner-artwork)
 - [Running in Docker](#running-in-docker)
 - [Environment Configuration](#environment-configuration)
@@ -22,7 +24,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [4. Masonry Visual Overlay](#4-masonry-visual-overlay)
   - [5. Workspace Move Tracing](#5-workspace-move-tracing)
   - [6. Heading Collapse Debug](#6-heading-collapse-debug)
-  - [7. Global Debug Flag (window.DEBUG)](#7-global-debug-flag-windowdebug)
+  - [7. Global Debug Flag (`window.DEBUG`)](#7-global-debug-flag-windowdebug)
   - [8. View Transition Trace](#8-view-transition-trace)
   - [9. Media Sheet Tap Diagnostic](#9-media-sheet-tap-diagnostic)
   - [10. Always-On Diagnostic Logs](#10-always-on-diagnostic-logs)
@@ -31,12 +33,33 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [13. Grid Scroll Recorder](#13-grid-scroll-recorder)
   - [14. Sync Timing Probe](#14-sync-timing-probe)
 - [Documents and Uploaded Files](#documents-and-uploaded-files)
+- [PDF Markup: Selection and the Clipboard](#pdf-markup-selection-and-the-clipboard)
+- [PDF Markup: Layers](#pdf-markup-layers)
+- [PDF Markup: Bookmarks](#pdf-markup-bookmarks)
+- [PDF Markup: Added Pages and Sheet Overlays](#pdf-markup-added-pages-and-sheet-overlays)
+- [Default Note Banners](#default-note-banners)
+- [PDF Markup: Count Circuits, Phase Colours, Ctrl+Click](#pdf-markup-count-circuits-phase-colours-ctrlclick)
+- [PDF Markup: Custom Colours and Placing Symbols](#pdf-markup-custom-colours-and-placing-symbols)
+- [PDF Viewer: Drawing Pages](#pdf-viewer-drawing-pages)
+- [Photos as Documents](#photos-as-documents)
+- [Share Links](#share-links)
 - [Switching Workspaces One-Handed](#switching-workspaces-one-handed)
 - [Opening a Note: the Card-to-Editor Grow](#opening-a-note-the-card-to-editor-grow)
 - [Notifications, the Inbox and the Bell](#notifications-the-inbox-and-the-bell)
 - [Drawings](#drawings)
 - [Reporting a Layout Bug](#reporting-a-layout-bug)
+- [Canvases Don't Survive Backgrounding](#canvases-dont-survive-backgrounding)
+- [The Mobile Toolbar Is Gone While a Native Picker Is Open](#the-mobile-toolbar-is-gone-while-a-native-picker-is-open)
+- [Startup Only Flushes Workspaces That Owe the Server Something](#startup-only-flushes-workspaces-that-owe-the-server-something)
+- [Connections Are Staggered, and the Window Is Fixed on Purpose](#connections-are-staggered-and-the-window-is-fixed-on-purpose)
+- [Deleting a Note Has to Tell the Server, and Then Stop It Saving It Back](#deleting-a-note-has-to-tell-the-server-and-then-stop-it-saving-it-back)
+- [The Orphaned-Document Cleanup Tool, and Its Four Exclusions](#the-orphaned-document-cleanup-tool-and-its-four-exclusions)
+- [The Note Digest (`GET /api/note-digest`) — Read by the Grid](#the-note-digest-get-apinote-digest--read-by-the-grid)
+- [Holding a Card's Height Was Tried Twice and Reverted Twice — Read Before Attempt Three](#holding-a-cards-height-was-tried-twice-and-reverted-twice--read-before-attempt-three)
 - [Changes From Other People Are Held, Not Applied](#changes-from-other-people-are-held-not-applied)
+- [Connections Go Where Attention Is, Not Where Documents Are](#connections-go-where-attention-is-not-where-documents-are)
+- [A Room With No Provider Syncs Nothing, Forever](#a-room-with-no-provider-syncs-nothing-forever)
+- [Diagnosing an Unexpected Reload](#diagnosing-an-unexpected-reload)
 - [PWA Version Changes](#pwa-version-changes)
 - [Native Platform Companions](#native-platform-companions)
   - [Architecture overview](#architecture-overview)
@@ -48,6 +71,10 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
 - [Moving Code Out of App.tsx](#moving-code-out-of-apptsx)
 - [The Screenshot Demo](#the-screenshot-demo)
 - [Running Tests](#running-tests)
+  - [Testing a sync or merge bug: don't go to the shop, write three Y.Docs](#testing-a-sync-or-merge-bug-dont-go-to-the-shop-write-three-ydocs)
+  - [End-to-End Smoke Journeys](#end-to-end-smoke-journeys)
+- [Import and Export](#import-and-export)
+- [Global Search](#global-search)
 
 ---
 
@@ -105,20 +132,23 @@ exists to stop an accidental local push from deploying straight to production.
 
 ## Prerequisites
 
-- **Node.js** 20+
-- **PostgreSQL** 14+ (running locally or in Docker)
+- **Node.js** 20.19+ or 22.12+ (Vite needs it)
+- **PostgreSQL** 14+ (running locally or in Docker; the containers use 16)
 - **npm** 10+
-- **Python 3** (optional — only needed for OCR)
+- **Python 3** with PaddleOCR (optional — only needed for OCR; set `OCR_DISABLED=1` without it)
 
 ---
 
 ## Local Setup
 
 ```bash
-git clone https://github.com/your-org/freemannotes.git
+git clone https://github.com/DaxtonD/freemannotes.git
 cd freemannotes
-npm install
+git checkout dev
+npm ci --legacy-peer-deps
 ```
+
+Keep the `--legacy-peer-deps` flag. The lockfile was made with it, and without it npm adds about 80 peer packages nobody asked for.
 
 **There is one `overrides` entry in `package.json`, and it is deliberate.** `y-websocket` 2.1.0 pins
 `ws` at `^6`, and the 6.2.3 it resolved to carries the same memory-exhaustion advisory as the 8.x
@@ -148,7 +178,7 @@ Copy the config templates:
 
 ```bash
 cp .env.example .env
-cp env.vite/.env.example env.vite/.env
+cp env.vite/.env.example env.vite/.env.development   # optional
 ```
 
 Edit `.env` at minimum:
@@ -158,11 +188,9 @@ DATABASE_URL=postgresql://freemannotes:freemannotes@localhost:5432/freemannotes?
 AUTH_JWT_SECRET=any-random-string-for-local-dev
 ```
 
-Initialize the database:
+No PostgreSQL yet? The README's [Local Development](README.md#local-development) section has a one-line container that matches those settings.
 
-```bash
-npm run db:init
-```
+`npm run dev` and `npm start` both create the database and apply migrations before they start. To do only that, run `npm run db:init`.
 
 ---
 
@@ -170,10 +198,10 @@ npm run db:init
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Vite dev server + Node backend, with HMR. **Use this for development.** |
-| `npm start` | Full production build then starts the server. |
+| `npm run dev` | Vite dev server on 5173 + Node backend, with HMR. **Use this for development.** |
+| `npm start` | Full production build, then starts the server on 27015. |
 | `npm run start:server` | Start the backend only (no build). |
-| `npm run build` | Build client assets to `dist-build-temp/`. |
+| `npm run build` | Builds to `dist-build-temp/`, checks the result, then swaps it into `dist/`. Stop the server first on Windows: it holds `dist/` open and the swap fails. |
 | `npm run preview` | Serve the last build locally via Vite preview. |
 
 For development, `npm run dev` is the right command. It starts both the backend (`server.js`) and the Vite dev server concurrently, with hot module replacement for the client.
@@ -202,7 +230,7 @@ Mixing these up produces "my fix isn't showing up" reports that have nothing to 
 
 The two contain near-identical twins of the same functions (`removeItemAndFocus` ⇄ `removeChecklistItem`), which is exactly what makes it dangerous: reading one and reasoning carefully about it feels completely sound while the other is the code under test. Three consecutive fixes for one checklist bug went into the composer while all the testing happened on saved notes, so none of them could work. Before changing checklist behaviour, confirm which component actually renders the case you're reproducing — and if a fix appears to have no effect, add a one-line log on mount to prove your code is executing *before* theorising about why the behaviour didn't change.
 
-One more wrinkle: `npm run dev`'s backend binds to `PORT` from `.env` if it's set there, not necessarily the documented default of 27016 below — check your own `.env` before assuming which port the dev backend is actually listening on, especially if you've pointed a proxy at a specific port from memory.
+One more wrinkle: `npm run dev`'s backend binds to `PORT` from `.env`, which is 27015 if you copied `.env.example`, and only falls back to 27016 when `PORT` isn't set at all. Check your own `.env` before assuming which port the dev backend is listening on, especially if you've pointed a proxy at a specific port from memory. And if your proxy points at the dev server, it needs WebSocket upgrades on `/yjs` and `/ws/metadata`, the same as production.
 
 ### Banner Artwork
 
@@ -210,9 +238,9 @@ Freeman Notes now keeps note banner artwork in theme-specific folders with separ
 
 Required banner files:
 
-- `public/CardBanners/Dark/title.svg` for the dark card banner at `520x240`
+- `public/CardBanners/Dark/title.svg` for the dark card banner at `800x230`
 - `public/CardBanners/Dark/titleW.svg` for the dark list/strip banner at `1000x240`
-- `public/CardBanners/Light/title.svg` for the light card banner at `520x240`
+- `public/CardBanners/Light/title.svg` for the light card banner at `800x230`
 - `public/CardBanners/Light/titleW.svg` for the light list/strip banner at `1000x240`
 
 Naming rules:
@@ -252,7 +280,7 @@ npm run build
 
 If a banner appears unchanged after updating the SVGs, refresh the app or clear any cached service worker assets before retesting.
 
-Visual recipe (as of 1.19.2): every banner follows the same layered structure — a flat base fill, a faint vertical vignette, a soft diagonal gradient sheen using the icon's own accent color (easing in toward the icon rather than spanning the whole card), a horizontal fade (`hfade_<stem>_<theme>[_w]`) that keeps a clean zone directly behind the icon, a very faint paper-grain filter, the icon itself, and a 1px border. There's no generator script for these — copy the `<defs>`/layer structure from an existing file (e.g. `public/CardBanners/Light/calendar.svg`) and swap the accent color and icon. Don't reintroduce a repeated-line hatch texture for the diagonal layer; it reads as noisy at small sizes and was replaced for exactly that reason.
+The banners are generated. `node scripts/cardbanners/build.mjs` draws all of them, or name the ones you want (`build.mjs recipes`). Each is drawn once in greys and tinted per category and theme, so light and dark always match. Change the scene, not the SVG: anything edited by hand is lost at the next build. `scripts/cardbanners/README.md` explains how a scene is put together.
 
 ---
 
@@ -264,7 +292,7 @@ This repo ships two ways to do that:
 
 | File | What it starts | When to use |
 |---|---|---|
-| `docker-compose.yml` | The **full stack** — app **plus** its own PostgreSQL and Redis containers. | You want a completely self-contained instance and don't already have a database. Run: `docker compose up -d --build`. |
+| `docker-compose.yml` | The **full stack** — app **plus** its own PostgreSQL and Redis containers. | You want a completely self-contained instance and don't already have a database. Run: `docker compose --env-file .env.docker up -d --build` (see [DEPLOYMENT.md](DEPLOYMENT.md)). |
 | `docker-compose.local.yml` + the `run-docker` scripts | **Only the app**, pointed at Postgres/Redis you already run elsewhere (e.g. Unraid containers). | You already have a database/cache (dev or prod) and just want to plug in its IP. |
 
 The rest of this section covers the second case — the app container against your **existing** Postgres/Redis.
@@ -337,9 +365,9 @@ Key settings relevant to debugging:
 # Client layout events are also POSTed to /api/debug-log and appended there.
 DEBUG_LOGGING=1
 
-# Mirror the client flag (see below) — bakes debug logging into the build.
-VITE_DEBUG_LOGGING=1
 ```
+
+The browser has its own switch, `VITE_DEBUG_LOGGING`, which goes in `env.vite/` (see below).
 
 All available options are documented in `.env.example`.
 
@@ -369,7 +397,7 @@ VITE_DEBUG_LOGGING=1
 
 ## Debug Tools
 
-Freeman Notes ships ten independent debug systems. Each targets a different layer of the app.
+Freeman Notes ships fourteen independent debug systems. Each targets a different layer of the app.
 
 ---
 
@@ -1594,8 +1622,8 @@ One thing is drawings-only:
 When reporting a masonry layout issue (cards in the wrong column, column imbalance, cards jumping after drag-drop), please include:
 
 1. **Debug payload** — captured immediately after the issue appears using `window.__noteGridDebugDownloadImportant()` (see [Masonry Layout Debug System](#3-masonry-layout-debug-system) above)
-2. **Card height diagnostics** — if the issue is a card *clipping* its completed-items row or a URL preview (rather than a column-placement issue), capture with `?cardDiag=1` instead; see [Note-Card Height Diagnostics](#11-note-card-height-diagnostics) above. Include one capture per text size / card-height setting involved.
-3. **Scroll recording** — if cards shift, oscillate, or jump columns *while scrolling*, record with `?scrollDiag=1` and paste the report; see [Grid Scroll Recorder](#12-grid-scroll-recorder) above.
+2. **Card height diagnostics** — if the issue is a card *clipping* its completed-items row or a URL preview (rather than a column-placement issue), capture with `?cardDiag=1` instead; see [Note-Card Height Diagnostics](#12-note-card-height-diagnostics) above. Include one capture per text size / card-height setting involved.
+3. **Scroll recording** — if cards shift, oscillate, or jump columns *while scrolling*, record with `?scrollDiag=1` and paste the report; see [Grid Scroll Recorder](#13-grid-scroll-recorder) above.
 4. **Device and viewport** — device type (desktop/tablet/phone), approximate screen width, browser
 5. **Steps to reproduce** — what you did before the issue appeared (e.g., "dragged card A over card B, then expanded the completed items section on card C")
 6. **How reliably it reproduces** — every time, intermittently, or only after a specific sequence
@@ -2428,41 +2456,17 @@ exactly what previously sent a diagnosis the wrong way.
 
 ## PWA Version Changes
 
-The web app manifest (`public/manifest.json`) and the service worker both embed a version number. This version drives Android's "App info" display and is how the browser detects that a new service worker should be installed.
+**Where the version comes from.** `version` in `package.json` is the only place it's written. `vite.config.ts` puts it into the app as `__APP_VERSION__`, along with `__BUILD_TAG__`, four random characters made fresh every time Vite starts. Both show in Preferences → About, and they're the first thing the app logs.
 
-**How the version is injected**
+**Use the build tag to check what's running.** The version rarely changes between two builds of the same work, so it can't tell you whether a phone picked up the one you just made. The tag can.
 
-The `version` field in `package.json` is the single source of truth. At build time, `vite.config.ts` reads it and passes it to `vite-plugin-pwa` as:
+**How an installed app updates.** The browser notices that `sw.js` is different, installs the new service worker, and the app offers the update. The app also asks the server for `/api/version`, because iPhones are unreliable about the first part. Cached files are kept under the app's version, so a new release starts clean.
 
-```js
-manifest: {
-  version: appVersion,
-  version_name: appVersion,
-  // ...
-}
-```
+**Android always shows version "1" under App info.** That number belongs to the wrapper Chrome builds around the app, and nothing in our manifest can change it. `version` and `version_name` are fields for Chrome *extensions*; browsers ignore them in a web app's manifest. We had them for a long time. Don't bring them back.
 
-`appVersion` is defined near the top of `vite.config.ts`:
+**In development**, a service worker runs so that notifications can be tested from an installed app, but it never answers a request from its cache (`IS_DEV_BUILD` in `src/sw.js`). An ordinary browser tab unregisters it.
 
-```js
-const appVersion = JSON.parse(fs.readFileSync('./package.json', 'utf-8')).version;
-```
-
-You do not need to touch `public/manifest.json` by hand — the plugin overwrites those fields every build.
-
-**What to do when releasing a new version**
-
-1. Bump `package.json` `version` (use `npm run release:patch`, `release:minor`, or `release:major` — these bump the version, commit, and create a git tag automatically).
-2. Run `npm run build`. The output `dist/manifest.webmanifest` will contain the new version.
-3. Deploy. On next visit the browser detects a changed service worker, prompts the user to refresh, and Android's "App info" will show the new version after the PWA is updated.
-
-**Dev vs production**
-
-PWA mode is disabled during `npm run dev` (`vite-plugin-pwa` is inert in dev). Version injection only affects production builds (`npm run build` / `npm start`).
-
-**If the Android version still shows the old number**
-
-Android caches the installed PWA manifest aggressively. The user may need to open the installed PWA, wait for the service worker to update, and then restart the app. In stubborn cases: Settings → Apps → Freeman Notes → Uninstall, then reinstall from the browser.
+**Cutting a release** is the maintainer's job. `npm run release:patch`, `release:minor` and `release:major` bump the version, commit and tag it, **and push both**. A pushed tag publishes a container image, so don't run one to see what it does. Versions have no "v", and the last number stays a single digit: `1.9.9` is followed by `1.10.0`.
 
 ---
 
@@ -2480,7 +2484,7 @@ platforms/
 
 ### Architecture overview
 
-All conversion logic lives in one place: `src/core/clipboardConversion.ts`. It is framework-agnostic TypeScript with no DOM dependency.
+All conversion logic lives in one place: `src/core/clipboardConversion.ts`. It isn't tied to the app's screens, but it does need a browser's `DOMParser`, and it brings the editor's schema with it, so the bundle is close to 3 MB.
 
 Each native platform runs this logic through an embedded WebView (Android) or WKWebView (iOS). The flow on every platform is identical:
 
@@ -2698,9 +2702,9 @@ A bug fix doesn't need a refill: rebuild and run it again.
 ## Running Tests
 
 ```bash
-npm test             # the suite alone
-npm run verify       # the whole gate: tsc error-set diff + tests + a throwaway build
-npm run verify:fast  # same, minus the build (~20s faster)
+npm test               # the suite alone
+npm run verify         # the whole gate: tsc error-set diff + tests + a throwaway build
+npm run verify:fast    # same, minus the build (~20s faster)
 npm run verify:accept  # re-record the tsc baseline after genuinely fixing errors
 ```
 
@@ -2722,7 +2726,7 @@ It was written for a report that had taken weeks to see twice — three people o
 
 Two things make the difference between a harness that proves something and one that just agrees with you:
 
-- **Use the real functions wherever they'll load.** `y-prosemirror` and `prosemirror-model` both load in Node fine, so the conversion at the heart of that bug is exercised for real; only the four-line wrapper around it is mirrored. Where a module genuinely can't be loaded (see the paragraph above — `richText.ts` and `noteModel.ts` both fail today), transcribe the operation **and** add a block that reads the real source and asserts the pattern is still there. Otherwise the harness quietly keeps describing code that no longer exists.
+- **Use the real functions wherever they'll load.** `y-prosemirror` and `prosemirror-model` both load in Node fine, so the conversion at the heart of that bug is exercised for real; only the four-line wrapper around it is mirrored. Where a module genuinely can't be loaded (see the paragraph above — `richText.ts` and `noteModel.ts` both fail under ts-node), bundle it first with `scripts/testing/bundleClient.cjs` (see [Import and Export](#import-and-export)). If even that won't do, transcribe the operation **and** add a block that reads the real source and asserts the pattern is still there. Otherwise the harness quietly keeps describing code that no longer exists.
 - **Keep the broken version around.** That file still contains the old clear-then-insert in one `REGRESSION GUARD` test, which reproduces the original bug on demand. A comment hopes the next person reads it; a failing test tells them what they just re-broke.
 
 **The lesson worth carrying out of it: "the CRDT merged it wrong" is almost never true.** Yjs converges, and merging never duplicates — that's the entire point of the data structure. So duplication means something *other than* the merge is creating nodes, and the thing to suspect first in this codebase is a helper that clears a shared Y type before rewriting it. Clear-then-insert is only a replace on one client; across two, each client's delete cancels only what that client can see and both inserts survive.

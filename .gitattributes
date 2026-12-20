@@ -1,0 +1,4 @@
+# Shell scripts run inside Linux containers, where a Windows line ending is part of the command. Git for
+# Windows adds them on checkout unless told not to, and the container then fails to start with "no such
+# file or directory" about a file that is plainly there.
+*.sh text eol=lf

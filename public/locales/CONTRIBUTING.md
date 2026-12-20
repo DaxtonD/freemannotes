@@ -1,21 +1,19 @@
-# Locale Contribution Guide
+# Adding or Changing a Language
 
-FreemanNotes loads UI text from JSON files in this folder.
+**The app doesn't read this folder any more.** The text it uses is in `src/locales/`, and it's built into the app so that switching language works offline. The files here are old copies; leave them alone.
 
 ## Add a language
 
-1. Copy `en.json` to `<code>.json` (example: `fr.json`).
-2. Translate all values but keep key names unchanged.
-3. Add the new code to `SUPPORTED_LOCALES` in `src/core/i18n.tsx`.
-4. Keep punctuation and placeholders consistent with English source.
+1. Copy `src/locales/en.json` to `src/locales/<code>.json`, such as `src/locales/fr.json`.
+2. Translate the values. Keep the key names, and keep anything in curly brackets, like `{count}`, exactly as it is.
+3. Add its name to `LOCALE_LABELS` in `src/core/i18n.tsx`. The language list finds the file by itself.
 
-## Key format
+Anything you leave out shows in English.
 
-- Keys are nested by feature (`prefs`, `editors`, `note`, etc.).
-- Use short, stable keys because React components reference them directly.
-- Missing keys automatically fall back to built-in English messages.
+## Add or change text in the app
 
-## Validation
+New text goes in three places: `src/locales/en.json`, `src/locales/es.json` and `FALLBACK_MESSAGES` in `src/core/i18n.tsx`. `tests/locale-parity.test.js` fails if they don't match.
 
-- Run `npm run build` to verify the new locale file and key usage.
-- Open Preferences → Appearance and switch language to test runtime loading.
+## Check it
+
+Run `npm test`, then change the language in Preferences.

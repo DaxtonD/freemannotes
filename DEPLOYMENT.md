@@ -1,178 +1,286 @@
 # Docker Deployment
 
-Freeman Notes ships as a single Node container that serves the SPA, REST API, uploaded assets, and the Yjs WebSocket endpoint on the same port.
+Freeman Notes runs as one container. It serves the app, the API, uploaded files and the live-sync WebSockets on a single port, and it needs a PostgreSQL database. Two more containers are optional:
 
-The repository includes a Docker-ready release stack:
-- `Dockerfile` for the app image
-- `docker-entrypoint.sh` for startup preparation and runtime warnings
-- `docker-compose.yml` for app + PostgreSQL + Redis
-- `.env.docker.example` as the deployment env template
-- `third-party/freemannotes.xml` as the Unraid template
-- named volumes for PostgreSQL data, Redis data, and uploaded files
+| Service | Needed? | What it's for |
+|---|---|---|
+| PostgreSQL 16 | **Yes** | Accounts, notes, everything |
+| Redis 7 | Optional | Keeps recently used notes in memory so they load faster. Only *required* if you run more than one copy of the app against the same database |
+| Gotenberg 8 | Optional | Opens Word, Excel, PowerPoint and OpenDocument files in the in-app viewer. See [Office Documents](#office-documents-gotenberg) |
 
-No manual Prisma step is required during normal startup. The server boot process creates the database if needed and runs the configured schema sync automatically.
+What's in the repository:
+
+- `Dockerfile`: the app image, with text recognition (OCR) built in
+- `docker-compose.yml`: the full stack, app + PostgreSQL + Redis, with Gotenberg as an opt-in extra
+- `docker-compose.local.yml`: only the app, for a database you already run
+- `.env.docker.example`: every setting, with comments
+- `docker-entrypoint.sh`: checks the settings at startup and warns about common mistakes in the log
+- `third-party/freemannotes.xml`: the Unraid template
+
+There's no manual database step. On every start the server creates the database if it's missing and applies any new migrations.
 
 ## Quick Start
 
-1. Copy the deployment env template:
+1. Copy the settings template:
    ```bash
    cp .env.docker.example .env.docker
    ```
 2. Edit `.env.docker` and set at least:
-   - `AUTH_JWT_SECRET`
-   - `APP_URL` for your public URL or host
-   - `POSTGRES_PASSWORD`
-   - `SMTP_*` values if invite email or email-mode reminder notifications should work
-   - `AUTH_COOKIE_SECURE=true` if HTTPS terminates at a reverse proxy
-3. Start the stack:
+   - `AUTH_JWT_SECRET`: a long random value. `openssl rand -hex 32` makes a good one
+   - `POSTGRES_PASSWORD`, **and the same password inside `DATABASE_URL`**
+   - `APP_URL`: the address people will use, such as `https://notes.example.com`
+3. Start it:
    ```bash
    docker compose --env-file .env.docker up -d --build
    ```
-4. Validate the rendered config when desired:
-   ```bash
-   docker compose --env-file .env.docker config
-   ```
-5. Open the app:
-   ```text
-   http://<server-ip-or-domain>:27015
-   ```
-6. Verify runtime health:
-   ```text
-   http://<server-ip-or-domain>:27015/healthz
-   http://<server-ip-or-domain>:27015/readyz
-   ```
+4. Open `http://<server>:27015` and register. **The first account becomes the admin.** Once everyone's in, set `AUTH_ALLOW_REGISTER=false` and restart if you don't want strangers signing up. Admins can still send invitations.
+
+To check the settings before starting, run `docker compose --env-file .env.docker config`. To check it's healthy, open `/healthz` (the server is up) and `/readyz` (its database is ready too).
+
+### Using the published image
+
+Compose builds the image from the source you cloned. Ready-made images are at `ghcr.io/daxtond/freemannotes`:
+
+| Tag | What you get |
+|---|---|
+| `latest` | The current release |
+| `1.39.0`, `1.39`, `1` | That exact release, or the newest in that line |
+| `dev` | Work in progress. Not for notes you care about |
+
+## Updating
+
+```bash
+git pull
+docker compose --env-file .env.docker up -d --build
+```
+
+On Unraid, use the normal container update. Migrations run by themselves when the new version starts. They only go forward, so **take a backup first** if you might want to go back to an older version.
+
+## Backups
+
+Two things hold everything: the database and the uploads folder. You need both, from the same moment.
+
+```bash
+docker compose --env-file .env.docker exec -T postgres pg_dump -U freemannotes freemannotes > freemannotes.sql
+docker compose --env-file .env.docker cp freemannotes:/app/uploads ./uploads-backup
+```
+
+Redis is only a cache and doesn't need backing up. **Export workspace** in the app makes a readable copy of one workspace. That's handy for taking your notes elsewhere, but it isn't a backup of the server.
 
 ## What Persists
 
-- PostgreSQL data in the `freemannotes-pgdata` volume
-- Redis data in the `freemannotes-redis` volume
-- uploaded files in the `freemannotes-uploads` volume
+| Volume | Holds |
+|---|---|
+| `freemannotes-pgdata` | The PostgreSQL database |
+| `freemannotes-uploads` | Photos, documents and profile pictures |
+| `freemannotes-redis` | Redis's own data. Safe to lose |
 
-That means operators can restart or update the container without losing the database, Redis state, or uploaded files.
-
-## Environment Variables
-
-The recommended deployment path is to keep all runtime settings in `.env.docker` and pass it with `docker compose --env-file .env.docker ...`.
-
-Important variables:
-
-| Variable | Default | Description |
-|---|---|---|
-| `NODE_ENV` | `production` | Runtime mode for the container. Leave this at `production` for normal deployments |
-| `APP_PORT` | `27015` | Host port exposed by Docker |
-| `HOST` | `0.0.0.0` | Bind address inside the container |
-| `PORT` | `27015` | Internal app port |
-| `APP_URL` | *(unset)* | Public base URL used for invite links and startup logs |
-| `POSTGRES_USER` | `freemannotes` | Username for the bundled PostgreSQL service. Only applies when you use the bundled `postgres` container |
-| `POSTGRES_PASSWORD` | `freemannotes` | Password for the bundled PostgreSQL service. Change this before exposing the stack to beta users |
-| `POSTGRES_DB` | `freemannotes` | Database name for the bundled PostgreSQL service |
-| `DATABASE_URL` | `postgresql://...@postgres:5432/...` | Prisma connection string for the bundled PostgreSQL service or an external PostgreSQL instance |
-| `DB_SCHEMA_SYNC` | `deploy` | Startup schema mode: `deploy`, `push`, or `none` |
-| `DB_BASELINE_ON_NON_EMPTY` | *(unset)* | One-time recovery flag for `P3005` when a prior failed install already created FreemanNotes tables without Prisma migration history |
-| `UPLOAD_DIR` | `/app/uploads` | Upload storage path inside the container |
-| `PGTIMEZONE` | *(unset)* | Optional PostgreSQL display timezone |
-| `AUTH_JWT_SECRET` | `change-me-before-beta` | JWT signing secret. Set a long random value before shipping |
-| `AUTH_COOKIE_NAME` | `freemannotes_session` | Session cookie name. Change only if you need multiple Freeman Notes instances on the same domain |
-| `AUTH_COOKIE_SECURE` | *(unset)* | Force cookies to be marked Secure. Set this when HTTPS terminates at a reverse proxy in front of the container |
-| `AUTH_SESSION_DAYS` | `14` | Number of days a login session remains valid |
-| `AUTH_BCRYPT_ROUNDS` | `12` | bcrypt work factor used for password hashing |
-| `AUTH_ALLOW_REGISTER` | `true` | Allows open user registration |
-| `REDIS_URL` | `redis://redis:6379` | Recommended for push notification bell badge reliability. Required for multi-instance/load-balanced deployments. Defaults to the bundled Redis service in `docker-compose.yml`. Set to empty to run without Redis |
-| `YPERSISTENCE` | *(unset)* | Optional LevelDB-backed Yjs cache path for operators who want an extra local persistence layer alongside PostgreSQL |
-| `DEBUG_LOGGING` | `0` | Enable structured server-side debug logging. Useful for release diagnostics, but leave disabled during normal operation |
-| `SMTP_HOST` | *(unset)* | SMTP host for invite mail |
-| `SMTP_PORT` | `587` | SMTP port |
-| `SMTP_SECURE` | `false` | SMTP TLS mode |
-| `SMTP_USER` | *(unset)* | SMTP username |
-| `SMTP_PASS` | *(unset)* | SMTP password |
-| `SMTP_FROM` | `Freeman Notes <no-reply@example.com>` | Sender address for invites and email-mode reminder delivery |
-| `WEB_NOTIFICATION_MODE` | `auto` | External notification mode for desktop and non-Android browsers: `auto`, `push`, `email`, or `off` |
-| `ANDROID_NOTIFICATION_MODE` | `auto` | External notification mode for Android browsers/PWAs: `auto`, `push`, `email`, or `off` |
-| `IOS_NOTIFICATION_MODE` | `auto` | External notification mode for iOS: `auto`, `push`, `email`, or `off` |
-| `VAPID_PUBLIC_KEY` | *(unset)* | VAPID public key for Web Push on desktop and Android browser/PWA clients |
-| `VAPID_PRIVATE_KEY` | *(unset)* | VAPID private key matching `VAPID_PUBLIC_KEY` |
-| `VAPID_SUBJECT` | *(unset)* | Contact URI for the VAPID sender, usually `mailto:...` |
-| `FCM_PROJECT_ID` | *(unset)* | Firebase project id for iOS push delivery |
-| `FCM_CLIENT_EMAIL` | *(unset)* | Firebase service-account client email for iOS push delivery |
-| `FCM_PRIVATE_KEY` | *(unset)* | Firebase service-account private key for iOS push delivery |
-| `TRASH_CLEANUP_INTERVAL_MS` | `3600000` | Server interval for scanning trashed notes that have passed their auto-delete threshold |
-| `WORKSPACE_CLEANUP_INTERVAL_MS` | `3600000` | Server interval for scanning soft-deleted workspaces that are ready for permanent deletion |
-| `WORKSPACE_CLEANUP_GRACE_MS` | `86400000` | Grace period before a soft-deleted workspace is permanently removed |
-| `OCR_DISABLED` | `0` | Set to `1` to disable OCR processing entirely |
-| `OCR_LOG_OUTPUT` | `0` | Set to `1` to stream OCR child-process output and progress messages into the container logs |
-| `OCR_PYTHON_BIN` | `/opt/ocr-venv/bin/python` | Python executable used by the OCR worker inside the container |
-| `PADDLE_HOME` | `/app/.paddleocr` | Writable cache directory for PaddleOCR model downloads |
-| `PADDLE_PDX_MODEL_SOURCE` | `BOS` | Paddle model download source used by the bundled OCR runtime |
-
-`VITE_*` variables are build-time frontend settings rather than runtime Docker settings. The shipping beta image does not read them from `docker compose` at container start.
-
-## External PostgreSQL
-
-If you already have PostgreSQL elsewhere, point `DATABASE_URL` at it and start only the app service:
-
-```bash
-docker compose --env-file .env.docker up -d --build freemannotes
-```
-
-In that mode, the bundled `postgres` service is not required.
-
-## Unraid
-
-The repository ships an Unraid template at `third-party/freemannotes.xml`.
-
-Required values in Unraid:
-
-- `DATABASE_URL`
-- `AUTH_JWT_SECRET`
-- `APP_URL`
-
-Recommended values in Unraid:
-
-- `REDIS_URL` for reminder bell fan-out and any future multi-instance coordination
-- `SMTP_*` for invite mail and email-mode notifications
-- `AUTH_COOKIE_SECURE=true` when the instance is exposed through HTTPS
-
-Keep the uploads path mapped to persistent storage, and make sure your reverse proxy forwards both `/` and `/yjs` with WebSocket upgrades enabled.
+The container runs as user 1000. If you map the uploads folder to a folder on the host and the log says `UPLOAD_DIR is not writable`, give it to that user: `chown -R 1000:1000 /path/to/uploads`.
 
 ## Reverse Proxy
 
-If you deploy behind Nginx, Caddy, Traefik, OpenResty, or another reverse proxy, proxy both paths to the same app container:
+Send everything to the one port. Four things matter:
 
-- `/`
-- `/yjs`
+1. **WebSockets.** Two paths need upgrades: `/yjs` (notes syncing) and `/ws/metadata` (everything else that updates live, such as the bell, sharing and workspace lists). Without them the app loads but stays stuck reconnecting.
+2. **The `Host` header.** Pass the original through, or set `X-Forwarded-Host`. If the app sees a different host from the browser, it refuses to sign anyone in with `Cross-site request blocked`.
+3. **`X-Forwarded-Proto`.** This is how the app knows it's behind HTTPS and marks its cookies Secure. If your proxy can't send it, set `AUTH_COOKIE_SECURE=true`.
+4. **Upload size.** Allow a little more than `DOCUMENT_UPLOAD_MAX_MB`. Cloudflare's free plan stops at 100 MB whatever you set here.
 
-`/yjs` must allow WebSocket upgrades. If it does not, the UI will load but collaboration will stay stuck reconnecting.
+For nginx:
 
-## Operational Notes
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
 
-- The bundled PostgreSQL service is not exposed on a host port by default.
-- `AUTH_JWT_SECRET` should be changed before any public beta.
-- For invite emails or email-mode reminders, configure `APP_URL` and the `SMTP_*` variables together.
-- The app root is served directly from `dist/index.html` and `dist/assets/*`. A partial frontend build can therefore break `/` behind the reverse proxy even while `server.js`, `/healthz`, and `/readyz` still look healthy.
-- If Vite hits a Windows file-lock or any other build interruption while touching `dist/`, do not leave that partial output in place. Build to a fresh outDir first, verify it contains `index.html` and `assets/`, then replace the live `dist/` contents.
-- Registration already requires a valid email address. That address doubles as the account identity and the destination for email-mode reminder delivery.
-- `WEB_NOTIFICATION_MODE`, `ANDROID_NOTIFICATION_MODE`, and `IOS_NOTIFICATION_MODE` control external reminder/test delivery per platform:
-   - `auto` prefers push and falls back to email when SMTP is configured.
-   - `push` disables fallback and requires the corresponding push transport.
-   - `email` bypasses push and always uses SMTP.
-   - `off` disables external reminder/test delivery for that platform while leaving in-app notification badges intact.
-- Web and Android browser push use VAPID. iOS push uses FCM.
-- For relay-only testing, you can unset `DATABASE_URL`, but that is not recommended for beta because server-side persistence is disabled.
+server {
+    server_name notes.example.com;
+    # ...your listen and ssl lines...
+
+    client_max_body_size 110m;
+
+    location / {
+        proxy_pass http://127.0.0.1:27015;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+In Nginx Proxy Manager, turn on **Websockets Support** for the host. Caddy's `reverse_proxy` does all of this by itself.
+
+HTTPS isn't optional if you want the app on a phone's home screen, offline use or push notifications: browsers only allow those on a secure address (or `localhost`).
+
+## Office Documents (Gotenberg)
+
+Without Gotenberg, office files still upload, sync, download and work offline, and opening one shows its text. With it, each one gets a PDF copy made in the background, which opens in the same viewer as any PDF. Downloads always give back the original.
+
+With Compose it's an opt-in profile. Set this in `.env.docker`:
+
+```env
+GOTENBERG_URL=http://gotenberg:3000
+```
+
+then start the stack with the profile:
+
+```bash
+docker compose --env-file .env.docker --profile gotenberg up -d
+```
+
+Anywhere else, run Gotenberg 8 yourself and point `GOTENBERG_URL` at it. Files that are already uploaded convert the first time the server starts with it set. The server log says whether it's connected, and if it goes down, files wait until it's back.
+
+**Keep Gotenberg off the internet.** It has no login by default, and its web-page converter will fetch any address it's given. The Compose service publishes no port and switches that converter off with `--chromium-disable-routes=true`. If other machines can reach yours, turn on its basic auth and set `GOTENBERG_USERNAME` and `GOTENBERG_PASSWORD` here to match.
+
+## Text Recognition (OCR)
+
+Photos and scanned PDFs are read so you can search for the words in them. Everything it needs is inside the image, models included, so nothing is downloaded at runtime and no extra volume is needed.
+
+It's the most demanding thing the server does. Each job loads its own copy of the model, about 0.5 to 1.5 GB of memory, so the defaults run one photo and one document at a time. On a small server, `OCR_DOCUMENTS_DISABLED=1` keeps photos searchable and skips scanned PDFs, which are the expensive half. `OCR_DISABLED=1` turns it all off.
+
+## Settings
+
+Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults are what you get from `docker-compose.yml`.
+
+### Core
+
+| Variable | Default | What it does |
+|---|---|---|
+| `APP_URL` | *(unset)* | The address people use. Goes into invitations, password resets and notification links |
+| `APP_PORT` | `27015` | Port on the host |
+| `PORT` / `HOST` | `27015` / `0.0.0.0` | Where the app listens inside the container |
+| `NODE_ENV` | `production` | Leave it |
+| `UPLOAD_DIR` | `/app/uploads` | Uploads folder inside the container |
+| `PGTIMEZONE` | *(unset, UTC)* | Timezone for times shown in emails and by the server, such as `America/Regina` |
+| `DEBUG_LOGGING` | `0` | `1` writes detailed logs. Leave it off unless you're chasing something |
+
+### Database and cache
+
+| Variable | Default | What it does |
+|---|---|---|
+| `DATABASE_URL` | the bundled PostgreSQL | Connection string. Required: without a database there are no accounts and nothing is saved |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `freemannotes` | For the bundled PostgreSQL only. Change the password **before the first start**: PostgreSQL only reads these when it creates its data |
+| `DB_SCHEMA_SYNC` | `deploy` | `deploy` applies migrations. `none` skips them. `push` is for development and can drop data |
+| `DB_BASELINE_ON_NON_EMPTY` | *(unset)* | One-time fix for error P3005. See [below](#recovering-from-p3005-after-a-failed-first-install) |
+| `REDIS_URL` | the bundled Redis | Set it to nothing (`REDIS_URL=`) to run without |
+
+### Accounts
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AUTH_JWT_SECRET` | a placeholder | Signs everyone's session. **Change it**: anyone who knows it can sign in as anybody. Changing it later signs everyone out |
+| `AUTH_ALLOW_REGISTER` | `true` | `false` stops new sign-ups. Admins can still invite people |
+| `AUTH_SESSION_DAYS` | `14` | Days before you have to sign in again, counted from your last visit. `never` keeps you signed in |
+| `AUTH_COOKIE_SECURE` | *(automatic)* | `true` or `false` overrides what the proxy's headers say. Don't set `true` on a plain `http://` address, or nobody can stay signed in |
+| `AUTH_COOKIE_NAME` | `freemannotes_session` | Change it if you run two instances on one domain |
+| `AUTH_BCRYPT_ROUNDS` | `12` | Password hashing strength. Higher is slower |
+
+### Photos and documents
+
+| Variable | Default | What it does |
+|---|---|---|
+| `DOCUMENT_UPLOAD_MAX_MB` | `100` | Largest document, 1 to 2048 |
+| `IMAGE_CAPTURE_MAX_DIMENSION_PX` | `2560` | Longest side a photo is kept at, 320 to 6000 |
+| `IMAGE_CAPTURE_JPEG_QUALITY` | `0.82` | Photo quality, 0.1 to 1. The files are WebP these days; the name stuck |
+| `GOTENBERG_URL` | *(unset)* | Turns on [office conversion](#office-documents-gotenberg) |
+| `GOTENBERG_USERNAME` / `GOTENBERG_PASSWORD` | *(unset)* | Only if you turned on basic auth in Gotenberg |
+
+At the defaults a photo takes about 0.5 MB, so allow that times the number of photos you expect. Changing the photo settings only affects new ones.
+
+### Text recognition
+
+| Variable | Default | What it does |
+|---|---|---|
+| `OCR_DISABLED` | `0` | `1` turns it off completely |
+| `OCR_DOCUMENTS_DISABLED` | `0` | `1` reads photos but not scanned PDFs |
+| `OCR_MAX_CONCURRENT_JOBS` | `1` | Photos read at once. Allow 1.5 GB of memory each |
+| `OCR_DOCUMENT_MAX_CONCURRENT` | `1` | Scanned PDFs read at once. Same memory, and separate from photos |
+| `OCR_DOCUMENT_PAGE_BATCH` | `4` | Pages per round. More is faster on long scans and uses more memory |
+| `OCR_DOCUMENT_RENDER_WIDTH_PX` | `1600` | Page width used for reading. Raise it if small print gets missed |
+| `OCR_LOG_OUTPUT` | `0` | `1` shows the reader's own output in the log |
+| `OCR_PYTHON_BIN` | `/opt/ocr-venv/bin/python` | Only for a custom OCR setup |
+| `PADDLE_PDX_MODEL_SOURCE` | `BOS` | Where a custom OCR setup downloads its models from. The built-in one never needs to |
+
+### Email
+
+Used for workspace and account invitations, password resets, and reminders for anyone who can't get push notifications.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SMTP_HOST` / `SMTP_PORT` | *(unset)* / `587` | Your mail server |
+| `SMTP_SECURE` | `false` | `true` for port 465, `false` for 587 |
+| `SMTP_USER` / `SMTP_PASS` | *(unset)* | Its login |
+| `SMTP_FROM` | `Freeman Notes <no-reply@example.com>` | Who the mail comes from |
+
+### Notifications
+
+| Variable | Default | What it does |
+|---|---|---|
+| `WEB_NOTIFICATION_MODE` | `auto` | Computers |
+| `ANDROID_NOTIFICATION_MODE` | `auto` | Android browsers and installed apps |
+| `IOS_NOTIFICATION_MODE` | `auto` | iPhones and iPads |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | *(unset)* | Push for computers and Android. Make a pair with `npx web-push generate-vapid-keys` |
+| `VAPID_SUBJECT` | `mailto:admin@example.com` | How the push service can reach you, such as `mailto:you@example.com` |
+| `FCM_PROJECT_ID` / `FCM_CLIENT_EMAIL` / `FCM_PRIVATE_KEY` | *(unset)* | Push for iOS, through Firebase. This needs a native iOS build of the app, which isn't part of this repository, so iPhones get email instead |
+
+The modes are `auto` (push if it's set up, otherwise email), `push`, `email` and `off`. `off` only stops what leaves the server; the bell inside the app still works.
+
+### Housekeeping
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TRASH_CLEANUP_INTERVAL_MS` | `3600000` (1 hour) | How often to look for trashed notes that are past their time. Each person sets how long that is (30 days to start with) |
+| `WORKSPACE_CLEANUP_INTERVAL_MS` | `3600000` (1 hour) | How often to look for deleted workspaces |
+| `WORKSPACE_CLEANUP_GRACE_MS` | `86400000` (1 day) | How long a deleted workspace is kept before it's gone for good |
+
+`0` isn't "off" for any of these. It means "use the default".
+
+`VITE_*` variables are built into the app when the image is made, so setting them on a running container does nothing.
+
+## Your Own PostgreSQL
+
+Point `DATABASE_URL` (and `REDIS_URL`, if you have one) at what you already run, then use the file that starts only the app:
+
+```bash
+docker compose -f docker-compose.local.yml --env-file .env.docker up -d --build
+```
+
+`scripts/run-docker.sh` and `scripts/run-docker.ps1` do the same with less typing. The database user needs permission to create tables, and to create the database itself if it doesn't exist yet.
+
+## Unraid
+
+Use the template in `third-party/freemannotes.xml`. You need a PostgreSQL 16 container first (several are in Community Applications). MariaDB won't do: it isn't PostgreSQL.
+
+- **Required:** `DATABASE_URL` and `AUTH_JWT_SECRET`
+- **Set it too:** `APP_URL`, or links in invitations and notifications won't work
+- **Optional:** `REDIS_URL`, `GOTENBERG_URL` (Gotenberg is in Community Applications too), `SMTP_*`, `VAPID_*`
+
+Keep the uploads path on persistent storage. Behind a reverse proxy, see [Reverse Proxy](#reverse-proxy).
+
+## Troubleshooting
+
+| What you see | What it usually is |
+|---|---|
+| Signing in does nothing, or you're signed out straight away | `AUTH_COOKIE_SECURE=true` on a plain `http://` address |
+| `Cross-site request blocked` | The proxy isn't passing the original `Host` header on |
+| The app loads but keeps reconnecting | WebSockets aren't getting through on `/yjs` and `/ws/metadata` |
+| A large upload fails at the same size every time | The proxy's upload limit, or Cloudflare's 100 MB |
+| `UPLOAD_DIR is not writable` in the log | The folder on the host belongs to somebody else. See [What Persists](#what-persists) |
+| A blank page, but `/healthz` is fine | `dist/` is incomplete, usually from an interrupted build. Build again |
+| `P3005` in the log | See the next section |
 
 ## Recovering From P3005 After A Failed First Install
 
-If a previous container run created FreemanNotes tables before migrations were fully baselined, later production starts may fail with `P3005` because `prisma migrate deploy` sees a non-empty database with no Prisma migration history.
+If an earlier start created the tables but never finished, later ones can stop with `P3005`: Prisma finds a database with tables in it and no record of how they got there.
 
-For a FreemanNotes database that you want to keep, set this once in `.env.docker`:
+If there's nothing in it you care about, delete the database (or its volume) and start again. To keep it, set this in `.env.docker` for one start:
 
-```text
+```env
 DB_BASELINE_ON_NON_EMPTY=true
 ```
 
-Then start the app once. The container will:
-
-- run `prisma db push --skip-generate`
-- mark the committed migrations as already applied
-- retry `prisma migrate deploy`
-
-After that startup succeeds, remove `DB_BASELINE_ON_NON_EMPTY` again. If the database contains no data you care about, deleting the database or volume and letting the app recreate it is simpler.
+The server then brings the tables up to date, marks the existing migrations as applied and carries on. Once it has started, take the line out again.

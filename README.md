@@ -34,7 +34,7 @@ Built with:
 * React + TypeScript
 * Yjs (real-time + offline sync)
 * PostgreSQL + Prisma
-* Gotenberg for document conversion
+* Gotenberg for document conversion (optional)
 * Docker / Unraid-friendly setup
 
 And a lot of persistence.
@@ -53,7 +53,10 @@ And a lot of persistence.
 * Image support with previews and OCR search
 * Link previews
 * Documents with sync'd markup
+* Drawings, from campsite maps to motor starter schematics
+* Reminders, by push or email
 * Search across *everything*
+* Bring your notes in from Google Keep, Obsidian, Notion, Joplin or a folder of Markdown, and take them all back out whenever you like
 * Fully self-hosted
 
 ---
@@ -146,7 +149,7 @@ If the AGPL doesn't work for your organisation, a commercial licence is availabl
 and let's talk.
 
 Contributions are welcome and need a one-time [CLA](CLA.md) signature. You keep the copyright in
-your work.
+your work. [CONTRIBUTING.md](CONTRIBUTING.md) gets you set up.
 
 ---
 
@@ -172,12 +175,11 @@ cp .env.docker.example .env.docker
 
 Edit `.env.docker` and set at least:
 
-* `AUTH_JWT_SECRET`
-* `POSTGRES_PASSWORD`
+* `AUTH_JWT_SECRET` (a long random value, like the output of `openssl rand -hex 32`)
+* `POSTGRES_PASSWORD`, and the same password inside `DATABASE_URL`
 * `APP_URL`
-* `AUTH_COOKIE_SECURE=true` when you are serving the app through HTTPS
 
-Optional (recommended for notifications):
+Optional (for invitations, password resets and reminders by email):
 
 * `SMTP_HOST`
 * `SMTP_PORT`
@@ -193,9 +195,9 @@ docker compose --env-file .env.docker up -d --build
 
 What you get:
 
-* App at http://localhost:27015
+* App at http://localhost:27015. The first account you register is the admin.
 * PostgreSQL with persistent storage
-* Redis for pub/sub + notifications
+* Redis, which keeps recent notes close at hand
 * Persistent uploads (images + docs)
 * Auto database migrations
 * OCR support built-in
@@ -214,12 +216,9 @@ http://localhost:27015/healthz
 http://localhost:27015/readyz
 ```
 
-Deployment note:
+Behind a reverse proxy, both `/yjs` and `/ws/metadata` need WebSocket upgrades, and the original `Host` header has to come through.
 
-* The web UI is served from `dist/index.html` plus `dist/assets/*`.
-* If a frontend build is interrupted and leaves a partial `dist/`, the proxied root path can fail even though the Node server and health checks still return success.
-* When that happens, rebuild to a fresh output directory and only then replace the live `dist/` contents.
-* `/yjs` must allow WebSocket upgrades when you are behind a reverse proxy.
+**[DEPLOYMENT.md](DEPLOYMENT.md) has the rest:** every setting, reverse proxy examples, updating, backups and troubleshooting.
 
 ---
 
@@ -232,19 +231,15 @@ docker run -d \
   --name freemannotes \
   -p 27015:27015 \
   -v freemannotes-uploads:/app/uploads \
-  -e NODE_ENV=production \
-  -e HOST=0.0.0.0 \
-  -e PORT=27015 \
   -e APP_URL=http://your-server:27015 \
-  -e AUTH_JWT_SECRET=replace-this \
-  -e AUTH_COOKIE_SECURE=true \
-  -e DATABASE_URL=postgresql://user:password@host:5432/freemannotes?schema=public \
+  -e AUTH_JWT_SECRET=replace-this-with-something-long-and-random \
+  -e "DATABASE_URL=postgresql://user:password@host:5432/freemannotes?schema=public" \
   ghcr.io/daxtond/freemannotes:latest
 ```
 
 Optional:
 
-* `REDIS_URL` (recommended)
+* `REDIS_URL` — keeps recent notes in memory so they load faster
 * `GOTENBERG_URL` — office documents open in the in-app viewer (see [Document Conversion](#document-conversion-optional))
 * `SMTP_*` settings
 * `OCR_DISABLED=1`
@@ -257,17 +252,16 @@ Optional:
 
 Works as a standard custom container:
 
-* Repository: `ghcr.io/daxtond/freemannotes:latest` (or pin a release, e.g. `ghcr.io/daxtond/freemannotes:1.20.0`)
+* Repository: `ghcr.io/daxtond/freemannotes:latest` (or pin a release, e.g. `ghcr.io/daxtond/freemannotes:1.39.0`)
 * Port: `27015`
 * AppData: `/app/uploads`
 * Set:
 
-  * `DATABASE_URL`
+  * `DATABASE_URL` (you need a PostgreSQL container first; MariaDB won't do)
   * `AUTH_JWT_SECRET`
   * `APP_URL`
-  * `AUTH_COOKIE_SECURE=true` if the public URL is HTTPS
 
-Optional but recommended:
+Optional:
 
   * `REDIS_URL`
   * `GOTENBERG_URL` (install Gotenberg from Community Applications; see [Document Conversion](#document-conversion-optional))
@@ -279,7 +273,7 @@ The included Unraid template lives at `third-party/freemannotes.xml`.
 
 If you use a reverse proxy:
 
-* Make sure `/yjs` supports WebSocket upgrades
+* Make sure `/yjs` and `/ws/metadata` both support WebSocket upgrades. In Nginx Proxy Manager that's one switch, "Websockets Support"
 
 ---
 
@@ -316,7 +310,7 @@ Supports:
 
 * Web push
 * Android PWA push
-* iOS push (via FCM) + a annual monetary fee because this is Apple.
+* iOS push (via FCM) + an annual fee, because this is Apple. It also needs a native iOS build, which isn't in this repository, so for now iPhones get email.
 * Email fallback
 
 Modes:
@@ -343,7 +337,7 @@ SMTP_FROM="Freeman Notes <no-reply@example.com>"
 npx web-push generate-vapid-keys
 ```
 
-Add to `.env`:
+Add to `.env.docker`:
 
 ```
 VAPID_PUBLIC_KEY=...
@@ -358,21 +352,21 @@ just so you can send a notification to your device.
 ```
 FCM_PROJECT_ID=...
 FCM_CLIENT_EMAIL=...
-FCM_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----"
+FCM_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
 ```
 
 ---
 
 ## Local Development
 
-Requires **Node 20+**, **PostgreSQL 14+**, and Docker if you want the database in a container. Python 3 is only needed for OCR.
+Requires **Node 20.19+** (or 22.12+), **PostgreSQL 14+**, and Docker if you want the database in a container. Python 3 is only needed for OCR.
 
 ```bash
 git clone https://github.com/DaxtonD/freemannotes.git
 cd freemannotes
 
-# --legacy-peer-deps is required, not optional: @atlaskit's drag-and-drop flourish
-# packages still declare React 18, and a plain `npm install` aborts on that.
+# Keep the flag: the lockfile was made with it, and without it npm adds about 80
+# packages nobody asked for.
 npm ci --legacy-peer-deps
 
 # A throwaway database matching the defaults in .env.example. The Compose
@@ -394,10 +388,10 @@ npm run dev
 
 That gives you:
 
-* Vite dev server on **http://localhost:5173**
-* API + Yjs WebSocket on **http://localhost:27016**, which Vite proxies to, exactly as production does
+* The app on **http://localhost:5173**, with hot reload
+* The API and WebSockets on the `PORT` in your `.env` (27015 in the example, 27016 if you leave it out). Vite passes requests through to it, exactly as production does
 
-The schema is created and migrated automatically on startup — `npm run dev` runs the database init itself, and `postinstall` generates the Prisma client. You only need `npm run db:migrate` by hand after pulling changes that add a migration while the server is already running.
+The schema is created and migrated automatically on startup — `npm run dev` runs the database init itself, and `postinstall` generates the Prisma client. After pulling changes that add a migration, restart it.
 
 To run the production build locally instead, `npm start` builds the frontend and serves everything from **http://localhost:27015**.
 
