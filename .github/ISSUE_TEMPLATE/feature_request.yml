@@ -1,0 +1,21 @@
+name: Feature request
+description: Something you wish Freeman Notes did.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem matters more than the solution. What's annoying or impossible right now?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to happen?
+      description: If another app does it well, say which one.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, sketches, how you get by today.

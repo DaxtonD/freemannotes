@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in Freeman Notes is broken or behaving oddly.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please leave passwords, keys and private notes out of logs and screenshots, because everything here is public.
+
+        Found a security hole? Don't post it here. [Report it privately](https://github.com/DaxtonD/freemannotes/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead? Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How do I make it happen?
+      placeholder: |
+        1. Open a checklist
+        2. Tap ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Freeman Notes version
+      description: It's in Preferences, under About.
+      placeholder: 1.41.0
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      description: Say if it's installed as an app (added to the home screen) or open in a browser tab.
+      placeholder: Pixel 8, Android 16, Chrome, installed as an app
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is the server installed?
+      options:
+        - Unraid (Community Applications)
+        - Docker Compose
+        - Docker
+        - From source
+        - I don't know, somebody else runs it
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server log
+      description: If you run the server and it printed something about this, paste it here.
+      render: text

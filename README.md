@@ -122,6 +122,11 @@ I can’t test everything and I don't have:
 If you can help test, break things, suggest ideas, or contribute — I’d really appreciate it.
 Even small feedback helps.
 
+**Getting in touch:** bugs and feature requests go in [Issues](https://github.com/DaxtonD/freemannotes/issues),
+questions and setup help in [Discussions](https://github.com/DaxtonD/freemannotes/discussions), and security
+problems [privately](SECURITY.md). I'm one person doing this in my spare time, so replies may take a
+few days. GitHub is the only place I offer support.
+
 ---
 
 ## Licence
