@@ -26,6 +26,7 @@ uploads
 demo-data
 
 screenjitter.mp4
+screenshots
 
 Dockerfile
 docker-compose.yml

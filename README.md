@@ -1,12 +1,15 @@
 # Freeman Notes
 
+![Freeman Notes in dark mode on a computer and light mode on a phone](screenshots/hero.webp)
+
 Freeman Notes exists because I got tired of trying to find a notes app that I wanted.
 One app forced me into split-pane markdown.
 One was secure, but isolated and didn't allow collaboration. 
 
 I've been using Google Keep ever since it was released. I love it. It's so quick and easy to take a note.
-That feeling stuck with me. Everything else didn’t, So I stopped looking And built what I actually wanted.
-It started out a making a simple Google Keep clone. Then exploded to include all the features I felt were lacking.
+That feeling stuck with me. Everything else didn’t, so I stopped looking and built what I actually wanted.
+It started out as a simple Google Keep clone. Then exploded to include all the features I felt were lacking.
+
 ---
 
 ## Why "Freeman"?
@@ -52,6 +55,54 @@ And a lot of persistence.
 * Documents with sync'd markup
 * Search across *everything*
 * Fully self-hosted
+
+---
+
+## A Look Around
+
+Everyone in these screenshots is made up. So are their notes, and the building on the plan.
+
+### Your notes, your way
+
+Cards, a detailed list, a plain list, or bubbles, where the notes you've worked on lately are the biggest. Light or dark.
+
+![The same notes as cards, a detailed list, a plain list and bubbles](screenshots/views.webp)
+
+### Write
+
+Headings, tables, checklists, highlights, code, @mentions and links to your other notes.
+
+![The note editor with headings, a table, a checklist, a mention and a highlighted heading](screenshots/editor.webp)
+
+### Share
+
+Share one note or a whole workspace. Mention someone to hand them a task. Leave comments right on a drawing.
+The bell holds whatever is waiting for your answer, and the inbox remembers everything else.
+
+![A note invitation waiting for an answer, a comment and its reply pinned to a floor plan, and the inbox on a phone](screenshots/sharing.webp)
+
+### Mark up PDFs
+
+Clouds, stamps, callouts, highlights, measurements and layers. Drag a box around part of an electrical plan and it
+lists the circuits for you, sorted by which ones can share a neutral.
+
+![An electrical floor plan with clouds, stamps and a measured pipe run, and a list of the circuits found in one apartment](screenshots/pdf-markup.webp)
+
+### Draw
+
+Pen strokes, shapes and colours for the campsite map.
+
+![An illustrated campsite map with tents, a fire pit, a lake and a canoe, open in the drawing editor](screenshots/drawings.webp)
+
+Schematic symbols, wires and wire numbers for the motor starter.
+
+![A motor starter schematic with a control transformer, push buttons and numbered wires](screenshots/schematic.webp)
+
+### Find it again
+
+| Filter, sort and group | Every photo in one place |
+|---|---|
+| ![Notes filtered by collection and label, then grouped by week](screenshots/organize.webp) | ![A gallery of lake photos from one note](screenshots/photos.webp) |
 
 ---
 
