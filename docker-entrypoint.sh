@@ -68,8 +68,11 @@ esac
 
 case "${IOS_NOTIFICATION_MODE:-auto}" in
 	push|push-only)
-		if [ -z "${FCM_PROJECT_ID:-}" ] || [ -z "${FCM_CLIENT_EMAIL:-}" ] || [ -z "${FCM_PRIVATE_KEY:-}" ]; then
-			echo "[entrypoint] Warning: IOS_NOTIFICATION_MODE=push requires FCM_PROJECT_ID, FCM_CLIENT_EMAIL, and FCM_PRIVATE_KEY." >&2
+		# iPhones use the VAPID keys, like everything else. FCM only counts for a native iOS build.
+		if [ -z "${VAPID_PUBLIC_KEY:-}" ] || [ -z "${VAPID_PRIVATE_KEY:-}" ]; then
+			if [ -z "${FCM_PROJECT_ID:-}" ] || [ -z "${FCM_CLIENT_EMAIL:-}" ] || [ -z "${FCM_PRIVATE_KEY:-}" ]; then
+				echo "[entrypoint] Warning: IOS_NOTIFICATION_MODE=push requires VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY." >&2
+			fi
 		fi
 		;;
 	email|email-only)

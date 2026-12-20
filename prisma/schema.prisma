@@ -782,7 +782,7 @@ model UserPreference {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// PushSubscription – stores VAPID (web/android) and FCM (iOS) push tokens.
+// PushSubscription – stores Web Push (VAPID) and FCM push addresses.
 //
 // Each device gets one row per user. Uses upsert on [userId, deviceId].
 // Expired/invalid subscriptions are removed automatically on 410 errors.
@@ -793,12 +793,12 @@ model PushSubscription {
   deviceId   String       @map("device_id")
   platform   PushPlatform @default(WEB)
 
-  /// VAPID Web Push fields (web + android PWA).
+  /// VAPID Web Push fields (browsers and installed PWAs, iPhones included).
   endpoint   String?
   p256dh     String?      @map("p256dh")
   auth       String?
 
-  /// FCM registration token (iOS via Capacitor + FCM).
+  /// FCM registration token (a native iOS build only).
   fcmToken   String?      @map("fcm_token")
 
   enabled    Boolean      @default(true)

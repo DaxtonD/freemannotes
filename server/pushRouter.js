@@ -30,6 +30,7 @@ const {
 	isVapidConfigured,
 	isFcmConfigured,
 } = require('./pushService');
+const { readPushAddress } = require('./pushChannel');
 
 const subscribeLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
 const testLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
@@ -193,42 +194,10 @@ function createPushRouter({ prisma, redis = null }) {
 				if (!deviceId) { jsonResponse(res, 400, { error: 'deviceId is required' }); return true; }
 
 				const platform = normalizePlatform(body.platform);
-				let data;
-
-				if (platform === 'IOS') {
-					if (!body.fcmToken || typeof body.fcmToken !== 'string') {
-						jsonResponse(res, 400, { error: 'fcmToken is required for iOS' });
-						return true;
-					}
-					data = {
-						platform,
-						fcmToken: String(body.fcmToken).slice(0, 500),
-						endpoint: null,
-						p256dh: null,
-						auth: null,
-						enabled: true,
-						lastSeenAt: new Date(),
-					};
-				} else {
-					if (!body.endpoint || typeof body.endpoint !== 'string') {
-						jsonResponse(res, 400, { error: 'endpoint is required' });
-						return true;
-					}
-					// Validate endpoint URL to prevent SSRF
-					if (!isValidEndpoint(body.endpoint)) {
-						jsonResponse(res, 400, { error: 'Invalid endpoint URL' });
-						return true;
-					}
-					data = {
-						platform,
-						endpoint: body.endpoint,
-						p256dh: String(body.p256dh ?? '').slice(0, 200),
-						auth: String(body.auth ?? '').slice(0, 50),
-						fcmToken: null,
-						enabled: true,
-						lastSeenAt: new Date(),
-					};
-				}
+				// isValidEndpoint is the SSRF check.
+				const address = readPushAddress(platform, body, isValidEndpoint);
+				if (address.error) { jsonResponse(res, 400, { error: address.error }); return true; }
+				const data = { platform, ...address.data, enabled: true, lastSeenAt: new Date() };
 
 				const sub = await prisma.pushSubscription.upsert({
 					where: { userId_deviceId: { userId, deviceId } },

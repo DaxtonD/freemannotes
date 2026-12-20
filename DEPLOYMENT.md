@@ -222,10 +222,10 @@ Used for workspace and account invitations, password resets, and reminders for a
 |---|---|---|
 | `WEB_NOTIFICATION_MODE` | `auto` | Computers |
 | `ANDROID_NOTIFICATION_MODE` | `auto` | Android browsers and installed apps |
-| `IOS_NOTIFICATION_MODE` | `auto` | iPhones and iPads |
-| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | *(unset)* | Push for computers and Android. Make a pair with `npx web-push generate-vapid-keys` |
-| `VAPID_SUBJECT` | `mailto:admin@example.com` | How the push service can reach you, such as `mailto:you@example.com` |
-| `FCM_PROJECT_ID` / `FCM_CLIENT_EMAIL` / `FCM_PRIVATE_KEY` | *(unset)* | Push for iOS, through Firebase. This needs a native iOS build of the app, which isn't part of this repository, so iPhones get email instead |
+| `IOS_NOTIFICATION_MODE` | `auto` | iPhones and iPads, with the app added to the home screen |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | *(unset)* | Push for computers, Android, and iPhones and iPads (iOS 16.4 or newer, with the app added to the home screen). No Apple account needed. Make a pair with `npx web-push generate-vapid-keys` |
+| `VAPID_SUBJECT` | `mailto:admin@example.com` | How the push service can reach you, such as `mailto:you@example.com`. Use a real address: Apple is the pickiest about it |
+| `FCM_PROJECT_ID` / `FCM_CLIENT_EMAIL` / `FCM_PRIVATE_KEY` | *(unset)* | Only for a native iOS build of the app, which isn't part of this repository. Leave them empty: iPhones use the VAPID keys above |
 
 The modes are `auto` (push if it's set up, otherwise email), `push`, `email` and `off`. `off` only stops what leaves the server; the bell inside the app still works.
 

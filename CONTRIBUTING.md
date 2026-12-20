@@ -1365,6 +1365,17 @@ Workspace admins are **not** notified about @mentions of existing members; a men
 
 ---
 
+### Push goes by the address, not the platform
+
+A device registers either a Web Push endpoint or a Firebase token, and `server/pushChannel.js` picks the
+road from that. It used to go by platform, so every iPhone was sent down the Firebase one, which needs a
+native app and a paid Apple account, and none of them could register. An iPhone with the app on its home
+screen (iOS 16.4 or newer) has an ordinary endpoint at `web.push.apple.com` and uses the same VAPID keys as
+everything else. So never branch on `platform === 'IOS'` to decide how to send.
+
+`platform` still picks which of the `*_NOTIFICATION_MODE` settings applies. In a plain Safari tab Apple
+doesn't offer push at all, so Preferences shows the Add to Home Screen steps there instead of a button.
+
 ## Drawings
 
 A drawing note is the PDF markup engine on blank pages, with no PDF anywhere (Excalidraw was

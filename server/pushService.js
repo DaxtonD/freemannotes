@@ -4,12 +4,13 @@
 // pushService.js — Hybrid push notification delivery (VAPID + FCM).
 //
 // Architecture:
-//   Web / Android PWA → VAPID via the Web Push Protocol (RFC 8030).
-//   iOS (Capacitor)   → Firebase Cloud Messaging (FCM) via HTTP v1 API.
+//   Browsers and installed PWAs, iPhones included → VAPID via the Web Push Protocol (RFC 8030).
+//   A native iOS build (Capacitor)                → Firebase Cloud Messaging (FCM) via HTTP v1 API.
+//   Which one is decided per device, by the address it registered: see pushChannel.js.
 //
 // Environment variables required:
-//   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT  (for web/android)
-//   FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY   (for iOS)
+//   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT  (for everything)
+//   FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY   (only for a native iOS build)
 //
 // The module self-initialises on first require(). Missing env vars are logged
 // but do not crash the server — the affected push channel is simply disabled.
@@ -27,6 +28,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const webpush = require('web-push');
+const { canPushTo, getPushChannel, isPushConfigured } = require('./pushChannel');
 const { isSmtpConfigured, sendNotificationEmail } = require('./mailer');
 const { decodeDocumentState, normalizeText } = require('./noteSnapshot');
 
@@ -99,7 +101,7 @@ const fcmReady = Boolean(FCM_PROJECT_ID && FCM_PRIVATE_KEY && FCM_CLIENT_EMAIL);
 if (fcmReady) {
 	console.info('[push] FCM configured');
 } else {
-	console.info('[push] FCM not configured — set FCM_PROJECT_ID / FCM_CLIENT_EMAIL / FCM_PRIVATE_KEY to enable iOS push');
+	console.info('[push] FCM not configured — only a native iOS build needs it; iPhones with the app on the home screen use VAPID');
 }
 if (smtpReady) {
 	console.info('[push] SMTP configured');
@@ -114,7 +116,12 @@ function getConfiguredNotificationMode(platform) {
 }
 
 function isPushConfiguredForPlatform(platform) {
-	return platform === 'IOS' ? fcmReady : vapidReady;
+	return isPushConfigured(platform, { vapidReady, fcmReady });
+}
+
+/** Push is wanted for this device's platform, and this server can reach the address it gave us. */
+function isPushEligible(sub) {
+	return getNotificationPolicy(sub.platform).effectiveMode === 'push' && canPushTo(sub, { vapidReady, fcmReady });
 }
 
 function getNotificationPolicy(platform) {
@@ -562,10 +569,10 @@ async function sendOneSubscription(sub, payload, prisma) {
 	};
 
 	try {
-		if (sub.platform === 'IOS') {
+		if (getPushChannel(sub) === 'fcm') {
 			// ── FCM HTTP v1 (iOS via Capacitor + APNs) ───────────────────
-			if (!sub.fcmToken || !fcmReady) {
-				// No FCM token or not configured — skip silently
+			if (!fcmReady) {
+				// Not configured — skip silently
 				return;
 			}
 			const accessToken = await getFcmAccessToken();
@@ -624,7 +631,7 @@ async function sendOneSubscription(sub, payload, prisma) {
 				return r;
 			});
 		} else {
-			// ── VAPID Web Push (web + android PWA) ───────────────────────
+			// ── VAPID Web Push (browsers + PWAs) ───────────────────────
 			if (!sub.endpoint || !vapidReady) {
 				return;
 			}
@@ -665,7 +672,7 @@ function logPushSendFailures(results, subscriptions) {
 		const result = results[i];
 		if (result.status === 'rejected') {
 			const sub = subscriptions[i];
-			const endpointHint = sub.platform === 'IOS'
+			const endpointHint = getPushChannel(sub) === 'fcm'
 				? `fcm:${String(sub.fcmToken ?? '').slice(0, 20)}…`
 				: String(sub.endpoint ?? '').replace(/^https:\/\/[^/]+/, (host) => host.slice(0, 40));
 			console.error(
@@ -726,7 +733,7 @@ function shouldSendEmailFallback(subscriptions, platformHint) {
 		if (platformPolicy.effectiveMode === 'email') return true;
 		if (platformPolicy.configuredMode === 'auto') {
 			const hasEligiblePlatformPush = subscriptions.some(
-				(sub) => sub.platform === platformHint && getNotificationPolicy(sub.platform).effectiveMode === 'push'
+				(sub) => sub.platform === platformHint && isPushEligible(sub)
 			);
 			if (!hasEligiblePlatformPush) {
 				return true;
@@ -736,7 +743,7 @@ function shouldSendEmailFallback(subscriptions, platformHint) {
 	if (subscriptions.some((sub) => getNotificationPolicy(sub.platform).effectiveMode === 'email')) {
 		return true;
 	}
-	const hasEligiblePush = subscriptions.some((sub) => getNotificationPolicy(sub.platform).effectiveMode === 'push');
+	const hasEligiblePush = subscriptions.some(isPushEligible);
 	if (hasEligiblePush) return false;
 
 	const policies = Object.values(getNotificationPolicies());
@@ -797,9 +804,7 @@ async function sendExternalNotificationToUser(prisma, userId, payload, options =
 		: subscriptions;
 	const resolvedPlatformHint = options.platformHint || candidateSubscriptions[0]?.platform || null;
 
-	const eligiblePushSubscriptions = candidateSubscriptions.filter(
-		(sub) => getNotificationPolicy(sub.platform).effectiveMode === 'push'
-	);
+	const eligiblePushSubscriptions = candidateSubscriptions.filter(isPushEligible);
 
 	let sent = 0;
 	let failed = 0;

@@ -82,15 +82,15 @@ export async function fetchPushStatus(deviceId: string, platform: PushPlatform):
 	return res.json();
 }
 
-/** Save a VAPID (web/android) push subscription to the server. */
+/** Save this device's push address: a Web Push subscription, or an FCM token from a native iOS build. */
 export async function savePushSubscription(
 	deviceId: string,
 	platform: PushPlatform,
 	subscription: PushSubscriptionJSON
 ): Promise<{ ok: boolean; id: string }> {
 	const body: Record<string, string> = { deviceId, platform };
-	if (platform === 'IOS') {
-		body.fcmToken = (subscription as { fcmToken: string }).fcmToken;
+	if (subscription.fcmToken) {
+		body.fcmToken = subscription.fcmToken;
 	} else {
 		body.endpoint = subscription.endpoint;
 		body.p256dh = subscription.p256dh;

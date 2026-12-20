@@ -362,7 +362,7 @@ self.addEventListener('fetch', (event) => {
 // `notificationclick` handles user taps on displayed notifications.
 //
 // Architecture:
-//   1. Server sends a push via VAPID (web/android) or FCM (iOS).
+//   1. Server sends a push via VAPID, iPhones included. (FCM is for a native iOS build, which has no SW.)
 //   2. SW receives the payload, extracts { title, body, data } from JSON.
 //   3. SW shows a system notification with an icon + badge.
 //   4. On click: focus an existing window or open a new one, navigating to

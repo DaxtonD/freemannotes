@@ -399,7 +399,8 @@
     Mask="false">Freeman Notes &lt;no-reply@example.com&gt;</Config>
 
   <!-- ═══════════════════════════════════════════════════════════════════════
-       PUSH NOTIFICATIONS — VAPID (Web / Android PWA)
+       PUSH NOTIFICATIONS — VAPID (computers, Android, iPhones and iPads)
+       iPhones and iPads need iOS 16.4 or newer, with the app added to the home screen.
        Generate keys once with: npx web-push generate-vapid-keys
        ═══════════════════════════════════════════════════════════════════════ -->
 
@@ -407,7 +408,7 @@
     Name="VAPID Public Key"
     Target="VAPID_PUBLIC_KEY"
     Default=""
-    Description="VAPID public key for Web Push (browser and Android PWA notifications). Generate with: npx web-push generate-vapid-keys. Leave empty to disable Web Push."
+    Description="VAPID public key for push notifications on computers, Android, and iPhones and iPads (iOS 16.4 or newer, with the app on the home screen). Generate with: npx web-push generate-vapid-keys. Leave empty to disable Web Push."
     Type="Variable"
     Display="always"
     Required="false"
@@ -428,16 +429,17 @@
     Name="VAPID Subject"
     Target="VAPID_SUBJECT"
     Default=""
-    Description="How the push service can reach you about your server. Use your email: mailto:you@example.com or your site URL: https://yourdomain.com"
+    Description="How the push service can reach you about your server. Use your email: mailto:you@example.com or your site URL: https://yourdomain.com. Use a real one: Apple is the pickiest about it."
     Type="Variable"
     Display="always"
     Required="false"
     Mask="false"></Config>
 
   <!-- ═══════════════════════════════════════════════════════════════════════
-       PUSH NOTIFICATIONS — FCM (iOS via Firebase / Capacitor)
-       Needs a native iOS build of the app, which isn't part of this repository. Without one,
-       iPhones get email. If you're building one:
+       PUSH NOTIFICATIONS — FCM (native iOS build only)
+       You don't need this. iPhones with the app on the home screen (iOS 16.4 or newer) use the
+       VAPID keys above, for free. This is only for a native iOS build of the app, which isn't
+       part of this repository. If you're building one:
        First, pay Apple their annual ransom for the privilege of sending push
        notifications. Because apparently sending a notification to your own device 
        is a premium feature. Once you've paid the Apple tax go to your Firebase 
@@ -449,7 +451,7 @@
     Name="FCM Project ID"
     Target="FCM_PROJECT_ID"
     Default=""
-    Description="Firebase project ID for iOS push notifications via FCM. Found in Firebase Console → Project Settings. Leave empty if not supporting iOS push."
+    Description="Only for a native iOS build of the app. iPhones use the VAPID keys, so leave this empty. Found in Firebase Console → Project Settings."
     Type="Variable"
     Display="advanced"
     Required="false"
@@ -459,7 +461,7 @@
     Name="FCM Client Email"
     Target="FCM_CLIENT_EMAIL"
     Default=""
-    Description="Service account email from the Firebase Admin SDK JSON file. Used for iOS FCM push."
+    Description="Service account email from the Firebase Admin SDK JSON file. Only for a native iOS build of the app; leave empty otherwise."
     Type="Variable"
     Display="advanced"
     Required="false"
@@ -470,7 +472,7 @@
     Name="FCM Private Key"
     Target="FCM_PRIVATE_KEY"
     Default=""
-    Description="Service account private key (PEM) from the Firebase Admin SDK JSON. Include the full -----BEGIN PRIVATE KEY----- block. Keep secret."
+    Description="Only for a native iOS build of the app; leave empty otherwise. Service account private key (PEM) from the Firebase Admin SDK JSON. Include the full -----BEGIN PRIVATE KEY----- block. Keep secret."
     Type="Variable"
     Display="advanced"
     Required="false"
@@ -480,7 +482,7 @@
        NOTIFICATION DELIVERY MODES
        Controls whether reminders and other alerts are sent as push or email.
        auto = push if keys are configured, else email if SMTP is configured.
-       push = push only (VAPID/FCM must be configured).
+       push = push only (the VAPID keys must be configured).
        email = email only (SMTP must be configured).
        off = no external notifications.
        ═══════════════════════════════════════════════════════════════════════ -->
@@ -509,7 +511,7 @@
     Name="iOS Notification Mode"
     Target="IOS_NOTIFICATION_MODE"
     Default="auto"
-    Description="Delivery mode for iOS push notifications (requires FCM). auto | push | email | off"
+    Description="Delivery mode for iPhones and iPads (push uses the VAPID keys and needs the app on the home screen). auto | push | email | off"
     Type="Variable"
     Display="advanced"
     Required="false"

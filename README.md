@@ -258,7 +258,7 @@ Optional:
   * `GOTENBERG_URL` (install Gotenberg from Community Applications; see [Document Conversion](#document-conversion-optional))
   * `SMTP_*`
   * `WEB_NOTIFICATION_MODE` / `ANDROID_NOTIFICATION_MODE` / `IOS_NOTIFICATION_MODE`
-  * `VAPID_*` and `FCM_*` when push notifications are enabled
+  * `VAPID_*` when push notifications are enabled, iPhones included
 
 The included Unraid template lives at `third-party/freemannotes.xml`.
 
@@ -301,7 +301,7 @@ Supports:
 
 * Web push
 * Android PWA push
-* iOS push (via FCM) + an annual fee, because this is Apple. It also needs a native iOS build, which isn't in this repository, so for now iPhones get email.
+* iPhone and iPad push, with the app added to the home screen (iOS 16.4 or newer). No Apple developer account, no annual fee.
 * Email fallback
 
 Modes:
@@ -322,7 +322,9 @@ SMTP_PASS=your-password
 SMTP_FROM="Freeman Notes <no-reply@example.com>"
 ```
 
-### Web / Android Push (VAPID)
+### Push (VAPID)
+
+One pair of keys covers computers, Android, iPhones and iPads.
 
 ```bash
 npx web-push generate-vapid-keys
@@ -336,9 +338,13 @@ VAPID_PRIVATE_KEY=...
 VAPID_SUBJECT=mailto:you@example.com
 ```
 
-### iOS Push (FCM)
-Easy. Set up a developer account and pay Apple a bunch of money every year
-just so you can send a notification to your device. 
+On an iPhone or iPad, open the app in Safari, tap Share, then **Add to Home Screen**. Open it from
+the home screen and turn notifications on in Preferences. Apple doesn't offer them in a Safari tab.
+
+### Native iOS App (FCM)
+You don't need this. It's only for a native iOS build, which isn't in this repository. If you're
+making one: easy. Set up a developer account and pay Apple a bunch of money every year just so you
+can send a notification to your device.
 
 ```
 FCM_PROJECT_ID=...

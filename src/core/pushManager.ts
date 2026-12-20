@@ -10,6 +10,10 @@
  *   - Listen for PUSH_NOTIFICATION_RECEIVED messages from the service worker
  *     and notify registered listeners so the bell badge can refresh.
  *
+ * iPhones and iPads:
+ *   Since iOS 16.4 an app added to the home screen gets standard Web Push, so it subscribes here like
+ *   any other browser. In a plain Safari tab Apple doesn't offer it, hence `isIosInstalled()`.
+ *
  * iOS via Capacitor:
  *   Full iOS Capacitor + FCM integration requires the native app build and
  *   @capacitor/push-notifications plugin. This module provides the detection

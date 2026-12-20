@@ -7,6 +7,7 @@ Every notable change to this project, logged here in more or less chronological 
 ### Added
 
 - **An Archive you can actually open.** The app has known what an archived note is for ages. What it never had was anywhere to see one, or a button to make one. We noticed when an import politely filed 1,057 notes into a room with no door. There's now an Archive in the sidebar, on the phone too, and Archive / Unarchive in every note's menu.
+- **iPhone notifications, without paying Apple a cent.** Apple quietly allowed normal web notifications on iPhones in iOS 16.4, with the same keys Android uses. We were still sending every iPhone down the Firebase road, the one with the developer account and the annual fee, so they got email instead. Add the app to your home screen, turn notifications on in Preferences, done. None of us owns an iPhone, so if you do: please tell us it works.
 - **Archiving a note you've shared only tidies your side.** The people you shared it with keep it where it was. Inside a workspace it's archived for everyone in it, the same way Trash works.
 
 ### Fixed
