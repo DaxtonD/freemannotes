@@ -3,6 +3,7 @@ import {
 	deleteNoteDocument,
 	fetchNoteDocumentManifest,
 	listNoteDocuments,
+	listNoteDocumentsForDocs,
 	NoteDocumentApiError,
 	uploadNoteDocuments,
 	type NoteDocumentManifestEntry,
@@ -882,22 +883,7 @@ export async function refreshRemoteNoteDocuments(
 	const request = (async () => {
 		try {
 			const response = await listNoteDocuments(docId);
-			const existingRemoteDocuments = remoteCache.get(docId) || await readStoredRemoteNoteDocuments(docId);
-			const movedAt = recentMoveTargets.get(docId) || 0;
-			const insideMoveGrace = Date.now() - movedAt < MOVE_EMPTY_LIST_GRACE_MS;
-			if (!options.force && insideMoveGrace && response.documents.length === 0 && existingRemoteDocuments.length > 0) {
-				remoteCache.set(docId, existingRemoteDocuments);
-			} else {
-				await writeStoredRemoteDocuments(docId, response.documents, { emitChange: false });
-				void syncRemoteNoteDocumentAssetRows(docId, response.documents, { emitChange: false });
-			}
-			if (userId) {
-				await Promise.all([
-					readQueuedNoteDocuments(userId, docId),
-					readQueuedNoteDocumentDeletions(userId, docId),
-				]);
-			}
-			return mergeDocuments(docId);
+			return await applyListedRemoteNoteDocuments(docId, response.documents, { userId, force: options.force });
 		} finally {
 			pendingRefreshes.delete(docId);
 		}
@@ -905,6 +891,103 @@ export async function refreshRemoteNoteDocuments(
 	pendingRefreshes.set(docId, request);
 	return request;
 }
+
+/** What the server just said this note's documents are, minding a move still settling, then stored. */
+async function applyListedRemoteNoteDocuments(
+	docId: string,
+	documents: readonly NoteDocumentRecord[],
+	options: { userId: string; force?: boolean },
+): Promise<readonly NoteDocumentRecord[]> {
+	const existingRemoteDocuments = remoteCache.get(docId) || await readStoredRemoteNoteDocuments(docId);
+	const movedAt = recentMoveTargets.get(docId) || 0;
+	const insideMoveGrace = Date.now() - movedAt < MOVE_EMPTY_LIST_GRACE_MS;
+	if (!options.force && insideMoveGrace && documents.length === 0 && existingRemoteDocuments.length > 0) {
+		remoteCache.set(docId, existingRemoteDocuments);
+	} else {
+		await writeStoredRemoteDocuments(docId, [...documents], { emitChange: false });
+		void syncRemoteNoteDocumentAssetRows(docId, [...documents], { emitChange: false });
+	}
+	if (options.userId) {
+		await Promise.all([
+			readQueuedNoteDocuments(options.userId, docId),
+			readQueuedNoteDocumentDeletions(options.userId, docId),
+		]);
+	}
+	return mergeDocuments(docId);
+}
+
+/**
+ * refreshRemoteNoteDocuments for many notes: one request per 200 notes instead of one per note.
+ * The Documents gallery uses it. Same contract as refreshRemoteNoteImagesMany: resolves to the
+ * notes it managed to ask about, a failed or refused note keeps what it had, throws only when
+ * every request failed, and falls back to per-note requests against a server without the route.
+ */
+export async function refreshRemoteNoteDocumentsMany(
+	docIds: readonly string[],
+	options: { userId?: string | null; onChunk?: (results: ReadonlyMap<string, readonly NoteDocumentRecord[]>) => void } = {},
+): Promise<Map<string, readonly NoteDocumentRecord[]>> {
+	const results = new Map<string, readonly NoteDocumentRecord[]>();
+	const userId = String(options.userId || '');
+	const wanted = Array.from(new Set(docIds.map((id) => String(id || '').trim()).filter(Boolean)));
+	if (wanted.length === 0 || isOffline()) return results;
+
+	let failedChunks = 0;
+	let lastError: unknown = null;
+	let chunkCount = 0;
+	for (let start = 0; start < wanted.length; start += NOTE_DOCUMENT_LIST_MANY_MAX_DOCS) {
+		const chunk = wanted.slice(start, start + NOTE_DOCUMENT_LIST_MANY_MAX_DOCS);
+		chunkCount += 1;
+		const chunkResults = new Map<string, readonly NoteDocumentRecord[]>();
+		const oneByOneFallback = async (): Promise<Map<string, readonly NoteDocumentRecord[]>> => {
+			for (let one = 0; one < wanted.length; one += 6) {
+				const oneByOne = new Map<string, readonly NoteDocumentRecord[]>();
+				await Promise.all(wanted.slice(one, one + 6).map(async (docId) => {
+					try {
+						const documents = await refreshRemoteNoteDocuments(docId, { userId });
+						oneByOne.set(docId, documents);
+						results.set(docId, documents);
+					} catch {
+						// Keep what this note had.
+					}
+				}));
+				options.onChunk?.(oneByOne);
+			}
+			return results;
+		};
+		let response: Awaited<ReturnType<typeof listNoteDocumentsForDocs>>;
+		try {
+			response = await listNoteDocumentsForDocs(chunk);
+		} catch (error) {
+			if (error instanceof NoteDocumentApiError && error.status === 404) return oneByOneFallback();
+			failedChunks += 1;
+			lastError = error;
+			continue;
+		}
+		// An older server answers this POST with index.html and a 200, not a 404. See the image twin.
+		if (!response || typeof response !== 'object' || !response.documentsByDocId || typeof response.documentsByDocId !== 'object') {
+			return oneByOneFallback();
+		}
+		const byDocId = response.documentsByDocId;
+		await Promise.all(chunk.map(async (docId) => {
+			// A refused note is left exactly as it was, which is what a 403 from the single
+			// route amounts to for its callers too.
+			if (!Array.isArray(byDocId[docId])) return;
+			try {
+				const documents = await applyListedRemoteNoteDocuments(docId, byDocId[docId], { userId });
+				chunkResults.set(docId, documents);
+				results.set(docId, documents);
+			} catch {
+				// Keep what this note had.
+			}
+		}));
+		options.onChunk?.(chunkResults);
+	}
+	if (chunkCount > 0 && failedChunks === chunkCount) throw lastError;
+	return results;
+}
+
+// Mirrors NOTE_LIST_MANY_MAX_DOCS in noteMediaApi; the server's limit is the same for both lists.
+const NOTE_DOCUMENT_LIST_MANY_MAX_DOCS = 200;
 
 export async function scheduleQueuedNoteDocumentFlush(userId: string): Promise<void> {
 	if (!userId) return;

@@ -17,12 +17,15 @@ import {
 	type SharedNotePlacement,
 } from '../../core/noteShareApi';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
+import { NOTE_LIST_MANY_MAX_DOCS } from '../../core/noteMediaApi';
+import { useIncrementalDocLoader } from '../../core/incrementalDocLoader';
 import {
 	getCachedNoteDocuments,
 	getNoteDocumentExtension,
 	getNoteDocumentsChangedEventName,
 	readStoredRemoteNoteDocuments,
 	refreshRemoteNoteDocuments,
+	refreshRemoteNoteDocumentsMany,
 	resolveNoteDocumentBlob,
 } from '../../core/noteDocumentStore';
 import type { CollectionRecord } from '../../services/collectionService';
@@ -433,103 +436,152 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 		[visibleNoteEntries]
 	);
 
-	React.useEffect(() => {
-		if (!props.authUserId || visibleNoteEntries.length === 0) {
-			setCollaboratorSummariesByNoteId({});
-			return undefined;
-		}
-		let cancelled = false;
-		const applySummaries = (rows: readonly { noteId: string; summary: NoteCardCollaboratorSummary | null }[]): void => {
-			if (cancelled) return;
-			setCollaboratorSummariesByNoteId(() => {
-				const next: Record<string, NoteCardCollaboratorSummary> = {};
-				for (const row of rows) {
-					if (row.summary) next[row.noteId] = row.summary;
-				}
-				return next;
-			});
-		};
-		void (async () => {
-			const cached = await Promise.all(visibleNoteEntries.map(async (entry) => ({
-				noteId: entry.noteId,
-				summary: snapshotToCollaboratorSummary(entry.docId, await readCachedNoteShareCollaborators(props.authUserId || '', entry.docId)),
-			})));
-			applySummaries(cached);
-			if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-			const refreshed: Array<{ noteId: string; summary: NoteCardCollaboratorSummary | null }> = [];
-			for (let start = 0; start < visibleNoteEntries.length; start += 6) {
-				const batch = visibleNoteEntries.slice(start, start + 6);
-				const batchRows = await Promise.all(batch.map(async (entry) => ({
-					noteId: entry.noteId,
-					summary: snapshotToCollaboratorSummary(entry.docId, await syncNoteShareCollaborators(props.authUserId || '', entry.docId, { suppressError: true })),
-				})));
-				if (cancelled) return;
-				refreshed.push(...batchRows);
-			}
-			applySummaries(refreshed);
-		})();
-		return () => {
-			cancelled = true;
-		};
-	}, [props.authUserId, props.refreshCollaboratorsToken, visibleNoteEntries, visibleNoteEntriesSignature]);
-
 	const filteredVisibleNoteEntries = React.useMemo(() => {
 		if (!props.activeCollaboratorFilter) return visibleNoteEntries;
 		return visibleNoteEntries.filter((entry) => collaboratorMatchesFilter(collaboratorSummariesByNoteId[entry.noteId], props.activeCollaboratorFilter));
 	}, [collaboratorSummariesByNoteId, props.activeCollaboratorFilter, visibleNoteEntries]);
 
 	const filteredVisibleNoteIds = React.useMemo(() => filteredVisibleNoteEntries.map((entry) => entry.noteId), [filteredVisibleNoteEntries]);
-	const filteredVisibleDocIds = React.useMemo(() => filteredVisibleNoteEntries.map((entry) => entry.docId), [filteredVisibleNoteEntries]);
-	const filteredVisibleDocIdSet = React.useMemo(() => new Set(filteredVisibleDocIds), [filteredVisibleDocIds]);
 
-	const loadDocumentsFor = React.useCallback(async (docId: string): Promise<void> => {
+	const mergeDocuments = React.useCallback((updates: ReadonlyArray<readonly [string, readonly NoteDocumentRecord[]]>): void => {
+		if (updates.length === 0) return;
+		setDocumentsByDocId((previous) => {
+			const next = { ...previous };
+			for (const [docId, documents] of updates) next[docId] = documents;
+			return next;
+		});
+	}, []);
+
+	// Every note this gallery could show, not only what a collaborator filter leaves: knowing which
+	// notes have documents at all is what lets the sharing lookups below skip the rest.
+	const visibleDocIds = React.useMemo(() => visibleNoteEntries.map((entry) => entry.docId), [visibleNoteEntries]);
+
+	// Same story as the Images gallery: this walked every note six at a time, each six waiting on the
+	// server before the next were even read from this device, restarting whenever another note
+	// finished loading. See incrementalDocLoader.ts.
+	const documentsLoader = useIncrementalDocLoader({
+		docIds: visibleDocIds,
+		resetKey: props.authUserId || '',
+		chunkSize: NOTE_LIST_MANY_MAX_DOCS,
+		readStored: async (docIds) => {
+			mergeDocuments(await Promise.all(docIds.map(async (docId) => {
+				const stored = await readStoredRemoteNoteDocuments(docId).catch(() => []);
+				return [docId, stored.length > 0 ? stored : getCachedNoteDocuments(docId)] as const;
+			})));
+		},
+		refresh: async (docIds) => {
+			const listed = await refreshRemoteNoteDocumentsMany(docIds, { userId: props.authUserId });
+			mergeDocuments(Array.from(listed.entries()));
+		},
+	});
+
+	const reloadOneNote = React.useCallback(async (docId: string): Promise<void> => {
 		// Whatever this device already has shows first; the server is asked afterwards.
 		const stored = await readStoredRemoteNoteDocuments(docId).catch(() => []);
-		setDocumentsByDocId((previous) => ({ ...previous, [docId]: stored.length > 0 ? stored : getCachedNoteDocuments(docId) }));
+		mergeDocuments([[docId, stored.length > 0 ? stored : getCachedNoteDocuments(docId)]]);
 		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 		try {
-			await refreshRemoteNoteDocuments(docId);
-			setDocumentsByDocId((previous) => ({ ...previous, [docId]: getCachedNoteDocuments(docId) }));
+			await refreshRemoteNoteDocuments(docId, { userId: props.authUserId });
+			mergeDocuments([[docId, getCachedNoteDocuments(docId)]]);
 		} catch {
 			// Offline or a hiccup: the stored list above is still on screen.
 		}
-	}, []);
+	}, [mergeDocuments, props.authUserId]);
 
-	React.useEffect(() => {
-		if (filteredVisibleDocIds.length === 0) {
-			setDocumentsByDocId({});
-			return undefined;
-		}
-		let cancelled = false;
-		void (async () => {
-			for (let start = 0; start < filteredVisibleDocIds.length; start += 6) {
-				const batch = filteredVisibleDocIds.slice(start, start + 6);
-				await Promise.all(batch.map((docId) => (cancelled ? Promise.resolve() : loadDocumentsFor(docId))));
-				if (cancelled) return;
-			}
-		})();
-		return () => {
-			cancelled = true;
-		};
-	}, [filteredVisibleDocIds, loadDocumentsFor]);
-
+	const visibleDocIdSet = React.useMemo(() => new Set(visibleDocIds), [visibleDocIds]);
+	const visibleDocIdSetRef = React.useRef(visibleDocIdSet);
+	visibleDocIdSetRef.current = visibleDocIdSet;
+	const { refreshAll: refreshAllDocuments } = documentsLoader;
 	React.useEffect(() => {
 		const eventName = getNoteDocumentsChangedEventName();
 		const onChanged = (event: Event): void => {
 			const changedDocId = String((event as CustomEvent<{ docId?: string }>).detail?.docId || '').trim();
-			if (!changedDocId || !filteredVisibleDocIdSet.has(changedDocId)) return;
-			void loadDocumentsFor(changedDocId);
+			if (!changedDocId || !visibleDocIdSetRef.current.has(changedDocId)) return;
+			void reloadOneNote(changedDocId);
 		};
-		const onOnline = (): void => {
-			for (const docId of filteredVisibleDocIds) void loadDocumentsFor(docId);
-		};
+		// Back online: everything again, in the same few requests rather than one per note.
+		const onOnline = (): void => refreshAllDocuments();
 		window.addEventListener(eventName, onChanged as EventListener);
 		window.addEventListener('online', onOnline);
 		return () => {
 			window.removeEventListener(eventName, onChanged as EventListener);
 			window.removeEventListener('online', onOnline);
 		};
-	}, [filteredVisibleDocIdSet, filteredVisibleDocIds, loadDocumentsFor]);
+	}, [refreshAllDocuments, reloadOneNote]);
+
+	// Sharing counts, for the tiles and the collaborator filter.
+	const visibleNoteEntriesRef = React.useRef(visibleNoteEntries);
+	visibleNoteEntriesRef.current = visibleNoteEntries;
+	const mergeCollaboratorSummaries = React.useCallback((rows: ReadonlyArray<{ noteId: string; summary: NoteCardCollaboratorSummary | null }>): void => {
+		if (rows.length === 0) return;
+		setCollaboratorSummariesByNoteId((previous) => {
+			const next = { ...previous };
+			for (const row of rows) {
+				if (row.summary) next[row.noteId] = row.summary;
+				else delete next[row.noteId];
+			}
+			return next;
+		});
+	}, []);
+
+	// What this device remembers, for every note. Cheap, so no reason to be choosy.
+	React.useEffect(() => {
+		const userId = props.authUserId || '';
+		if (!userId) {
+			setCollaboratorSummariesByNoteId({});
+			return undefined;
+		}
+		let cancelled = false;
+		const entries = visibleNoteEntriesRef.current;
+		void Promise.all(entries.map(async (entry) => ({
+			noteId: entry.noteId,
+			summary: snapshotToCollaboratorSummary(entry.docId, await readCachedNoteShareCollaborators(userId, entry.docId)),
+		}))).then((rows) => {
+			if (!cancelled) mergeCollaboratorSummaries(rows);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [mergeCollaboratorSummaries, props.authUserId, visibleNoteEntriesSignature]);
+
+	// The server, only for notes that have documents: a note without any never gets a tile, so its
+	// count is never on screen. This used to ask about every note in the workspace on every open.
+	const entriesWithDocuments = visibleNoteEntries.filter((entry) => (documentsByDocId[entry.docId]?.length ?? 0) > 0);
+	const entriesWithDocumentsRef = React.useRef(entriesWithDocuments);
+	entriesWithDocumentsRef.current = entriesWithDocuments;
+	const entriesWithDocumentsSignature = entriesWithDocuments.map((entry) => entry.docId).join('|');
+	const collaboratorsSyncedRef = React.useRef<Set<string>>(new Set());
+	const galleryMountedRef = React.useRef(true);
+	React.useEffect(() => {
+		galleryMountedRef.current = true;
+		return () => {
+			galleryMountedRef.current = false;
+		};
+	}, []);
+	React.useEffect(() => {
+		collaboratorsSyncedRef.current = new Set();
+	}, [props.authUserId, props.refreshCollaboratorsToken]);
+	React.useEffect(() => {
+		const userId = props.authUserId || '';
+		if (!userId || !entriesWithDocumentsSignature) return;
+		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+		const synced = collaboratorsSyncedRef.current;
+		const pending = entriesWithDocumentsRef.current.filter((entry) => !synced.has(entry.docId));
+		if (pending.length === 0) return;
+		for (const entry of pending) synced.add(entry.docId);
+		// Not cancelled when the list grows: each note is asked about once, so a run stopped halfway
+		// would leave the rest marked as asked and never shown. It stops writing once we're gone.
+		void (async () => {
+			for (let start = 0; start < pending.length; start += 6) {
+				const rows = await Promise.all(pending.slice(start, start + 6).map(async (entry) => ({
+					noteId: entry.noteId,
+					summary: snapshotToCollaboratorSummary(entry.docId, await syncNoteShareCollaborators(userId, entry.docId, { suppressError: true })),
+				})));
+				if (!galleryMountedRef.current) return;
+				mergeCollaboratorSummaries(rows);
+			}
+		})();
+	}, [entriesWithDocumentsSignature, mergeCollaboratorSummaries, props.authUserId, props.refreshCollaboratorsToken]);
 
 	const collectionPathById = React.useMemo(() => {
 		const map = new Map<string, string>();

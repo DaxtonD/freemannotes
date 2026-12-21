@@ -104,6 +104,26 @@ export async function listNoteDocuments(docId: string): Promise<NoteDocumentList
 	return fetchJson(`/api/note-documents?docId=${encodeURIComponent(docId)}`);
 }
 
+export type NoteDocumentListManyResponse = {
+	/** Keyed by the docId as sent. A note with no documents maps to []. */
+	documentsByDocId: Record<string, NoteDocumentRecord[]>;
+	/** Same meaning as a 403 from listNoteDocuments: keep whatever you already have. */
+	denied: string[];
+};
+
+/**
+ * Documents for many notes in one round trip (at most 200). See server/attachmentListMany.js.
+ * Longer timeout than a single list for the same reason as listNoteImagesForDocs: one request
+ * carries hundreds, and nothing on screen waits for it.
+ */
+export async function listNoteDocumentsForDocs(docIds: readonly string[]): Promise<NoteDocumentListManyResponse> {
+	return fetchJson('/api/note-documents/list-many', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ docIds }),
+	}, { timeoutMs: 20_000 });
+}
+
 /**
  * Where each OCR'd line sits on a scanned page, as page fractions `[left, top, width, height]`.
  * A scanned page has no pdf.js text layer, so this is the only thing find-in-document can turn

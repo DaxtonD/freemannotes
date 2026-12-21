@@ -1,5 +1,14 @@
 import { clearPendingAttachmentNames, getPendingAttachmentName, withAttachmentExtension } from './attachmentNames';
-import { deleteNoteImage, importNoteImageUrl, listNoteImages, NOTE_IMAGE_LIST_TIMEOUT_MS, uploadNoteImages, type NoteImageRecord } from './noteMediaApi';
+import {
+	deleteNoteImage,
+	importNoteImageUrl,
+	listNoteImages,
+	listNoteImagesForDocs,
+	NOTE_IMAGE_LIST_TIMEOUT_MS,
+	NOTE_LIST_MANY_MAX_DOCS,
+	uploadNoteImages,
+	type NoteImageRecord,
+} from './noteMediaApi';
 import { shouldTreatConnectionAsOffline } from './networkQuality';
 import { requestPwaBackgroundSync } from './pwa';
 
@@ -922,37 +931,9 @@ export async function refreshRemoteNoteImages(
 				revision = imageRevision(docId);
 				response = await listNoteImages(docId, { timeoutMs: options.timeoutMs });
 			}
-			const cachedImages = remoteCache.get(docId) || await readStoredRemoteNoteImages(docId);
-			const preserveMovedCache = shouldPreserveMovedCache(docId) && cachedImages.length > 0;
-			const fetchedImages = applyRemoteFileNameOverrides(response.images);
-			const images = preserveMovedCache
-				? applyRemoteFileNameOverrides(mergeRemoteImageCache([...cachedImages, ...fetchedImages]))
-				: fetchedImages;
-			if (preserveMovedCache) {
-				const cachedIds = new Set(cachedImages.map((image) => image.id));
-				const fetchedIds = new Set(fetchedImages.map((image) => image.id));
-				const serverCaughtUp = cachedIds.size === 0 || Array.from(cachedIds).every((id) => fetchedIds.has(id));
-				if (serverCaughtUp) {
-					movedCacheGraceUntil.delete(docId);
-				}
-			}
-			remoteCache.set(docId, images);
-			remoteRefreshTimestamps.set(docId, Date.now());
-			void syncRemotePreviewRows(docId, images);
-			return images;
+			return await applyListedRemoteNoteImages(docId, response.images);
 		} catch (error) {
-			if (isMissingAccessError(error)) {
-				const preserved = remoteCache.get(docId) || await readStoredRemoteNoteImages(docId);
-				if (preserved.length > 0) {
-					remoteCache.set(docId, preserved);
-					return preserved;
-				}
-				// Note may not exist server-side yet (offline-created note awaiting sync).
-				// Do NOT wipe IDB preview rows or emit a changed event — wiping would destroy
-				// queued-upload thumbnail blobs and emit would trigger an infinite refresh loop.
-				remoteCache.set(docId, []);
-				return [];
-			}
+			if (isMissingAccessError(error)) return applyDeniedRemoteNoteImages(docId);
 			throw error;
 		}
 	})();
@@ -962,6 +943,135 @@ export async function refreshRemoteNoteImages(
 	} finally {
 		pendingRemoteRefreshes.delete(docId);
 	}
+}
+
+/** What the server just said this note's photos are, merged with a move still settling, then stored. */
+async function applyListedRemoteNoteImages(docId: string, listed: readonly NoteImageRecord[]): Promise<readonly NoteImageRecord[]> {
+	const cachedImages = remoteCache.get(docId) || await readStoredRemoteNoteImages(docId);
+	const preserveMovedCache = shouldPreserveMovedCache(docId) && cachedImages.length > 0;
+	const fetchedImages = applyRemoteFileNameOverrides(listed);
+	const images = preserveMovedCache
+		? applyRemoteFileNameOverrides(mergeRemoteImageCache([...cachedImages, ...fetchedImages]))
+		: fetchedImages;
+	if (preserveMovedCache) {
+		const cachedIds = new Set(cachedImages.map((image) => image.id));
+		const fetchedIds = new Set(fetchedImages.map((image) => image.id));
+		const serverCaughtUp = cachedIds.size === 0 || Array.from(cachedIds).every((id) => fetchedIds.has(id));
+		if (serverCaughtUp) {
+			movedCacheGraceUntil.delete(docId);
+		}
+	}
+	remoteCache.set(docId, images);
+	remoteRefreshTimestamps.set(docId, Date.now());
+	void syncRemotePreviewRows(docId, images);
+	return images;
+}
+
+/** The server said no (403/404). Keep what we have rather than wipe it. */
+async function applyDeniedRemoteNoteImages(docId: string): Promise<readonly NoteImageRecord[]> {
+	const preserved = remoteCache.get(docId) || await readStoredRemoteNoteImages(docId);
+	if (preserved.length > 0) {
+		remoteCache.set(docId, preserved);
+		return preserved;
+	}
+	// Note may not exist server-side yet (offline-created note awaiting sync).
+	// Do NOT wipe IDB preview rows or emit a changed event — wiping would destroy
+	// queued-upload thumbnail blobs and emit would trigger an infinite refresh loop.
+	remoteCache.set(docId, []);
+	return [];
+}
+
+/**
+ * refreshRemoteNoteImages for many notes, in as few round trips as possible: one request per 200
+ * notes instead of one per note. The galleries use it; everything else still asks per note.
+ *
+ * Resolves to what each note's list now is, for the notes it managed to ask about. A note whose
+ * request failed is simply missing from the result, and keeps what it had. Throws only if every
+ * chunk failed, so a caller can tell "the server is unreachable" from "some of it worked".
+ *
+ * Against a server too old to have the bulk route (a 404 for the route itself), it falls back to
+ * the per-note requests, six at a time, which is what the galleries always did.
+ */
+export async function refreshRemoteNoteImagesMany(
+	docIds: readonly string[],
+	options: { onChunk?: (results: ReadonlyMap<string, readonly NoteImageRecord[]>) => void } = {},
+): Promise<Map<string, readonly NoteImageRecord[]>> {
+	const results = new Map<string, readonly NoteImageRecord[]>();
+	const wanted = Array.from(new Set(docIds.map((id) => String(id || '').trim()).filter(Boolean)));
+	if (wanted.length === 0 || isBrowserOffline()) return results;
+
+	let failedChunks = 0;
+	let lastError: unknown = null;
+	let chunkCount = 0;
+	for (let start = 0; start < wanted.length; start += NOTE_LIST_MANY_MAX_DOCS) {
+		const chunk = wanted.slice(start, start + NOTE_LIST_MANY_MAX_DOCS);
+		chunkCount += 1;
+		const chunkResults = new Map<string, readonly NoteImageRecord[]>();
+		const revisions = new Map(chunk.map((docId) => [docId, imageRevision(docId)] as const));
+		let response: Awaited<ReturnType<typeof listNoteImagesForDocs>>;
+		try {
+			response = await listNoteImagesForDocs(chunk);
+		} catch (error) {
+			if ((error as { status?: number } | null)?.status === 404) {
+				return refreshOneByOne(wanted, options.onChunk);
+			}
+			failedChunks += 1;
+			lastError = error;
+			continue;
+		}
+		// A server older than this route doesn't 404 it: a POST to a path it doesn't know falls
+		// through to the app shell, so the "answer" is index.html with a 200. Anything that isn't
+		// the shape we asked for means the same as a 404, not "every note has no photos".
+		if (!response || typeof response !== 'object' || !response.imagesByDocId || typeof response.imagesByDocId !== 'object') {
+			return refreshOneByOne(wanted, options.onChunk);
+		}
+		const denied = new Set(Array.isArray(response.denied) ? response.denied : []);
+		const byDocId = response.imagesByDocId;
+		await Promise.all(chunk.map(async (docId) => {
+			try {
+				let images: readonly NoteImageRecord[];
+				if (imageRevision(docId) !== revisions.get(docId)) {
+					// A photo was announced for this note while the answer was on its way, so the
+					// answer may predate it. Ask again for just this one, the way the single path does.
+					images = await refreshRemoteNoteImages(docId, { force: true });
+				} else if (denied.has(docId)) {
+					images = await applyDeniedRemoteNoteImages(docId);
+				} else if (Array.isArray(byDocId[docId])) {
+					images = await applyListedRemoteNoteImages(docId, byDocId[docId]);
+				} else {
+					return;
+				}
+				chunkResults.set(docId, images);
+				results.set(docId, images);
+			} catch {
+				// Keep what this note had; the rest of the chunk still counts.
+			}
+		}));
+		options.onChunk?.(chunkResults);
+	}
+	if (chunkCount > 0 && failedChunks === chunkCount) throw lastError;
+	return results;
+}
+
+async function refreshOneByOne(
+	docIds: readonly string[],
+	onChunk?: (results: ReadonlyMap<string, readonly NoteImageRecord[]>) => void,
+): Promise<Map<string, readonly NoteImageRecord[]>> {
+	const results = new Map<string, readonly NoteImageRecord[]>();
+	for (let start = 0; start < docIds.length; start += 6) {
+		const chunkResults = new Map<string, readonly NoteImageRecord[]>();
+		await Promise.all(docIds.slice(start, start + 6).map(async (docId) => {
+			try {
+				const images = await refreshRemoteNoteImages(docId, { minIntervalMs: 1500 });
+				chunkResults.set(docId, images);
+				results.set(docId, images);
+			} catch {
+				// Keep what this note had.
+			}
+		}));
+		onChunk?.(chunkResults);
+	}
+	return results;
 }
 
 const CATCH_UP_FIRST_RETRY_MS = 2_000;

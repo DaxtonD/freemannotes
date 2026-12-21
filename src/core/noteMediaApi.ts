@@ -118,6 +118,33 @@ export async function listNoteImages(docId: string, options: { timeoutMs?: numbe
 	});
 }
 
+/** The most notes one list-many request may name; the server refuses more. */
+export const NOTE_LIST_MANY_MAX_DOCS = 200;
+
+export type NoteImageListManyResponse = {
+	/** Keyed by the docId as sent. A note with no photos maps to []. */
+	imagesByDocId: Record<string, NoteImageRecord[]>;
+	/** Same meaning as a 403 from listNoteImages: keep whatever you already have. */
+	denied: string[];
+};
+
+/** Photos for many notes in one round trip. See server/attachmentListMany.js. */
+export async function listNoteImagesForDocs(docIds: readonly string[], options: { timeoutMs?: number } = {}): Promise<NoteImageListManyResponse> {
+	return fetchJson('/api/note-media/list-many', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ docIds }),
+	}, {
+		requestName: 'note-media-list-many',
+		timeoutMs: options.timeoutMs ?? NOTE_IMAGE_LIST_MANY_TIMEOUT_MS,
+	});
+}
+
+// One request now carries what used to be up to 200, and the server checks access for each note
+// that has photos, so it legitimately takes longer than a single list. Nothing waits on it: the
+// gallery has already drawn what this device knows. Failing just leaves that on screen.
+const NOTE_IMAGE_LIST_MANY_TIMEOUT_MS = 20_000;
+
 export async function uploadNoteImages(
 	docId: string,
 	files: readonly File[],

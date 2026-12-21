@@ -16,7 +16,8 @@ const {
 } = require('./noteDocumentPreview');
 const { extractDocumentTextInWorker } = require('./documentTextExtraction');
 const { buildLinkSeed, isLikelyBadPreviewImageUrl, resolveNoteLinkPreview } = require('./noteLinkPreview');
-const { resolveDocAccess } = require('./noteShareRouter');
+const { resolveDocAccess, resolveDocRoomId } = require('./noteShareRouter');
+const { listForManyDocs, readListManyDocIds } = require('./attachmentListMany');
 const { listManifestDocuments } = require('./noteDocumentManifest');
 const { createGotenbergConverter, describeConverterHealth, isConvertibleDocumentExtension } = require('./documentConverter');
 const { createNoteRecipientResolver } = require('./noteRecipients');
@@ -1049,6 +1050,51 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 		const method = String(req.method || 'GET').toUpperCase();
 
 		if (!enforceSameOrigin(req, res)) return true;
+
+		// The galleries' bulk lists. POST only because a few hundred room ids don't fit in a URL;
+		// nothing is changed. See attachmentListMany.js for why it exists and how access works.
+		if ((pathname === '/api/note-media/list-many' || pathname === '/api/note-documents/list-many') && method === 'POST') {
+			const isDocuments = pathname === '/api/note-documents/list-many';
+			(async () => {
+				try {
+					const session = requireAuth(req, res);
+					if (!session) return;
+					const docIds = readListManyDocIds(await readJsonBody(req));
+					if (!docIds) {
+						jsonResponse(res, 400, { error: 'docIds must be an array of at most 200 note ids' });
+						return;
+					}
+					const result = await listForManyDocs({
+						rawDocIds: docIds,
+						resolveRoomId: (rawDocId) => resolveDocRoomId(rawDocId, session.workspaceId || null),
+						findRows: (roomIds) => (isDocuments
+							? prisma.noteDocument.findMany({
+								where: { docId: { in: roomIds }, deletedAt: null },
+								orderBy: { createdAt: 'asc' },
+								include: LATEST_DOCUMENT_VERSION_INCLUDE,
+							})
+							: prisma.noteImage.findMany({
+								where: { docId: { in: roomIds }, deletedAt: null, assetStatus: 'READY' },
+								orderBy: { createdAt: 'asc' },
+							})),
+						canRead: async (rawDocId) => {
+							const accessResult = await ensureMediaAccess(prisma, session, rawDocId, {
+								debugContext: isDocuments ? 'note-documents-list-many' : 'note-media-list-many',
+							});
+							return !accessResult.error;
+						},
+						mapRow: isDocuments ? mapNoteDocument : mapNoteImage,
+					});
+					jsonResponse(res, 200, isDocuments
+						? { documentsByDocId: result.byDocId, denied: result.denied }
+						: { imagesByDocId: result.byDocId, denied: result.denied });
+				} catch (err) {
+					console.error('[note-media] list-many error:', err.message);
+					jsonResponse(res, 500, { error: 'Internal server error' });
+				}
+			})();
+			return true;
+		}
 
 		if (pathname === '/api/note-media' && method === 'GET') {
 			(async () => {

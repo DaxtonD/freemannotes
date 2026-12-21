@@ -2,7 +2,11 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
-## 1.43.0 - 2026-12-20
+## Unreleased (on dev)
+
+### Fixed
+
+- **The Images and Documents galleries show up straight away.** Opening either one used to start with an empty screen, and the photos crawled in over about 20 seconds for 75 of them. The next time you opened it, it did the whole thing again. Offline it was instant, which was the clue. The gallery asked the server about every single note in the workspace, one request per note, six at a time. A note's photos didn't appear until its turn came. Then it started the whole walk again from the top every time another note finished loading, which on open is about once per note. After a Keep import that's a thousand-odd notes, so yes. Now everything your device already knows goes on screen in one go. The server gets asked about the lot in one request per 200 notes, and only what changed gets redrawn. It also stopped looking up who each note is shared with for notes that have no photos to show, which was another thousand requests nobody could see the result of.
 
 ### Added
 

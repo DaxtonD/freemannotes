@@ -1029,6 +1029,22 @@ Rows are looked up by the id in the path, never the uploader folder, because mov
 
 ---
 
+## The Galleries: Loading Every Note's Attachments
+
+The Images and Documents views (`WorkspaceImagesGallery`, `WorkspaceDocumentsGallery`) show attachments from every note in the workspace, so they're the one place that needs a list for *all* notes at once. They used to ask the server about each note separately, six at a time. A note showed nothing until its turn came, and the walk restarted from the top whenever another note finished loading (about once per note on open). After a big import that took around 20 seconds for 75 photos, on every open. Offline it was instant, because offline skipped the asking.
+
+How it works now:
+
+- **`POST /api/note-media/list-many` and `POST /api/note-documents/list-many`** take up to 200 room ids and return lists keyed by the id as sent, plus `denied`. The logic is in `server/attachmentListMany.js`. It fetches the rows first and runs the real `ensureMediaAccess` only for notes that have something to return. A note with nothing gets `[]` without a check, which reveals nothing, because a note you can't open and a note that doesn't exist look the same. **Never copy the access rule into this file.** It calls the per-note check on purpose.
+- **`denied` means the same as a 403 from the single route.** The client keeps whatever it already had, through the same `applyDenied…` path.
+- **`refreshRemoteNoteImagesMany` / `refreshRemoteNoteDocumentsMany`** (the stores) run each listed note through the same apply step as the single refresh: the move grace, file-name overrides, preview rows. A photo announced while the bulk answer was in flight gets asked about again on its own, the same way the single path handles it.
+- **An older server doesn't 404 the bulk route.** A POST to a path it doesn't know falls through to the SPA fallback and comes back as `index.html` with a 200. So the stores treat any response that isn't the expected shape as "route missing" and fall back to per-note requests. Don't simplify that check to `status === 404`, or a phone on new code talking to an old server will think every note has no attachments.
+- **`IncrementalDocLoader`** (`src/core/incrementalDocLoader.ts`) does the client-side ordering. It reads each note from the device once, then asks the server about it once. Only one request is out at a time, and notes that turn up meanwhile go into the next one, so a burst of new notes becomes one request without any timer. It's keyed on the ids' *content*, because the galleries rebuild the array on every render. `refreshAll()` is for coming back online.
+- **The galleries load attachments for every visible note, not only the ones a collaborator filter leaves.** Knowing which notes have attachments lets the sharing lookups skip the rest: only notes with something to show ever get a tile, so only their share counts are fetched from the server. Counts the device already has are still read for every note.
+- **The connection-quality guess no longer triggers a gallery refresh.** It used to force one request per note every time it flipped back to "good", which happens whenever one photo loads quickly after a slow one. It only decides which copy of a photo to show now (see the poor-connection note in `refreshRemoteNoteImages`).
+
+---
+
 ## PDF Markup: Selection and the Clipboard
 
 Selection is one `ReadonlySet<string>`, not an id plus a set. A single selection is a set of one, and everything that only makes sense for one item — resize handles, editing text, opening a comment — reads the derived `selectedMarkupId` and goes quiet as soon as a second thing joins. Keep it that way; two sources of truth for "what's picked" is how the handles end up disagreeing with the outline.
