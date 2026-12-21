@@ -1,6 +1,7 @@
 import { makeNoteId } from '../../noteModel';
 import { FileIndex, NoteFiles } from '../fileIndex';
-import { markdownToNoteJson } from '../../markdown/fromMarkdown';
+import { markdownToNoteJson, type FromMarkdownOptions } from '../../markdown/fromMarkdown';
+import { readChecklist } from './markdownNote';
 import { noLeftovers, type ParsedImport, type ParsedNote, type RawFile } from '../ImportTypes';
 import { breathe } from '../readFiles';
 
@@ -60,12 +61,17 @@ export async function parseJoplin(files: RawFile[]): Promise<ParsedImport> {
 	}
 	const resources = new Map(ofType(TYPE.resource).map((item) => [item.id, item]));
 	const index = new FileIndex(files);
+	// A photo is saved as its id plus an extension, and the record usually says which. Not always:
+	// Joplin leaves file_extension blank for some (an SVG in a real export did this), so go by the id.
+	const savedById = new Map(files
+		.filter((file) => /^[0-9a-f]{32}\.[^.]+$/i.test(file.name) && file.ext !== 'md')
+		.map((file) => [file.name.slice(0, 32).toLowerCase(), file.name]));
 	const noteIds = new Map(ofType(TYPE.note).map((item) => [item.id, makeNoteId('joplin')]));
 
 	const notes: ParsedNote[] = ofType(TYPE.note).map((item) => {
 		const noteFiles = new NoteFiles(index, item.file.path, leftovers);
 		const isTodo = item.meta.is_todo === '1';
-		const richContent = markdownToNoteJson(item.body, {
+		const options: FromMarkdownOptions = {
 			// Joplin points at notes and photos the same way: ":/" and an id.
 			resolveNoteLink: (target) => {
 				const id = target.replace(/^:\//, '');
@@ -77,15 +83,18 @@ export async function parseJoplin(files: RawFile[]): Promise<ParsedImport> {
 				const resource = resources.get(target.slice(2).replace(/[?#].*$/, ''));
 				if (!resource) { leftovers.missingFiles.push(target); return false; }
 				const extension = resource.meta.file_extension ? `.${resource.meta.file_extension}` : '';
-				return noteFiles.add(`${resource.id}${extension}`, resource.title || resource.meta.filename || undefined);
+				const saved = savedById.get(resource.id.toLowerCase()) ?? `${resource.id}${extension}`;
+				return noteFiles.add(saved, resource.title || resource.meta.filename || undefined);
 			},
-		});
+		};
+		// A note that's nothing but checkboxes is a checklist, same as from any other app.
+		const checklist = readChecklist(item.body, options);
 		return {
 			noteId: noteIds.get(item.id)!,
 			sourceKey: `joplin:${item.id}`,
 			title: item.title,
-			type: 'text',
-			richContent,
+			type: checklist ? 'checklist' : 'text',
+			...(checklist ? { items: checklist } : { richContent: markdownToNoteJson(item.body, options) }),
 			createdAt: dateOf(item, 'created_time'),
 			updatedAt: dateOf(item, 'updated_time'),
 			labels: labels.get(item.id) ?? [],

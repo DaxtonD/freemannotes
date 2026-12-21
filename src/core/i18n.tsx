@@ -1668,7 +1668,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 	importExport: {
 		prefsTitle: 'Import / Export',
 		importSectionTitle: 'Import notes',
-		importDescription: 'Bring notes in from another app: a Google Keep, Notion or Joplin export, an Obsidian vault, or any folder of Markdown or text files. A ZIP works too.',
+		importDescription: 'Bring notes in from another app: a Google Keep, Evernote, Notion or Joplin export, an Obsidian vault, or any folder of Markdown or text files. A ZIP works too.',
 		chooseFiles: 'Choose files or a ZIP',
 		orDragDrop: 'or drop them here',
 		parsingNotes: 'Reading notes…',

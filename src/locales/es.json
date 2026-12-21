@@ -1940,7 +1940,7 @@
   "importExport": {
     "prefsTitle": "Importar / Exportar",
     "importSectionTitle": "Importar notas",
-    "importDescription": "Trae tus notas de otra aplicación: una exportación de Google Keep, Notion o Joplin, una bóveda de Obsidian o cualquier carpeta con archivos Markdown o de texto. También puede ser un ZIP.",
+    "importDescription": "Trae tus notas de otra aplicación: una exportación de Google Keep, Evernote, Notion o Joplin, una bóveda de Obsidian o cualquier carpeta con archivos Markdown o de texto. También puede ser un ZIP.",
     "chooseFiles": "Elegir archivos o un ZIP",
     "orDragDrop": "o suéltalos aquí",
     "parsingNotes": "Leyendo notas…",

@@ -1,6 +1,7 @@
 import type { ImportPlatform, ParsedImport, RawFile } from './ImportTypes';
 import { detectPlatform } from './platforms/detectPlatform';
 import { parseGeneric } from './platforms/generic';
+import { parseEvernote } from './platforms/evernote';
 import { parseGoogleKeep } from './platforms/googleKeep';
 import { parseJoplin } from './platforms/joplin';
 import { parseNotion } from './platforms/notion';
@@ -14,6 +15,7 @@ const PARSERS: Record<ImportPlatform, (files: RawFile[]) => Promise<ParsedImport
 	notion: parseNotion,
 	joplin: parseJoplin,
 	onenote: parseOneNote,
+	evernote: parseEvernote,
 	generic: parseGeneric,
 };
 

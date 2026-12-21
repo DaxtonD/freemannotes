@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import type { RawFile } from './ImportTypes';
+import { looksLikeTar, readTarEntries } from './readTar';
 
 // Turning whatever somebody hands us (a ZIP, a folder, a pile of files) into one flat list of files.
 // Only names are read here. A Takeout can hold gigabytes of photos, and most of them get opened one
@@ -62,11 +63,27 @@ async function readZip(data: Blob | ArrayBuffer, prefix: string, depth: number):
 	return files;
 }
 
+// Joplin's JEX is a tar archive with a different name. Plain .tar gets the same treatment.
+const TAR_EXTENSIONS = new Set(['jex', 'tar']);
+
+async function readTar(data: Blob, prefix: string): Promise<RawFile[] | null> {
+	await breathe();
+	if (!await looksLikeTar(data)) return null;
+	const files: RawFile[] = [];
+	for (const entry of await readTarEntries(data, breathe)) {
+		const path = `${prefix}${entry.path}`;
+		if (CLUTTER.test(path)) continue;
+		files.push(rawFile(path, entry.modified, { text: () => entry.data.text(), blob: async () => entry.data }));
+	}
+	return files;
+}
+
 export async function readPickedFiles(picked: readonly PickedFile[]): Promise<RawFile[]> {
 	const files: RawFile[] = [];
 	for (const { path, file } of picked) {
 		if (CLUTTER.test(path)) continue;
 		if (extensionOf(file.name) === 'zip') files.push(...await readZip(file, '', 1));
+		else if (TAR_EXTENSIONS.has(extensionOf(file.name)) && await looksLikeTar(file)) files.push(...(await readTar(file, '')) ?? []);
 		else files.push(rawFile(path.replace(/\\/g, '/').replace(/^\/+/, ''), file.lastModified, { text: () => file.text(), blob: async () => file }));
 	}
 	// Two ZIPs (Takeout splits big ones) or two folders can hold the same file.

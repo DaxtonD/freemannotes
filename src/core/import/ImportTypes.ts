@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/core';
 import type { ChecklistItemData } from '../noteModel';
 
-export type ImportPlatform = 'obsidian' | 'keep' | 'notion' | 'joplin' | 'onenote' | 'generic';
+export type ImportPlatform = 'obsidian' | 'keep' | 'notion' | 'joplin' | 'onenote' | 'evernote' | 'generic';
 
 /** One file out of a ZIP, a folder or the file picker. Nothing is read until it's asked for. */
 export interface RawFile {

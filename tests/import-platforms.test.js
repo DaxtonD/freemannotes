@@ -25,6 +25,34 @@ async function zip(files) {
 	// JSZip can't read a Blob in Node, so hand it one that gives up its bytes the way a File does.
 	return { path: 'export.zip', file: Object.assign(bytes, { name: 'export.zip' }) };
 }
+/** A tar the way GNU tar writes one: 512-byte headers, octal numbers, and an "L" entry for a long name. */
+function tar(files) {
+	const blocks = [];
+	const header = (name, size, type) => {
+		const block = Buffer.alloc(512);
+		block.write(name.slice(0, 100), 0);
+		block.write('0000644\0', 100);
+		block.write(`${size.toString(8).padStart(11, '0')}\0`, 124);
+		block.write(`${Math.floor(Date.UTC(2021, 4, 3) / 1000).toString(8).padStart(11, '0')}\0`, 136);
+		block.write(type, 156);
+		block.write('ustar  \0', 257);
+		block.fill(32, 148, 156);
+		let sum = 0;
+		for (const byte of block) sum += byte;
+		block.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
+		return block;
+	};
+	const body = (bytes) => Buffer.concat([bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512)]);
+	for (const [name, content] of Object.entries(files)) {
+		const bytes = Buffer.from(content);
+		if (name.length > 100) {
+			const longName = Buffer.from(`${name}\0`);
+			blocks.push(header('././@LongLink', longName.length, 'L'), body(longName));
+		}
+		blocks.push(header(name, bytes.length, '0'), body(bytes));
+	}
+	return Buffer.concat([...blocks, Buffer.alloc(1024)]);
+}
 const textOf = (note) => (note.richContent.content ?? []).map((block) => (block.content ?? []).map((node) => node.text ?? (node.type === 'reference' ? `<${node.attrs.label}>` : '/')).join('')).join('\n');
 const byTitle = (result, title) => result.notes.find((note) => note.title === title);
 const USEC = Date.UTC(2021, 4, 3) * 1000;
@@ -114,6 +142,22 @@ describe('a folder of Markdown', () => {
 		assert.equal(plant.richContent.content[0].content[0].marks[0].type, 'bold');
 	});
 
+	it('reads Bear TextBundles: the folder is the note, named after it, with its pictures', async () => {
+		const result = await app.parseImport([await zip({
+			'Bear/Recipes/Pancakes.textbundle/text.md': '# Pancakes\n\nFlour and eggs.\n\n![](assets/batter.png)',
+			'Bear/Recipes/Pancakes.textbundle/info.json': '{"version":2,"type":"net.daringfireball.markdown"}',
+			'Bear/Recipes/Pancakes.textbundle/assets/batter.png': 'png',
+			'Bear/Shopping.textbundle/text.md': '- [ ] milk',
+		})]);
+		const pancakes = byTitle(result, 'Pancakes');
+		assert.ok(pancakes, `titles were ${result.notes.map((item) => item.title).join(', ')}`);
+		assert.deepEqual(pancakes.collectionPath, ['Recipes'], 'the bundle folder is the note, not a collection');
+		assert.deepEqual(pancakes.files.map((item) => item.name), ['batter.png']);
+		assert.equal(textOf(pancakes), 'Flour and eggs.');
+		assert.equal(byTitle(result, 'Shopping').type, 'checklist');
+		assert.equal(result.suggestedName, 'Bear');
+	});
+
 	it('reads a Notion export even as a ZIP inside a ZIP, without the ids in the names', async () => {
 		const id = (char) => char.repeat(32);
 		const inner = (await zip({
@@ -148,6 +192,34 @@ describe('a folder of Markdown', () => {
 		assert.deepEqual([meeting.labels, meeting.collectionPath, meeting.createdAt], [['urgent'], ['Work'], Date.UTC(2021, 4, 3, 10)]);
 		assert.deepEqual(meeting.files.map((item) => item.name), ['whiteboard.png']);
 		assert.equal(byTitle(result, 'Call Sam').archived, true);
+	});
+
+	it('opens a Joplin JEX, which is the RAW export rolled into a tar', async () => {
+		const id = (n) => String(n).padStart(32, '0');
+		const at = 'created_time: 2021-05-03T10:00:00.000Z\nupdated_time: 2021-05-04T10:00:00.000Z';
+		const longName = `${'deep/'.repeat(25)}${id(9)}.md`;
+		const jex = tar({
+			[`${id(1)}.md`]: `Groceries\n\n- [ ] Milk\n- [x] Eggs\n\nid: ${id(1)}\nparent_id: \n${at}\nis_todo: 0\ntype_: 1`,
+			[`${id(2)}.md`]: `Diagram\n\n![](:/${id(3)})\n\nid: ${id(2)}\nparent_id: \n${at}\nis_todo: 0\ntype_: 1`,
+			// Joplin really does leave file_extension blank for some, while the file on disk has one.
+			[`${id(3)}.md`]: `chart.png\n\nid: ${id(3)}\nmime: image/png\nfile_extension: \ntype_: 4`,
+			[`resources/${id(3)}.png`]: 'png',
+			// Past 100 characters a name needs its own "L" entry, the way GNU tar writes it.
+			[longName]: `Far away\n\nHello\n\nid: ${id(9)}\nparent_id: \n${at}\nis_todo: 0\ntype_: 1`,
+		});
+		const result = await app.parseImport([{ path: 'export.jex', file: new File([jex], 'export.jex') }]);
+		assert.equal(result.platform, 'joplin');
+		assert.deepEqual(result.notes.map((note) => note.title).sort(), ['Diagram', 'Far away', 'Groceries']);
+		const groceries = byTitle(result, 'Groceries');
+		assert.equal(groceries.type, 'checklist', 'a note of nothing but checkboxes is a checklist');
+		assert.deepEqual(groceries.items.map((item) => item.completed), [false, true]);
+		assert.deepEqual(byTitle(result, 'Diagram').files.map((item) => item.name), ['chart.png']);
+		assert.equal(result.leftovers.missingFiles.length, 0);
+	});
+
+	it('a .jex that is not a tar comes in as an ordinary file', async () => {
+		const result = await folder({ 'notes.jex': 'not a tar at all', 'a.md': 'hello' });
+		assert.deepEqual(result.notes.map((note) => note.title), ['a']);
 	});
 
 	it('leaves a .txt file exactly as it is', async () => {

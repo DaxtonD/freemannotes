@@ -2,6 +2,20 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Added
+
+- **Import from Evernote.** Export a notebook (or several) as `.enex` and hand the files over. Notes come with their titles, tags as labels, created and edited dates, and attachments: photos and PDFs go up the usual way, and anything we can't keep (voice memos, mostly) is named on the review screen rather than quietly dropped. Formatting comes too, including headings, lists, highlights, links, tables and code blocks. Evernote has written to-dos two different ways over the years and real exports mix both, so we read both; a note that's nothing but to-dos becomes a checklist. Several notebooks become collections, a clipped web page keeps the page it came from, and importing the same export twice doesn't double anything.
+
+- **Joplin's JEX export opens directly.** Joplin's "Export all → JEX" is a tar file with a different name, and we didn't read tar at all, so it just sat there being a file. Now it opens like a ZIP does, reading only the headers until a note actually needs its photo, so a JEX full of pictures doesn't land in memory all at once.
+
+### Fixed
+
+- **Bear notes no longer all come in called "text".** Bear exports each note as a little folder named after the note, with the words in a file called `text.md`. We were naming notes after the file. Now they're named after the folder, which also stops being mistaken for a collection, and the pictures inside come along.
+
+- **Joplin: a note of nothing but checkboxes is a checklist now**, like it already was from every other app. And a picture whose record forgot its file extension (Joplin does this, at least for SVGs, as a real export showed us on day one) is found by its id instead of being reported missing.
+
 ## 1.45.0 - 2026-12-21
 
 ### Added

@@ -4,6 +4,7 @@ import { isKeepNote } from './googleKeep';
 /** Works out which app a pile of files came from, by how they're named and what's in the first few. */
 export async function detectPlatform(files: RawFile[]): Promise<ImportPlatform> {
 	if (files.some((file) => /(^|\/)\.obsidian\//.test(file.path))) return 'obsidian';
+	if (files.some((file) => file.ext === 'enex')) return 'evernote';
 
 	const json = files.filter((file) => file.ext === 'json');
 	// Look inside rather than at folder names: an unzipped Takeout can be picked from any level, and

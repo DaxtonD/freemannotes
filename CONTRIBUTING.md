@@ -2924,6 +2924,12 @@ Also worth knowing before writing a journey that cares which workspace it starts
 - Every request can be sent twice. A note that already exists is never written over.
 - Photos go through the ordinary upload queue. `files_pending` stays set until they're in it, so an import that dies in between gets its photos on the next run.
 - To change a room from the server, use `changeRoom` (`server/roomWriter.js`). Writing only to the database gets undone by the next open tab that saves.
+- **Imported notes are placed by when they were made**, each just above the first note in the workspace that's older (`placeByDate`, `server/workspaceImport.js`). Not by last edited: Freeman places its own notes by creation (a new one goes on top, editing doesn't move it), and the two only interleave sensibly if both sides use the same date. A note with no date goes on top, in the order sent, as every import did before.
+- **The "where they came from" label** is just one more label added to every note in `runImport.ts`, so making it, finding it by name and undoing it all go through the same code as the labels the notes brought with them.
+
+**Evernote** (`platforms/evernote.ts`, `platforms/enml.ts`) is read by hand rather than with an XML parser, because nearly all of a big `.enex` is base64 and a file is only decoded if it's uploaded. Each note's body (ENML) is turned into Markdown and read by the same converter as everything else. Evernote has written to-dos and code blocks two ways over the years (`<en-todo>` / `<pre>` in old notes, `--en-todo` / `--en-codeblock` styles in new ones), and real exports mix both, so both are tested. Pictures are left out of the text and every attachment goes on the note instead, since photos sit beside a note here.
+
+**Joplin JEX** is a tar of the RAW export, read by hand in `src/core/import/readTar.ts` (ustar headers, GNU `L` and PAX `x` long names) and fed to the same RAW reader. Each file stays a slice of the original Blob until it's uploaded. Don't look a photo up by `id + file_extension` alone: Joplin leaves `file_extension` blank for some resources while the saved file still has one, so `joplin.ts` finds it by its 32-character id first.
 
 **Testing code that reaches `richText.ts` or `noteModel.ts`:** ts-node can't load either. `scripts/testing/bundleClient.cjs` bundles them first, so a test can use the real note schema.
 
