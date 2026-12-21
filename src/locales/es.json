@@ -346,7 +346,15 @@
     "renameLabel": "Nombre",
     "renameRequired": "Ponle un nombre.",
     "renameDuplicate": "Otra imagen de esta nota ya tiene ese nombre.",
-    "renameDocumentEmptyHint": "Déjalo vacío para volver al nombre original del archivo."
+    "renameDocumentEmptyHint": "Déjalo vacío para volver al nombre original del archivo.",
+    "sortLabel": "Ordenar",
+    "sortNewest": "Más recientes primero",
+    "sortOldest": "Más antiguos primero",
+    "sortName": "Nombre",
+    "sortCustom": "Orden personalizado",
+    "sortInNote": "Orden en la nota",
+    "sortDragHint": "Cambia a la vista de lista y arrastra los asideros para ordenarlos a tu manera.",
+    "dragHandle": "Arrastrar para reordenar"
   },
   "colorPicker": {
     "custom": "Color personalizado",

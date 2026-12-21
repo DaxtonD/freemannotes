@@ -2,6 +2,12 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Added
+
+- **Sort a note's attachments, or put them in your own order.** A note with a couple of photos never needed this. A note with dozens of photos, links, drawings and PDFs did, and all it could do was list them newest first. Each tab in the attachments sheet now has a sort button: newest, oldest, by name (where "Invoice 9" comes before "Invoice 10", like a person would expect), or custom. Links keep their old default, the order they appear in the note. In list view every row has a grip, so drag things wherever you like and the tab switches to your custom order. The order belongs to the note, so everyone on it sees the same arrangement, and it works offline like everything else. Anything added after you've arranged a tab lands at the top, where you'd look for it. Card view shows your order but can't drag, because the drag library only does straight lines.
+
 ## 1.43.2 - 2026-12-21
 
 ### Added

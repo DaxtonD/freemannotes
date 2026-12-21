@@ -4,6 +4,10 @@ import { faBroom, faLink, faListUl, faPlus, faTableCellsLarge, faTrash } from '@
 import { useI18n } from '../../core/i18n';
 import { useIsInsideAttachmentBrowser } from '../NoteAttachments/attachmentBrowserContext';
 import { PANEL_VIEW_MODE_STORAGE_KEYS, usePanelViewMode } from '../../core/panelViewMode';
+import { orderAttachments, useAttachmentOrder } from '../../core/attachmentOrder';
+import { AttachmentSortMenu } from '../NoteAttachments/AttachmentSortMenu';
+import { ReorderableAttachmentList } from '../NoteAttachments/ReorderableAttachmentList';
+import type * as Y from 'yjs';
 import {
 	flushQueuedNoteLinkSync,
 	getCachedRemoteNoteLinks,
@@ -33,6 +37,8 @@ type NoteLinkPanelProps = {
 	/** Brief toast, e.g. after a clean-up run, or the long-press explanation of what it does. */
 	onShowBriefDialog?: ((message: string) => void) | undefined;
 	disableInitialRemoteRefresh?: boolean;
+	/** The note itself, which keeps the sort and any hand-made order. Without it: order in the note, no sorting. */
+	noteDoc?: Y.Doc | null;
 };
 
 // How long a press has to be held before it's treated as "explain this button"
@@ -385,7 +391,24 @@ export function NoteLinkPanel(props: NoteLinkPanelProps): React.JSX.Element | nu
 		}
 		return mergeResolvedLinks(links, fallbackRecords);
 	}, [links, props.docId, props.fallbackLinks, variant]);
-	const visibleLinks = React.useMemo(() => resolvedLinks.slice(0, maxItems), [resolvedLinks, maxItems]);
+	// The rail inside a note card passes no note doc, so it always shows the note's own order.
+	const order = useAttachmentOrder(variant === 'panel' ? props.noteDoc : null, 'links');
+	const visibleLinks = React.useMemo(
+		() => orderAttachments(resolvedLinks, order.sort, order.positions, {
+			// The URL, not the row id: a link seen in the text before its preview row exists has a
+			// made-up id, and its place mustn't be lost when the real row arrives.
+			keyOf: (link) => link.normalizedUrl,
+			createdAtOf: (link) => String(link.createdAt || ''),
+			nameOf: (link) => summarizeLink(link),
+		}).slice(0, maxItems),
+		[resolvedLinks, maxItems, order.sort, order.positions]
+	);
+	const visibleLinkKeys = React.useMemo(() => visibleLinks.map((link) => link.normalizedUrl), [visibleLinks]);
+	const linkByKey = React.useMemo(() => new Map(visibleLinks.map((link) => [link.normalizedUrl, link])), [visibleLinks]);
+	const handleMoveLink = React.useCallback(
+		(fromIndex: number, toIndex: number) => order.move(visibleLinkKeys, fromIndex, toIndex),
+		[order, visibleLinkKeys]
+	);
 
 	if (variant === 'rail' && visibleLinks.length === 0) {
 		return null;
@@ -402,6 +425,15 @@ export function NoteLinkPanel(props: NoteLinkPanelProps): React.JSX.Element | nu
 						</p>
 					</div>
 					<div className={styles.headerActions}>
+						{props.canEdit && order.available && visibleLinks.length > 1 ? (
+							<AttachmentSortMenu
+								kind="links"
+								sort={order.sort}
+								onChange={order.setSort}
+								buttonClassName={styles.iconButton}
+								showListViewHint={viewMode === 'card'}
+							/>
+						) : null}
 						{props.canEdit && props.onCleanUpUrlPreviews ? (
 							<button
 								type="button"
@@ -437,12 +469,27 @@ export function NoteLinkPanel(props: NoteLinkPanelProps): React.JSX.Element | nu
 			) : null}
 			{error && variant === 'panel' ? <p className={styles.error}>{error}</p> : null}
 			{visibleLinks.length === 0 ? null : (
-				<div className={variant === 'rail' ? styles.railList : (viewMode === 'list' ? styles.listView : styles.list)}>
-					{visibleLinks.map((link) => (
+				<ReorderableAttachmentList
+					enabled={variant === 'panel' && props.canEdit === true && order.available && viewMode === 'list' && visibleLinks.length > 1}
+					droppableId="attachment-order-links"
+					keys={visibleLinkKeys}
+					handleLabel={t('attachments.dragHandle')}
+					onMove={handleMoveLink}
+					renderContainer={(container, children) => (
+						<div ref={container.ref} {...container.props} className={variant === 'rail' ? styles.railList : (viewMode === 'list' ? styles.listView : styles.list)}>
+							{children}
+							{container.placeholder}
+						</div>
+					)}
+					renderItem={(linkKey, _index, drag) => {
+						const link = linkByKey.get(linkKey) as NoteLinkRecord;
+						return (
 						<div
-							key={link.id}
-							className={`${styles.card}${variant === 'rail' ? ` ${styles.cardCompact}` : ''}${variant === 'panel' && viewMode === 'list' ? ` ${styles.cardListRow}` : ''}`}
+							ref={drag.ref}
+							{...drag.rootProps}
+							className={`${styles.card}${variant === 'rail' ? ` ${styles.cardCompact}` : ''}${variant === 'panel' && viewMode === 'list' ? ` ${styles.cardListRow}` : ''}${drag.rowClassName ? ` ${drag.rowClassName}` : ''}`}
 						>
+							{drag.handle}
 							{variant !== 'rail' && props.canEdit && props.onDeleteLink ? (
 								<button
 									type="button"
@@ -476,8 +523,9 @@ export function NoteLinkPanel(props: NoteLinkPanelProps): React.JSX.Element | nu
 								</a>
 							)}
 						</div>
-					))}
-				</div>
+						);
+					}}
+				/>
 			)}
 		</section>
 	);

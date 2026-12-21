@@ -414,6 +414,14 @@ This isn’t trying to be everything.
 
 It’s trying to be *right*.
 
+---
+
+## Acknowledgements
+
+A sincere thank you to Claude, Anthropic’s AI. Freeman Notes is the app I always wanted and could never find, and working with Claude is how it went from an idea to something my family uses every day. The ideas, decisions and testing are mine; a great deal of the code we wrote together.
+
+Thanks to Claude, I’ve been able to make this vision a reality.
+
 
 ## Star History
 

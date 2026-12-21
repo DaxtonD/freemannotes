@@ -11,6 +11,10 @@ import { useI18n } from '../../core/i18n';
 import { useIsInsideAttachmentBrowser } from '../NoteAttachments/attachmentBrowserContext';
 import { getDocumentConversionEnabled, getDocumentUploadMaxBytes } from '../../core/instanceConfig';
 import { PANEL_VIEW_MODE_STORAGE_KEYS, usePanelViewMode } from '../../core/panelViewMode';
+import { orderAttachments, useAttachmentOrder } from '../../core/attachmentOrder';
+import { AttachmentSortMenu } from '../NoteAttachments/AttachmentSortMenu';
+import { ReorderableAttachmentList, type AttachmentDragBindings } from '../NoteAttachments/ReorderableAttachmentList';
+import type * as Y from 'yjs';
 import { DocumentShareMenu } from './DocumentShareMenu';
 import { DocumentTextViewer } from './DocumentTextViewer';
 import { DocumentVersionsModal } from './DocumentVersionsModal';
@@ -96,6 +100,8 @@ type DocumentsPanelProps = {
 	 */
 	restoreDocumentId?: string | null;
 	onRestoreDocumentHandled?: (() => void) | undefined;
+	/** The note itself, which keeps the sort and any hand-made order. Without it: newest first, no sorting. */
+	noteDoc?: Y.Doc | null;
 };
 
 type DocumentKind = 'pdf' | 'text' | 'sheet' | 'slides' | 'plain';
@@ -227,6 +233,8 @@ type DocumentItemProps = {
 	onRetry: (document: NoteDocumentRecord) => void;
 	/** Absent where renaming isn't possible (signed out, an unsaved note). */
 	onRename?: (document: NoteDocumentRecord) => void;
+	/** List rows only, and only while they can be dragged into order. */
+	drag?: AttachmentDragBindings;
 };
 
 function openLabel(_document: NoteDocumentRecord, t: Translate): string {
@@ -304,8 +312,10 @@ function DocumentActions(props: DocumentItemProps): React.JSX.Element {
 function DocumentRow(props: DocumentItemProps): React.JSX.Element {
 	const { document } = props;
 	const display = describeDocument(document, props.isOnline, props.t);
+	const drag = props.drag;
 	return (
-		<li className={styles.row}>
+		<li ref={drag?.ref} {...drag?.rootProps} className={drag?.rowClassName ? `${styles.row} ${drag.rowClassName}` : styles.row}>
+			{drag?.handle}
 			<button
 				type="button"
 				className={styles.openArea}
@@ -594,11 +604,23 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 		: documents.length === 1
 			? `1 ${t('documents.itemSingular')}`
 			: `${documents.length} ${t('documents.itemPlural')}`;
-	// Newest first. The stores stay oldest-first on purpose — the upload queue is FIFO — so this
-	// is a display ordering only, applied where the list is rendered rather than where it is kept.
+	// The stores stay oldest-first on purpose — the upload queue is FIFO — so this is a display
+	// ordering only, applied where the list is rendered rather than where it is kept. Newest first
+	// unless the note says otherwise (core/attachmentOrder.ts).
+	const order = useAttachmentOrder(props.noteDoc, 'documents');
 	const orderedDocuments = React.useMemo(
-		() => [...documents].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
-		[documents]
+		() => orderAttachments(documents, order.sort, order.positions, {
+			keyOf: (document) => document.id,
+			createdAtOf: (document) => document.createdAt,
+			nameOf: (document) => document.fileName,
+		}),
+		[documents, order.sort, order.positions]
+	);
+	const orderedDocumentIds = React.useMemo(() => orderedDocuments.map((document) => document.id), [orderedDocuments]);
+	const documentById = React.useMemo(() => new Map(orderedDocuments.map((document) => [document.id, document])), [orderedDocuments]);
+	const handleMoveDocument = React.useCallback(
+		(fromIndex: number, toIndex: number) => order.move(orderedDocumentIds, fromIndex, toIndex),
+		[order, orderedDocumentIds]
 	);
 
 	const itemProps = (document: NoteDocumentRecord): DocumentItemProps => ({
@@ -624,6 +646,15 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 					<p className={insideAttachmentBrowser ? `${styles.summary} ${styles.summaryWithoutEyebrow}` : styles.summary}>{summary}</p>
 				</div>
 				<div className={styles.headerActions}>
+					{canEdit && order.available && documents.length > 1 ? (
+						<AttachmentSortMenu
+							kind="documents"
+							sort={order.sort}
+							onChange={order.setSort}
+							buttonClassName={styles.iconButton}
+							showListViewHint={viewMode === 'card'}
+						/>
+					) : null}
 					<button
 						type="button"
 						className={styles.iconButton}
@@ -718,9 +749,22 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 					{orderedDocuments.map((document) => <DocumentCard key={document.id} {...itemProps(document)} />)}
 				</ul>
 			) : (
-				<ul className={styles.list}>
-					{orderedDocuments.map((document) => <DocumentRow key={document.id} {...itemProps(document)} />)}
-				</ul>
+				<ReorderableAttachmentList
+					enabled={canEdit && order.available && orderedDocuments.length > 1}
+					droppableId="attachment-order-documents"
+					keys={orderedDocumentIds}
+					handleLabel={t('attachments.dragHandle')}
+					onMove={handleMoveDocument}
+					renderContainer={(container, children) => (
+						<ul ref={container.ref} {...container.props} className={styles.list}>
+							{children}
+							{container.placeholder}
+						</ul>
+					)}
+					renderItem={(documentId, _index, drag) => (
+						<DocumentRow {...itemProps(documentById.get(documentId) as NoteDocumentRecord)} drag={drag} />
+					)}
+				/>
 			)}
 			{viewerDocument ? (
 				<React.Suspense fallback={<PdfViewerLoading fileName={viewerDocument.fileName} onClose={closeViewer} t={t} />}>

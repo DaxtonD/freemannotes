@@ -12453,6 +12453,7 @@ export function App(): React.JSX.Element {
 			<NoteMediaBrowserModal
 				isOpen={noteAttachmentBrowserState?.kind === 'images'}
 				docId={noteAttachmentBrowserState?.kind === 'images' ? noteAttachmentBrowserState.docId : null}
+				doc={noteAttachmentBrowserState?.kind === 'images' ? activeAttachmentBrowserDoc : null}
 				authUserId={authUserId}
 				canEdit={noteAttachmentBrowserState?.kind === 'images' ? noteAttachmentBrowserState.canEdit : false}
 				noteTitle={noteAttachmentBrowserState?.kind === 'images' ? noteAttachmentBrowserState.title : null}
@@ -12489,6 +12490,7 @@ export function App(): React.JSX.Element {
 			<NoteDocumentBrowserModal
 				isOpen={noteAttachmentBrowserState?.kind === 'documents'}
 				docId={noteAttachmentBrowserState?.kind === 'documents' ? noteAttachmentBrowserState.docId : null}
+				doc={noteAttachmentBrowserState?.kind === 'documents' ? activeAttachmentBrowserDoc : null}
 				authUserId={authUserId}
 				canEdit={noteAttachmentBrowserState?.kind === 'documents' ? noteAttachmentBrowserState.canEdit : false}
 				noteTitle={noteAttachmentBrowserState?.kind === 'documents' ? noteAttachmentBrowserState.title : null}

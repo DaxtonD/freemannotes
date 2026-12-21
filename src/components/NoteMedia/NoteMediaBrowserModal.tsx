@@ -1,4 +1,5 @@
 import React from 'react';
+import type * as Y from 'yjs';
 import { useI18n } from '../../core/i18n';
 import { AttachmentBrowserModalFrame } from '../NoteAttachments/AttachmentBrowserModalFrame';
 import { NoteMediaPanel } from './NoteMediaPanel';
@@ -6,6 +7,8 @@ import { NoteMediaPanel } from './NoteMediaPanel';
 type NoteMediaBrowserModalProps = {
 	isOpen: boolean;
 	docId: string | null;
+	/** The note, for its attachment sort and order. */
+	doc?: Y.Doc | null;
 	authUserId?: string | null;
 	canEdit: boolean;
 	noteTitle?: string | null;
@@ -31,6 +34,7 @@ export function NoteMediaBrowserModal(props: NoteMediaBrowserModalProps): React.
 				authUserId={props.authUserId}
 				canEdit={props.canEdit}
 				onAddImage={props.onAddImage}
+				noteDoc={props.doc}
 			/>
 		</AttachmentBrowserModalFrame>
 	);

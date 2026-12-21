@@ -1,0 +1,99 @@
+/* Sort menu, in each attachment panel's toolbar. */
+.sortWrap {
+	position: relative;
+	display: inline-flex;
+}
+
+.sortMenu {
+	position: absolute;
+	top: calc(100% + 6px);
+	right: 0;
+	z-index: 20;
+	min-width: 190px;
+	padding: 6px;
+	border-radius: 14px;
+	border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
+	background: var(--color-surface);
+	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.sortOption {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 38px;
+	padding: 0 10px 0 6px;
+	border: 0;
+	border-radius: 10px;
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	font-size: 14px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.sortOption:hover,
+.sortOption:focus-visible {
+	background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+
+.sortOptionActive {
+	color: var(--color-accent);
+	font-weight: 600;
+}
+
+.sortCheck {
+	width: 16px;
+	display: inline-flex;
+	justify-content: center;
+	font-size: 12px;
+}
+
+.sortHint {
+	margin: 4px 6px 2px;
+	padding-top: 6px;
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+	font-size: 12px;
+	color: var(--color-text-muted);
+	line-height: 1.35;
+}
+
+/* A row that can be dragged: a grip column down its left edge. Doubled class so it outranks the
+   panels' own row padding whichever stylesheet loads last. */
+.reorderRow.reorderRow {
+	position: relative;
+	padding-left: 30px;
+}
+
+.reorderRowDragging {
+	box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+	background: var(--color-surface);
+}
+
+.reorderHandle {
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	width: 30px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--color-text-muted);
+	font-size: 14px;
+	cursor: grab;
+	/* The grip is for dragging only: no scrolling, no text selection, no callout on a long press. */
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+}
+
+.reorderHandle:active {
+	cursor: grabbing;
+}

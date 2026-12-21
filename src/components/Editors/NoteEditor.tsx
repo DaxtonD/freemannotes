@@ -1732,6 +1732,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 					canEdit={!readOnly}
 					onAddImage={props.onAddImage ? handleOpenImageFromMediaDock : undefined}
 					isPendingNew={props.isPendingNew}
+					noteDoc={props.doc}
 				/>
 			);
 		}
@@ -1746,6 +1747,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 					onAddUrlPreview={handleCreateUrlPreview}
 					onCleanUpUrlPreviews={!readOnly ? handleCleanUpUrlPreviewsRef.current : undefined}
 					onShowBriefDialog={props.onShowBriefDialog}
+					noteDoc={props.doc}
 				/>
 			);
 		}
@@ -1759,6 +1761,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 					onShowBriefDialog={props.onShowBriefDialog}
 					restoreDocumentId={props.restoreDocumentId}
 					onRestoreDocumentHandled={props.onRestoreDocumentHandled}
+					noteDoc={props.doc}
 				/>
 			);
 		}

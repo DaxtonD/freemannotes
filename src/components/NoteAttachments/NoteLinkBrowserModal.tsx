@@ -55,6 +55,7 @@ export function NoteLinkBrowserModal(props: NoteLinkBrowserModalProps): React.JS
 				canEdit={props.canEdit}
 				onDeleteLink={props.onDeleteLink}
 				onAddUrlPreview={props.onAddUrlPreview}
+				noteDoc={props.doc}
 			/>
 		</AttachmentBrowserModalFrame>
 	);

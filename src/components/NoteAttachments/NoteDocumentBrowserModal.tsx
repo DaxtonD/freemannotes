@@ -1,4 +1,5 @@
 import React from 'react';
+import type * as Y from 'yjs';
 import { useI18n } from '../../core/i18n';
 import { DocumentsPanel } from '../NoteDocuments/DocumentsPanel';
 import { AttachmentBrowserModalFrame } from './AttachmentBrowserModalFrame';
@@ -6,6 +7,8 @@ import { AttachmentBrowserModalFrame } from './AttachmentBrowserModalFrame';
 type NoteDocumentBrowserModalProps = {
 	isOpen: boolean;
 	docId: string | null;
+	/** The note, for its attachment sort and order. */
+	doc?: Y.Doc | null;
 	authUserId?: string | null;
 	canEdit: boolean;
 	noteTitle?: string | null;
@@ -33,6 +36,7 @@ export function NoteDocumentBrowserModal(props: NoteDocumentBrowserModalProps): 
 				authUserId={props.authUserId}
 				canEdit={props.canEdit}
 				onShowBriefDialog={props.onShowBriefDialog}
+				noteDoc={props.doc}
 			/>
 		</AttachmentBrowserModalFrame>
 	);

@@ -7,6 +7,10 @@ import { useI18n } from '../../core/i18n';
 import { RenameAttachmentDialog } from '../AttachmentRename/RenameAttachmentDialog';
 import { useIsInsideAttachmentBrowser } from '../NoteAttachments/attachmentBrowserContext';
 import { PANEL_VIEW_MODE_STORAGE_KEYS, usePanelViewMode } from '../../core/panelViewMode';
+import { orderAttachments, useAttachmentOrder } from '../../core/attachmentOrder';
+import { AttachmentSortMenu } from '../NoteAttachments/AttachmentSortMenu';
+import { ReorderableAttachmentList } from '../NoteAttachments/ReorderableAttachmentList';
+import type * as Y from 'yjs';
 import { getConnectionQuality, subscribeConnectionQualityChange } from '../../core/networkQuality';
 import { deleteNoteImage, type NoteImageRecord } from '../../core/noteMediaApi';
 import {
@@ -39,6 +43,8 @@ type NoteMediaPanelProps = {
 	/** When true, skip server-side API calls — the note hasn't been persisted yet. */
 	isPendingNew?: boolean;
 	showEyebrow?: boolean;
+	/** The note itself, which keeps the sort and any hand-made order. Without it: newest first, no sorting. */
+	noteDoc?: Y.Doc | null;
 };
 
 type LocalPreviewItem = QueuedNoteImageRow & {
@@ -276,13 +282,27 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 		};
 	}, [props.authUserId, props.docId, refresh]);
 
-	// Newest first. The stores and the upload queue stay oldest-first on purpose — the queue is
-	// FIFO, and the server takes imageRows[0] as the note's thumbnail — so this is a display
-	// ordering only, applied where the list is rendered rather than where it is kept.
+	// The stores and the upload queue stay oldest-first on purpose — the queue is FIFO, and the
+	// server takes imageRows[0] as the note's thumbnail — so this is a display ordering only,
+	// applied where the list is rendered rather than where it is kept. Newest first unless the
+	// note says otherwise (core/attachmentOrder.ts).
+	const order = useAttachmentOrder(props.noteDoc, 'images');
 	const visibleRemoteImages = React.useMemo(
-		() => [...filterRemoteNoteImagesByPendingDeletes(remoteImages, queuedDeletions)]
-			.sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
-		[queuedDeletions, remoteImages]
+		() => orderAttachments(filterRemoteNoteImagesByPendingDeletes(remoteImages, queuedDeletions), order.sort, order.positions, {
+			keyOf: (image) => image.id,
+			createdAtOf: (image) => image.createdAt,
+			nameOf: (image) => image.fileName || '',
+		}),
+		[order.positions, order.sort, queuedDeletions, remoteImages]
+	);
+	const visibleRemoteImageIds = React.useMemo(() => visibleRemoteImages.map((image) => image.id), [visibleRemoteImages]);
+	const remoteImageById = React.useMemo(
+		() => new Map(visibleRemoteImages.map((image) => [image.id, image])),
+		[visibleRemoteImages]
+	);
+	const handleMoveImage = React.useCallback(
+		(fromIndex: number, toIndex: number) => order.move(visibleRemoteImageIds, fromIndex, toIndex),
+		[order, visibleRemoteImageIds]
 	);
 	const storedPreviewByRemoteId = React.useMemo(() => {
 		const entries = storedPreviewRows
@@ -519,6 +539,15 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 						</p>
 					</div>
 					<div className={styles.toolbar}>
+						{props.canEdit && order.available && visibleRemoteImages.length > 1 ? (
+							<AttachmentSortMenu
+								kind="images"
+								sort={order.sort}
+								onChange={order.setSort}
+								buttonClassName={styles.iconButton}
+								showListViewHint={viewMode === 'card'}
+							/>
+						) : null}
 						{failedCount > 0 && props.authUserId ? (
 							<button type="button" className={styles.retryButton} onClick={() => void handleRetry()}>
 								{t('media.retryUploads')}
@@ -564,109 +593,124 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 				) : null}
 
 				{totalCount === 0 ? null : (
-					<div className={viewMode === 'list' ? styles.listView : styles.grid}>
-						{visibleRemoteImages.map((image, index) => (
-							<div
-								key={image.id}
-								className={`${styles.tile}${viewMode === 'list' ? ` ${styles.tileListRow}` : ''}`}
-							>
-								{props.canEdit ? (
-									<button
-										type="button"
-										className={styles.deleteButton}
-										onPointerDown={(event) => event.stopPropagation()}
-										onTouchStart={(event) => event.stopPropagation()}
-										onTouchEnd={(event) => handleDeleteButtonTouch(image.id, event, () => void handleDeleteRemote(image))}
-										onClick={(event) => handleDeleteButtonClick(image.id, event, () => void handleDeleteRemote(image))}
-										disabled={deletingId === image.id}
-										aria-label={t('editors.delete')}
+					<ReorderableAttachmentList
+						enabled={props.canEdit && order.available && viewMode === 'list' && visibleRemoteImages.length > 1}
+						droppableId="attachment-order-images"
+						keys={visibleRemoteImageIds}
+						handleLabel={t('attachments.dragHandle')}
+						onMove={handleMoveImage}
+						renderContainer={(container, children) => (
+							<div ref={container.ref} {...container.props} className={viewMode === 'list' ? styles.listView : styles.grid}>
+								{children}
+								{container.placeholder}
+								{localPreviewItems.map((item, index) => (
+									<div
+										key={item.id}
+										ref={index === localPreviewItems.length - 1 ? newestQueuedTileRef : null}
+										className={`${styles.tile}${viewMode === 'list' ? ` ${styles.tileListRow}` : ''}`}
 									>
-										<FontAwesomeIcon icon={faTrash} />
-									</button>
-								) : null}
-								{/* Outside the tile's own button, which can't hold another. On a phone the media
-								    sheet's delegated touchend clicks it (see CLAUDE.md), so it needs no touch
-								    handler of its own. */}
-								{props.canEdit && props.authUserId && !props.isPendingNew ? (
-									<button
-										type="button"
-										className={styles.renameButton}
-										onPointerDown={(event) => event.stopPropagation()}
-										onClick={(event) => openRenameImage(image, event)}
-										aria-label={t('attachments.renameImage')}
-										title={t('attachments.renameImage')}
-									>
-										<FontAwesomeIcon icon={faPen} />
-									</button>
-								) : null}
-								<button
-									type="button"
-									className={styles.tileActivator}
-									onClick={(event) => handleTileClick(index, event)}
-									onTouchStart={(event) => handleTileTouchStart(index, event)}
-									onTouchEnd={(event) => handleTileTouchEnd(index, event)}
-								>
-									<div className={styles.thumbWrap}>
-										<RemoteImageThumb image={image} preview={storedPreviewByRemoteId.get(image.id) || null} alt={getDisplayImageTitle(image.fileName, `${t('media.imageLabel')} ${index + 1}`)} />
-									</div>
-									<div className={styles.meta}>
-										<span className={styles.title}>{getDisplayImageTitle(image.fileName, `${t('media.imageLabel')} ${index + 1}`)}</span>
-										<span className={styles.caption}>{formatRelativeDate(image.createdAt, locale)} · {image.width || '?'} × {image.height || '?'}</span>
-										{/* Images get the same "we are reading this" signal scanned documents got.
-										    PENDING is genuinely in-flight: the server queues OCR on upload and the
-										    row flips to COMPLETE when it finishes, so this clears itself. */}
-										{image.ocrStatus === 'PENDING' ? (
-											<span className={styles.ocrStatus}>{t('media.ocrReading')}</span>
+										{props.canEdit ? (
+											<button
+												type="button"
+												className={styles.deleteButton}
+												onPointerDown={(event) => event.stopPropagation()}
+												onTouchStart={(event) => event.stopPropagation()}
+												onTouchEnd={(event) => handleDeleteButtonTouch(item.id, event, () => void handleDeleteQueued(item))}
+												onClick={(event) => handleDeleteButtonClick(item.id, event, () => void handleDeleteQueued(item))}
+												aria-label={t('editors.delete')}
+											>
+												<FontAwesomeIcon icon={faTrash} />
+											</button>
 										) : null}
+										<button
+											type="button"
+											className={styles.tileActivator}
+											onClick={(event) => handleTileClick(visibleRemoteImages.length + index, event)}
+											onTouchStart={(event) => handleTileTouchStart(visibleRemoteImages.length + index, event)}
+											onTouchEnd={(event) => handleTileTouchEnd(visibleRemoteImages.length + index, event)}
+										>
+											<div className={styles.thumbWrap}>
+												<span className={styles.badge}>{item.syncStatus === 'failed' ? t('media.failedBadge') : t('media.queuedBadge')}</span>
+												{item.previewUrl ? (
+													<img className={styles.thumb} src={item.previewUrl} alt={item.fileName ?? item.sourceUrl ?? ''} />
+												) : (
+													<div className={`${styles.thumb} ${styles.thumbPlaceholder}`} aria-hidden="true">
+														<FontAwesomeIcon icon={faImage} />
+													</div>
+												)}
+											</div>
+											<div className={styles.meta}>
+												<span className={styles.title}>{item.fileName ? getDisplayImageTitle(item.fileName, `${t('media.queuedImageLabel')} ${index + 1}`) : (item.sourceUrl ? item.sourceUrl.replace(/^https?:\/\//i, '') : `${t('media.queuedImageLabel')} ${index + 1}`)}</span>
+												<span className={styles.caption}>{formatBytes(item.byteSize)}</span>
+											</div>
+										</button>
 									</div>
-								</button>
+								))}
 							</div>
-						))}
-
-						{localPreviewItems.map((item, index) => (
-							<div
-								key={item.id}
-								ref={index === localPreviewItems.length - 1 ? newestQueuedTileRef : null}
-								className={`${styles.tile}${viewMode === 'list' ? ` ${styles.tileListRow}` : ''}`}
-							>
-								{props.canEdit ? (
+						)}
+						renderItem={(imageId, index, drag) => {
+							const image = remoteImageById.get(imageId) as NoteImageRecord;
+							return (
+								<div
+									ref={drag.ref}
+									{...drag.rootProps}
+									className={`${styles.tile}${viewMode === 'list' ? ` ${styles.tileListRow}` : ''}${drag.rowClassName ? ` ${drag.rowClassName}` : ''}`}
+								>
+									{drag.handle}
+									{props.canEdit ? (
+										<button
+											type="button"
+											className={styles.deleteButton}
+											onPointerDown={(event) => event.stopPropagation()}
+											onTouchStart={(event) => event.stopPropagation()}
+											onTouchEnd={(event) => handleDeleteButtonTouch(image.id, event, () => void handleDeleteRemote(image))}
+											onClick={(event) => handleDeleteButtonClick(image.id, event, () => void handleDeleteRemote(image))}
+											disabled={deletingId === image.id}
+											aria-label={t('editors.delete')}
+										>
+											<FontAwesomeIcon icon={faTrash} />
+										</button>
+									) : null}
+									{/* Outside the tile's own button, which can't hold another. On a phone the media
+									    sheet's delegated touchend clicks it (see CLAUDE.md), so it needs no touch
+									    handler of its own. */}
+									{props.canEdit && props.authUserId && !props.isPendingNew ? (
+										<button
+											type="button"
+											className={styles.renameButton}
+											onPointerDown={(event) => event.stopPropagation()}
+											onClick={(event) => openRenameImage(image, event)}
+											aria-label={t('attachments.renameImage')}
+											title={t('attachments.renameImage')}
+										>
+											<FontAwesomeIcon icon={faPen} />
+										</button>
+									) : null}
 									<button
 										type="button"
-										className={styles.deleteButton}
-										onPointerDown={(event) => event.stopPropagation()}
-										onTouchStart={(event) => event.stopPropagation()}
-										onTouchEnd={(event) => handleDeleteButtonTouch(item.id, event, () => void handleDeleteQueued(item))}
-										onClick={(event) => handleDeleteButtonClick(item.id, event, () => void handleDeleteQueued(item))}
-										aria-label={t('editors.delete')}
+										className={styles.tileActivator}
+										onClick={(event) => handleTileClick(index, event)}
+										onTouchStart={(event) => handleTileTouchStart(index, event)}
+										onTouchEnd={(event) => handleTileTouchEnd(index, event)}
 									>
-										<FontAwesomeIcon icon={faTrash} />
+										<div className={styles.thumbWrap}>
+											<RemoteImageThumb image={image} preview={storedPreviewByRemoteId.get(image.id) || null} alt={getDisplayImageTitle(image.fileName, `${t('media.imageLabel')} ${index + 1}`)} />
+										</div>
+										<div className={styles.meta}>
+											<span className={styles.title}>{getDisplayImageTitle(image.fileName, `${t('media.imageLabel')} ${index + 1}`)}</span>
+											<span className={styles.caption}>{formatRelativeDate(image.createdAt, locale)} · {image.width || '?'} × {image.height || '?'}</span>
+											{/* Images get the same "we are reading this" signal scanned documents got.
+											    PENDING is genuinely in-flight: the server queues OCR on upload and the
+											    row flips to COMPLETE when it finishes, so this clears itself. */}
+											{image.ocrStatus === 'PENDING' ? (
+												<span className={styles.ocrStatus}>{t('media.ocrReading')}</span>
+											) : null}
+										</div>
 									</button>
-								) : null}
-								<button
-									type="button"
-									className={styles.tileActivator}
-									onClick={(event) => handleTileClick(visibleRemoteImages.length + index, event)}
-									onTouchStart={(event) => handleTileTouchStart(visibleRemoteImages.length + index, event)}
-									onTouchEnd={(event) => handleTileTouchEnd(visibleRemoteImages.length + index, event)}
-								>
-									<div className={styles.thumbWrap}>
-										<span className={styles.badge}>{item.syncStatus === 'failed' ? t('media.failedBadge') : t('media.queuedBadge')}</span>
-										{item.previewUrl ? (
-											<img className={styles.thumb} src={item.previewUrl} alt={item.fileName ?? item.sourceUrl ?? ''} />
-										) : (
-											<div className={`${styles.thumb} ${styles.thumbPlaceholder}`} aria-hidden="true">
-												<FontAwesomeIcon icon={faImage} />
-											</div>
-										)}
-									</div>
-									<div className={styles.meta}>
-										<span className={styles.title}>{item.fileName ? getDisplayImageTitle(item.fileName, `${t('media.queuedImageLabel')} ${index + 1}`) : (item.sourceUrl ? item.sourceUrl.replace(/^https?:\/\//i, '') : `${t('media.queuedImageLabel')} ${index + 1}`)}</span>
-										<span className={styles.caption}>{formatBytes(item.byteSize)}</span>
-									</div>
-								</button>
-							</div>
-						))}
-					</div>
+								</div>
+							);
+						}}
+					/>
 				)}
 			</div>
 

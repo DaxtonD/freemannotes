@@ -7,6 +7,9 @@ import { readDrawingLinkState } from '../../core/noteModel';
 import { useI18n } from '../../core/i18n';
 import { useIsInsideAttachmentBrowser } from '../NoteAttachments/attachmentBrowserContext';
 import { PANEL_VIEW_MODE_STORAGE_KEYS, usePanelViewMode } from '../../core/panelViewMode';
+import { orderAttachments, useAttachmentOrder } from '../../core/attachmentOrder';
+import { AttachmentSortMenu } from '../NoteAttachments/AttachmentSortMenu';
+import { ReorderableAttachmentList } from '../NoteAttachments/ReorderableAttachmentList';
 import styles from './DrawingsPanel.module.css';
 
 type DrawingSummary = {
@@ -104,11 +107,23 @@ export function DrawingsPanel(props: DrawingsPanelProps): React.JSX.Element {
 	const [drawings, setDrawings] = React.useState<readonly DrawingSummary[]>(
 		() => drawingIds.map((id) => drawingSummaryCache.get(id)).filter((d): d is DrawingSummary => Boolean(d))
 	);
-	// Newest first, like the other attachment panels. Display ordering only — `drawingIds` on the
-	// note keeps its own append order, which is what links a drawing to its place in the content.
+	// Display ordering only: `drawingIds` on the note keeps its own append order, which is what
+	// links a drawing to its place in the content. The sort and any hand-made order live in the
+	// note's attachment-order map (core/attachmentOrder.ts).
+	const order = useAttachmentOrder(props.doc, 'drawings');
 	const orderedDrawings = React.useMemo(
-		() => [...drawings].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
-		[drawings]
+		() => orderAttachments(drawings, order.sort, order.positions, {
+			keyOf: (drawing) => drawing.id,
+			createdAtOf: (drawing) => drawing.createdAt,
+			nameOf: (drawing) => drawing.title,
+		}),
+		[drawings, order.sort, order.positions]
+	);
+	const orderedDrawingIds = React.useMemo(() => orderedDrawings.map((drawing) => drawing.id), [orderedDrawings]);
+	const drawingById = React.useMemo(() => new Map(orderedDrawings.map((drawing) => [drawing.id, drawing])), [orderedDrawings]);
+	const handleMoveDrawing = React.useCallback(
+		(fromIndex: number, toIndex: number) => order.move(orderedDrawingIds, fromIndex, toIndex),
+		[order, orderedDrawingIds]
 	);
 	const [error, setError] = React.useState<string | null>(null);
 	const [deletingId, setDeletingId] = React.useState<string | null>(null);
@@ -186,6 +201,15 @@ export function DrawingsPanel(props: DrawingsPanelProps): React.JSX.Element {
 					</p>
 				</div>
 				<div className={styles.toolbar}>
+					{canEdit && order.available && drawings.length > 1 ? (
+						<AttachmentSortMenu
+							kind="drawings"
+							sort={order.sort}
+							onChange={order.setSort}
+							buttonClassName={styles.iconButton}
+							showListViewHint={viewMode === 'card'}
+						/>
+					) : null}
 					<button
 						type="button"
 						className={styles.iconButton}
@@ -207,9 +231,23 @@ export function DrawingsPanel(props: DrawingsPanelProps): React.JSX.Element {
 			{drawings.length === 0 ? (
 				null
 			) : (
-				<div className={viewMode === 'list' ? styles.listView : styles.list}>
-					{orderedDrawings.map((drawing) => (
-						<div key={drawing.id} className={`${styles.card}${viewMode === 'list' ? ` ${styles.cardListRow}` : ''}`}>
+				<ReorderableAttachmentList
+					enabled={canEdit && viewMode === 'list' && orderedDrawings.length > 1}
+					droppableId="attachment-order-drawings"
+					keys={orderedDrawingIds}
+					handleLabel={t('attachments.dragHandle')}
+					onMove={handleMoveDrawing}
+					renderContainer={(container, children) => (
+						<div ref={container.ref} {...container.props} className={viewMode === 'list' ? styles.listView : styles.list}>
+							{children}
+							{container.placeholder}
+						</div>
+					)}
+					renderItem={(drawingId, _index, drag) => {
+						const drawing = drawingById.get(drawingId) as DrawingSummary;
+						return (
+						<div ref={drag.ref} {...drag.rootProps} className={`${styles.card}${viewMode === 'list' ? ` ${styles.cardListRow}` : ''}${drag.rowClassName ? ` ${drag.rowClassName}` : ''}`}>
+							{drag.handle}
 							{canEdit && props.onDeleteDrawing ? (
 								<button
 									type="button"
@@ -239,8 +277,9 @@ export function DrawingsPanel(props: DrawingsPanelProps): React.JSX.Element {
 								</div>
 							</button>
 						</div>
-					))}
-				</div>
+						);
+					}}
+				/>
 			)}
 		</section>
 	);

@@ -1029,6 +1029,22 @@ Rows are looked up by the id in the path, never the uploader folder, because mov
 
 ---
 
+## Attachment Sort and Hand-Made Order
+
+Each tab of the attachments sheet (images, links, drawings, documents) has a sort, and in list view its rows can be dragged into a custom order. Both live in the note's own Y.Doc, in a top-level map called `attachmentOrder` (`src/core/attachmentOrder.ts`), so they're shared with everyone on the note and work offline:
+
+- `sort:<kind>` holds the tab's sort. Viewers see it but get no sort button, since their Yjs writes are refused anyway.
+- `pos:<kind>:<key>` holds one position number per item. Images, drawings and documents are keyed by their id; links by `normalizedUrl`, because a link found in the text before its preview row exists has a made-up id.
+
+Traps:
+
+- **One number per item, never one list of ids.** A list has to be deleted and re-inserted on every move, and two people moving different items at once would duplicate or lose entries. That's the checklist bug parked in the roadmap. A move here writes exactly one key, and a tie between equal numbers is settled by the key so every device agrees. `tests/attachment-order.test.js` pins both concurrent cases down.
+- **The first drag freezes what's on screen.** Dragging from "Newest" numbers every visible item in its current order, then applies the move. Items added later have no number and show at the top, newest first.
+- **Not `metadata`.** A separate map, so dragging a photo doesn't wake every observer that watches the note's title and colour. Older app versions never open the map and Yjs carries it through untouched.
+- **Display only.** The stores and upload queues keep their own order (the queue is FIFO; the server takes the first image as the card thumbnail), so the order is applied where each panel renders. The card's link rail passes no doc and always shows the note's own order.
+- **The dragged row is portalled into `<body>`** (`ReorderableAttachmentList`, `renderClone`). The media sheet slides on a transform, and a transformed ancestor turns the library's `position: fixed` into "fixed to the sheet". The grip is a `<span>`, not a `<button>`, so the sheet's delegated touchend never clicks it after a drag.
+- **List view only.** `@hello-pangea/dnd` reorders straight lines, not grids, so card view shows the order and the sort menu says where dragging works.
+
 ## The Galleries: Loading Every Note's Attachments
 
 The Images and Documents views (`WorkspaceImagesGallery`, `WorkspaceDocumentsGallery`) show attachments from every note in the workspace, so they're the one place that needs a list for *all* notes at once. They used to ask the server about each note separately, six at a time. A note showed nothing until its turn came, and the walk restarted from the top whenever another note finished loading (about once per note on open). After a big import that took around 20 seconds for 75 photos, on every open. Offline it was instant, because offline skipped the asking.
