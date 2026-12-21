@@ -1157,19 +1157,27 @@
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="workspaces"] { order: 21; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="notes"] { order: 22; }
 
-/* Images, Documents, Archive and Trash: a row of glass tiles at the top, each with its name
-   under it. These are the only sidebar rows that show their icon on a phone (the rest hide it).
+/* Images, Documents, Archive and Trash: a row of shortcuts at the top, each a bare icon with its
+   name under it (no plate: the family picked it from five mockups, 2026-12-20). These are the only
+   sidebar rows that show their icon on a phone (the rest hide it).
 
    They stay put. Open a filter group and the drawer grows upward, and these used to ride up and
    out of sight with it; now each one is sticky at the top of the drawer (the drawer itself is the
    scroller). They're still the same rows in the same list, so nothing about their tapping changes.
-   Two things make sticky look right here:
+   What makes it look right:
    - the drawer's own top padding moves onto the tiles, because a scroller's padding-top is a strip
      its sticky child can't cover, and the list would show through it above the tiles;
-   - each tile cell paints the drawer's background, with a 1px shadow the same colour to close the
-     2px grid gap between cells, so rows sliding underneath are hidden rather than glimpsed. */
+   - the row is frosted like the top header, so rows sliding under it are softened, not cut off.
+     The frost is ONE layer spanning all four cells (Images' ::before, 400% wide, columns gapless),
+     because four separately blurred cells show seams where their blurs meet. Blur only, no tint:
+     12px, chosen on a slider mockup across dark and light themes (2026-12-20). The header's
+     tinted frost hid the rows completely here. */
 .app-sidebar.is-bottom-up {
 	padding-top: 0;
+}
+
+.app-sidebar.is-bottom-up .app-sidebar-nav {
+	column-gap: 0;
 }
 
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="images"],
@@ -1182,22 +1190,21 @@
 	z-index: 2;
 	padding-top: calc(var(--app-safe-top) + var(--space-3));
 	padding-bottom: var(--space-3);
-	background: var(--color-app-bg);
-	box-shadow: 0 0 0 1px var(--color-app-bg);
 }
 
-/* The gradient definitions only; never takes up room. */
-.sidebar-tile-defs {
+/* The frost. Images is the first cell; the later cells paint above it, so their icons sit on it. */
+.app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="images"]::before {
+	content: '';
 	position: absolute;
-	width: 0;
-	height: 0;
-	overflow: hidden;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 400%;
+	z-index: -1;
 	pointer-events: none;
+	-webkit-backdrop-filter: blur(12px);
+	backdrop-filter: blur(12px);
 }
-
-.sidebar-tile-metal-hi { stop-color: color-mix(in srgb, var(--color-text) 96%, white); }
-.sidebar-tile-metal-mid { stop-color: color-mix(in srgb, var(--color-text) 78%, var(--color-surface)); }
-.sidebar-tile-metal-lo { stop-color: color-mix(in srgb, var(--color-text) 52%, var(--color-surface)); }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] > .app-sidebar-link,
@@ -1234,52 +1241,24 @@
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] .sidebar-icon,
 .app-sidebar.is-bottom-up [data-sidebar-entry="archive"] .sidebar-icon,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] .sidebar-icon {
-	/* Glass tiles, after his own mockup: a rounded square of frosted glass with a lit top edge,
-	   a brushed-metal icon, and a soft drop shadow. Every colour comes from the theme, so the
-	   glass is smoky on a dark theme and frosted-pale on a light one. */
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 54px;
-	height: 54px;
-	border-radius: 16px;
-	font-size: 1.45rem;
+	width: auto;
+	height: 46px;
+	font-size: 1.85rem;
 	color: var(--color-text);
-	border: 1px solid color-mix(in srgb, var(--color-text) 24%, transparent);
-	background:
-		linear-gradient(180deg, color-mix(in srgb, var(--color-text) 16%, transparent) 0%, transparent 46%),
-		linear-gradient(160deg,
-			color-mix(in srgb, var(--color-text) 14%, var(--color-surface)) 0%,
-			color-mix(in srgb, var(--color-text) 6%, var(--color-surface)) 55%,
-			color-mix(in srgb, var(--color-text) 3%, var(--color-app-bg)) 100%);
-	box-shadow:
-		inset 0 1px 0 color-mix(in srgb, white 38%, transparent),
-		inset 0 -10px 18px color-mix(in srgb, black 22%, transparent),
-		0 6px 14px color-mix(in srgb, black 34%, transparent);
-	transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
-}
-
-/* Brushed metal: the icon's paths take the theme-coloured gradient defined in App.tsx. */
-.app-sidebar.is-bottom-up [data-sidebar-entry] .sidebar-icon svg path {
-	fill: url(#sidebarTileMetal);
-}
-
-.app-sidebar.is-bottom-up [data-sidebar-entry] .sidebar-icon svg {
-	filter: drop-shadow(0 1px 1px color-mix(in srgb, black 45%, transparent));
+	background: transparent;
+	transition: color 160ms ease, transform 160ms ease;
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry] > .app-sidebar-link:active .sidebar-icon {
-	transform: scale(0.94);
+	transform: scale(0.92);
 }
 
-/* The view you're in: the glass picks up the accent colour, so it reads as "here" at a glance. */
+/* The view you're in: icon and name in the accent colour. */
 .app-sidebar.is-bottom-up [data-sidebar-entry] > .app-sidebar-link.is-active .sidebar-icon {
-	border-color: var(--color-accent);
-	box-shadow:
-		inset 0 1px 0 color-mix(in srgb, white 38%, transparent),
-		inset 0 -10px 18px color-mix(in srgb, black 22%, transparent),
-		0 0 0 2px color-mix(in srgb, var(--color-accent) 35%, transparent),
-		0 6px 16px color-mix(in srgb, var(--color-accent) 30%, transparent);
+	color: var(--color-accent);
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link.is-active,

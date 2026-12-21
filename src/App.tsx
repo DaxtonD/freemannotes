@@ -11507,20 +11507,6 @@ export function App(): React.JSX.Element {
 						}
 					}}
 				>
-					{/* The brushed-metal fill for the phone sidebar's glass tiles (layout.css, "Glass tiles").
-					    An SVG gradient rather than a CSS one because the icons are SVG paths; its stop
-					    colours come from the theme, so the metal follows the theme too. */}
-					{sidebarBottomUp ? (
-						<svg className="sidebar-tile-defs" width="0" height="0" aria-hidden="true" focusable="false">
-							<defs>
-								<linearGradient id="sidebarTileMetal" x1="0" y1="0" x2="0" y2="1">
-									<stop offset="0%" className="sidebar-tile-metal-hi" />
-									<stop offset="55%" className="sidebar-tile-metal-mid" />
-									<stop offset="100%" className="sidebar-tile-metal-lo" />
-								</linearGradient>
-							</defs>
-						</svg>
-					) : null}
 					<nav className="app-sidebar-nav" aria-label={t('grid.notes')}>
 						{sidebarEntries.map((entry) => {
 							const isGroup = entry.kind === 'group';

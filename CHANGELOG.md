@@ -11,7 +11,7 @@ Every notable change to this project, logged here in more or less chronological 
 
 ### Changed
 
-- **The sidebar tiles are glass now, and they stay at the top.** On the phone, Images, Documents, Archive and Trash used to float up and out of sight the moment you opened a filter. They're pinned to the top of the drawer, and they look like frosted glass with brushed-metal icons, after a mockup that was frankly better than what we had. They follow your theme.
+- **The sidebar shortcuts stay at the top.** On the phone, Images, Documents, Archive and Trash used to float up and out of sight the moment you opened a filter. They're pinned to the top of the drawer now, and whatever scrolls under them goes soft and blurry instead of colliding with them. They're also just big plain icons with their names under them, picked by a family vote from five mockups after a brief and regrettable glass-and-brushed-metal phase.
 
 ### Fixed
 
