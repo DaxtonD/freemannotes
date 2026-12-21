@@ -1782,6 +1782,10 @@ const FALLBACK_MESSAGES: Dictionary = {
 		yesterday: 'Yesterday',
 		daysAgo: '{days}d ago',
 	},
+	shareTarget: {
+		failed: "That share didn't make it into Freeman Notes. Try sharing it again.",
+		leftOut: "Some of what you shared couldn't be added: {names}",
+	},
 };
 
 const I18nContext = React.createContext<I18nContextValue | null>(null);

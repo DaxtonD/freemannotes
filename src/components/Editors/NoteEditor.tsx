@@ -80,6 +80,7 @@ import {
 	readQueuedNoteImages,
 	readStoredRemoteNoteImages,
 } from '../../core/noteMediaStore';
+import { getNoteDocumentsChangedEventName, readQueuedNoteDocuments, readStoredRemoteNoteDocuments } from '../../core/noteDocumentStore';
 import { DocumentsPanel } from '../NoteDocuments/DocumentsPanel';
 import { MEDIA_DOCK_LAST_TAB, sanitizeMediaDockTab, isMediaDockTabTap, useMediaDockTabAutoScroll, type MediaDockTab } from './mediaDockTabs';
 import { readArchiveState, readDrawingLinkState, removeCompletedChecklistItems } from '../../core/noteModel';
@@ -1173,15 +1174,18 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		if (!props.isPendingNew) return;
 		let cancelled = false;
 		const refreshImageCount = async (): Promise<void> => {
-			const [queuedImages, queuedDeletes, storedRemoteImages] = await Promise.all([
+			const [queuedImages, queuedDeletes, storedRemoteImages, queuedDocuments, storedDocuments] = await Promise.all([
 				props.authUserId ? readQueuedNoteImages(props.authUserId, props.docId) : Promise.resolve([]),
 				props.authUserId ? readQueuedNoteImageDeletions(props.authUserId, props.docId) : Promise.resolve([]),
 				readStoredRemoteNoteImages(props.docId),
+				// Documents count too: a new note holding only a PDF (shared in, or added by hand) is worth a Done.
+				props.authUserId ? readQueuedNoteDocuments(props.authUserId, props.docId).catch(() => []) : Promise.resolve([]),
+				readStoredRemoteNoteDocuments(props.docId).catch(() => []),
 			]);
 			const remoteImages = storedRemoteImages.length > 0
 				? storedRemoteImages
 				: getCachedRemoteNoteImages(props.docId);
-			const nextCount = filterRemoteNoteImagesByPendingDeletes(remoteImages, queuedDeletes).length + queuedImages.length;
+			const nextCount = filterRemoteNoteImagesByPendingDeletes(remoteImages, queuedDeletes).length + queuedImages.length + queuedDocuments.length + storedDocuments.length;
 			if (!cancelled) {
 				setPendingNewImageCount((current) => (current === nextCount ? current : nextCount));
 			}
@@ -1195,9 +1199,12 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 			}
 		};
 		window.addEventListener(eventName, onMediaChanged as EventListener);
+		const documentsEventName = getNoteDocumentsChangedEventName();
+		window.addEventListener(documentsEventName, onMediaChanged as EventListener);
 		return () => {
 			cancelled = true;
 			window.removeEventListener(eventName, onMediaChanged as EventListener);
+			window.removeEventListener(documentsEventName, onMediaChanged as EventListener);
 		};
 	}, [props.authUserId, props.docId, props.isPendingNew]);
 	const handleCreateUrlPreview = React.useCallback((): void => {
@@ -1792,14 +1799,22 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 			props.doc.off('afterTransaction', onAfterTransaction);
 		};
 	}, [props.doc, props.noteId]);
+	// A new note can open already holding something: a share from another app (sharedInbox.ts) fills
+	// it in before the editor mounts, which isModified never sees. Read once per note.
+	const pendingNewStartedWithText = React.useMemo(
+		() => props.doc.getText('title').length > 0 || props.doc.getText('content').toString().trim().length > 0,
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[props.doc, props.noteId],
+	);
 	const canSavePendingNew = React.useMemo(
 		() => isModified
 			|| (props.isPendingNew && (
-				extractedLinks.length > 0
+				pendingNewStartedWithText
+				|| extractedLinks.length > 0
 				|| linkedDrawingIds.length > 0
 				|| pendingNewImageCount > 0
 			)),
-		[extractedLinks.length, isModified, linkedDrawingIds.length, pendingNewImageCount, props.isPendingNew],
+		[extractedLinks.length, isModified, linkedDrawingIds.length, pendingNewImageCount, pendingNewStartedWithText, props.isPendingNew],
 	);
 	const checklistScrollRef = React.useRef<HTMLDivElement | null>(null);
 	const completedSectionRef = React.useRef<HTMLElement | null>(null);

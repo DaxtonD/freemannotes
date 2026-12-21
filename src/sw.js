@@ -317,8 +317,64 @@ self.addEventListener('sync', (event) => {
 	})());
 });
 
+// Share to Freeman Notes (Android's share sheet, Windows' Share). The manifest's share_target posts
+// whatever was shared here; nothing goes to the server. It's kept in IndexedDB and the app is opened
+// with ?share=<id>, and useShareTarget turns it into a new note once you're signed in. So it works
+// offline, and a share made while signed out waits until you sign in.
+//
+// Handled in dev builds too, unlike everything below: this caches nothing and can't serve a stale
+// module, and without it there's no way to try sharing on a phone against `npm run dev`.
+// SHARE_DB_NAME / SHARE_STORE must match src/core/sharedInbox.ts (tests/share-target.test.js checks).
+const SHARE_TARGET_PATH = '/share-target';
+const SHARE_DB_NAME = 'freemannotes-share-inbox';
+const SHARE_STORE = 'shares';
+
+function openShareDb() {
+	return new Promise((resolve, reject) => {
+		const request = indexedDB.open(SHARE_DB_NAME, 1);
+		request.onupgradeneeded = () => {
+			if (!request.result.objectStoreNames.contains(SHARE_STORE)) request.result.createObjectStore(SHARE_STORE, { keyPath: 'id' });
+		};
+		request.onsuccess = () => resolve(request.result);
+		request.onerror = () => reject(request.error);
+	});
+}
+
+async function receiveShare(request) {
+	try {
+		const form = await request.formData();
+		const files = form.getAll('files').filter((value) => value && typeof value === 'object' && typeof value.size === 'number' && value.size > 0);
+		const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+		const record = {
+			id,
+			receivedAt: Date.now(),
+			title: String(form.get('title') || ''),
+			text: String(form.get('text') || ''),
+			url: String(form.get('url') || ''),
+			files,
+		};
+		const db = await openShareDb();
+		await new Promise((resolve, reject) => {
+			const tx = db.transaction(SHARE_STORE, 'readwrite');
+			tx.objectStore(SHARE_STORE).put(record);
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => reject(tx.error);
+			tx.onabort = () => reject(tx.error);
+		});
+		db.close();
+		return Response.redirect(`/?share=${encodeURIComponent(id)}`, 303);
+	} catch (error) {
+		console.warn('[sw] could not keep a share', error);
+		return Response.redirect('/?share=failed', 303);
+	}
+}
+
 self.addEventListener('fetch', (event) => {
 	const { request } = event;
+	if (request.method === 'POST' && new URL(request.url).pathname === SHARE_TARGET_PATH) {
+		event.respondWith(receiveShare(request));
+		return;
+	}
 	if (request.method !== 'GET') return;
 	// Dev builds keep the SW registered (installed dev PWAs need a live one so push
 	// subscriptions survive reloads — see initPwa() in pwa.ts), but must NOT intercept

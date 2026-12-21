@@ -71,6 +71,8 @@ import { NoteCollectionModal } from './components/Workspaces/NoteCollectionModal
 import { NoteLabelsModal } from './components/Workspaces/NoteLabelsModal';
 import { QuickReminderModal } from './components/Workspaces/QuickReminderModal';
 import { useLaunchShortcut } from './core/useLaunchShortcut';
+import { useShareTarget, type ShareDraft } from './core/sharedInbox';
+import { queueShareDraftFiles } from './core/shareDraftFiles';
 import { ReminderModal } from './components/Workspaces/ReminderModal';
 import { WorkspaceSwitcherModal } from './components/Workspaces/WorkspaceSwitcherModal';
 import { ImportFlow } from './components/Import/ImportFlow';
@@ -8277,7 +8279,7 @@ export function App(): React.JSX.Element {
 	}, [bubbleWorkspaceColorOverrides, deviceId]);
 
 	const openCreateEditorForCurrentContext = React.useCallback(
-		async (mode: 'text' | 'checklist' | 'drawing', opts?: { replaceTop?: boolean }) => {
+		async (mode: 'text' | 'checklist' | 'drawing', opts?: { replaceTop?: boolean; prefill?: ShareDraft }) => {
 			if (viewMode === 'bubble') {
 				const targetWorkspaceId = bubbleSelectedWorkspace?.id || authWorkspaceId;
 				if (!targetWorkspaceId) return;
@@ -8320,7 +8322,9 @@ export function App(): React.JSX.Element {
 			} else if (mode === 'drawing') {
 				initDrawingNoteDoc(doc, '');
 			} else {
-				initTextNoteDoc(doc, '', '', undefined, []);
+				// A share (sharedInbox.ts) arrives as a new note already holding what was shared.
+				const prefill = opts?.prefill;
+				initTextNoteDoc(doc, prefill?.title ?? '', prefill?.body ?? '', undefined, prefill?.links ?? []);
 			}
 			// Stamp the author before the note can reach the registry. Your other devices read this
 			// off the note itself and show it straight away, instead of holding it behind the
@@ -8338,9 +8342,14 @@ export function App(): React.JSX.Element {
 			} else {
 				pendingNewNoteCollectionSeedRef.current.delete(noteId);
 			}
-			openNoteEditor(noteId, opts);
+			if (opts?.prefill && authUserId && authWorkspaceId) {
+				await queueShareDraftFiles({ userId: authUserId, docId: `${authWorkspaceId}:${noteId}`, draft: opts.prefill }).catch((error) => {
+					console.warn('[share] could not keep the shared files', error);
+				});
+			}
+			openNoteEditor(noteId, opts?.replaceTop ? { replaceTop: true } : undefined);
 		},
-		[activateWorkspaceFromSidebar, activeCollection, activeCollectionId, authWorkspaceId, bubbleSelectedWorkspace, canEditActiveWorkspace, collectionPathById, manager, markPendingNewNotesChanged, openNoteEditor, showBriefDialog, sidebarView, t, viewMode]
+		[activateWorkspaceFromSidebar, activeCollection, activeCollectionId, authUserId, authWorkspaceId, bubbleSelectedWorkspace, canEditActiveWorkspace, collectionPathById, manager, markPendingNewNotesChanged, openNoteEditor, showBriefDialog, sidebarView, t, viewMode]
 	);
 
 	const handleAcceptedSharedPlacement = React.useCallback(async (args: { target: 'personal' | 'shared'; targetWorkspaceId: string; folderName: string | null }) => {
@@ -8928,6 +8937,15 @@ export function App(): React.JSX.Element {
 	useLaunchShortcut(authStatus === 'authed' && activeWorkspaceRole !== null, (shortcut) => {
 		if (shortcut === 'quick-reminder') setIsQuickReminderOpen(true);
 		else void openCreateEditorForCurrentContext(shortcut === 'new-checklist' ? 'checklist' : shortcut === 'new-drawing' ? 'drawing' : 'text');
+	});
+	// Shared to the app from another one: a new note holding it, in the current workspace.
+	useShareTarget(authStatus === 'authed' && activeWorkspaceRole !== null, (arrival) => {
+		if (arrival.kind === 'failed') {
+			showBriefDialog(t('shareTarget.failed'));
+			return;
+		}
+		void openCreateEditorForCurrentContext('text', { prefill: arrival.draft });
+		if (arrival.draft.leftOut.length > 0) showBriefDialog(t('shareTarget.leftOut').replace('{names}', arrival.draft.leftOut.join(', ')));
 	});
 
 	const headerIconSrc = React.useMemo(() => {

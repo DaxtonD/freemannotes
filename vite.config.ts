@@ -299,6 +299,46 @@ export default defineConfig(({ mode, command }) => {
 						{ name: 'New drawing', short_name: 'Drawing', url: '/?shortcut=new-drawing', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
 						{ name: 'Quick reminder', short_name: 'Reminder', url: '/?shortcut=quick-reminder', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
 					],
+					// Share to Freeman Notes from other apps (Android's share sheet, Windows' Share; iPhones
+					// don't let home-screen apps receive shares). The service worker answers the POST on
+					// its own (src/sw.js, receiveShare), so nothing goes to the server and it works
+					// offline; src/core/sharedInbox.ts turns it into a new note. The document types are
+					// NOTE_DOCUMENT_ACCEPT's (noteDocumentStore.ts), MIME types and extensions both so
+					// Android offers the app for files it can only name by one or the other;
+					// tests/share-target.test.js keeps the two lists in step. Like shortcuts, Android
+					// picks this up when it next refreshes the installed app.
+					share_target: {
+						action: '/share-target',
+						method: 'POST',
+						enctype: 'multipart/form-data',
+						params: {
+							title: 'title',
+							text: 'text',
+							url: 'url',
+							files: [
+								{
+									name: 'files',
+									accept: [
+										'image/*',
+										'application/pdf', '.pdf',
+										'application/msword', '.doc',
+										'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx',
+										'application/vnd.oasis.opendocument.text', '.odt',
+										'application/rtf', 'text/rtf', '.rtf',
+										'application/vnd.ms-excel', '.xls',
+										'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx',
+										'application/vnd.oasis.opendocument.spreadsheet', '.ods',
+										'text/csv', '.csv',
+										'application/vnd.ms-powerpoint', '.ppt',
+										'application/vnd.openxmlformats-officedocument.presentationml.presentation', '.pptx',
+										'application/vnd.oasis.opendocument.presentation', '.odp',
+										'text/plain', '.txt',
+										'text/markdown', 'text/x-markdown', '.md',
+									],
+								},
+							],
+						},
+					},
 				},
 				injectManifest: {
 					// mjs: the PDF viewer's pdf.js worker ships as an .mjs file. Without it in the

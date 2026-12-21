@@ -2053,5 +2053,9 @@
     "shareLeftSelf": "You left {inNote}",
     "shareLeftOther": "{actorName} left {inNote}",
     "noteUnavailable": "This note is no longer available."
+  },
+  "shareTarget": {
+    "failed": "That share didn't make it into Freeman Notes. Try sharing it again.",
+    "leftOut": "Some of what you shared couldn't be added: {names}"
   }
 }
