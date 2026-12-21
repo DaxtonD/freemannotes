@@ -148,7 +148,16 @@ export type WorkspaceRenderSnapshot = {
  */
 const MAX_NOTE_CHARS = 1_000_000;
 
-/** Notes in the order the grid draws them, until the budget runs out. The ones it hides go last. */
+/**
+ * Notes in the order the grid draws them, until the budget runs out. Pinned ones first, the ones it
+ * hides last.
+ *
+ * Pinned first because the grid draws them at the top, but the order it's handed is the stored one,
+ * which ignores pins, and new notes go in at the front of that. A Keep import put a thousand-odd
+ * notes ahead of two old pinned ones, so they fell past the budget, and every cold start drew the
+ * grid without them and then popped them in above everything once their documents loaded (his
+ * report, 2026-12-21). `isPinned` here is already the user's own pin, not the shared note's.
+ */
 export function fitNotesToBudget(
 	notes: readonly WorkspaceRenderSnapshotNote[],
 	maxChars = MAX_NOTE_CHARS
@@ -158,7 +167,8 @@ export function fitNotesToBudget(
 	const archivedIds: string[] = [];
 	const trashedIds: string[] = [];
 	let chars = 0;
-	for (const note of [...notes.filter((entry) => !isHidden(entry)), ...notes.filter(isHidden)]) {
+	const shown = notes.filter((entry) => !isHidden(entry));
+	for (const note of [...shown.filter((entry) => entry.isPinned), ...shown.filter((entry) => !entry.isPinned), ...notes.filter(isHidden)]) {
 		if (chars < maxChars) chars += JSON.stringify(note).length;
 		if (chars < maxChars) kept.push(note);
 		else if (note.trashed) trashedIds.push(note.id);

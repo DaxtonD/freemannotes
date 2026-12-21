@@ -201,6 +201,23 @@ describe('the saved snapshot', () => {
 		assert.ok(JSON.stringify(fitted.notes).length <= 1300);
 	});
 
+	it('keeps pinned notes even when a big import pushed them to the back', () => {
+		// New notes go in at the FRONT of the stored order, so an import buries old pinned notes at
+		// the end. The grid draws them at the top, so they have to survive the budget, or every
+		// cold start draws the grid without them and pops them in above it later.
+		const notes = [...ids(40, 'imported').map((id) => note(id)), note('pinned-old', { isPinned: true })];
+		const fitted = app.fitNotesToBudget(notes, 1200);
+		assert.equal(fitted.notes[0].id, 'pinned-old');
+		assert.ok(fitted.notes.length < notes.length, 'the budget still bites');
+	});
+
+	it('a pinned note that is archived or trashed gets no special treatment', () => {
+		const notes = [...ids(40, 'live').map((id) => note(id)), note('pinned-binned', { isPinned: true, trashed: true })];
+		const fitted = app.fitNotesToBudget(notes, 1200);
+		assert.ok(!fitted.notes.some((entry) => entry.id === 'pinned-binned'));
+		assert.deepEqual(fitted.trashedIds, ['pinned-binned']);
+	});
+
 	it('keeps a normal workspace whole', () => {
 		assert.deepEqual(app.fitNotesToBudget(ids(90).map((id) => note(id))).archivedIds, []);
 	});
