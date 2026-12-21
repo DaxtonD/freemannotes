@@ -1785,6 +1785,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 	shareTarget: {
 		failed: "That share didn't make it into Freeman Notes. Try sharing it again.",
 		leftOut: "Some of what you shared couldn't be added: {names}",
+		filesNeedUpdate: "{count} file(s) didn't come along: the app hasn't finished updating. Reopen it, then share the files again.",
 	},
 };
 

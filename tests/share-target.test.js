@@ -12,7 +12,7 @@ const path = require('node:path');
 const { bundleClient } = require('../scripts/testing/bundleClient.cjs');
 
 const app = bundleClient(`
-	export { readShareId, stripShareParam, shareToDraft, SHARE_FAILED } from './src/core/sharedInbox';
+	export { readShareId, readInlineShare, stripShareParam, shareToDraft, SHARE_FAILED, SHARE_INLINE } from './src/core/sharedInbox';
 	export { NOTE_DOCUMENT_ACCEPT } from './src/core/noteDocumentTypes';
 `);
 
@@ -47,7 +47,7 @@ describe('share target: what a share becomes', () => {
 	});
 
 	it('plain text is the body; a title that only repeats it is dropped', () => {
-		assert.deepEqual(draft({ text: 'Buy milk' }), { title: '', body: 'Buy milk', links: [], images: [], documents: [], leftOut: [] });
+		assert.deepEqual(draft({ text: 'Buy milk' }), { title: '', body: 'Buy milk', links: [], images: [], documents: [], leftOut: [], filesSkipped: 0 });
 		assert.equal(draft({ title: 'Buy milk', text: 'Buy milk' }).title, '');
 		assert.equal(draft({ title: 'https://example.com', text: 'https://example.com' }).title, '');
 	});
@@ -107,5 +107,52 @@ describe('share target: manifest, service worker and app agree', () => {
 		const handler = sw.slice(sw.indexOf("self.addEventListener('fetch'"));
 		assert.ok(handler.indexOf('SHARE_TARGET_PATH') < handler.indexOf("if (request.method !== 'GET') return;"));
 		assert.ok(handler.indexOf('SHARE_TARGET_PATH') < handler.indexOf('if (IS_DEV_BUILD) return;'));
+	});
+});
+
+describe('share target: when no service worker catches it', () => {
+	// The phone gets the new manifest (and the share sheet entry) before it switches to the new
+	// service worker, so the first shares after an update come to the server. They used to get
+	// "Method Not Allowed".
+	const http = require('node:http');
+	const { shareTargetFallback } = require('../server/shareTargetFallback');
+
+	async function post(form) {
+		const server = http.createServer((req, res) => {
+			if (!shareTargetFallback(req, res)) { res.writeHead(404); res.end(); }
+		});
+		await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+		try {
+			const { port } = server.address();
+			const response = await fetch(`http://127.0.0.1:${port}/share-target`, { method: 'POST', body: form, redirect: 'manual' });
+			return { status: response.status, location: response.headers.get('location') };
+		} finally {
+			server.close();
+		}
+	}
+
+	it('sends the text on to the app in the address and counts the files it left behind', async () => {
+		const form = new FormData();
+		form.set('title', 'Wiring a 3-way switch');
+		form.set('text', 'https://example.com/3way');
+		form.append('files', new Blob(['x'.repeat(5000)], { type: 'image/jpeg' }), 'a.jpg');
+		form.append('files', new Blob(['%PDF'], { type: 'application/pdf' }), 'b.pdf');
+		const { status, location } = await post(form);
+		assert.equal(status, 303);
+		const search = location.slice(location.indexOf('?'));
+		assert.equal(app.readShareId(search), app.SHARE_INLINE);
+		assert.deepEqual(app.readInlineShare(search), { title: 'Wiring a 3-way switch', text: 'https://example.com/3way', url: '', filesSkipped: 2 });
+		assert.equal(app.stripShareParam(`https://x.test/${search}`), '/');
+	});
+
+	it('only takes POST /share-target', () => {
+		const res = { writeHead() { throw new Error('should not answer'); } };
+		assert.equal(shareTargetFallback({ method: 'GET', url: '/share-target' }, res), false);
+		assert.equal(shareTargetFallback({ method: 'POST', url: '/api/x' }, res), false);
+	});
+
+	it('an ordinary address is not an inline share', () => {
+		assert.equal(app.readInlineShare('?share=abc'), null);
+		assert.equal(app.readInlineShare(''), null);
 	});
 });

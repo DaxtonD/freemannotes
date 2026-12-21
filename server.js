@@ -92,6 +92,7 @@ const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./server/wo
 
 // ── Phase 11 auth helpers (JWT cookie sessions) ───────────────────────
 const { getSessionFromRequest } = require('./server/auth');
+const { shareTargetFallback } = require('./server/shareTargetFallback');
 const { createUploadAccessResolver } = require('./server/uploadAccess');
 const { markupRoomName, parseMarkupRoomName, resolveMarkupRoomAccess } = require('./server/markupRooms');
 
@@ -1182,6 +1183,12 @@ const server = http.createServer((req, res) => {
 		// ── Push notification router ─────────────────────────────────────
 		// Handles /api/push/* — subscription management, test push, reminders.
 		if (pushRouter && pushRouter(req, res)) {
+			return;
+		}
+
+		// ── Share to Freeman Notes, when no service worker caught it ─────
+		// (server/shareTargetFallback.js). Before the method guard: it's a POST.
+		if (shareTargetFallback(req, res)) {
 			return;
 		}
 

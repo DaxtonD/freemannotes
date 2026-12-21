@@ -45,7 +45,30 @@ export type ShareDraft = {
 	documents: File[];
 	/** Names of files we can't keep (a video, a zip) or that are too big. */
 	leftOut: string[];
+	/** Files that never reached the device: the share went the server's way (readInlineShare). */
+	filesSkipped: number;
 };
+
+/** The share id the server's fallback uses: everything is in the address instead of IndexedDB. */
+export const SHARE_INLINE = 'inline';
+const INLINE_PARAMS = ['shareTitle', 'shareText', 'shareUrl', 'shareFiles'] as const;
+
+/**
+ * A share that came through the server instead of the service worker (server/shareTargetFallback.js:
+ * the phone had the new manifest but not yet the service worker that answers shares). The text is
+ * in the address; the files were left behind and only counted. Null for any other address.
+ */
+export function readInlineShare(search: string): { title: string; text: string; url: string; filesSkipped: number } | null {
+	const params = new URLSearchParams(search);
+	if (params.get(SHARE_PARAM) !== SHARE_INLINE) return null;
+	const files = Number.parseInt(params.get('shareFiles') ?? '', 10);
+	return {
+		title: params.get('shareTitle') ?? '',
+		text: params.get('shareText') ?? '',
+		url: params.get('shareUrl') ?? '',
+		filesSkipped: Number.isFinite(files) && files > 0 ? files : 0,
+	};
+}
 
 /** The share id in this address (or SHARE_FAILED), else null. Exported for the tests. */
 export function readShareId(search: string): string | null {
@@ -57,6 +80,7 @@ export function readShareId(search: string): string | null {
 export function stripShareParam(href: string): string {
 	const url = new URL(href);
 	url.searchParams.delete(SHARE_PARAM);
+	for (const name of INLINE_PARAMS) url.searchParams.delete(name);
 	return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -101,7 +125,7 @@ export function shareToDraft(item: Pick<SharedItem, 'title' | 'text' | 'url' | '
 			leftOut.push(name);
 		}
 	}
-	return { title, body, links, images, documents, leftOut };
+	return { title, body, links, images, documents, leftOut, filesSkipped: 0 };
 }
 
 function openShareDb(): Promise<IDBDatabase> {
@@ -155,6 +179,8 @@ export type ShareArrival ={ kind: 'draft'; draft: ShareDraft } | { kind: 'failed
  */
 export function useShareTarget(ready: boolean, run: (arrival: ShareArrival) => void): void {
 	const pendingRef = React.useRef<string | null>(typeof window === 'undefined' ? null : readShareId(window.location.search));
+	// Read now: the address is cleaned up before the app is ready, and this share lives only in it.
+	const inlineRef = React.useRef(typeof window === 'undefined' ? null : readInlineShare(window.location.search));
 	const runRef = React.useRef(run);
 	runRef.current = run;
 
@@ -170,6 +196,14 @@ export function useShareTarget(ready: boolean, run: (arrival: ShareArrival) => v
 		pendingRef.current = null;
 		if (id === SHARE_FAILED) {
 			runRef.current({ kind: 'failed' });
+			return;
+		}
+		if (id === SHARE_INLINE) {
+			const inline = inlineRef.current;
+			inlineRef.current = null;
+			if (!inline) return;
+			const draft = shareToDraft({ title: inline.title, text: inline.text, url: inline.url, files: [] }, { maxImageBytes: MAX_IMAGE_BYTES, maxDocumentBytes: getDocumentUploadMaxBytes() });
+			runRef.current({ kind: 'draft', draft: { ...draft, filesSkipped: inline.filesSkipped } });
 			return;
 		}
 		void takeShare(id)

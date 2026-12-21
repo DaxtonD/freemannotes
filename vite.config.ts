@@ -45,6 +45,18 @@ function parsePublicOrigin(rawValue: string): URL | null {
 	}
 }
 
+/**
+ * The home-screen shortcuts' icon: the dark tile, the same as the app icon. The plain logo is
+ * light grey on transparent, and Android puts shortcut icons on a white plate, so it all but
+ * vanished (his screenshot, 2026-12-20). Shortcut icons can't follow the phone's theme, so
+ * matching the app icon is the readable choice. Maskable so the launcher can trim it to its shape;
+ * the same file as "any" for launchers that don't.
+ */
+const SHORTCUT_ICONS = [
+	{ src: 'pwa-192x192-maskable.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' as const },
+	{ src: 'pwa-192x192-maskable.png', sizes: '192x192', type: 'image/png', purpose: 'any' as const },
+];
+
 function attachProxyErrorHandlers(proxy: any, label: string): void {
 	const swallowSocketError = (socket: any): void => {
 		if (!socket || typeof socket.on !== 'function') return;
@@ -293,11 +305,14 @@ export default defineConfig(({ mode, command }) => {
 					// parameter. English only: a manifest can't follow the app's language setting.
 					// Android picks up changes when it next refreshes the installed app, which can
 					// take a day; reinstalling shows them at once.
+					// Order matters: Android shows at most four items on a long-press and Chrome takes one
+					// for its own "Site settings", so only the first THREE appear there (he picked these,
+					// 2026-12-20). New drawing is last on purpose; Windows' taskbar menu still shows it.
 					shortcuts: [
-						{ name: 'New note', short_name: 'Note', url: '/?shortcut=new-note', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
-						{ name: 'New checklist', short_name: 'Checklist', url: '/?shortcut=new-checklist', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
-						{ name: 'New drawing', short_name: 'Drawing', url: '/?shortcut=new-drawing', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
-						{ name: 'Quick reminder', short_name: 'Reminder', url: '/?shortcut=quick-reminder', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+						{ name: 'New note', short_name: 'Note', url: '/?shortcut=new-note', icons: SHORTCUT_ICONS },
+						{ name: 'New checklist', short_name: 'Checklist', url: '/?shortcut=new-checklist', icons: SHORTCUT_ICONS },
+						{ name: 'Quick reminder', short_name: 'Reminder', url: '/?shortcut=quick-reminder', icons: SHORTCUT_ICONS },
+						{ name: 'New drawing', short_name: 'Drawing', url: '/?shortcut=new-drawing', icons: SHORTCUT_ICONS },
 					],
 					// Share to Freeman Notes from other apps (Android's share sheet, Windows' Share; iPhones
 					// don't let home-screen apps receive shares). The service worker answers the POST on
@@ -384,6 +399,16 @@ export default defineConfig(({ mode, command }) => {
 					xfwd: true,
 					configure(proxy) {
 						attachProxyErrorHandlers(proxy, 'uploads');
+					},
+				},
+				// A share the service worker didn't answer goes to the server's fallback
+				// (server/shareTargetFallback.js), same as production.
+				'/share-target': {
+					target: apiProxyTarget,
+					changeOrigin: true,
+					xfwd: true,
+					configure(proxy) {
+						attachProxyErrorHandlers(proxy, 'share-target');
 					},
 				},
 				'/ws': {

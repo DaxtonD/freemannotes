@@ -8946,6 +8946,7 @@ export function App(): React.JSX.Element {
 		}
 		void openCreateEditorForCurrentContext('text', { prefill: arrival.draft });
 		if (arrival.draft.leftOut.length > 0) showBriefDialog(t('shareTarget.leftOut').replace('{names}', arrival.draft.leftOut.join(', ')));
+		if (arrival.draft.filesSkipped > 0) showBriefDialog(t('shareTarget.filesNeedUpdate').replace('{count}', String(arrival.draft.filesSkipped)));
 	});
 
 	const headerIconSrc = React.useMemo(() => {

@@ -2056,6 +2056,7 @@
   },
   "shareTarget": {
     "failed": "Lo que compartiste no llegó a Freeman Notes. Intenta compartirlo de nuevo.",
-    "leftOut": "No se pudo añadir parte de lo que compartiste: {names}"
+    "leftOut": "No se pudo añadir parte de lo que compartiste: {names}",
+    "filesNeedUpdate": "{count} archivo(s) no llegaron: la app aún no terminó de actualizarse. Vuelve a abrirla y comparte los archivos de nuevo."
   }
 }
