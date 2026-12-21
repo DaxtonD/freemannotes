@@ -89,6 +89,44 @@ describe('notes', () => {
 		assert.equal(world.read(`${WS}:n1`).getText('title').toString(), 'A');
 	});
 
+	it('slot in among the notes already there by date, not all on top', async () => {
+		// Reported December 2026: after a Keep import, a Keep note from August sat above the note
+		// written in Freeman on October 1st, because every import went in at the very top.
+		const world = makeWorld();
+		const day = (n) => Date.UTC(2026, 0, 1) + n * 86_400_000;
+		const existing = (id, createdAt) => {
+			const doc = new Y.Doc();
+			Y.applyUpdate(doc, Buffer.from(noteState(id, { createdAt }), 'base64'));
+			world.save(`${WS}:${id}`, doc);
+		};
+		existing('oct', day(273));
+		existing('jun', day(160));
+		const registry = new Y.Doc();
+		// A note made seconds ago, not saved yet: no date known, so nothing may be put above it.
+		registry.getArray('noteOrder').push(['fresh', 'oct', 'jun']);
+		world.save(`${WS}:__notes_registry__`, registry);
+		await prepare(world, { importId: IMPORT_B });
+		// Sent in an awkward order on purpose: placing by date must not care.
+		await batch(world, [{ noteId: 'jan', sourceKey: 'j', state: noteState('J', { createdAt: day(5) }) }], IMPORT_B);
+		await batch(world, [
+			{ noteId: 'aug', sourceKey: 'a', state: noteState('A', { createdAt: day(215) }) },
+			{ noteId: 'nov', sourceKey: 'n', state: noteState('N', { createdAt: day(310) }) },
+		], IMPORT_B);
+		assert.deepEqual(
+			world.read(`${WS}:__notes_registry__`).getArray('noteOrder').toArray(),
+			['fresh', 'nov', 'oct', 'aug', 'jun', 'jan'],
+		);
+	});
+
+	it('reads an older note whose date was stored as text', async () => {
+		const { placeByDate } = require('../server/workspaceImport.js');
+		const dates = new Map([['old', Date.parse('2026-03-01T00:00:00Z')]]);
+		assert.deepEqual(
+			placeByDate(['old'], (id) => dates.get(id) ?? null, [{ noteId: 'new', createdAt: Date.parse('2026-04-01T00:00:00Z') }]),
+			[[0, 'new']],
+		);
+	});
+
 	it('are never written over when a request is sent twice', async () => {
 		const world = makeWorld();
 		await prepare(world);

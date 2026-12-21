@@ -33,6 +33,23 @@ export function readNoteOrderSnapshot(workspaceId: string): string[] {
 }
 
 /**
+ * Could this workspace already have notes in it, as far as this device knows?
+ *
+ * True when the snapshot lists some, and ALSO when there's no snapshot at all: a workspace this
+ * device has never opened might be full, and offering an option that turns out not to be needed is
+ * the smaller mistake. Only a snapshot that's present and empty says "nothing here".
+ */
+export function workspaceMayHaveNotes(workspaceId: string): boolean {
+	if (!workspaceId) return false;
+	try {
+		if (localStorage.getItem(STORAGE_KEY_PREFIX + workspaceId) == null) return true;
+	} catch {
+		return true;
+	}
+	return readNoteOrderSnapshot(workspaceId).length > 0;
+}
+
+/**
  * Persists the current note order for the given workspace.
  * Silently swallows storage-quota errors — the snapshot is best-effort.
  */

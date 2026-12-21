@@ -81,13 +81,29 @@ describe('an import', () => {
 		assert.equal(shopping.colorToken, null, 'a colour is personal, so it stays out of the shared note');
 	});
 
-	it('keeps the order of a big one, batch after batch', async () => {
+	it('keeps the order of a big one, batch after batch: newest made first', async () => {
+		// By when each note was MADE, not last edited, because that's how Freeman places its own
+		// notes (a new one goes on top, editing doesn't move it) and the two have to slot together.
 		const test = makeApp();
 		const progress = [];
-		const picked = Array.from({ length: 60 }, (_, i) => keepFile(`n${String(i).padStart(2, '0')}`, { textContent: 'x', createdTimestampUsec: USEC + i, userEditedTimestampUsec: USEC - i * 1e6 }));
+		const picked = Array.from({ length: 60 }, (_, i) => keepFile(`n${String(i).padStart(2, '0')}`, { textContent: 'x', createdTimestampUsec: USEC - i * 1e6, userEditedTimestampUsec: USEC + i * 1e6 }));
 		await test.run(picked, { onProgress: (step) => progress.push(step.done) });
 		assert.deepEqual(test.order().map((id) => test.note(id).title), picked.map((item) => item.file.name.replace('.json', '')));
 		assert.deepEqual(progress, [0, 25, 50, 60]);
+	});
+
+	it('can label every note with where it came from, alongside the labels it brought', async () => {
+		const test = makeApp();
+		await test.run(
+			[keepFile('Shopping', { textContent: 'x', labels: [{ name: 'Home' }] }), keepFile('Ideas', { textContent: 'y' })],
+			{ target: { kind: 'existing', workspaceId: WS, sourceLabel: '  From Google Keep ' } },
+		);
+		const labels = test.world.read(`${WS}:__labels_registry__`).getArray('labels').toArray();
+		const idOf = (name) => labels.find((row) => row.get('name') === name)?.get('id');
+		assert.ok(idOf('From Google Keep'), 'the label is made, trimmed');
+		for (const id of test.order()) assert.ok(test.note(id).labelIds.includes(idOf('From Google Keep')));
+		const shopping = test.order().map(test.note).find((note) => note.title === 'Shopping');
+		assert.ok(shopping.labelIds.includes(idOf('Home')), 'and keeps its own');
 	});
 
 	it('puts colours in the notes when there would be too many for preferences', async () => {

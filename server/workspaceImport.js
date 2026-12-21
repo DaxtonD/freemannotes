@@ -107,6 +107,89 @@ async function findExisting({ prisma, records, workspaceId, sourceKeys }) {
 	return [...existing.values()];
 }
 
+/** A note's creation time in ms, or null. Old notes stored an ISO string, newer ones a number. */
+function createdAtOf(doc) {
+	const raw = doc.getMap('metadata').get('createdAt');
+	const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Date.parse(raw) : NaN;
+	return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Where each imported note goes in the grid order: just above the first note that's older than it.
+ *
+ * Imports used to go in at the very top, so a Keep note from August sat above the note you wrote in
+ * Freeman on October 1st. Placing by date instead slots the two histories together the way you'd
+ * expect, and it doesn't care which batch arrives first. A note whose date we don't know (one
+ * made seconds ago that hasn't been saved yet, a shared note) is never treated as older, so
+ * nothing gets pushed above it.
+ *
+ * Returns [index, noteId] inserts, to be applied in order.
+ */
+function placeByDate(order, dateOf, added) {
+	const list = [...order];
+	const inserts = [];
+	const put = (index, noteId) => {
+		list.splice(index, 0, noteId);
+		inserts.push([index, noteId]);
+	};
+	// No date to go by (a hand-made Markdown file with no dates, say): on top, in the order sent,
+	// which is what every import did before.
+	added.filter((note) => note.createdAt == null).forEach((note, index) => put(index, note.noteId));
+	const dated = added.filter((note) => note.createdAt != null).sort((left, right) => right.createdAt - left.createdAt);
+	for (const { noteId, createdAt } of dated) {
+		const older = list.findIndex((id) => {
+			const date = dateOf(id);
+			// Ties go above: of two notes from the same moment, the one arriving now is the newer arrival.
+			return date != null && date <= createdAt;
+		});
+		put(older === -1 ? list.length : older, noteId);
+	}
+	return inserts;
+}
+
+/**
+ * Creation dates of every note already in the workspace, read once per import and then kept: an
+ * import of a thousand notes comes in forty batches, and re-reading the whole workspace for each
+ * would be forty times the work for an answer that doesn't change.
+ */
+// Per database as well as per import: one server has one, but tests make a fresh one each time.
+const workspaceDatesByDatabase = new WeakMap();
+const MAX_CACHED_IMPORTS = 8;
+
+async function workspaceNoteDates(prisma, importId, workspaceId) {
+	let workspaceDatesByImport = workspaceDatesByDatabase.get(prisma);
+	if (!workspaceDatesByImport) {
+		workspaceDatesByImport = new Map();
+		workspaceDatesByDatabase.set(prisma, workspaceDatesByImport);
+	}
+	const cached = workspaceDatesByImport.get(importId);
+	if (cached) return cached;
+	const dates = new Map();
+	let cursor = '';
+	for (;;) {
+		const rows = await prisma.document.findMany({
+			where: { workspaceId, docId: { gt: cursor } },
+			select: { docId: true, state: true },
+			orderBy: { docId: 'asc' },
+			take: 200,
+		});
+		for (const row of rows) {
+			try {
+				const doc = new Y.Doc();
+				Y.applyUpdate(doc, new Uint8Array(row.state));
+				dates.set(row.docId.slice(row.docId.indexOf(':') + 1), createdAtOf(doc));
+			} catch {
+				// An unreadable doc just has no date, which places nothing above it.
+			}
+		}
+		if (rows.length < 200) break;
+		cursor = rows[rows.length - 1].docId;
+	}
+	workspaceDatesByImport.set(importId, dates);
+	if (workspaceDatesByImport.size > MAX_CACHED_IMPORTS) workspaceDatesByImport.delete(workspaceDatesByImport.keys().next().value);
+	return dates;
+}
+
 async function readOwnImport(records, importId, userId) {
 	if (!UUID_PATTERN.test(String(importId ?? ''))) throw new ImportError(400, 'importId must be a UUID');
 	const record = await records.read(importId);
@@ -170,7 +253,7 @@ async function importBatch({ prisma, persistence, records, writer, userId, body 
 			await records.addItem({ importId: record.id, docId, sourceKey: String(note.sourceKey ?? '').slice(0, 500), filesPending: note.hasFiles === true });
 			// Links between notes are normally noticed when a note is saved by its room. These never had one.
 			await persistence?.recordReferences?.(docId, doc, workspaceId);
-			saved.push({ noteId, title: doc.getText('title').toString().trim() });
+			saved.push({ noteId, title: doc.getText('title').toString().trim(), createdAt: createdAtOf(doc) });
 		} catch (error) {
 			console.error(`[import] could not save note ${noteId}:`, error?.message);
 			errors.push({ noteId, error: String(error?.message || 'Could not be saved') });
@@ -178,14 +261,17 @@ async function importBatch({ prisma, persistence, records, writer, userId, body 
 	}
 
 	if (saved.length > 0) {
+		const dates = await workspaceNoteDates(prisma, record.id, workspaceId);
+		for (const { noteId, createdAt } of saved) dates.set(noteId, createdAt);
 		await writer.changeRoom(`${workspaceId}:${NOTES_REGISTRY_ID}`, workspaceId, (doc) => {
 			const list = doc.getArray('notesList');
 			const order = doc.getArray('noteOrder');
 			const listed = new Set(list.toArray().map((row) => String(row.get('id') ?? '')));
 			const ordered = new Set(order.toArray().map(String));
 			for (const { noteId, title } of saved) if (!listed.has(noteId)) addRow(list, { id: noteId, title });
-			const added = saved.map(({ noteId }) => noteId).filter((noteId) => !ordered.has(noteId));
-			if (added.length > 0) order.insert(0, added);
+			const added = saved.filter(({ noteId }) => !ordered.has(noteId));
+			const current = order.toArray().map(String);
+			for (const [index, noteId] of placeByDate(current, (id) => dates.get(id) ?? null, added)) order.insert(index, [noteId]);
 		});
 	}
 	return { savedNoteIds: saved.map(({ noteId }) => noteId), errors };
@@ -296,4 +382,4 @@ async function undoImport({ prisma, records, writer, userId, body }) {
 	return { remaining };
 }
 
-module.exports = { ImportError, importBatch, listImports, markFilesQueued, prepareImport, readOwnImport, undoImport };
+module.exports = { ImportError, importBatch, listImports, markFilesQueued, placeByDate, prepareImport, readOwnImport, undoImport };

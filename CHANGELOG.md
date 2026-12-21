@@ -4,7 +4,13 @@ Every notable change to this project, logged here in more or less chronological 
 
 ## Unreleased (on dev)
 
+### Added
+
+- **Label an import so you can find it again.** Importing into a workspace that already has notes now offers to put one label on every imported note ("From Google Keep" unless you say otherwise), so one tap in Labels shows just the import, and the rest of your notes stay out of the way. It's ticked by default, the name is yours to change, and undoing the import takes the label away with it. Importing into a new or empty workspace doesn't ask, because there it would tell you nothing.
+
 ### Fixed
+
+- **Imported notes slot in by date instead of piling up on top.** A Keep note from August used to sit above the note you wrote in Freeman on October 1st, because every import went in at the very top whatever its age. Now each imported note lands just above the first note that's older than it, so the two histories interleave the way you'd expect. It goes by when a note was made, because that's how Freeman places its own notes. Notes already imported keep their spot; switch the grid's sort to Date created to see them in order.
 
 - **Batch-trashed notes stay trashed.** Trash a pile of notes your phone had never opened (say, a Keep import done on the PC) and some of them wandered back onto the grid. The phone wrote "trashed" into an empty copy of each note before the server's copy arrived, and when it did, the two writes had never heard of each other, so Yjs settled it with what amounts to a coin toss. We checked: 1,000 lost out of 2,000. Now the phone remembers what you asked for and, once the real note lands, checks it held and says it again if not. Second time round it wins outright. Works offline too: the note goes when you press the button, and the rest sorts itself out whenever the server turns up. Same fix for restore, archive and unarchive.
 - **A batch moves the grid once, not forty times.** Select twenty notes, hit trash, and the grid used to reshuffle every time a group of twelve finished, which looked about as calm as it sounds. Now every selected card leaves together the moment you press the button, the grid closes up once, and the saving carries on quietly behind the count in the bar.

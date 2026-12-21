@@ -13,7 +13,10 @@ import type { ImportServices } from './importServices';
 // didn't, and does the rest.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type ImportTarget = { kind: 'new'; name: string } | { kind: 'existing'; workspaceId: string };
+export type ImportTarget =
+	| { kind: 'new'; name: string }
+	/** `sourceLabel`: put this label on every imported note, so they can be found among the ones already there. */
+	| { kind: 'existing'; workspaceId: string; sourceLabel?: string };
 export type ImportProgress = { done: number; total: number };
 
 export type ImportResult = {
@@ -54,7 +57,12 @@ const sameName = (name: string): string => name.trim().toLocaleLowerCase();
 
 export async function runImport(options: ImportOptions, services: ImportServices): Promise<ImportResult> {
 	const { parsed, target, userId, signal, onProgress } = options;
-	const { notes } = parsed;
+	// The "where did these come from" label rides along as one more label on every note, so it's
+	// made, found by name and undone by exactly the same code as the labels the notes brought.
+	const sourceLabel = target.kind === 'existing' ? target.sourceLabel?.trim() ?? '' : '';
+	const notes = sourceLabel
+		? parsed.notes.map((note) => ({ ...note, labels: [...note.labels, sourceLabel] }))
+		: parsed.notes;
 	const workspaceId = target.kind === 'existing' ? target.workspaceId : await services.createWorkspace(target.name, signal);
 	const importId = services.newId();
 
