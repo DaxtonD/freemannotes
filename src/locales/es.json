@@ -2058,5 +2058,32 @@
     "failed": "Lo que compartiste no llegó a Freeman Notes. Intenta compartirlo de nuevo.",
     "leftOut": "No se pudo añadir parte de lo que compartiste: {names}",
     "filesNeedUpdate": "{count} archivo(s) no llegaron: la app aún no terminó de actualizarse. Vuelve a abrirla y comparte los archivos de nuevo."
+  },
+  "selection": {
+    "select": "Seleccionar",
+    "trashAll": "Mover todo a la papelera",
+    "toolbar": "Notas seleccionadas",
+    "done": "Dejar de seleccionar",
+    "count": "{count} seleccionadas",
+    "working": "Procesando… {done} de {total}",
+    "all": "Todas",
+    "none": "Ninguna",
+    "invert": "Invertir",
+    "archive": "Archivar",
+    "unarchive": "Desarchivar",
+    "trash": "Papelera",
+    "restore": "Restaurar",
+    "deleteForever": "Eliminar para siempre",
+    "pickNote": "Nota",
+    "trashAllConfirm": "¿Mover las {count} notas de aquí a la papelera?",
+    "trashEndsShares": "{count} de estas están compartidas con otras personas. Al moverlas a la papelera se deja de compartir y esas personas pierden el acceso de inmediato.",
+    "trashLeavesShared": "{count} de estas se compartieron contigo. Las abandonarás y necesitarás una nueva invitación para volver a abrirlas.",
+    "someNotTrashed": "{count} nota(s) no se pudieron mover a la papelera. Inténtalo de nuevo.",
+    "trashed": "{count} nota(s) movidas a la papelera.",
+    "archived": "{count} nota(s) movidas al Archivo.",
+    "unarchived": "{count} nota(s) recuperadas del Archivo.",
+    "restored": "{count} nota(s) restauradas.",
+    "deleteForeverConfirm": "¿Eliminar {count} nota(s) para siempre? No se puede deshacer.",
+    "deletedForever": "{count} nota(s) eliminadas para siempre."
   }
 }

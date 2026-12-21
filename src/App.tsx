@@ -14,7 +14,6 @@ import {
 	faFileLines,
 	faFolder,
 	faGrip,
-	faImage,
 	faInbox,
 	faList,
 	faListCheck,
@@ -23,10 +22,11 @@ import {
 	faPlus,
 	faShareNodes,
 	faTag,
-	faTrash,
 	faXmark,
 	faArrowsRotate,
 	faBoxArchive,
+	faImages,
+	faTrashCan,
 } from '@fortawesome/free-solid-svg-icons';
 import { ChecklistEditor } from './components/Editors/ChecklistEditor';
 import { NoteEditor } from './components/Editors/NoteEditor';
@@ -132,13 +132,16 @@ import {
 	queuePlacementMetadataAction,
 	readCachedNoteShareCollaborators,
 	readPendingCollaboratorActions,
-	getNoteShareCollaborators,
 	revokeNoteShareCollaborator,
 	syncNoteShareCollaborators,
 	syncAttachedDrawingCollaborators,
 	updateSharedNotePlacementMetadata,
 	type SharedNotePlacement,
 } from './core/noteShareApi';
+import { lookupSharesBeforeTrash } from './core/trashShareGate';
+import { useNoteSelection } from './core/noteSelection';
+import { deleteNotesForever, restoreNotes, setNotesArchived, trashNotes, type BatchProgress, type NoteBatchDeps } from './core/noteBatchActions';
+import { NoteSelectionBar, type NoteSelectionScope } from './components/NoteSelection/NoteSelectionBar';
 import {
 	armAttachedDrawingAccessRecovery,
 	notifyAttachedDrawingAccessRecovered,
@@ -2353,13 +2356,14 @@ export function App(): React.JSX.Element {
 	// offline replay) without requiring that modal to be open first.
 	// Returns whether the leave went ahead (false = signed out, or they said no to the
 	// confirm), so a caller holding the note open knows whether to close it.
-	const leaveSharedNoteFromMenu = React.useCallback((noteAliasId: string, docId: string): boolean => {
+	const leaveSharedNoteFromMenu = React.useCallback((noteAliasId: string, docId: string, opts?: { alreadyAsked?: boolean }): boolean => {
 		if (!authUserId) return false;
 		// Leaving is one-way — only the owner can invite you back — and it's reached from
 		// a menu entry that sits exactly where "Move to trash" sits on your own notes.
 		// Worth one question. Every entry point (grid menu, editor menu, Bubble view's
 		// cross-workspace editor) funnels through here, so this is the only place it's asked.
-		if (typeof window !== 'undefined' && !window.confirm(t('share.leaveNoteConfirm'))) return false;
+		// alreadyAsked: a batch trash asked once for the whole pile (core/noteBatchActions.ts).
+		if (!opts?.alreadyAsked && typeof window !== 'undefined' && !window.confirm(t('share.leaveNoteConfirm'))) return false;
 		void (async () => {
 			try {
 				const snapshot = await syncNoteShareCollaborators(authUserId, docId, { suppressError: true })
@@ -8997,10 +9001,10 @@ export function App(): React.JSX.Element {
 			{ id: 'collaborators', label: t('prefs.collaborators'), icon: faShareNodes, kind: 'group' },
 			{ id: 'sorting', label: t('app.sidebarSorting'), icon: faArrowDownWideShort, kind: 'group' },
 			{ id: 'reminders', label: t('app.sidebarReminders'), icon: faBell, kind: 'group' },
-			{ id: 'images', label: t('app.sidebarImages'), icon: faImage, kind: 'link' },
+			{ id: 'images', label: t('app.sidebarImages'), icon: faImages, kind: 'link' },
 			{ id: 'documents', label: t('app.sidebarDocuments'), icon: faFileLines, kind: 'link' },
 			{ id: 'archive', label: t('app.sidebarArchive'), icon: faBoxArchive, kind: 'link' },
-			{ id: 'trash', label: t('app.sidebarTrash'), icon: faTrash, kind: 'link' },
+			{ id: 'trash', label: t('app.sidebarTrash'), icon: faTrashCan, kind: 'link' },
 		] as SidebarEntry[]).filter((entry) => {
 			if (viewMode !== 'bubble') return true;
 			return entry.id !== 'collections'
@@ -10038,7 +10042,9 @@ export function App(): React.JSX.Element {
 	sharedTrashBusyRef.current = sharedTrashBusy;
 
 	const onDeleteSelectedNote = React.useCallback(
-		async (noteId: string) => {
+		// sharesHandled: the owner already said yes and the shares are revoked. Skips the check so a
+		// cache that hasn't caught up yet can't ask them the same question twice.
+		async (noteId: string, opts?: { sharesHandled?: boolean }) => {
 			const placement = sharedPlacements.find((item) => item.aliasId === noteId);
 			if ((placement && placement.role === 'VIEWER') || (!placement && !canEditActiveWorkspace)) {
 				showBriefDialog(t('share.roleViewer'));
@@ -10063,22 +10069,14 @@ export function App(): React.JSX.Element {
 			 * is a courtesy gate, and a note you cannot delete because the network hiccuped would
 			 * be a worse bug than a share revoked without the warning.
 			 */
+			// From the device's cached share list, not a server round trip: that wait was the
+			// seconds between "Move to trash" and the card going. See trashShareGate.ts.
 			const docIdForShares = manager.resolveRoomName(noteId);
-			const directCollaborators = await getNoteShareCollaborators(docIdForShares)
-				.then((snapshot) => (snapshot.collaborators || []).filter((entry) => (
-					// Workspace-derived access is not a share and has nothing to revoke.
-					entry.accessSource !== 'workspace' && !entry.revokedAt
-				)))
-				.catch(() => []);
-			if (directCollaborators.length > 0) {
-				setPendingSharedTrash({
-					noteId,
-					docId: docIdForShares,
-					collaboratorIds: directCollaborators.map((entry) => entry.id),
-					names: directCollaborators
-						.map((entry) => (entry.user?.name || entry.user?.email || '').trim())
-						.filter(Boolean),
-				});
+			const shares = opts?.sharesHandled
+				? { collaboratorIds: [], names: [] }
+				: await lookupSharesBeforeTrash(authUserId, docIdForShares);
+			if (shares.collaboratorIds.length > 0) {
+				setPendingSharedTrash({ noteId, docId: docIdForShares, ...shares });
 				return;
 			}
 
@@ -10109,7 +10107,7 @@ export function App(): React.JSX.Element {
 				await closeNoteEditor();
 			}
 		},
-		[authWorkspaceId, canEditActiveWorkspace, closeNoteEditor, leaveSharedNoteFromMenu, manager, persistNoteReminderState, sharedPlacements, showBriefDialog, t]
+		[authUserId, authWorkspaceId, canEditActiveWorkspace, closeNoteEditor, leaveSharedNoteFromMenu, manager, persistNoteReminderState, sharedPlacements, showBriefDialog, t]
 	);
 	const setNoteArchived = useNoteArchiving({
 		manager,
@@ -10168,8 +10166,59 @@ export function App(): React.JSX.Element {
 		}
 		setPendingSharedTrash(null);
 		setSharedTrashBusy(false);
-		await onDeleteSelectedNoteRef.current(pending.noteId);
+		await onDeleteSelectedNoteRef.current(pending.noteId, { sharesHandled: true });
 	}, [authUserId, showBriefDialog, t]);
+
+	// Select mode and the batch actions behind its bar. The orchestration lives in
+	// core/noteBatchActions.ts; this only hands it the one-note paths App already owns.
+	const noteSelection = useNoteSelection(`${authWorkspaceId ?? ''}|${sidebarView}|${viewMode}`);
+	const [batchProgress, setBatchProgress] = React.useState<BatchProgress | null>(null);
+	const batchDepsRef = React.useRef<NoteBatchDeps | null>(null);
+	batchDepsRef.current = {
+		lookupShares: (noteId) => lookupSharesBeforeTrash(authUserId, manager.resolveRoomName(noteId)),
+		sharedPlacementFor: (noteId) => {
+			const placement = sharedPlacements.find((item) => item.aliasId === noteId);
+			return placement ? { roomId: placement.roomId } : null;
+		},
+		trashOne: (noteId) => onDeleteSelectedNoteRef.current(noteId, { sharesHandled: true }),
+		leaveSharedOne: (noteId, roomId) => { leaveSharedNoteFromMenu(noteId, roomId, { alreadyAsked: true }); },
+		revokeCollaborator: revokeNoteShareCollaborator,
+		setArchivedOne: async (noteId, archived) => {
+			await manager.setNoteArchived(noteId, archived);
+			if (archived) setPendingNoteChanges((state) => resolveNoteChange(state, noteId));
+		},
+		restoreOne: (noteId) => manager.restoreNote(noteId),
+		deleteForeverOne: async (noteId) => {
+			await manager.permanentlyDeleteNote(noteId);
+			await deleteNoteDocumentOnServer({ userId: authUserId, workspaceId: authWorkspaceId, noteId });
+		},
+		confirm: (message) => typeof window === 'undefined' || window.confirm(message),
+		showMessage: showBriefDialog,
+		t,
+		onProgress: setBatchProgress,
+	};
+	const runNoteBatch = React.useCallback(async (
+		kind: 'trash' | 'trashAll' | 'archive' | 'unarchive' | 'restore' | 'deleteForever',
+		noteIds: readonly string[],
+	) => {
+		const deps = batchDepsRef.current;
+		if (!deps || noteIds.length === 0) return;
+		if (!canEditActiveWorkspace) {
+			showBriefDialog(t('share.roleViewer'));
+			return;
+		}
+		// Notes shared WITH you aren't yours to restore or destroy: their trashed flag is the owner's.
+		const ownIds = noteIds.filter(canArchiveNote);
+		let done = 0;
+		if (kind === 'trash' || kind === 'trashAll') done = await trashNotes(noteIds, deps, { confirmAll: kind === 'trashAll' });
+		else if (kind === 'archive' || kind === 'unarchive') done = await setNotesArchived(noteIds, kind === 'archive', deps);
+		else if (kind === 'restore') done = await restoreNotes(ownIds, deps);
+		else done = await deleteNotesForever(ownIds, deps);
+		if (done > 0) noteSelection.exit();
+	}, [canEditActiveWorkspace, noteSelection, showBriefDialog, t]);
+	const noteSelectionScope: NoteSelectionScope = sidebarView === 'trash' ? 'trash' : sidebarView === 'archive' ? 'archive' : 'notes';
+	const noteSelectionAvailable = viewMode !== 'bubble' && viewMode !== 'inbox'
+		&& (sidebarView === 'notes' || sidebarView === 'archive' || sidebarView === 'trash');
 
 	/**
 	 * "Meshuga, Claude and 4 others will lose access to this note immediately."
@@ -11145,6 +11194,9 @@ export function App(): React.JSX.Element {
 	const showsFilterChips = (viewMode !== 'bubble' || sidebarView === 'images' || sidebarView === 'documents') && activeFilterChips.length > 0;
 	const showsSpecialViewChip = !showsBubbleZoomChip && activeFilterChips.length === 0 && isSpecialScopeView;
 	const showsEmptyTrashAction = sidebarView === 'trash' && canEditActiveWorkspace;
+	// Archive and Trash get a Select button (and Archive a "Move all to trash") beside Empty trash.
+	// A Keep import can leave a thousand notes in Archive; one menu each is not a plan.
+	const showsScopeSelectActions = canEditActiveWorkspace && noteSelectionAvailable && (sidebarView === 'archive' || sidebarView === 'trash');
 	// The phone sidebar runs bottom-up, so what you reach for most sits under your thumb: the
 	// workspace you're in at the very bottom, the full workspace list just above it, then the
 	// filters, with Images/Documents/Archive/Trash as a row of shortcuts at the top. Groups open upward. The
@@ -11157,7 +11209,8 @@ export function App(): React.JSX.Element {
 		&& !showsBubbleZoomChip
 		&& !showsFilterChips
 		&& !showsSpecialViewChip
-		&& !showsEmptyTrashAction;
+		&& !showsEmptyTrashAction
+		&& !showsScopeSelectActions;
 
 	return (
 		<>
@@ -11193,7 +11246,7 @@ export function App(): React.JSX.Element {
 			style={mobileShellStyle}
 			className={`test-harness-root${themeId.startsWith('catppuccin-') ? ' theme-catppuccin' : ''}${
 				isFabOpen ? ' fab-open' : ''
-			}${sidebarIsCollapsed ? ' sidebar-collapsed' : ''}${isMobileSidebarOpen ? ' mobile-sidebar-open' : ''}${isMobileSidebarActive ? ' mobile-sidebar-active' : ''}${isEditorOverlayOpen ? ' editor-open' : ''}${isIosStandalonePwa ? ' ios-standalone-pwa' : ''}${isAndroidStandalonePwa ? ' android-standalone-pwa' : ''}${
+			}${noteSelection.active && noteSelectionAvailable ? ' note-selecting' : ''}${sidebarIsCollapsed ? ' sidebar-collapsed' : ''}${isMobileSidebarOpen ? ' mobile-sidebar-open' : ''}${isMobileSidebarActive ? ' mobile-sidebar-active' : ''}${isEditorOverlayOpen ? ' editor-open' : ''}${isIosStandalonePwa ? ' ios-standalone-pwa' : ''}${isAndroidStandalonePwa ? ' android-standalone-pwa' : ''}${
 				// Landscape branch: expose a root class so CSS can hard-disable the
 				// portrait header morph transitions during rotation.
 				isMobileLandscape ? ' mobile-landscape' : ''
@@ -11454,6 +11507,20 @@ export function App(): React.JSX.Element {
 						}
 					}}
 				>
+					{/* The brushed-metal fill for the phone sidebar's glass tiles (layout.css, "Glass tiles").
+					    An SVG gradient rather than a CSS one because the icons are SVG paths; its stop
+					    colours come from the theme, so the metal follows the theme too. */}
+					{sidebarBottomUp ? (
+						<svg className="sidebar-tile-defs" width="0" height="0" aria-hidden="true" focusable="false">
+							<defs>
+								<linearGradient id="sidebarTileMetal" x1="0" y1="0" x2="0" y2="1">
+									<stop offset="0%" className="sidebar-tile-metal-hi" />
+									<stop offset="55%" className="sidebar-tile-metal-mid" />
+									<stop offset="100%" className="sidebar-tile-metal-lo" />
+								</linearGradient>
+							</defs>
+						</svg>
+					) : null}
 					<nav className="app-sidebar-nav" aria-label={t('grid.notes')}>
 						{sidebarEntries.map((entry) => {
 							const isGroup = entry.kind === 'group';
@@ -11862,16 +11929,37 @@ export function App(): React.JSX.Element {
 										</button>
 									</div>
 								)) : null}
-								{showsEmptyTrashAction ? (
+								{showsEmptyTrashAction || showsScopeSelectActions ? (
 									<div className="note-grid-scope-actions">
-										<button
-											type="button"
-											className="note-grid-scope-actionButton"
-											onClick={() => void handleEmptyTrashNow()}
-											disabled={emptyTrashBusy}
-										>
-											{emptyTrashBusy ? t('common.loading') : t('app.emptyTrashNow')}
-										</button>
+										{showsScopeSelectActions && !noteSelection.active ? (
+											<button
+												type="button"
+												className="note-grid-scope-actionButton"
+												onClick={() => noteSelection.start()}
+											>
+												{t('selection.select')}
+											</button>
+										) : null}
+										{showsScopeSelectActions && sidebarView === 'archive' ? (
+											<button
+												type="button"
+												className="note-grid-scope-actionButton"
+												onClick={() => void runNoteBatch('trashAll', noteSelection.getVisibleIds())}
+												disabled={batchProgress !== null}
+											>
+												{t('selection.trashAll')}
+											</button>
+										) : null}
+										{showsEmptyTrashAction ? (
+											<button
+												type="button"
+												className="note-grid-scope-actionButton"
+												onClick={() => void handleEmptyTrashNow()}
+												disabled={emptyTrashBusy}
+											>
+												{emptyTrashBusy ? t('common.loading') : t('app.emptyTrashNow')}
+											</button>
+										) : null}
 									</div>
 								) : null}
 
@@ -11941,6 +12029,7 @@ export function App(): React.JSX.Element {
 						onAddToCollection={openNoteCollectionModal}
 						onAddLabels={openNoteLabelsModal}
 						onBannerPickerOpenChange={setIsNoteBannerPickerOpen}
+						selection={noteSelectionAvailable ? noteSelection : null}
 						onTrashNote={(noteId) => {
 							void onDeleteSelectedNote(noteId);
 						}}
@@ -12475,7 +12564,25 @@ export function App(): React.JSX.Element {
 				</div>
 			) : null}
 
-			{showMobileFab ? (
+			{noteSelection.active && noteSelectionAvailable ? (
+				<NoteSelectionBar
+					scope={noteSelectionScope}
+					count={noteSelection.ids.size}
+					progress={batchProgress}
+					onClose={noteSelection.exit}
+					onSelectAll={noteSelection.selectAll}
+					onSelectNone={noteSelection.selectNone}
+					onInvert={noteSelection.invert}
+					onTrash={() => void runNoteBatch('trash', [...noteSelection.ids])}
+					onArchive={() => void runNoteBatch('archive', [...noteSelection.ids])}
+					onUnarchive={() => void runNoteBatch('unarchive', [...noteSelection.ids])}
+					onRestore={() => void runNoteBatch('restore', [...noteSelection.ids])}
+					onDeleteForever={() => void runNoteBatch('deleteForever', [...noteSelection.ids])}
+				/>
+			) : null}
+
+			{/* The + button would sit right on top of the selection bar, and a new note mid-pick makes no sense. */}
+			{showMobileFab && !noteSelection.active ? (
 				<MobileFab
 					isOpen={isFabOpen}
 					onToggle={toggleFab}

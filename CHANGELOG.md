@@ -2,6 +2,21 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Added
+
+- **Select a bunch of notes and deal with them at once.** Pick "Select" from any card's menu, or the Select button above Archive and Trash, then tap cards to tick them. A bar at the bottom has All, None and Invert, plus whatever makes sense where you are: Archive and Trash on the grid, Unarchive and Trash in Archive, Restore and Delete forever in Trash. Phone Back or Esc gets you out. This exists because a Keep import dumped a thousand-odd notes into Archive, and deleting them one menu at a time is how you end up hating software.
+- **"Move all to trash" in Archive.** One button, one "are you sure", done. If any of those notes are shared with people, you get told once, not a thousand times.
+
+### Changed
+
+- **The sidebar tiles are glass now, and they stay at the top.** On the phone, Images, Documents, Archive and Trash used to float up and out of sight the moment you opened a filter. They're pinned to the top of the drawer, and they look like frosted glass with brushed-metal icons, after a mockup that was frankly better than what we had. They follow your theme.
+
+### Fixed
+
+- **Moving a note to the trash is instant.** Tapping "Move to trash" used to leave the card sitting there for a few seconds. Before trashing anything we asked the server whether the note was shared (so we could warn you that trashing ends the share), and we waited for the answer, on two bars of signal, every time. The phone already knew: it keeps that list to draw the little people chip on the card. It asks itself now.
+
 ## 1.42.0 - 2026-12-20
 
 ### Added

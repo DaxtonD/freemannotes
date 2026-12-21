@@ -1222,6 +1222,36 @@ The views live in `getVisibleNotes`: a note is in exactly one of the grid, the A
 and `setNoteArchived` / `setNoteTrashed` each clear the other's flag. A card held on the grid because
 somebody else trashed it (`keepNoteIds`) is held on the grid only, never in the Archive.
 
+## Select Mode and Batch Actions
+
+`src/core/noteSelection.ts` owns select mode: the ticked ids, the quick picks (All / None / Invert,
+which only ever touch what the grid reports as visible), and a history entry (`__noteSelection`,
+listed in `isMobileDismissLayerHistoryState`) so phone Back leaves select mode instead of the view.
+Started from a card's ⋯ menu it *replaces* the menu's entry, the same trick the menu's modals use.
+It ends by itself when the view, view mode or workspace changes.
+
+While it's on, every card and list row gets a `NotePickOverlay` on top that takes every tap. Don't
+teach each control on a card to stand down instead; one layer is the whole trick. Dragging is off
+(`selectionActiveRef` in `canStartDrag`, and `canDrag` for list rows).
+
+`src/core/noteBatchActions.ts` runs the actions. Each note still goes through App's one-note path
+(`onDeleteSelectedNote` with `sharesHandled`, `manager.setNoteArchived`, `manager.restoreNote`, the
+permanent delete that Empty trash uses), so the side effects stay in one place. What the batch adds
+is **one** question for the whole pile, and only when it's warranted: shares end, notes shared with
+you get left, or nothing can be undone. Shares are revoked *before* their notes are trashed, as in
+the one-note path; a note whose revoke fails is left alone and counted in the message.
+
+Every write is local, so cards go at once. Each changed note then needs its own socket to tell the
+server (there's no bulk push route), and the handshake path runs at about 7 a second through
+Cloudflare: a thousand notes take a couple of minutes to finish syncing in the background. Nothing
+waits on that, and an unsent change is remembered across restarts (`roomOfflineEditMarkers`). If it
+ever proves too slow, the fix is a server-side batch route, not a bigger client batch.
+
+**The share check before a trash reads the device's cache** (`src/core/trashShareGate.ts`). It used
+to await `getNoteShareCollaborators` before writing anything, which was the seconds between "Move to
+trash" and the card going. The grid refreshes every visible note's collaborator list into IndexedDB
+anyway; the server is only asked about a note with no cached list.
+
 ## Switching Workspaces One-Handed
 
 Three pieces make switching a one-thumb job on a phone. Each has a trap.

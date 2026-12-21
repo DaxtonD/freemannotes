@@ -136,6 +136,8 @@ export function isMobileDismissLayerHistoryState(value: unknown): boolean {
 	if (state.__noteColorPicker === true) return true;
 	if (state.__noteBannerPicker === true) return true;
 	if (state.__confirmModal === true) return true;
+	// Select mode (noteSelection.ts). Its own popstate listener does the leaving.
+	if (state.__noteSelection === true) return true;
 	const chipOverlay = state.__chipOverlay;
 	return chipOverlay === 'collaborator' || chipOverlay === 'attachments';
 }

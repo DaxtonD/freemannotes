@@ -21,6 +21,7 @@ import {
 	faBroom,
 	faBoxArchive,
 	faBoxOpen,
+	faListCheck,
 } from '@fortawesome/free-solid-svg-icons';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import { byPrefixAndName } from '../../core/byPrefixAndName';
@@ -57,6 +58,8 @@ export type NoteCardMoreMenuProps = {
 	onExportNote?: (() => void) | undefined;
 	isArchived?: boolean;
 	onToggleArchived?: (() => void) | undefined;
+	/** Start select mode with this note ticked (core/noteSelection.ts). */
+	onSelectMany?: (() => void) | undefined;
 	isTrashView?: boolean;
 	showAddImage?: boolean;
 	showAddDrawing?: boolean;
@@ -490,6 +493,20 @@ export function NoteCardMoreMenu(props: NoteCardMoreMenuProps): React.JSX.Elemen
 				action: () => {
 					props.onClose();
 					props.onToggleArchived?.();
+				},
+			}]
+			: []),
+		...(props.onSelectMany
+			? [{
+				key: 'select',
+				labelKey: 'selection.select',
+				icon: faListCheck,
+				action: () => {
+					// Like opening a modal: select mode takes over this menu's history entry
+					// instead of the menu popping it first.
+					closeForChildOverlay(() => {
+						props.onSelectMany?.();
+					});
 				},
 			}]
 			: []),

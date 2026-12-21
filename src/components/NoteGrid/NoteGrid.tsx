@@ -145,6 +145,8 @@ import { NoteCardDiagnosticsOverlay } from './NoteCardDiagnosticsOverlay';
 import { GridScrollDiagnosticsOverlay } from './GridScrollDiagnosticsOverlay';
 import { SyncTimingDiagnosticsOverlay } from './SyncTimingDiagnosticsOverlay';
 import { recordPendingChangeTrace, recordSyncDiagMark } from '../../core/syncTimingDiagnostics';
+import { NotePickOverlay, type NotePickState } from '../NoteSelection/NotePickOverlay';
+import type { NoteSelectionController } from '../../core/noteSelection';
 import {
 	SCROLL_DIAG_ENABLED,
 	recordScrollDiagEstimate,
@@ -208,6 +210,8 @@ export type NoteGridProps = {
 	 */
 	onBannerPickerOpenChange?: (open: boolean) => void;
 	onTrashNote?: (noteId: string) => void;
+	/** Select mode (core/noteSelection.ts). While it's on, a tap ticks a card instead of opening it. */
+	selection?: NoteSelectionController | null;
 	// A shared-with-me note has no owned "trash" of its own — revoking your own
 	// access (the same mechanism as CollaboratorModal's "Leave Note") is the
 	// closest equivalent, wired to the more-menu's "Move to trash" entry so a
@@ -869,6 +873,10 @@ type GridNoteCardProps = {
 	setItemElement: (id: string, node: HTMLDivElement | null) => void;
 	setHandleElement: (id: string, node: HTMLDivElement | null) => void;
 	useWholeCardDragHandle?: boolean;
+	/** Select mode: 'off' outside it; otherwise whether this card is ticked. */
+	pickState?: NotePickState;
+	onTogglePick?: (noteId: string) => void;
+	pickLabel?: string;
 };
 
 const GRID_LAYOUT_TRANSITION = { type: 'spring', stiffness: 700, damping: 50, mass: 0.8 } as const;
@@ -1276,6 +1284,13 @@ const GridNoteCard = React.memo(function GridNoteCard(props: GridNoteCardProps):
 					dragHandleRef={props.useWholeCardDragHandle ? undefined : handleDragHandleRef}
 					useWholeCardDragHandle={props.useWholeCardDragHandle}
 				/>
+				{props.pickState && props.pickState !== 'off' ? (
+					<NotePickOverlay
+						picked={props.pickState === 'picked'}
+						label={props.pickLabel ?? ''}
+						onToggle={() => props.onTogglePick?.(props.note.id)}
+					/>
+				) : null}
 			</div>
 		</motion.div>
 	);
@@ -3011,6 +3026,16 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		return baseVisibleIds.filter((noteId) => collaboratorMatchesFilter(collaboratorSummariesByNoteId[noteId], props.activeCollaboratorFilter));
 	}, [baseVisibleIds, collaboratorSummariesByNoteId, props.activeCollaboratorFilter]);
 
+	// Pulled apart so the card renderer's deps only change when the picks do.
+	const selectionActive = Boolean(props.selection?.active);
+	const selectionIds = props.selection?.ids;
+	const selectionToggle = props.selection?.toggle;
+	// "All" and "Invert" in select mode mean what's on screen after every filter.
+	const reportVisibleIdsForSelection = props.selection?.reportVisibleIds;
+	React.useEffect(() => {
+		reportVisibleIdsForSelection?.(visibleIds);
+	}, [reportVisibleIdsForSelection, visibleIds]);
+
 	const canonicalVisibleIdsFiltered = React.useMemo<string[]>(() => {
 		// Same collaborator filter as visibleIds; keep canonical order within the set.
 		if (!props.activeCollaboratorFilter) return canonicalVisibleIds;
@@ -4425,6 +4450,9 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 	// Passes baseColumns as the starting column layout.  During drag, the
 	// manager computes previewColumns with the card at the live insertion
 	// point; the grid renders whichever is available.
+	// Read at drag time: ticking cards must never pick one up and move it.
+	const selectionActiveRef = React.useRef(false);
+	selectionActiveRef.current = Boolean(props.selection?.active);
 	const dragManager = useNoteGridDragManager({
 		sectionRef,
 		gridRef,
@@ -4432,6 +4460,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		visibleIds,
 		canStartDrag: () => !isTrashView
 			&& props.canReorder !== false
+			&& !selectionActiveRef.current
 			&& (!isCoarsePointer || (pendingTouchIntentRef.current && coarseTouchDragGateRef.current))
 			&& !touchScrollDetectedRef.current
 			&& Date.now() >= suppressTouchDragUntilRef.current,
@@ -5453,9 +5482,12 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 				setHandleElement={!isTrashView ? dragManager.setHandleElement : () => {}}
 				useWholeCardDragHandle={isCoarsePointer}
 				loadDrawingDoc={props.loadDrawingDoc ? (drawingId) => props.loadDrawingDoc!(note.id, drawingId) : undefined}
+				pickState={selectionActive ? (selectionIds?.has(note.id) ? 'picked' : 'unpicked') : 'off'}
+				onTogglePick={selectionToggle}
+				pickLabel={title || t('selection.pickNote')}
 			/>
 		);
-	}, [allDocsLoaded, cardPositionAnimationsReady, digestShellById, changeChipRowsByNoteId, collaboratorSummariesByNoteId, collectionPathById, disableAttachmentInitialRemoteRefresh, docsById, documentPresenceVersion, dragManager.activeDragId, dragManager.dropOverlay, dragManager.setHandleElement, dragManager.setItemElement, dropSettlingNoteId, getEstimatedNoteHeight, gridRef, isChipInteractionGuardActive, isCoarsePointer, isDropSettling, isTrashView, labelById, manager, moreMenuNoteId, noteById, noteHeightByIdRef, openAttachmentChipNoteId, openCollaboratorChip, openMetadataChip, overlayActiveNoteId, pendingSyncNoteIds, props.activeCollectionId, props.activeLabelIds, props.authUserId, props.canEditWorkspaceContent, props.debugTransitionTraceId, props.loadDrawingDoc, props.maxCardHeightPx, props.noteCardBannerTitlePosition, props.noteCardCheckboxInteractions, props.noteCardCompletedInteractions, props.noteCardFontScale, props.noteCardLinkInteractions, props.noteReminderByDocId, props.onAddCollaborator, props.onAddImage, props.onAddReminder, props.onOpenAttachmentBrowser, props.onSelectNote, props.selectedNoteId, props.sharedNotes, props.themeId, resolveMediaDocId, snapshotDocById, suspendAttachmentRemoteRefresh, t]);
+	}, [selectionActive, selectionIds, selectionToggle, allDocsLoaded, cardPositionAnimationsReady, digestShellById, changeChipRowsByNoteId, collaboratorSummariesByNoteId, collectionPathById, disableAttachmentInitialRemoteRefresh, docsById, documentPresenceVersion, dragManager.activeDragId, dragManager.dropOverlay, dragManager.setHandleElement, dragManager.setItemElement, dropSettlingNoteId, getEstimatedNoteHeight, gridRef, isChipInteractionGuardActive, isCoarsePointer, isDropSettling, isTrashView, labelById, manager, moreMenuNoteId, noteById, noteHeightByIdRef, openAttachmentChipNoteId, openCollaboratorChip, openMetadataChip, overlayActiveNoteId, pendingSyncNoteIds, props.activeCollectionId, props.activeLabelIds, props.authUserId, props.canEditWorkspaceContent, props.debugTransitionTraceId, props.loadDrawingDoc, props.maxCardHeightPx, props.noteCardBannerTitlePosition, props.noteCardCheckboxInteractions, props.noteCardCompletedInteractions, props.noteCardFontScale, props.noteCardLinkInteractions, props.noteReminderByDocId, props.onAddCollaborator, props.onAddImage, props.onAddReminder, props.onOpenAttachmentBrowser, props.onSelectNote, props.selectedNoteId, props.sharedNotes, props.themeId, resolveMediaDocId, snapshotDocById, suspendAttachmentRemoteRefresh, t]);
 	const isGroupedView = groupedSections.length > 0;
 	const groupedGapPx = mobileGridGapPx ?? readCssPxVariable('--grid-gap', 16);
 	const groupedFallbackHeightPx = Math.min(props.maxCardHeightPx, 220);
@@ -5767,9 +5799,11 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 										canDrag={(noteId) => {
 											const note = noteById.get(noteId);
 											if (!note) return false;
-											return !isTrashView && props.canReorder !== false;
+											return !isTrashView && props.canReorder !== false && !selectionActive;
 										}}
 										onSelectNote={props.onSelectNote}
+										pickedIds={selectionActive ? selectionIds : undefined}
+										onTogglePick={selectionToggle}
 										onMoreMenu={(noteId, rect) => {
 											setMoreMenuOpenedByLongPress(false);
 											setMoreMenuAnchorRect(rect ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height } : null);
@@ -5817,9 +5851,11 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 								canDrag={(noteId) => {
 									const note = noteById.get(noteId);
 									if (!note) return false;
-									return !isTrashView && props.canReorder !== false;
+									return !isTrashView && props.canReorder !== false && !selectionActive;
 								}}
 								onSelectNote={props.onSelectNote}
+								pickedIds={selectionActive ? selectionIds : undefined}
+								onTogglePick={selectionToggle}
 								onMoreMenu={(noteId, rect) => {
 									setMoreMenuOpenedByLongPress(false);
 									setMoreMenuAnchorRect(rect ? { top: rect.top, left: rect.left, width: rect.width, height: rect.height } : null);
@@ -6270,6 +6306,12 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 						setMoreMenuNoteId(null);
 						setMoreMenuAnchorRect(null);
 						props.onExportNote?.(noteId);
+					} : undefined}
+					onSelectMany={props.selection ? () => {
+						const noteId = moreMenuNoteId;
+						setMoreMenuNoteId(null);
+						setMoreMenuAnchorRect(null);
+						props.selection?.start(noteId);
 					} : undefined}
 					isArchived={noteSnapshotById.get(moreMenuNoteId)?.archived === true}
 					onToggleArchived={props.onSetNoteArchived && moreMenuCanEdit && canArchiveNote(moreMenuNoteId) ? () => {

@@ -1101,6 +1101,11 @@
 	transform: rotate(90deg);
 }
 
+/* Select mode: room under the last row so the selection bar never sits on a card you need to tick. */
+.test-harness-root.note-selecting .app-main {
+	padding-bottom: calc(var(--app-safe-bottom) + 150px);
+}
+
 /* ── Bottom-up phone sidebar ────────────────────────────────────────────────
    App adds .is-bottom-up on a phone (not in Bubble view). Everything one hand
    reaches for most sits lowest: the current workspace at the very bottom, the
@@ -1152,17 +1157,47 @@
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="workspaces"] { order: 21; }
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="notes"] { order: 22; }
 
-/* Images, Documents, Archive and Trash: rarely needed, so a row of shortcuts at the top.
-   Each is a round tinted icon with its name under it, the way a phone's own
-   quick actions look, rather than three boxes of text. These are the only
-   sidebar rows that show their icon on a phone (the rest hide it). */
+/* Images, Documents, Archive and Trash: a row of glass tiles at the top, each with its name
+   under it. These are the only sidebar rows that show their icon on a phone (the rest hide it).
+
+   They stay put. Open a filter group and the drawer grows upward, and these used to ride up and
+   out of sight with it; now each one is sticky at the top of the drawer (the drawer itself is the
+   scroller). They're still the same rows in the same list, so nothing about their tapping changes.
+   Two things make sticky look right here:
+   - the drawer's own top padding moves onto the tiles, because a scroller's padding-top is a strip
+     its sticky child can't cover, and the list would show through it above the tiles;
+   - each tile cell paints the drawer's background, with a 1px shadow the same colour to close the
+     2px grid gap between cells, so rows sliding underneath are hidden rather than glimpsed. */
+.app-sidebar.is-bottom-up {
+	padding-top: 0;
+}
+
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="images"],
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="documents"],
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="archive"],
 .app-sidebar.is-bottom-up .app-sidebar-nav > [data-sidebar-entry="trash"] {
 	grid-column: auto;
-	margin-bottom: var(--space-3);
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	padding-top: calc(var(--app-safe-top) + var(--space-3));
+	padding-bottom: var(--space-3);
+	background: var(--color-app-bg);
+	box-shadow: 0 0 0 1px var(--color-app-bg);
 }
+
+/* The gradient definitions only; never takes up room. */
+.sidebar-tile-defs {
+	position: absolute;
+	width: 0;
+	height: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.sidebar-tile-metal-hi { stop-color: color-mix(in srgb, var(--color-text) 96%, white); }
+.sidebar-tile-metal-mid { stop-color: color-mix(in srgb, var(--color-text) 78%, var(--color-surface)); }
+.sidebar-tile-metal-lo { stop-color: color-mix(in srgb, var(--color-text) 52%, var(--color-surface)); }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link,
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] > .app-sidebar-link,
@@ -1199,24 +1234,52 @@
 .app-sidebar.is-bottom-up [data-sidebar-entry="documents"] .sidebar-icon,
 .app-sidebar.is-bottom-up [data-sidebar-entry="archive"] .sidebar-icon,
 .app-sidebar.is-bottom-up [data-sidebar-entry="trash"] .sidebar-icon {
+	/* Glass tiles, after his own mockup: a rounded square of frosted glass with a lit top edge,
+	   a brushed-metal icon, and a soft drop shadow. Every colour comes from the theme, so the
+	   glass is smoky on a dark theme and frosted-pale on a light one. */
 	display: inline-flex;
-	width: 46px;
-	height: 46px;
-	border-radius: 50%;
-	font-size: 1.15rem;
-	color: var(--color-accent);
-	background: color-mix(in srgb, var(--color-accent) 13%, var(--color-surface));
-	transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+	align-items: center;
+	justify-content: center;
+	width: 54px;
+	height: 54px;
+	border-radius: 16px;
+	font-size: 1.45rem;
+	color: var(--color-text);
+	border: 1px solid color-mix(in srgb, var(--color-text) 24%, transparent);
+	background:
+		linear-gradient(180deg, color-mix(in srgb, var(--color-text) 16%, transparent) 0%, transparent 46%),
+		linear-gradient(160deg,
+			color-mix(in srgb, var(--color-text) 14%, var(--color-surface)) 0%,
+			color-mix(in srgb, var(--color-text) 6%, var(--color-surface)) 55%,
+			color-mix(in srgb, var(--color-text) 3%, var(--color-app-bg)) 100%);
+	box-shadow:
+		inset 0 1px 0 color-mix(in srgb, white 38%, transparent),
+		inset 0 -10px 18px color-mix(in srgb, black 22%, transparent),
+		0 6px 14px color-mix(in srgb, black 34%, transparent);
+	transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+/* Brushed metal: the icon's paths take the theme-coloured gradient defined in App.tsx. */
+.app-sidebar.is-bottom-up [data-sidebar-entry] .sidebar-icon svg path {
+	fill: url(#sidebarTileMetal);
+}
+
+.app-sidebar.is-bottom-up [data-sidebar-entry] .sidebar-icon svg {
+	filter: drop-shadow(0 1px 1px color-mix(in srgb, black 45%, transparent));
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry] > .app-sidebar-link:active .sidebar-icon {
 	transform: scale(0.94);
 }
 
-/* The view you're in: filled, so it reads as "here" at a glance. */
+/* The view you're in: the glass picks up the accent colour, so it reads as "here" at a glance. */
 .app-sidebar.is-bottom-up [data-sidebar-entry] > .app-sidebar-link.is-active .sidebar-icon {
-	color: var(--color-app-bg);
-	background: var(--color-accent);
+	border-color: var(--color-accent);
+	box-shadow:
+		inset 0 1px 0 color-mix(in srgb, white 38%, transparent),
+		inset 0 -10px 18px color-mix(in srgb, black 22%, transparent),
+		0 0 0 2px color-mix(in srgb, var(--color-accent) 35%, transparent),
+		0 6px 16px color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
 .app-sidebar.is-bottom-up [data-sidebar-entry="images"] > .app-sidebar-link.is-active,

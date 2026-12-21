@@ -32,6 +32,7 @@ import { FLIP_SETTLE_MS, applyDocumentFlipAnimations, applyFlipFromViewportSnaps
 import { applyListScrollAnchorOnce, applyListScrollAnchorToRow, findListRowByNoteId, type ListScrollAnchor } from './listScrollAnchor';
 import { NoteChangeOverlay, type NoteChangeOverlayDescriptor } from '../NoteCard/NoteChangeOverlay';
 import styles from './NoteListView.module.css';
+import { NotePickOverlay, type NotePickState } from '../NoteSelection/NotePickOverlay';
 
 const LIST_ROW_GAP_PX = 2;
 const LIST_ROW_HEIGHT_PX = 44;
@@ -79,6 +80,9 @@ export type NoteListViewProps = {
 	onSelectNote: (noteId: string) => void;
 	onMoreMenu: (noteId: string, anchorRect: DOMRect | null) => void;
 	onRestoreNote?: (noteId: string) => void;
+	/** Select mode: the ticked notes. Absent outside select mode. */
+	pickedIds?: ReadonlySet<string>;
+	onTogglePick?: (noteId: string) => void;
 	/** Restore this row's viewport Y after a list ↔ strip switch. */
 	scrollAnchor?: ListScrollAnchor | null;
 	onScrollAnchorApplied?: () => void;
@@ -145,6 +149,8 @@ type NoteRowProps = {
 	onSelectNote: (noteId: string) => void;
 	onMoreMenu: (noteId: string, anchorRect: DOMRect | null) => void;
 	onRestoreNote?: (noteId: string) => void;
+	pickState: NotePickState;
+	onTogglePick?: (noteId: string) => void;
 };
 
 const NoteRow = React.memo(function NoteRow(props: NoteRowProps): React.JSX.Element {
@@ -348,6 +354,14 @@ const NoteRow = React.memo(function NoteRow(props: NoteRowProps): React.JSX.Elem
 					// already given up the name for the same reason.
 					removedLabel={props.changeChips.removedVerbShort}
 					removedFallbackLabel={props.changeChips.removedFallbackLabel}
+				/>
+			) : null}
+			{props.pickState !== 'off' ? (
+				<NotePickOverlay
+					compact
+					picked={props.pickState === 'picked'}
+					label={title}
+					onToggle={() => props.onTogglePick?.(noteId)}
 				/>
 			) : null}
 		</div>
@@ -588,6 +602,8 @@ export function NoteListView(props: NoteListViewProps): React.JSX.Element {
 						onSelectNote={props.onSelectNote}
 						onMoreMenu={props.onMoreMenu}
 						onRestoreNote={props.onRestoreNote}
+						pickState={props.pickedIds ? (props.pickedIds.has(noteId) ? 'picked' : 'unpicked') : 'off'}
+						onTogglePick={props.onTogglePick}
 					/>
 				);
 			})}

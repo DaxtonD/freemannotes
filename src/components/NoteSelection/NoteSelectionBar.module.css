@@ -1,0 +1,121 @@
+/* Floats along the bottom, above the grid and its sticky header (120/121), below the phone
+   sidebar's backdrop (129) and drawer (130), and below every modal (1200+). */
+.bar {
+	position: fixed;
+	left: max(var(--space-3), var(--app-safe-left));
+	right: max(var(--space-3), var(--app-safe-right));
+	bottom: calc(var(--app-safe-bottom) + var(--space-3));
+	z-index: 128;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	max-width: 640px;
+	margin: 0 auto;
+	padding: var(--space-2) var(--space-3) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+	backdrop-filter: blur(14px);
+	-webkit-backdrop-filter: blur(14px);
+	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+	color: var(--color-text);
+	/* A swipe that starts on the bar must not scroll the grid behind it. */
+	overscroll-behavior: contain;
+	touch-action: manipulation;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.close {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	border: 0;
+	border-radius: 50%;
+	background: transparent;
+	color: var(--color-text);
+	font-size: 1.05rem;
+	cursor: pointer;
+}
+
+.close:hover {
+	background: var(--color-surface-2);
+}
+
+.count {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+}
+
+.picks {
+	flex: none;
+	display: flex;
+	gap: 2px;
+}
+
+.pick {
+	border: 0;
+	border-radius: var(--radius-sm);
+	padding: 6px 8px;
+	background: transparent;
+	color: var(--color-accent);
+	font: inherit;
+	font-size: var(--font-size-sm);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.pick:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+
+.actions {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(0, 1fr);
+	gap: var(--space-2);
+}
+
+.action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-2);
+	min-height: 42px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface-2);
+	color: var(--color-text);
+	font: inherit;
+	font-size: var(--font-size-sm);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.action:hover:not(:disabled) {
+	border-color: var(--color-outline);
+}
+
+.danger {
+	color: var(--color-danger);
+}
+
+.action:disabled,
+.pick:disabled,
+.close:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
