@@ -2,6 +2,12 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Fixed
+
+- **Dragging attachments works on the first try on a phone.** In 1.44.0 the first drag lifted the row about a millimetre and then froze, and you had to grab it again. To keep the dragged row above the sheet we drew a copy of it at the top of the page, and the drag library quietly removes the original while the copy is up, including the grip under your finger. A phone keeps sending your finger's movement to whatever you first touched, so with that gone, the movement went nowhere. Desktop didn't care, because a mouse doesn't work that way. Now you drag the real row, and we correct for the sheet's own position so it still lands under your finger.
+
 ## 1.44.0 - 2026-12-21
 
 ### Added
