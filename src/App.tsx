@@ -11269,6 +11269,7 @@ export function App(): React.JSX.Element {
 								<span className={`app-header-logo-stack mobile-app-icon is-${headerConnectionState}`} aria-hidden="true">
 									<img className="app-header-logo" src={headerIconSrc} alt="" />
 									<span className="app-header-connection-line" />
+									<span className="app-header-beta-mark">{t('app.betaMark')}</span>
 								</span>
 							<button
 								type="button"
@@ -11372,6 +11373,7 @@ export function App(): React.JSX.Element {
 								<span className={`app-header-logo-stack is-${headerConnectionState}`} aria-hidden="true">
 									<img className="app-header-logo" src={headerIconSrc} alt="" />
 									<span className="app-header-connection-line" />
+									<span className="app-header-beta-mark">{t('app.betaMark')}</span>
 								</span>
 						</div>
 						<div className="app-header-search">

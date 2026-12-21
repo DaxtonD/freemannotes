@@ -28,9 +28,10 @@
   <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
+  <Beta>True</Beta>
   <Support>https://github.com/DaxtonD/freemannotes/issues</Support>
   <Project>https://github.com/DaxtonD/freemannotes</Project>
-  <Overview>Freeman Notes is a self-hosted, offline-first, real-time collaborative note-taking PWA. Features include rich text notes, checklists with counts, drawings, PDF markup, @mentions, inbox activity feed, reminders, push notifications, themes, and full offline support via IndexedDB + Yjs CRDT sync. Bring your notes in from Google Keep, Obsidian, Notion, Joplin or a folder of Markdown, and export everything whenever you like.[br][br]Requires a PostgreSQL 16 database. Redis 7 (faster loading) and Gotenberg 8 (office documents) are optional.</Overview>
+  <Overview>Beta: Freeman Notes is used every day but still changing fast, so keep backups and expect the odd rough edge. Please report bugs on GitHub.[br][br]Freeman Notes is a self-hosted, offline-first, real-time collaborative note-taking PWA. Features include rich text notes, checklists with counts, drawings, PDF markup, @mentions, inbox activity feed, reminders, push notifications, themes, and full offline support via IndexedDB + Yjs CRDT sync. Bring your notes in from Google Keep, Obsidian, Notion, Joplin or a folder of Markdown, and export everything whenever you like.[br][br]Requires a PostgreSQL 16 database. Redis 7 (faster loading) and Gotenberg 8 (office documents) are optional.</Overview>
   <Category>Productivity: Tools:</Category>
   <WebUI>http://[IP]:[PORT:27015]</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/DaxtonD/freemannotes/main/third-party/freemannotes.xml</TemplateURL>

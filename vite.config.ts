@@ -271,7 +271,7 @@ export default defineConfig(({ mode, command }) => {
 				manifest: {
 					name: 'Freeman Notes',
 					short_name: 'Freeman Notes',
-					description: 'Offline-first collaborative note taking for personal and shared workspaces.',
+					description: 'Offline-first collaborative note taking for personal and shared workspaces. (Beta)',
 					// NOT `version`/`version_name` — those aren't real Web App Manifest fields
 					// (that's a Chrome *Extension* manifest field; browsers silently ignore it
 					// here). There is no standard mechanism to control the version number Android

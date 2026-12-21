@@ -93,6 +93,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		offline: 'You are offline.',
 	},
 	app: {
+		betaMark: 'beta',
 		splashSyncProgress: '{synced} of {total} notes loaded',
 		splashSlowConnection: 'Still waiting on the server — hang on.',
 		newTextNote: 'New Text Note',
@@ -158,6 +159,9 @@ const FALLBACK_MESSAGES: Dictionary = {
 		emptyTrashOfflineUnavailable: 'Trash can only be emptied while online',
 	},
 	prefs: {
+		aboutBeta: 'Beta',
+		aboutBetaBlurb: 'Freeman Notes is in beta. Things move fast and the odd thing breaks. Keep a backup of anything you can\'t lose.',
+		reportBug: 'Report a bug',
 		title: 'Preferences',
 		installApp: 'Install app',
 		about: 'About',
@@ -290,6 +294,9 @@ const FALLBACK_MESSAGES: Dictionary = {
 		themeCategoryTokyoNight: 'Tokyo Night',
 	},
 	auth: {
+		betaPill: 'Beta',
+		betaNotice: 'Beta: expect the odd rough edge. Found one?',
+		reportBug: 'Report a bug',
 		signInStillWorking: 'Still signing you in… this can take a moment on a slow connection.',
 		pleaseWait: 'Please wait…',
 		signInSlow: 'Signing in is taking longer than usual. Your connection may be slow — give it a moment, then try again.',

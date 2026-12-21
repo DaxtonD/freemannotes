@@ -2,6 +2,8 @@
 
 ![Freeman Notes in dark mode on a computer and light mode on a phone](screenshots/hero.webp)
 
+> **Freeman Notes is in beta.** I use it every day, but it moves fast and the odd thing still breaks. Keep a backup of anything you can't lose, and if you find a bug, please [report it](https://github.com/DaxtonD/freemannotes/issues/new?template=bug_report.yml).
+
 Freeman Notes exists because I got tired of trying to find a notes app that I wanted.
 One app forced me into split-pane markdown.
 One was secure, but isolated and didn't allow collaboration. 

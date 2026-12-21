@@ -101,6 +101,25 @@
 	gap: 3px;
 	flex: 0 0 auto;
 	min-width: 40px;
+	/* Anchors the beta mark below. */
+	position: relative;
+}
+
+/*
+ * "beta" tucked at the top-right of the FN, like a superscript (option H2 of the mockups). It's
+ * positioned, so it takes no room and the logo doesn't move. Delete this and the two spans in
+ * App.tsx when the app stops being beta.
+ */
+.app-header-beta-mark {
+	position: absolute;
+	top: -3px;
+	right: -15px;
+	font-size: 9.5px;
+	font-weight: 700;
+	line-height: 1;
+	letter-spacing: 0.02em;
+	color: var(--color-accent);
+	pointer-events: none;
 }
 
 .app-header-logo {
@@ -667,6 +686,38 @@
 .auth-title {
 	font-size: var(--font-size-md);
 	font-weight: 700;
+}
+
+/* "Beta" pill, on the sign-in title and the About version line. Outlined in the accent. */
+.beta-pill {
+	display: inline-block;
+	margin-left: 6px;
+	padding: 1px 7px;
+	border: 1px solid color-mix(in srgb, var(--color-accent) 55%, transparent);
+	border-radius: 999px;
+	color: var(--color-accent);
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	line-height: 1.4;
+	text-transform: uppercase;
+	vertical-align: 2px;
+}
+
+/* The sign-in screen's beta notice: calm, but hard to miss. */
+.auth-beta-notice {
+	font-size: var(--font-size-xs);
+	color: var(--color-text);
+	border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+	background: color-mix(in srgb, var(--color-accent) 7%, transparent);
+	border-radius: var(--radius-sm, 8px);
+	padding: 8px 10px;
+	line-height: 1.45;
+}
+
+.auth-beta-notice a {
+	color: var(--color-accent);
+	font-weight: 600;
 }
 
 .auth-subtitle {

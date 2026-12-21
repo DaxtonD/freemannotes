@@ -2,6 +2,12 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Added
+
+- **It says "beta" now, because it is.** Nothing anywhere admitted it, so people found out the fun way. There's a little "beta" tucked on the FN logo, a Beta pill and a short heads-up on the sign-in screen, and Preferences → About says it plainly and has a **Report a bug** button that goes straight to the GitHub bug form. The README, the Unraid template (which now carries Unraid's own beta flag, so Community Applications labels it) and the install description say so too. The home-screen icon deliberately doesn't: at 48 pixels a beta tag is a smudge, and changing an installed icon twice is a chore for everyone.
+
 ## 1.43.1 - 2026-12-21
 
 ### Fixed

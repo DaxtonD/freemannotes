@@ -16,6 +16,7 @@ import { useBubbleMenuEnabled, setBubbleMenuEnabled } from '../../core/useBubble
 import { NotificationsSection } from './NotificationsSection';
 import { StorageSection } from './StorageSection';
 import { SupportSection } from './SupportSection';
+import { BUG_REPORT_URL } from '../../core/projectLinks';
 import styles from './PreferencesModal.module.css';
 
 type ConnectionState = 'connected' | 'connecting' | 'offline';
@@ -533,6 +534,14 @@ function AboutSectionContent(props: {
 						{__APP_VERSION__} · {__BUILD_TAG__}
 						{__IS_DEV_BUILD__ ? ' (dev)' : ''}
 					</span>
+					<span className="beta-pill">{props.t('prefs.aboutBeta')}</span>
+				</div>
+				{/* Beta: say so plainly, and give them somewhere to send what they find. */}
+				<div className={styles.aboutBeta}>
+					<p>{props.t('prefs.aboutBetaBlurb')}</p>
+					<a className={styles.aboutBugLink} href={BUG_REPORT_URL} target="_blank" rel="noopener noreferrer">
+						{props.t('prefs.reportBug')}
+					</a>
 				</div>
 				{props.isGlobalAdmin ? (
 				<div className={styles.aboutHudWrap}>

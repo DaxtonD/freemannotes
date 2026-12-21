@@ -664,6 +664,40 @@
 	color: var(--color-text);
 }
 
+/* The beta note under the version line, with the way to report a bug. */
+.aboutBeta {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+	margin: 0 auto 16px;
+	max-width: 340px;
+	text-align: center;
+}
+
+.aboutBeta p {
+	margin: 0;
+	color: var(--color-text-muted);
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.aboutBugLink {
+	display: inline-block;
+	padding: 7px 16px;
+	border: 1px solid color-mix(in srgb, var(--color-accent) 55%, transparent);
+	border-radius: 8px;
+	color: var(--color-accent);
+	font-size: 13px;
+	font-weight: 700;
+	text-decoration: none;
+}
+
+.aboutBugLink:hover,
+.aboutBugLink:focus-visible {
+	background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
 .aboutDescription {
 	display: flex;
 	flex-direction: column;

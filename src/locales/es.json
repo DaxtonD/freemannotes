@@ -17,6 +17,7 @@
     "offline": "Estás sin conexión."
   },
   "app": {
+    "betaMark": "beta",
     "addNewDrawing": "Añadir un dibujo nuevo",
     "chooseView": "Elegir vista de notas",
     "viewBubble": "Vista de burbujas",
@@ -87,6 +88,9 @@
     "emptyTrashOfflineUnavailable": "La papelera solo se puede vaciar con conexión"
   },
   "prefs": {
+    "aboutBeta": "Beta",
+    "aboutBetaBlurb": "Freeman Notes está en beta. Las cosas cambian rápido y alguna se rompe. Guarda una copia de lo que no puedas perder.",
+    "reportBug": "Informar de un error",
     "title": "Preferencias",
     "installApp": "Instalar app",
     "notificationsSubtitle": "Revisa actualizaciones de la app, invitaciones y problemas de enlaces en un solo lugar.",
@@ -238,6 +242,9 @@
     "userEmailLabel": "Correo electrónico"
   },
   "auth": {
+    "betaPill": "Beta",
+    "betaNotice": "Beta: puede que algo falle de vez en cuando. ¿Has encontrado algo?",
+    "reportBug": "Informar de un error",
     "signInStillWorking": "Seguimos iniciándote sesión… esto puede tardar un momento con una conexión lenta.",
     "pleaseWait": "Espera…",
     "signInSlow": "El inicio de sesión está tardando más de lo normal. Tu conexión puede ser lenta: espera un momento y vuelve a intentarlo.",

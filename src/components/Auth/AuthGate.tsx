@@ -1,5 +1,6 @@
 import React from 'react';
 import { useI18n } from '../../core/i18n';
+import { BUG_REPORT_URL } from '../../core/projectLinks';
 import { ForgotPasswordModal } from './ForgotPasswordModal';
 import { RegisterAvatarPicker, type RegisterAvatar } from './RegisterAvatarPicker';
 import { ResetPasswordModal } from './ResetPasswordModal';
@@ -77,8 +78,15 @@ export function AuthGate(props: AuthGateProps) {
 	return (
 		<div className="auth-shell">
 			<div className="auth-card">
-				<div className="auth-title">Freeman Notes</div>
+				<div className="auth-title">
+					Freeman Notes <span className="beta-pill">{t('auth.betaPill')}</span>
+				</div>
 				{subtitle ? <div className="auth-subtitle">{subtitle}</div> : null}
+				{/* Said once, before anyone has anything to lose. Goes when the app stops being beta. */}
+				<div className="auth-beta-notice">
+					{t('auth.betaNotice')}{' '}
+					<a href={BUG_REPORT_URL} target="_blank" rel="noopener noreferrer">{t('auth.reportBug')}</a>
+				</div>
 				{props.externalRouteKind === 'invite' ? <div className="auth-hint">{t('invite.emailMatchNotice')}</div> : null}
 				{props.externalRouteKind === 'share' ? <div className="auth-hint">Share links require an authenticated account before access is applied.</div> : null}
 				{props.registrationInviteToken ? <div className="auth-hint">{t('adminInvite.authHint')}</div> : null}
