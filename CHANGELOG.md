@@ -2,6 +2,13 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Fixed
+
+- **Batch-trashed notes stay trashed.** Trash a pile of notes your phone had never opened (say, a Keep import done on the PC) and some of them wandered back onto the grid. The phone wrote "trashed" into an empty copy of each note before the server's copy arrived, and when it did, the two writes had never heard of each other, so Yjs settled it with what amounts to a coin toss. We checked: 1,000 lost out of 2,000. Now the phone remembers what you asked for and, once the real note lands, checks it held and says it again if not. Second time round it wins outright. Works offline too: the note goes when you press the button, and the rest sorts itself out whenever the server turns up. Same fix for restore, archive and unarchive.
+- **A batch moves the grid once, not forty times.** Select twenty notes, hit trash, and the grid used to reshuffle every time a group of twelve finished, which looked about as calm as it sounds. Now every selected card leaves together the moment you press the button, the grid closes up once, and the saving carries on quietly behind the count in the bar.
+
 ## 1.44.1 - 2026-12-21
 
 ### Fixed

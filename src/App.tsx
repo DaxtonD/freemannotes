@@ -10173,6 +10173,18 @@ export function App(): React.JSX.Element {
 	// core/noteBatchActions.ts; this only hands it the one-note paths App already owns.
 	const noteSelection = useNoteSelection(`${authWorkspaceId ?? ''}|${sidebarView}|${viewMode}`);
 	const [batchProgress, setBatchProgress] = React.useState<BatchProgress | null>(null);
+	/**
+	 * Notes a batch is taking out of this view, hidden all at once so the grid moves ONCE.
+	 *
+	 * Kept after the batch finishes, not cleared, and that is deliberate: a note this device never
+	 * had a copy of is drawn from its cached snapshot until the server's copy arrives, and that
+	 * snapshot still says "not trashed". Clearing the set the moment the writes finished would put
+	 * those cards back on screen for however long the sync takes. It empties when the view or the
+	 * workspace changes, by which point every write has long since landed or been re-applied.
+	 */
+	const batchLeavingScope = `${authWorkspaceId ?? ''}|${sidebarView}`;
+	const [batchLeaving, setBatchLeaving] = React.useState<{ scope: string; ids: ReadonlySet<string> }>({ scope: '', ids: new Set() });
+	const batchLeavingIds = batchLeaving.scope === batchLeavingScope ? batchLeaving.ids : undefined;
 	const batchDepsRef = React.useRef<NoteBatchDeps | null>(null);
 	batchDepsRef.current = {
 		lookupShares: (noteId) => lookupSharesBeforeTrash(authUserId, manager.resolveRoomName(noteId)),
@@ -10196,6 +10208,19 @@ export function App(): React.JSX.Element {
 		showMessage: showBriefDialog,
 		t,
 		onProgress: setBatchProgress,
+		onBegin: (noteIds) => setBatchLeaving((current) => ({
+			scope: batchLeavingScope,
+			ids: new Set([...(current.scope === batchLeavingScope ? current.ids : []), ...noteIds]),
+		})),
+		onSettled: (failedIds) => {
+			if (failedIds.length === 0) return;
+			// These didn't go, so they come back where they were.
+			setBatchLeaving((current) => {
+				const ids = new Set(current.ids);
+				for (const id of failedIds) ids.delete(id);
+				return { scope: current.scope, ids };
+			});
+		},
 	};
 	const runNoteBatch = React.useCallback(async (
 		kind: 'trash' | 'trashAll' | 'archive' | 'unarchive' | 'restore' | 'deleteForever',
@@ -12091,6 +12116,7 @@ export function App(): React.JSX.Element {
 						onListScrollAnchorApplied={handleListScrollAnchorApplied}
 						loadDrawingDoc={loadDrawingDoc}
 						withheldNoteIds={withheldNoteIds}
+						leavingNoteIds={batchLeavingIds}
 						heldRemovedNoteIds={heldRemovedNoteIds}
 						onNoteTrashedRemotely={handleNoteTrashedRemotely}
 						onWithheldNoteResolved={handleWithheldNoteResolved}

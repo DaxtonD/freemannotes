@@ -285,6 +285,12 @@ export type NoteGridProps = {
 	 */
 	withheldNoteIds?: ReadonlySet<string>;
 	/**
+	 * Notes a batch action (select mode's trash / archive / restore / delete) is taking out of this
+	 * view. They leave together the moment the button is pressed, so the grid closes up once,
+	 * while the actual writes run in the background.
+	 */
+	leavingNoteIds?: ReadonlySet<string>;
+	/**
 	 * Notes somebody else EDITED since the user last looked, keyed by note id. Unlike
 	 * `withheldNoteIds` these cards keep rendering, live and fully interactive - the change is
 	 * already applied. They just wear a scrim and a row of chips saying who did it, so a card that
@@ -2641,6 +2647,11 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 			// does not churn for the common case.
 			if (filtered.length !== registryOrderedIds.length) result = filtered;
 		}
+		const leaving = props.leavingNoteIds;
+		if (leaving && leaving.size > 0) {
+			const filtered = result.filter((id) => !leaving.has(id));
+			if (filtered.length !== result.length) result = filtered;
+		}
 		/**
 		 * A note that was DELETED or whose share was REVOKED is gone from the registry entirely, so
 		 * it has to be put back or there is nothing to draw a tombstone from - and everything below
@@ -2654,7 +2665,7 @@ const RECENT_CONNECTION_SEED_COUNT = 5;
 		}
 		lastOrderedIdsRef.current = result;
 		return result;
-	}, [registryOrderedIds, props.withheldNoteIds, props.heldRemovedNoteIds, props.selectedNoteId]);
+	}, [registryOrderedIds, props.withheldNoteIds, props.leavingNoteIds, props.heldRemovedNoteIds, props.selectedNoteId]);
 
 	const sharedPlacementByAlias = React.useMemo(
 		() => new Map((props.sharedNotes ?? []).map((placement) => [placement.aliasId, placement] as const)),

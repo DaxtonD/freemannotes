@@ -18,6 +18,7 @@ import { EMPTY_MOVE_NOTE_METADATA_MAPPING, type MoveNoteMetadataIdPair, type Mov
 import { clearWorkspaceOfflineEdit, markWorkspaceOfflineEdit } from './workspaceOfflineEditMarkers';
 import { compareConnectionRank, computeConnectionPool } from './roomConnectionPool';
 import { FirstLoadQueue, type FirstLoadAnswer, type FirstLoadDeps } from './firstLoadQueue';
+import { forgetStubAction, readStubAction, rememberStubAction, watchStubNote, type StubNoteAction } from './stubNoteWrites';
 import {
 	clearRoomOfflineEdit,
 	hasRoomOfflineEdit,
@@ -999,6 +1000,8 @@ export class DocumentManager {
 		const raw = this.normalizeNoteId(noteId);
 		const doc = await this.getDocReady(raw);
 		const roomName = this.roomNameFor(raw);
+		// A trash/archive asked for while this note was still empty here, from an earlier session.
+		if (readStubAction(roomName)) this.watchStubIntent(roomName, doc);
 		if (options?.connect !== false) this.noteRoomInterest(roomName);
 		// Track note rooms with no IDB content (empty Y.Doc stubs on fresh install).
 		// These rooms need their first WS sync before they have real content; NoteGrid
@@ -1210,12 +1213,7 @@ export class DocumentManager {
 	 * once the retention period expires, or immediately via permanentlyDeleteNote().
 	 */
 	public async trashNote(noteId: string): Promise<void> {
-		const key = this.normalizeNoteId(noteId);
-		const doc = await this.getDocWithSync(key);
-		// The actor goes in the same transaction as the flag, so a collaborator's device can name
-		// whoever did this from the update that told it the note was trashed - rather than waiting
-		// ~10s for a separate event and guessing which note it referred to.
-		setNoteTrashed(doc, true, undefined, this.actingUserId);
+		await this.writeNoteState(noteId, 'trash');
 	}
 
 	/**
@@ -1225,15 +1223,53 @@ export class DocumentManager {
 	 * The note reappears in the main grid for all connected clients.
 	 */
 	public async restoreNote(noteId: string): Promise<void> {
-		const key = this.normalizeNoteId(noteId);
-		const doc = await this.getDocWithSync(key);
-		setNoteTrashed(doc, false);
+		await this.writeNoteState(noteId, 'restore');
 	}
 
 	/** Archive a note, or bring it back. Like trashing, it stays in the order: the views decide who sees it. */
 	public async setNoteArchived(noteId: string, archived: boolean): Promise<void> {
-		const doc = await this.getDocWithSync(this.normalizeNoteId(noteId));
-		setNoteArchived(doc, archived);
+		await this.writeNoteState(noteId, archived ? 'archive' : 'unarchive');
+	}
+
+	private applyNoteState(doc: Y.Doc, action: StubNoteAction): void {
+		// The actor goes in the same transaction as the flag, so a collaborator's device can name
+		// whoever did this from the update that told it the note was trashed - rather than waiting
+		// ~10s for a separate event and guessing which note it referred to.
+		if (action === 'trash') setNoteTrashed(doc, true, undefined, this.actingUserId);
+		else if (action === 'restore') setNoteTrashed(doc, false);
+		else setNoteArchived(doc, action === 'archive');
+	}
+
+	/**
+	 * Trash / restore / archive / unarchive, made to stick on a note this device has no copy of yet.
+	 *
+	 * Written straight away either way (the card goes the instant it's pressed, offline included).
+	 * If the doc was an empty stub, the write never saw the creator's copy and can lose to it when
+	 * that arrives - measured at exactly half the time - so the intent is remembered and re-checked
+	 * once real content lands. See stubNoteWrites.ts.
+	 */
+	private async writeNoteState(noteId: string, action: StubNoteAction): Promise<void> {
+		const key = this.normalizeNoteId(noteId);
+		const doc = await this.getDocWithSync(key);
+		const room = this.roomNameFor(key);
+		const wasStub = !this.hasPersistedNoteContent(doc);
+		this.applyNoteState(doc, action);
+		if (!wasStub) {
+			// It knew everything already, so nothing can undo it. Drop any older intent for this room.
+			forgetStubAction(room);
+			return;
+		}
+		rememberStubAction(room, action);
+		this.watchStubIntent(room, doc);
+	}
+
+	private watchStubIntent(room: string, doc: Y.Doc): void {
+		watchStubNote({
+			room,
+			doc,
+			isStub: (target) => !this.hasPersistedNoteContent(target),
+			apply: (target, action) => this.applyNoteState(target, action),
+		});
 	}
 
 	/**
@@ -1259,6 +1295,7 @@ export class DocumentManager {
 	 *   - User-initiated "empty trash" / "delete permanently" actions.
 	 */
 	public async permanentlyDeleteNote(noteId: string): Promise<void> {
+		forgetStubAction(this.roomNameFor(this.normalizeNoteId(noteId)));
 		await this.deleteNote(noteId, true);
 	}
 

@@ -34,6 +34,14 @@ export type NoteBatchDeps = {
 	showMessage: (message: string) => void;
 	t: (key: string) => string;
 	onProgress?: (progress: BatchProgress | null) => void;
+	/**
+	 * The batch is going ahead (any question was answered yes) and these notes are about to leave
+	 * the view. App hides them all in this one render, so the grid closes up ONCE instead of
+	 * reshuffling every time a slice of twelve finishes - which is what it did at first.
+	 */
+	onBegin?: (noteIds: readonly string[]) => void;
+	/** Done. `failedIds` didn't make it, so they should come back into view. */
+	onSettled?: (failedIds: readonly string[]) => void;
 };
 
 /** How many notes are worked on at once. Enough to be quick, few enough not to open a thousand docs in one tick. */
@@ -53,8 +61,8 @@ export async function runInBatches<T>(
 			if (result.status === 'rejected') failed.push(slice[index]);
 		});
 		onProgress?.({ done: Math.min(items.length, start + size), total: items.length });
-		// Let the grid paint between slices, so the cards visibly go instead of all freezing
-		// and vanishing at the end. A yield, not a delay: nothing here is waiting on time.
+		// The cards are already gone (onBegin hid them all at once); this just lets the progress
+		// count paint and keeps the page responsive. A yield, not a delay: nothing waits on time.
 		if (start + size < items.length) await new Promise((resolve) => setTimeout(resolve, 0));
 	}
 	onProgress?.(null);
@@ -99,8 +107,10 @@ export async function trashNotes(noteIds: readonly string[], deps: NoteBatchDeps
 		}
 	}
 	const toTrash = owned.filter((noteId) => !revokeFailed.has(noteId));
+	deps.onBegin?.([...toTrash, ...left.map((entry) => entry.noteId)]);
 	const { failed } = await runInBatches(toTrash, deps.trashOne, deps.onProgress);
 	for (const entry of left) deps.leaveSharedOne(entry.noteId, entry.roomId);
+	deps.onSettled?.(failed);
 
 	const moved = toTrash.length - failed.length + left.length;
 	if (revokeFailed.size > 0 || failed.length > 0) {
@@ -115,7 +125,9 @@ export async function setNotesArchived(noteIds: readonly string[], archived: boo
 	// A note shared with you isn't yours to archive (see noteArchive.ts); those are skipped, not failed.
 	const ids = [...new Set(noteIds)].filter(canArchiveNote);
 	if (ids.length === 0) return 0;
+	deps.onBegin?.(ids);
 	const { failed } = await runInBatches(ids, (noteId) => deps.setArchivedOne(noteId, archived), deps.onProgress);
+	deps.onSettled?.(failed);
 	const count = ids.length - failed.length;
 	deps.showMessage(fill(deps.t(archived ? 'selection.archived' : 'selection.unarchived'), { count }));
 	return count;
@@ -124,7 +136,9 @@ export async function setNotesArchived(noteIds: readonly string[], archived: boo
 export async function restoreNotes(noteIds: readonly string[], deps: NoteBatchDeps): Promise<number> {
 	const ids = [...new Set(noteIds)];
 	if (ids.length === 0) return 0;
+	deps.onBegin?.(ids);
 	const { failed } = await runInBatches(ids, deps.restoreOne, deps.onProgress);
+	deps.onSettled?.(failed);
 	const count = ids.length - failed.length;
 	deps.showMessage(fill(deps.t('selection.restored'), { count }));
 	return count;
@@ -134,7 +148,9 @@ export async function deleteNotesForever(noteIds: readonly string[], deps: NoteB
 	const ids = [...new Set(noteIds)];
 	if (ids.length === 0) return 0;
 	if (!deps.confirm(fill(deps.t('selection.deleteForeverConfirm'), { count: ids.length }))) return 0;
+	deps.onBegin?.(ids);
 	const { failed } = await runInBatches(ids, deps.deleteForeverOne, deps.onProgress);
+	deps.onSettled?.(failed);
 	const count = ids.length - failed.length;
 	deps.showMessage(fill(deps.t('selection.deletedForever'), { count }));
 	return count;

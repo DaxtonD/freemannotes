@@ -76,7 +76,8 @@ type Mark = { name: string; at: number; detail?: string };
 
 const MAX_ROOMS = 5000;
 const MAX_MARKS = 500;
-const MAX_PENDING_TRACE = 200;
+// A batch trash writes two lines per note, so 200 filled up before anything interesting happened.
+const MAX_PENDING_TRACE = 3000;
 
 /**
  * Every decision the pending-change system makes, in order.
