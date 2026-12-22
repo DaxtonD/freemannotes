@@ -98,6 +98,7 @@ import { useNoteEditorMorph } from '../Motion/noteEditorMorph';
 import { writeNoteBannerWarmCacheFile } from '../../core/noteBannerWarmCache';
 import { closeReferenceSuggestion } from '../../core/extensions/ReferenceExtension';
 import { syncNoteShareCollaborators } from '../../core/noteShareApi';
+import { removeCompletedDuplicates } from '../../core/checklistDuplicates';
 
 export type NoteEditorProps = {
 	noteId: string;
@@ -367,6 +368,10 @@ function getChecklistAutocompleteSuggestion(
 // the same text is visible and fixable by hand; a row moving on its own is neither.
 //
 // tests/checklist-convergence.test.js covers the behaviour this replaced.
+//
+// 2026-12-21: typing an item that's already in the COMPLETED list now clears those completed copies
+// (src/core/checklistDuplicates.ts). The opposite direction to this: the row you typed stays put and
+// the history shrinks, so nothing in the active list ever moves.
 
 function materializeChecklistItems(yarray: Y.Array<Y.Map<any>>): readonly ChecklistItem[] {
 	return yarray
@@ -2667,6 +2672,34 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 	React.useEffect(() => {
 		setHasTypedInActiveChecklistRow(false);
 	}, [activeChecklistRowId]);
+
+	// Typed "Milk" and moved on? Then the ticked-off "Milk"s in the history go (see
+	// checklistDuplicates.ts, and why it isn't the auto-merge that was removed). "Moved on" covers
+	// Enter (the new row below becomes active), tapping another row, Done and closing the note,
+	// and deliberately not accepting a suggestion: "Milk" accepted and then typed on into "Milk
+	// chocolate" shouldn't have cleared anything. Only rows somebody typed in count, so just
+	// tapping through a list changes nothing.
+	const typedChecklistRowIdsRef = React.useRef(new Set<string>());
+	const settleTypedChecklistRow = React.useCallback((array: Y.Array<Y.Map<any>>, rowId: string): void => {
+		const typed = typedChecklistRowIdsRef.current;
+		if (!typed.has(rowId)) return;
+		typed.delete(rowId);
+		if (!readOnly) removeCompletedDuplicates(array, rowId);
+	}, [readOnly]);
+	const previousActiveChecklistRowIdRef = React.useRef<string | null>(null);
+	React.useEffect(() => {
+		const previous = previousActiveChecklistRowIdRef.current;
+		previousActiveChecklistRowIdRef.current = activeChecklistRowId;
+		if (previous && previous !== activeChecklistRowId) settleTypedChecklistRow(checklistArray, previous);
+	}, [activeChecklistRowId, checklistArray, settleTypedChecklistRow]);
+	// Closing the note, or switching to another one (this editor is reused), is moving on too.
+	React.useEffect(() => {
+		const typed = typedChecklistRowIdsRef.current;
+		return () => {
+			for (const rowId of [...typed]) settleTypedChecklistRow(checklistArray, rowId);
+			typed.clear();
+		};
+	}, [checklistArray, settleTypedChecklistRow]);
 	const activeChecklistAutocompleteSuggestion = useMemo(
 		() => type === 'checklist' && hasTypedInActiveChecklistRow
 			? getChecklistAutocompleteSuggestion(normalizedItems, activeChecklistRowId, activeChecklistAutocompleteText)
@@ -3380,6 +3413,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		[addChecklistItem, checklistArray, items]
 	);
 	const handleChecklistRowTextChange = React.useCallback((rowId: string, text: string): void => {
+		typedChecklistRowIdsRef.current.add(rowId);
 		if (rowId !== activeChecklistRowId) return;
 		setActiveChecklistAutocompleteText(text);
 		setHasTypedInActiveChecklistRow(true);
