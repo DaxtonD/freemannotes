@@ -72,7 +72,7 @@ import { NoteLabelsModal } from './components/Workspaces/NoteLabelsModal';
 import { QuickReminderModal } from './components/Workspaces/QuickReminderModal';
 import { useLaunchShortcut } from './core/useLaunchShortcut';
 import type { ShareDraft } from './core/sharedInbox';
-import { ShareDestinationScreen } from './components/Share/ShareDestinationScreen';
+import { ShareArrivingCover, ShareDestinationScreen } from './components/Share/ShareDestinationScreen';
 import { useShareIntoNote } from './components/Share/useShareIntoNote';
 import { queueShareDraftFiles } from './core/shareDraftFiles';
 import { ReminderModal } from './components/Workspaces/ReminderModal';
@@ -161,7 +161,7 @@ import {
 	flushPendingNoteDocumentDeletes,
 } from './core/noteDocumentDeleteQueue';
 import { clearNoteDigestCursors, seedWorkspaceDigest } from './core/noteDigestSeed';
-import { recordPendingChangeTrace } from './core/syncTimingDiagnostics';
+import { recordPendingChangeTrace, recordSyncDiagEvent } from './core/syncTimingDiagnostics';
 import {
 	applyNoteEdited,
 	applyNoteListDiff,
@@ -8948,6 +8948,7 @@ export function App(): React.JSX.Element {
 	// that already exists in any workspace. Everything but these few App-only actions lives in
 	// useShareIntoNote; the screen is rendered with the other overlays below.
 	const shareIntoNote = useShareIntoNote({
+		authed: authStatus === 'authed',
 		ready: authStatus === 'authed' && activeWorkspaceRole !== null,
 		manager,
 		authUserId,
@@ -10711,11 +10712,16 @@ export function App(): React.JSX.Element {
 		(async () => {
 			// Offline-first open: return as soon as IndexedDB-hydrated doc is ready.
 			// WebSocket sync wiring is established by DocumentManager in parallel.
+			// The two diagnostics lines bracket the wait: a start with no finish in the
+			// ?syncDiag=1 report is a "Loading editor…" that never ended.
+			recordSyncDiagEvent(`editor: loading ${selectedNoteRoomId || selectedNoteId}`);
 			const doc = await manager.getDocWithSync(selectedNoteId);
+			recordSyncDiagEvent(`editor: loaded ${selectedNoteRoomId || selectedNoteId}${cancelled ? ' (no longer wanted)' : ''}`);
 			if (cancelled) return;
 			setOpenDoc(doc);
 			setOpenDocId(selectedNoteId);
 		})().catch((err) => {
+			recordSyncDiagEvent(`editor: FAILED to load ${selectedNoteRoomId || selectedNoteId}: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`);
 			console.error('[CRDT] Failed to open note:', err);
 		});
 
@@ -12966,6 +12972,8 @@ export function App(): React.JSX.Element {
 					onNewNote={shareIntoNote.newNote}
 					onPick={shareIntoNote.pick}
 				/>
+			) : shareIntoNote.covering ? (
+				<ShareArrivingCover onClose={shareIntoNote.cancel} />
 			) : null}
 
 			{/* Rendered here, at the top level, rather than from the menu that triggers it - so it

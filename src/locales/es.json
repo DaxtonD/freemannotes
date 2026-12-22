@@ -2111,7 +2111,8 @@
     "oneLink": "Enlace",
     "links": "{count} enlaces",
     "andMore": "{name} y {count} más",
-    "nothing": "Algo compartido"
+    "nothing": "Algo compartido",
+    "arriving": "Recibiendo lo que compartiste…"
   },
   "selection": {
     "select": "Seleccionar",

@@ -170,7 +170,17 @@ async function takeShare(id: string): Promise<SharedItem | null> {
 	}
 }
 
-export type ShareArrival ={ kind: 'draft'; draft: ShareDraft } | { kind: 'failed' };
+/**
+ * `gone`: the address named a share that isn't in the inbox any more (this launch was a reload,
+ * or another tab took it). Said out loud so the "Save to" cover, which goes up the moment a share
+ * address opens the app, isn't left waiting for something that will never come.
+ */
+export type ShareArrival = { kind: 'draft'; draft: ShareDraft } | { kind: 'failed' } | { kind: 'gone' };
+
+/** Whether this page was opened by a share (its address carries one). Read before it's stripped. */
+export function pageOpenedByShare(): boolean {
+	return typeof window !== 'undefined' && readShareId(window.location.search) !== null;
+}
 
 /**
  * Runs `run` once with what was shared, as soon as `ready` (signed in, with the active workspace and
@@ -201,7 +211,10 @@ export function useShareTarget(ready: boolean, run: (arrival: ShareArrival) => v
 		if (id === SHARE_INLINE) {
 			const inline = inlineRef.current;
 			inlineRef.current = null;
-			if (!inline) return;
+			if (!inline) {
+				runRef.current({ kind: 'gone' });
+				return;
+			}
 			const draft = shareToDraft({ title: inline.title, text: inline.text, url: inline.url, files: [] }, { maxImageBytes: MAX_IMAGE_BYTES, maxDocumentBytes: getDocumentUploadMaxBytes() });
 			runRef.current({ kind: 'draft', draft: { ...draft, filesSkipped: inline.filesSkipped } });
 			return;
@@ -209,7 +222,10 @@ export function useShareTarget(ready: boolean, run: (arrival: ShareArrival) => v
 		void takeShare(id)
 			.then((item) => {
 				// Gone already: this launch was a reload, or another tab took it.
-				if (!item) return;
+				if (!item) {
+					runRef.current({ kind: 'gone' });
+					return;
+				}
 				runRef.current({ kind: 'draft', draft: shareToDraft(item, { maxImageBytes: MAX_IMAGE_BYTES, maxDocumentBytes: getDocumentUploadMaxBytes() }) });
 			})
 			.catch((error) => {

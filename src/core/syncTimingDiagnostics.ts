@@ -279,6 +279,44 @@ export function recordSyncDiagLifecycle(label: string): void {
 }
 
 /**
+ * Share-to steps, editor opens and storage failures, in their own list. A boot fills LIFECYCLE's
+ * sixty slots before anybody has shared anything, so these would never make it in there.
+ *
+ * Added 2026-12-22 for one report: a share into "Grocery List" stuck on "Adding…", then the note
+ * stuck on "Loading editor…" every launch until site data was cleared, other notes fine. Making
+ * IndexedDB fail for that one room reproduces both exactly, because y-indexeddb reports a
+ * database it can't open or read by rejecting a promise nobody catches: no 'synced', no 'error',
+ * and everything waiting on the room waits for ever. This list is how we find out on the phone
+ * whether that is what happened, and with which error, before changing how rooms load.
+ */
+const MAX_APP_EVENTS = 100;
+const appEvents: LifecycleEvent[] = [];
+
+export function recordSyncDiagEvent(label: string): void {
+	if (!SYNC_DIAG_ENABLED) return;
+	if (appEvents.length >= MAX_APP_EVENTS) return;
+	appEvents.push({ at: Math.round(now()), label });
+}
+
+/** Rooms asked for whose IndexedDB copy has not finished loading, oldest first. */
+function roomsWaitingOnStorage(): RoomRecord[] {
+	return Array.from(rooms.values())
+		.filter((record) => record.requestedAt !== null && record.idbReadyAt === null)
+		.sort((left, right) => (left.requestedAt ?? 0) - (right.requestedAt ?? 0));
+}
+
+if (SYNC_DIAG_ENABLED && typeof window !== 'undefined') {
+	// The failures that leave nothing else behind. Recorded with the rooms still waiting on their
+	// storage at that moment, since the error itself doesn't say which room it was.
+	window.addEventListener('unhandledrejection', (event) => {
+		const reason = (event as PromiseRejectionEvent).reason;
+		const text = reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+		const waiting = roomsWaitingOnStorage().slice(0, 4).map((record) => record.room).join(', ');
+		recordSyncDiagEvent(`UNCAUGHT ${text.slice(0, 220)}${waiting ? `  | storage still loading: ${waiting}` : ''}`);
+	});
+}
+
+/**
  * Live socket counts, read at capture time.
  *
  * The whole point of connect-what-you-are-looking-at is a number: how many sockets are open
@@ -584,6 +622,27 @@ export function formatSyncDiagReport(): string {
 			lines.push(`    requestedAt=${fmt(record.requestedAt)}ms idbReadyAt=${fmt(record.idbReadyAt)}ms wsCreatedAt=${fmt(record.wsCreatedAt)}ms connectingAt=${fmt(record.connectingAt)}ms`);
 			const live = providerStateReader ? providerStateReader(record.room) : null;
 			lines.push(`    live: ${live ?? '(no reader registered)'}`);
+		}
+		lines.push('');
+	}
+
+	const waitingOnStorage = roomsWaitingOnStorage();
+	if (waitingOnStorage.length > 0) {
+		lines.push('--- STORAGE NEVER FINISHED LOADING (IndexedDB copy asked for, never ready) ---');
+		lines.push('  A room here that was not destroyed is one everything waiting on it will wait on for ever.');
+		for (const record of waitingOnStorage.slice(0, 15)) {
+			lines.push(`  requested ${fmt(record.requestedAt)}ms destroys=${record.destroys}${record.destroyReasons.length > 0 ? ` (${record.destroyReasons.join(', ')})` : ''}  ${record.room}`);
+		}
+		lines.push('');
+	}
+
+	if (appEvents.length > 0) {
+		lines.push('--- SHARE, EDITOR AND STORAGE EVENTS ---');
+		for (const event of appEvents) {
+			lines.push(`  ${String(event.at).padStart(7)}ms  ${event.label}`);
+		}
+		if (appEvents.length >= MAX_APP_EVENTS) {
+			lines.push(`  (capped at ${MAX_APP_EVENTS} — there were more)`);
 		}
 		lines.push('');
 	}

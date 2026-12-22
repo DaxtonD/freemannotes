@@ -100,6 +100,7 @@ import { closeReferenceSuggestion } from '../../core/extensions/ReferenceExtensi
 import { syncNoteShareCollaborators } from '../../core/noteShareApi';
 import { removeCompletedDuplicates } from '../../core/checklistDuplicates';
 import { takeNoteScrollToEnd } from '../../core/noteScrollRequest';
+import { recordSyncDiagEvent } from '../../core/syncTimingDiagnostics';
 
 export type NoteEditorProps = {
 	noteId: string;
@@ -2248,6 +2249,22 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 			stopActiveScrollAnimation();
 		};
 	}, [noteAutoScrollEnabled, props.docId, scrollNoteBodyToBottom, stopActiveScrollAnimation, type]);
+
+	// ?syncDiag=1 only (it does nothing otherwise): what the editor looked like once it was up. For a
+	// report of a note opened from a share with no attachments handle above the toolbar, where the
+	// handle's only conditions are a touch screen and the keyboard being down.
+	React.useEffect(() => {
+		const frame = window.requestAnimationFrame(() => {
+			const sheet = mediaSheetRef.current;
+			const rect = sheet?.getBoundingClientRect();
+			recordSyncDiagEvent(
+				`editor: shown ${props.docId} type=${type} touch=${isCoarsePointer} keyboardOpen=${mobileKeyboardOpen} attachmentsSheet=${sheet ? `top=${Math.round(rect?.top ?? 0)} h=${Math.round(rect?.height ?? 0)} of ${window.innerHeight}` : 'absent'}`
+			);
+		});
+		return () => window.cancelAnimationFrame(frame);
+		// Once per note, plus whenever the two flags that decide the handle change.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [props.docId, isCoarsePointer, mobileKeyboardOpen]);
 
 	// Something was just added to the end of this note from outside the editor (a share into it,
 	// useShareIntoNote) and asked for the note to open at the bottom, once, whatever the auto-scroll

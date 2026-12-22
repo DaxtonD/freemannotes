@@ -1840,6 +1840,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		links: "{count} links",
 		andMore: "{name} and {count} more",
 		nothing: "Something shared",
+		arriving: "Getting what you shared…",
 	},
 	selection: {
 		select: "Select",

@@ -118,6 +118,45 @@ function useFirstImageUrl(draft: ShareDraft): string | null {
 	return url;
 }
 
+/**
+ * What goes up the moment a share opens the app, before the share has been read: the screen's own
+ * top bar, and the summary card in the place the real one will take, saying it's on its way. The
+ * real screen then replaces it with nothing moving: the summary fills the card, and the rest
+ * appears in the empty space below. Without it the grid showed first and the screen landed on top
+ * of it a moment later, long enough to wonder whether something had broken (his report,
+ * 2026-12-22).
+ */
+export function ShareArrivingCover(props: { onClose: () => void }): React.JSX.Element {
+	const { t } = useI18n();
+	const { onClose } = props;
+	useBodyScrollLock(true);
+	React.useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent): void => {
+			if (event.key === 'Escape') onClose();
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [onClose]);
+	return (
+		<div className={styles.screen} role="dialog" aria-modal="true" aria-labelledby="share-destination-title" aria-busy="true">
+			<header className={styles.topbar}>
+				<button type="button" className={styles.close} onClick={onClose} aria-label={t('shareTo.close')}>
+					<FontAwesomeIcon icon={faXmark} />
+				</button>
+				<h2 id="share-destination-title" className={styles.title}>{t('shareTo.title')}</h2>
+			</header>
+			<div className={styles.body}>
+				<div className={styles.summary}>
+					<span className={styles.thumb} aria-hidden="true" />
+					<span className={styles.summaryText}>
+						<span className={styles.summaryWhat}>{t('shareTo.arriving')}</span>
+					</span>
+				</div>
+			</div>
+		</div>
+	);
+}
+
 export function ShareDestinationScreen(props: Props): React.JSX.Element {
 	const { t } = useI18n();
 	const { draft, status, onClose, onPick } = props;
