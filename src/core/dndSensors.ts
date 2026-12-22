@@ -27,6 +27,8 @@ type PendingState = {
 	pointerId: number;
 	pointerType: string;
 	captureTarget: Element | null;
+	/** False for a handle carrying NO_SIDEWAYS_SNAP_ATTR: any direction past the threshold lifts. */
+	snapSideways: boolean;
 };
 type DraggingState = {
 	type: 'dragging';
@@ -54,6 +56,14 @@ const axisThresholdPx = 6;
 // before we treat the gesture as indent/unindent. This prevents accidental
 // un-indents when the intent was a vertical reorder.
 const touchHorizontalBias = 1.8;
+
+/**
+ * Put this attribute on a drag handle whose list has nothing to indent: a sideways start then lifts
+ * the row like any other move, instead of firing the checklist's indent snap and dropping the drag.
+ * The attachment lists in the media sheet use it (ReorderableAttachmentList), so they get the same
+ * forgiving pointer sensor as checklists without inheriting checklist-only behaviour.
+ */
+export const NO_SIDEWAYS_SNAP_ATTR = 'data-drag-no-side-snap';
 
 function shouldDebugLog(): boolean {
 	return typeof window !== 'undefined' && Boolean((window as any).DEBUG);
@@ -412,7 +422,8 @@ function useImmediatePointerSensor(api: SensorAPI): void {
 			point: Position,
 			pointerId: number,
 			pointerType: string,
-			captureTarget: Element | null
+			captureTarget: Element | null,
+			snapSideways: boolean
 		): void => {
 			const pending: PendingState = {
 				type: 'pending',
@@ -422,6 +433,7 @@ function useImmediatePointerSensor(api: SensorAPI): void {
 				pointerId,
 				pointerType,
 				captureTarget,
+				snapSideways,
 			};
 			setState(pending);
 			if (shouldDebugLog()) {
@@ -468,7 +480,7 @@ function useImmediatePointerSensor(api: SensorAPI): void {
 					if (dx < axisThresholdPx && dy < axisThresholdPx) return;
 
 					const horizontalBias = phase.pointerType === 'touch' ? touchHorizontalBias : 1;
-					if (dx > dy * horizontalBias) {
+					if (phase.snapSideways && dx > dy * horizontalBias) {
 						const direction: 'left' | 'right' =
 							pointNow.x >= phase.startPoint.x ? 'right' : 'left';
 						phase.actions.abort();
@@ -616,6 +628,11 @@ function useImmediatePointerSensor(api: SensorAPI): void {
 				if (shouldDebugLog()) console.log('[DND sensor] no draggableId found');
 				return;
 			}
+			// Another list's handle. Every DragDropContext using these sensors listens on the whole
+			// document, so with a checklist note open and its attachment sheet up, both see every
+			// press. tryGetLock would refuse a stranger anyway, but warns in dev on each one; this
+			// asks quietly.
+			if (!currentApi.findOptionsForDraggable(draggableId)) return;
 			if (shouldDebugLog()) console.log('[DND sensor] closest draggable', draggableId);
 
 			let actions = currentApi.tryGetLock(draggableId, cancel, { sourceEvent: event });
@@ -646,7 +663,8 @@ function useImmediatePointerSensor(api: SensorAPI): void {
 				{ x: event.clientX, y: event.clientY },
 				event.pointerId,
 				event.pointerType,
-				captureTarget
+				captureTarget,
+				!domDragHandle.hasAttribute(NO_SIDEWAYS_SNAP_ATTR)
 			);
 		},
 		[cancel, startPending]
@@ -687,3 +705,13 @@ function usePreventNativeTouchOnHandle(_api: SensorAPI): void {
 }
 
 export const immediateChecklistSensors: Sensor[] = [usePreventNativeTouchOnHandle, useImmediatePointerSensor, useKeyboardSensor];
+
+/**
+ * The same sensors, for any other vertical list dragged by a handle. The library's own touch sensor
+ * drops a pending drag on the first touchmove of any size during its 120 ms long-press wait, which
+ * a fingertip nearly always makes and an S Pen always does (a pen on glass streams tiny moves), so
+ * most presses never picked anything up. These use pointer events (finger, pen and mouse alike),
+ * ignore jitter under the threshold instead of cancelling, and lift as soon as the press moves past
+ * it. Give the handle NO_SIDEWAYS_SNAP_ATTR unless the list really does indent.
+ */
+export const immediateListSensors: Sensor[] = immediateChecklistSensors;

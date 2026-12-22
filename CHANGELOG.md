@@ -2,6 +2,16 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Fixed
+
+- **Dragging attachments into order works with a finger, and with an S Pen at all.** In the attachments sheet, picking up a photo, link, drawing or document by its grip mostly just... didn't. The list was using the drag library's own touch handling, which waits a beat to see if you mean it and gives up the instant your finger moves during that beat. Which is exactly what a finger does when you press and drag in one motion, i.e. every time. A stylus is even twitchier on glass, so the S Pen never got anything off the ground. The list now uses the same drag handling as checklists (which never had this problem): little wobbles are ignored, and the row lifts as soon as you actually move. The grip is a bit wider on phones too, so you don't need sniper aim to find it.
+
+### Added
+
+- **A little buzz while you drag attachments.** A tick when the row lifts, and a lighter one each time the others shuffle to make room, so you can feel where it'll land without squinting at it.
+
 ## 1.47.1 - 2026-12-22
 
 ### Fixed

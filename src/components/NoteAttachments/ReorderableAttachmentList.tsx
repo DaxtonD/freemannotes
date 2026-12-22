@@ -5,12 +5,30 @@ import {
 	DragDropContext,
 	Draggable,
 	Droppable,
+	type DragStart,
+	type DragUpdate,
 	type DraggableProvided,
 	type DraggableStateSnapshot,
 	type DroppableProvidedProps,
 	type DropResult,
 } from '@hello-pangea/dnd';
+import { immediateListSensors, NO_SIDEWAYS_SNAP_ATTR } from '../../core/dndSensors';
 import styles from './AttachmentOrder.module.css';
+
+/** A short buzz where the phone supports it. Desktop browsers mostly have no motor and ignore it. */
+function buzz(ms: number): void {
+	if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+	try {
+		navigator.vibrate(ms);
+	} catch {
+		// Some browsers refuse without a recent tap; a missed buzz is not worth an error.
+	}
+}
+
+// Picked up: the same strength as a note card's long press. Each time the rows part to make room:
+// a lighter tick, so a run of shifts reads as a ratchet rather than one long rumble.
+const PICK_UP_BUZZ_MS = 12;
+const SHIFT_BUZZ_MS = 8;
 
 /**
  * What a panel spreads onto one row so it can be dragged. With dragging off it's all empty, so a
@@ -45,7 +63,12 @@ type Props = {
 /**
  * A vertical attachment list that can be put in order by dragging each row's grip.
  *
- * Same library as checklist items, which already drags reliably on phones inside the editor.
+ * Same library as checklist items, AND the same sensors (dndSensors.ts). Until 1.47.2 this used the
+ * library's default touch sensor, which drops a pending drag on the first touchmove during its
+ * 120 ms long-press wait: a fingertip almost always shifts a pixel in that time, and an S Pen on
+ * glass streams tiny moves, so the pen never picked anything up and fingers mostly didn't. The
+ * checklist's pointer sensor ignores jitter and lifts on real movement, for finger, pen and mouse.
+ * The grip carries NO_SIDEWAYS_SNAP_ATTR so a sideways start drags instead of indenting.
  * The grip is a <span>, not a <button>, so the sheet's delegated touchend (which clicks the
  * nearest button) never fires it after a drag.
  *
@@ -105,7 +128,26 @@ export function ReorderableAttachmentList(props: Props): React.JSX.Element {
 		// what it's nested in mid-drag, and getComputedStyle up the tree on every move would be waste.
 		containingBlockRef.current = findFixedContainingBlock(containerRef.current);
 	}, []);
+	// Where the dragged row would land right now, so a buzz marks each change and nothing else.
+	// Null while a keyboard drag runs: arrow keys move one step a press, and buzzing each is noise.
+	const lastDestinationRef = React.useRef<number | null>(null);
+	const handleDragStart = React.useCallback((start: DragStart) => {
+		if (start.mode === 'SNAP') {
+			lastDestinationRef.current = null;
+			return;
+		}
+		lastDestinationRef.current = start.source.index;
+		buzz(PICK_UP_BUZZ_MS);
+	}, []);
+	const handleDragUpdate = React.useCallback((update: DragUpdate) => {
+		if (lastDestinationRef.current === null) return;
+		const next = update.destination?.index;
+		if (next === undefined || next === lastDestinationRef.current) return;
+		lastDestinationRef.current = next;
+		buzz(SHIFT_BUZZ_MS);
+	}, []);
 	const handleDragEnd = React.useCallback((result: DropResult) => {
+		lastDestinationRef.current = null;
 		if (!result.destination) return;
 		if (result.destination.index === result.source.index) return;
 		onMove(result.source.index, result.destination.index);
@@ -130,6 +172,7 @@ export function ReorderableAttachmentList(props: Props): React.JSX.Element {
 		handle: (
 			<span
 				{...provided.dragHandleProps}
+				{...{ [NO_SIDEWAYS_SNAP_ATTR]: '' }}
 				className={styles.reorderHandle}
 				aria-label={props.handleLabel}
 				title={props.handleLabel}
@@ -140,7 +183,14 @@ export function ReorderableAttachmentList(props: Props): React.JSX.Element {
 	});
 
 	return (
-		<DragDropContext onBeforeCapture={handleBeforeCapture} onDragEnd={handleDragEnd}>
+		<DragDropContext
+			enableDefaultSensors={false}
+			sensors={immediateListSensors}
+			onBeforeCapture={handleBeforeCapture}
+			onDragStart={handleDragStart}
+			onDragUpdate={handleDragUpdate}
+			onDragEnd={handleDragEnd}
+		>
 			<Droppable droppableId={props.droppableId}>
 				{(droppable) => props.renderContainer(
 					{

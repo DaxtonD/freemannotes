@@ -97,3 +97,17 @@
 .reorderHandle:active {
 	cursor: grabbing;
 }
+
+/* A fingertip is wider than a mouse pointer: on touch screens the grip column, and the room the
+   row leaves for it, grow to 40px. Both together, so the grip never overlaps the thumbnail (a press
+   there would start a drag instead of opening the photo). */
+@media (pointer: coarse) {
+	.reorderRow.reorderRow {
+		padding-left: 40px;
+	}
+
+	.reorderHandle {
+		width: 40px;
+		font-size: 15px;
+	}
+}

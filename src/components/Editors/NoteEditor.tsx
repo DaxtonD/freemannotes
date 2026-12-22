@@ -1701,6 +1701,12 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		}
 		const touch = event.touches[0];
 		if (!touch) return;
+		// A press on an attachment's drag grip is a drag, not a swipe between tabs: one that drifted
+		// sideways on its way down the list shouldn't flip the tab when it's let go.
+		if (event.target instanceof Element && event.target.closest('[data-rfd-drag-handle-draggable-id]')) {
+			mediaSheetSwipeStartRef.current = null;
+			return;
+		}
 		mediaSheetSwipeStartRef.current = { x: touch.clientX, y: touch.clientY };
 	}, []);
 	const handleMediaSheetTouchEnd = React.useCallback((event: React.TouchEvent<HTMLElement>): void => {
