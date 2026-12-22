@@ -4,6 +4,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowLeft, faChevronLeft, faChevronRight, faImage, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { useI18n } from '../../core/i18n';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
+import { useImageZoomGestures } from './useImageZoomGestures';
 import { useResolvedNoteImageSource } from './useResolvedNoteImageSource';
 import styles from './NoteImageViewer.module.css';
 
@@ -20,15 +21,7 @@ type NoteImageViewerProps = {
 	onNext?: (() => void) | undefined;
 };
 
-const MIN_SCALE = 1;
-const MAX_SCALE = 4;
 const IMAGE_VIEWER_BODY_FLAG = 'freemannotesNoteImageViewerOpen';
-
-function distanceBetweenPoints(left: { x: number; y: number }, right: { x: number; y: number }): number {
-	const dx = right.x - left.x;
-	const dy = right.y - left.y;
-	return Math.sqrt(dx * dx + dy * dy);
-}
 
 export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element {
 	const { t } = useI18n();
@@ -38,22 +31,15 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 		offlineThumbnailBlob: props.fallbackThumbnailBlob || null,
 		mode: 'viewer',
 	});
-	const [scale, setScale] = React.useState(1);
-	const [offset, setOffset] = React.useState({ x: 0, y: 0 });
-	const [dragging, setDragging] = React.useState(false);
 	const [transitionDirection, setTransitionDirection] = React.useState<'next' | 'previous' | null>(null);
 	const [isCoarsePointer, setIsCoarsePointer] = React.useState(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
 	const openedAtRef = React.useRef(typeof performance !== 'undefined' ? performance.now() : Date.now());
 	const historyTokenRef = React.useRef(`note-image-viewer:${Math.random().toString(36).slice(2, 10)}`);
 	const pendingHistoryCleanupRef = React.useRef<number | null>(null);
-	const dragStartRef = React.useRef<{ x: number; y: number; originX: number; originY: number } | null>(null);
-	const swipeStartRef = React.useRef<{ x: number; y: number } | null>(null);
 	// Delay transition-direction application until the image source actually changes
 	// so swipe navigation never briefly replays the previous image frame.
 	const pendingTransitionDirectionRef = React.useRef<'next' | 'previous' | null>(null);
 	const transitionResetTimerRef = React.useRef<number | null>(null);
-	const activePointersRef = React.useRef(new Map<number, { x: number; y: number }>());
-	const pinchStateRef = React.useRef<{ distance: number; scale: number } | null>(null);
 	const stageRef = React.useRef<HTMLDivElement | null>(null);
 	const imageRef = React.useRef<HTMLImageElement | null>(null);
 	const onCloseRef = React.useRef(props.onClose);
@@ -68,40 +54,6 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 		onNextRef.current = props.onNext;
 	}, [props.onClose, props.onNext, props.onPrevious]);
 
-	const clampScale = React.useCallback((next: number): number => Math.min(MAX_SCALE, Math.max(MIN_SCALE, next)), []);
-	// Clamp panning against the scaled image bounds so zoomed drags can hand off
-	// to previous/next navigation once the user has actually reached an edge.
-	const getPanBounds = React.useCallback((nextScale: number): { maxX: number; maxY: number } => {
-		const stage = stageRef.current;
-		const image = imageRef.current;
-		if (!stage || !image) return { maxX: 0, maxY: 0 };
-		const scaledWidth = image.offsetWidth * nextScale;
-		const scaledHeight = image.offsetHeight * nextScale;
-		return {
-			maxX: Math.max(0, (scaledWidth - stage.clientWidth) / 2),
-			maxY: Math.max(0, (scaledHeight - stage.clientHeight) / 2),
-		};
-	}, []);
-	const clampOffsetToBounds = React.useCallback((nextOffset: { x: number; y: number }, nextScale: number): { x: number; y: number } => {
-		const bounds = getPanBounds(nextScale);
-		return {
-			x: Math.max(-bounds.maxX, Math.min(bounds.maxX, nextOffset.x)),
-			y: Math.max(-bounds.maxY, Math.min(bounds.maxY, nextOffset.y)),
-		};
-	}, [getPanBounds]);
-
-	const updateScale = React.useCallback((next: number) => {
-		setScale((current) => {
-			const resolved = clampScale(typeof next === 'number' ? next : current);
-			if (resolved === MIN_SCALE) {
-				setOffset({ x: 0, y: 0 });
-			} else {
-				setOffset((previous) => clampOffsetToBounds(previous, resolved));
-			}
-			return resolved;
-		});
-	}, [clampOffsetToBounds, clampScale]);
-
 	React.useEffect(() => {
 		if (typeof window === 'undefined') return;
 		const media = window.matchMedia('(pointer: coarse)');
@@ -111,9 +63,8 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 		return () => media.removeEventListener?.('change', update);
 	}, []);
 
+	// (Zoom and pan reset themselves on a new picture: useImageZoomGestures, keyed on src.)
 	React.useEffect(() => {
-		setScale(1);
-		setOffset({ x: 0, y: 0 });
 		const nextDirection = pendingTransitionDirectionRef.current;
 		pendingTransitionDirectionRef.current = null;
 		if (transitionResetTimerRef.current !== null) {
@@ -199,71 +150,6 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 		onCloseRef.current();
 	}, [isCoarsePointer]);
 
-	const syncPinchState = React.useCallback((): void => {
-		const pointers = Array.from(activePointersRef.current.values());
-		if (pointers.length < 2) {
-			pinchStateRef.current = null;
-			return;
-		}
-		const nextDistance = distanceBetweenPoints(pointers[0], pointers[1]);
-		if (!pinchStateRef.current) {
-			pinchStateRef.current = { distance: nextDistance, scale };
-			return;
-		}
-		if (nextDistance <= 0) return;
-		const nextScale = pinchStateRef.current.scale * (nextDistance / pinchStateRef.current.distance);
-		updateScale(nextScale);
-	}, [scale, updateScale]);
-
-	const handlePointerDown = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-		// A press that lands on a control is a button press, not the start of a pan.
-		//
-		// Bail before anything else, because what follows calls setPointerCapture on the STAGE.
-		// Capture retargets every later pointer event to the stage, so the pointerup never
-		// reaches the button under the finger and the browser never produces a click from it.
-		// That is why Back, Close and the next/previous arrows went dead the moment the image
-		// was zoomed even slightly: below scale 1 the drag path returns before capturing, so
-		// they worked, and above it every press was swallowed by a pan that had already begun.
-		const origin = event.target as Element | null;
-		if (origin && typeof origin.closest === 'function' && origin.closest('button, a, [role="button"], input, textarea, select')) {
-			return;
-		}
-		activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-		swipeStartRef.current = { x: event.clientX, y: event.clientY };
-		if (event.pointerType === 'touch') {
-			event.currentTarget.setPointerCapture(event.pointerId);
-			syncPinchState();
-		}
-		if (activePointersRef.current.size > 1) {
-			dragStartRef.current = null;
-			setDragging(false);
-			return;
-		}
-		if (scale <= 1) return;
-		dragStartRef.current = {
-			x: event.clientX,
-			y: event.clientY,
-			originX: offset.x,
-			originY: offset.y,
-		};
-		setDragging(true);
-		event.currentTarget.setPointerCapture(event.pointerId);
-	}, [offset.x, offset.y, scale, syncPinchState]);
-
-	const handlePointerMove = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-		if (activePointersRef.current.has(event.pointerId)) {
-			activePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-		}
-		if (activePointersRef.current.size > 1) {
-			syncPinchState();
-			return;
-		}
-		if (!dragStartRef.current || scale <= 1) return;
-		const nextX = dragStartRef.current.originX + (event.clientX - dragStartRef.current.x);
-		const nextY = dragStartRef.current.originY + (event.clientY - dragStartRef.current.y);
-		setOffset(clampOffsetToBounds({ x: nextX, y: nextY }, scale));
-	}, [clampOffsetToBounds, scale, syncPinchState]);
-
 	const handlePrevious = React.useCallback(() => {
 		pendingTransitionDirectionRef.current = 'previous';
 		onPreviousRef.current?.();
@@ -272,6 +158,17 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 		pendingTransitionDirectionRef.current = 'next';
 		onNextRef.current?.();
 	}, []);
+
+	// Pinch, pan, flick, swipe between pictures, double tap, wheel: see useImageZoomGestures.
+	const { handlers: gestureHandlers, dragging } = useImageZoomGestures({
+		stageRef,
+		imageRef,
+		resetKey: props.src,
+		hasNext: Boolean(props.hasNext && props.onNext),
+		hasPrevious: Boolean(props.hasPrevious && props.onPrevious),
+		onNext: handleNext,
+		onPrevious: handlePrevious,
+	});
 
 	React.useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent): void => {
@@ -287,56 +184,6 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 		return () => window.removeEventListener('keydown', onKeyDown);
 	}, [handleNext, handlePrevious, requestClose]);
 
-	const endDrag = React.useCallback((event?: React.PointerEvent<HTMLDivElement>) => {
-		const start = swipeStartRef.current;
-		const endPoint = event ? { x: event.clientX, y: event.clientY } : null;
-		if (event) {
-			activePointersRef.current.delete(event.pointerId);
-			if (event.currentTarget.hasPointerCapture && event.currentTarget.releasePointerCapture) {
-				try {
-					event.currentTarget.releasePointerCapture(event.pointerId);
-				} catch {
-					// Ignore browsers that reject release for uncaptured pointers.
-				}
-			}
-		}
-		if (activePointersRef.current.size < 2) {
-			pinchStateRef.current = null;
-		}
-		if (event && start && endPoint && activePointersRef.current.size === 0) {
-			const dx = endPoint.x - start.x;
-			const dy = endPoint.y - start.y;
-			const horizontalSwipe = Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy) * 1.2;
-			if (horizontalSwipe && scale <= 1) {
-				if (dx < 0) handleNext();
-				if (dx > 0) handlePrevious();
-			}
-			if (horizontalSwipe && scale > 1) {
-				const nextOffset = dragStartRef.current
-					? clampOffsetToBounds({
-						x: dragStartRef.current.originX + dx,
-						y: dragStartRef.current.originY + dy,
-					}, scale)
-					: clampOffsetToBounds(offset, scale);
-				const bounds = getPanBounds(scale);
-				const edgeTolerancePx = 16;
-				// Treat a continued swipe at the horizontal boundary as carousel
-				// navigation instead of letting the image pan forever in place.
-				const atRightEdge = bounds.maxX <= edgeTolerancePx || nextOffset.x >= bounds.maxX - edgeTolerancePx;
-				const atLeftEdge = bounds.maxX <= edgeTolerancePx || nextOffset.x <= -bounds.maxX + edgeTolerancePx;
-				if (dx < 0 && atLeftEdge) handleNext();
-				if (dx > 0 && atRightEdge) handlePrevious();
-			}
-		}
-		swipeStartRef.current = null;
-		dragStartRef.current = null;
-		setDragging(false);
-	}, [clampOffsetToBounds, getPanBounds, handleNext, handlePrevious, offset, scale]);
-
-	const handleWheel = React.useCallback((event: React.WheelEvent<HTMLDivElement>) => {
-		const direction = event.deltaY < 0 ? 0.12 : -0.12;
-		updateScale(scale + direction);
-	}, [scale, updateScale]);
 	const handleBackdropClick = React.useCallback(() => {
 		const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
 		if (now - openedAtRef.current < 140) return;
@@ -349,11 +196,7 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 				<div
 					ref={stageRef}
 					className={`${styles.stage}${dragging ? ` ${styles.stageDragging}` : ''}`}
-					onPointerDown={handlePointerDown}
-					onPointerMove={handlePointerMove}
-					onPointerUp={(event) => endDrag(event)}
-					onPointerCancel={(event) => endDrag(event)}
-					onWheel={handleWheel}
+					{...gestureHandlers}
 					onTouchStart={(event) => event.stopPropagation()}
 					onTouchMove={(event) => event.stopPropagation()}
 					onTouchEnd={(event) => event.stopPropagation()}
@@ -394,9 +237,8 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 								draggable={false}
 								onLoad={resolvedImage.onImageLoad}
 								onError={resolvedImage.fallbackToOfflinePreview}
-								style={{
-									transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
-								}}
+								// No `style`: the transform is written by useImageZoomGestures, frame by frame,
+								// and React must not own it or a re-render would snap the picture back.
 							/>
 						) : (
 							<div className={styles.placeholder}>

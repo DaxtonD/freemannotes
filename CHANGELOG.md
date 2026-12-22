@@ -2,6 +2,28 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Changed
+
+- **The Images and Documents galleries finally look like they belong to the same app.** They'd grown up apart: images three across with the note's title and no name at all, documents two across with the file name and no date, different headers, a download button on one and nothing on the other. Now both use the same card, two across on a phone: the picture, the file's name, the note it's in, then one line like "PDF · 212 KB · 2 pages · Dec 9". The label and people counts are gone. They described the note, not the file, the sidebar's filters already cover them, and on most cards they said "0 · 0" with great confidence. Opening a picture still shows its note, collection and labels at the top.
+
+- **Photos stop being called "photo-1".** Our camera numbered every shot from 1, starting over each time it opened, so a grocery list could end up holding five "photo-1"s. Phones are no better: IMG_2041, PXL_20261205_183022, Screenshot_20261205-1830_Chrome. A name like that is now never shown. The picture is called by when it was added ("Dec 18, 4:12 PM") instead, in the galleries, in a note's attachments sheet and in the viewer (search results just say "Image", with the bit that matched underneath). A name you typed always shows, sorting by Name puts the nameless ones after the named, and renaming one starts with an empty box rather than "photo-1".
+
+### Added
+
+- **A "···" button on every gallery card, with Open note at the top.** You could find a photo of the furnace label in the gallery, but you couldn't get from there to the note it lived in. Now you can, and Done brings you back to the gallery right where you were. Pictures also get Share and Download, which documents already had.
+
+### Fixed
+
+- **The picture viewer finally zooms the way your fingers expect.** Pinching grew the picture out of the middle of the screen, wherever your fingers were, and moving both fingers did nothing at all. The pinch only ever looked at how far apart your fingers were, never where. Now the bit of picture between your fingers stays between your fingers while you zoom, and moving them moves the picture. Worse, once you were zoomed in, flicking around the photo kept throwing you to the next one: any long pan that reached the edge counted as "next please", and so, now and then, did lifting your last finger after a pinch. Zoomed in, a drag is now only ever a pan. It glides after a flick, stretches a little at the edges and springs back. To change picture, zoom out and swipe. And while you're not zoomed, the picture follows your finger as you swipe, so you can see it going. Double tap zooms in on the spot you tapped, and double tap again to zoom back out. Checked with real two-finger touch on a phone-sized screen, measured to the pixel.
+
+- **A card's menu on the left-hand side of a phone hung off the edge of the screen.** It was lined up with its button's right edge, and a left-column button doesn't have a menu's width of room to its left. It now slides back on screen before it's drawn.
+
+### Behind the scenes
+
+- **The galleries ask the server less.** They asked who every note with attachments was shared with, on every open, to fill in the people count. With the count gone, they only ask while the people filter is on.
+
 ## 1.47.2 - 2026-12-22
 
 ### Fixed
