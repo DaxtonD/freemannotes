@@ -2914,6 +2914,12 @@ export function App(): React.JSX.Element {
 		[commitOverlaySnapshot, applyOverlaySnapshot, getOverlaySnapshot, isMobileViewport, manager]
 	);
 
+	// "Open note" on an Images or Documents gallery card. The editor opens over the gallery (the
+	// snapshot keeps sidebarView), so Done lands back on the gallery, scrolled where it was.
+	const openNoteFromGallery = React.useCallback((noteId: string) => {
+		openNoteEditor(noteId);
+	}, [openNoteEditor]);
+
 	// Opens a note via an inline note-link chip (note reference, backlink, etc.).
 	// Distinct from openNoteEditor (root navigation) — this continues the current session
 	// by appending to the note chain rather than starting a new one.
@@ -12206,6 +12212,7 @@ export function App(): React.JSX.Element {
 						refreshCollaboratorsToken={collaborationRefreshToken}
 						sharedNotes={visibleSharedPlacements}
 						searchQuery={deferredSearchQuery}
+						onOpenNote={openNoteFromGallery}
 					/>
 				) : null}
 				{sidebarView === 'documents' && viewMode !== 'bubble' && viewMode !== 'inbox' ? (
@@ -12225,6 +12232,7 @@ export function App(): React.JSX.Element {
 						sharedNotes={visibleSharedPlacements}
 						searchQuery={deferredSearchQuery}
 						canEdit={canCreateNotesInCurrentContext}
+						onOpenNote={openNoteFromGallery}
 					/>
 				) : null}
 				{/* InboxView — activity feed for mentions and assignments */}

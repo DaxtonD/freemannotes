@@ -116,7 +116,12 @@ export function orderAttachments<T>(
 			return list.sort((left, right) => newest(right, left));
 		case 'name':
 			return list.sort((left, right) => {
-				const diff = compareNames(accessors.nameOf(left) || '', accessors.nameOf(right) || '');
+				const leftName = accessors.nameOf(left) || '';
+				const rightName = accessors.nameOf(right) || '';
+				// Nameless ones (a photo with only a camera's "photo-1", an untitled drawing) after the
+				// named ones, newest first, rather than all bunched at the top.
+				if (!leftName !== !rightName) return leftName ? -1 : 1;
+				const diff = compareNames(leftName, rightName);
 				return diff !== 0 ? diff : newest(left, right);
 			});
 		case 'custom': {

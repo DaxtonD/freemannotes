@@ -69,6 +69,17 @@ describe('attachment sorts', () => {
 		assert.deepEqual(displayed(map, 'documents'), ['d', 'c', 'b', 'a']);
 	});
 
+	it('sorts nameless items after the named ones by name, newest first', () => {
+		const map = freshMap();
+		app.setAttachmentSort(map, 'images', 'name');
+		const withNameless = [
+			...items,
+			{ id: 'x', name: '', createdAt: '2026-12-06T10:00:00.000Z' },
+			{ id: 'y', name: '', createdAt: '2026-11-01T10:00:00.000Z' },
+		];
+		assert.deepEqual(displayed(map, 'images', withNameless), ['d', 'c', 'b', 'a', 'x', 'y']);
+	});
+
 	it('ignores a sort a tab does not offer, or one written by something it does not recognise', () => {
 		const map = freshMap();
 		app.setAttachmentSort(map, 'images', 'note');

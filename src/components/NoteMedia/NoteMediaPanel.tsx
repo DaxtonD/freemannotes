@@ -1,6 +1,7 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faImage, faListUl, faPen, faPlus, faTableCellsLarge, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { formatAddedAt, isMadeUpImageName, realImageName } from '../../core/attachmentCardText';
 import { attachmentBaseName, attachmentNameExtension, normalizeAttachmentName } from '../../core/attachmentNames';
 import { renameAttachment } from '../../core/attachmentRenameQueue';
 import { useI18n } from '../../core/i18n';
@@ -144,10 +145,12 @@ function revealInOwnScroller(element: HTMLElement): void {
 	}
 }
 
-function getDisplayImageTitle(fileName: string | null | undefined, fallback: string): string {
-	const trimmed = String(fileName || '').trim();
-	if (!trimmed) return fallback;
-	return trimmed.replace(/\.[^.]+$/, '') || fallback;
+/**
+ * Its own name, or when it was added if a camera or phone named it: the camera starts from
+ * "photo-1" every time it opens, so one note could list five "photo-1"s (attachmentCardText.ts).
+ */
+function getDisplayImageTitle(fileName: string | null | undefined, createdAt: string | null | undefined, fallback: string): string {
+	return realImageName(fileName) ?? (formatAddedAt(createdAt) || fallback);
 }
 
 export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
@@ -315,7 +318,8 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 		() => orderAttachments(filterRemoteNoteImagesByPendingDeletes(remoteImages, queuedDeletions), order.sort, order.positions, {
 			keyOf: (image) => image.id,
 			createdAtOf: (image) => image.createdAt,
-			nameOf: (image) => image.fileName || '',
+			// A made-up name counts as none, so "Name" doesn't file photo-1s and IMG_2041s among real names.
+			nameOf: (image) => realImageName(image.fileName) || '',
 		}),
 		[order.positions, order.sort, queuedDeletions, remoteImages]
 	);
@@ -477,7 +481,7 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 			src: image.originalUrl,
 			fallbackThumbnailBlob: storedPreviewByRemoteId.get(image.id)?.thumbnailBlob || null,
 			thumbnailUrl: image.thumbnailUrl,
-			title: image.fileName ? image.fileName.replace(/\.[^.]+$/, '') : `${t('media.imageLabel')} ${index + 1}`,
+			title: getDisplayImageTitle(image.fileName, image.createdAt, `${t('media.imageLabel')} ${index + 1}`),
 			subtitle: image.ocrStatus === 'COMPLETE' && image.ocrText ? t('media.ocrReady') : `${image.width || '?'} × ${image.height || '?'}`,
 		})),
 		...localPreviewItems.map((item, index) => ({
@@ -489,7 +493,7 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 				: storedPreviewByQueuedId.get(item.id)?.thumbnailBlob || null,
 			thumbnailUrl: null,
 			title: item.fileName
-				? item.fileName.replace(/\.[^.]+$/, '')
+				? getDisplayImageTitle(item.fileName, item.createdAt, `${t('media.queuedImageLabel')} ${index + 1}`)
 				: item.sourceUrl
 					? item.sourceUrl.replace(/^https?:\/\//i, '')
 					: `${t('media.queuedImageLabel')} ${index + 1}`,
@@ -664,7 +668,7 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 												)}
 											</div>
 											<div className={styles.meta}>
-												<span className={styles.title}>{item.fileName ? getDisplayImageTitle(item.fileName, `${t('media.queuedImageLabel')} ${index + 1}`) : (item.sourceUrl ? item.sourceUrl.replace(/^https?:\/\//i, '') : `${t('media.queuedImageLabel')} ${index + 1}`)}</span>
+												<span className={styles.title}>{item.fileName ? getDisplayImageTitle(item.fileName, item.createdAt, `${t('media.queuedImageLabel')} ${index + 1}`) : (item.sourceUrl ? item.sourceUrl.replace(/^https?:\/\//i, '') : `${t('media.queuedImageLabel')} ${index + 1}`)}</span>
 												<span className={styles.caption}>{formatBytes(item.byteSize)}</span>
 											</div>
 										</button>
@@ -718,11 +722,12 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 										onTouchEnd={(event) => handleTileTouchEnd(index, event)}
 									>
 										<div className={styles.thumbWrap}>
-											<RemoteImageThumb image={image} preview={storedPreviewByRemoteId.get(image.id) || null} alt={getDisplayImageTitle(image.fileName, `${t('media.imageLabel')} ${index + 1}`)} />
+											<RemoteImageThumb image={image} preview={storedPreviewByRemoteId.get(image.id) || null} alt={getDisplayImageTitle(image.fileName, image.createdAt, `${t('media.imageLabel')} ${index + 1}`)} />
 										</div>
 										<div className={styles.meta}>
-											<span className={styles.title}>{getDisplayImageTitle(image.fileName, `${t('media.imageLabel')} ${index + 1}`)}</span>
-											<span className={styles.caption}>{formatRelativeDate(image.createdAt, locale)} · {image.width || '?'} × {image.height || '?'}</span>
+											<span className={styles.title}>{getDisplayImageTitle(image.fileName, image.createdAt, `${t('media.imageLabel')} ${index + 1}`)}</span>
+											{/* "4 days ago" under a title that already says "Dec 18, 4:12 PM" says it twice. */}
+											<span className={styles.caption}>{isMadeUpImageName(image.fileName) ? '' : `${formatRelativeDate(image.createdAt, locale)} · `}{image.width || '?'} × {image.height || '?'}</span>
 											{/* Images get the same "we are reading this" signal scanned documents got.
 											    PENDING is genuinely in-flight: the server queues OCR on upload and the
 											    row flips to COMPLETE when it finishes, so this clears itself. */}
@@ -741,7 +746,8 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 			{renamingImage && props.authUserId ? (
 				<RenameAttachmentDialog
 					title={t('attachments.renameImage')}
-					initialName={attachmentBaseName(renamingImage.fileName)}
+					// A made-up name ("photo-1") is no starting point for a real one: start empty.
+					initialName={isMadeUpImageName(renamingImage.fileName) ? '' : attachmentBaseName(renamingImage.fileName)}
 					extension={attachmentNameExtension(renamingImage.fileName)}
 					allowEmpty={false}
 					validate={(name) => findImageNameClash(renamingImage.id, name)}

@@ -1,7 +1,9 @@
 import React from 'react';
 import type * as Y from 'yjs';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faFileLines, faMagnifyingGlass, faPen, faTag, faUsers } from '@fortawesome/free-solid-svg-icons';
+import { faEllipsis, faFileLines, faMagnifyingGlass, faNoteSticky, faPen } from '@fortawesome/free-solid-svg-icons';
+import { formatAddedDay, formatAttachmentBytes } from '../../core/attachmentCardText';
+import { attachmentBaseName } from '../../core/attachmentNames';
 import { useDocumentManager } from '../../core/DocumentManagerContext';
 import { getChecklistTextWithCountPrefix } from '../../core/checklistCounts';
 import { useI18n } from '../../core/i18n';
@@ -32,10 +34,11 @@ import type { CollectionRecord } from '../../services/collectionService';
 import type { LabelRecord } from '../../services/labelService';
 import { getVisibleNotes, type NoteGroupingMode, type NoteSortMode, type ReminderFilterMode, type SortDirection, type VisibleNoteSnapshot } from '../../utilities/getVisibleNotes';
 import { buildNoteGroupSections } from '../../utilities/noteGrouping';
+import { GalleryCard } from '../NoteAttachments/GalleryCard';
+import styles from '../NoteAttachments/WorkspaceGallery.module.css';
 import { DocumentShareMenu } from './DocumentShareMenu';
 import { DocumentTextViewer } from './DocumentTextViewer';
 import { saveBlobToDevice } from './saveBlobToDevice';
-import styles from './WorkspaceDocumentsGallery.module.css';
 
 // Every document on the notes you can currently see, in one place — the same idea as the Images
 // gallery, and it answers the same filters, sorting and grouping as the note grid. Search here also
@@ -67,6 +70,8 @@ type WorkspaceDocumentsGalleryProps = {
 	sharedNotes?: readonly SharedNotePlacement[];
 	searchQuery?: string;
 	canEdit?: boolean;
+	/** Opens the note a document is in, over the gallery; Done comes back here. */
+	onOpenNote?: (noteId: string) => void;
 };
 
 type NoteCardCollaborator = {
@@ -90,9 +95,6 @@ type GalleryItem = {
 	docId: string;
 	document: NoteDocumentRecord;
 	noteTitle: string;
-	collectionPath: string | null;
-	labelNames: string[];
-	collaboratorCount: number;
 	/** Which part of the document matched the search, when it was its text rather than its name. */
 	textMatch: string | null;
 };
@@ -193,12 +195,6 @@ function buildTextMatch(text: string, needle: string): string | null {
 	return `${start > 0 ? '…' : ''}${snippet}${index + needle.length + 60 < text.length ? '…' : ''}`;
 }
 
-function formatBytes(bytes: number): string {
-	if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
-	if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function isPdfDocument(document: NoteDocumentRecord): boolean {
 	return (document.fileExtension || getNoteDocumentExtension(document.fileName, document.mimeType)) === 'pdf';
 }
@@ -208,62 +204,49 @@ function hasPdfView(document: NoteDocumentRecord): boolean {
 	return !document.isLocal && document.conversionStatus === 'COMPLETE' && Boolean(document.viewPdfUrl);
 }
 
-function DocumentTile(props: {
+function DocumentCard(props: {
 	item: GalleryItem;
+	now: Date;
 	websocketUrl: string | null;
 	t: (key: string) => string;
 	onOpen: () => void;
+	onOpenNote?: () => void;
 	onDownload: (document: NoteDocumentRecord) => void;
 }): React.JSX.Element {
-	const { item, t } = props;
+	const { item, t, onOpenNote } = props;
 	const extension = (item.document.fileExtension || getNoteDocumentExtension(item.document.fileName, item.document.mimeType) || 'doc').toUpperCase();
 	const [thumbnailFailed, setThumbnailFailed] = React.useState(false);
 	const pages = Number(item.document.pageCount || 0);
 	const versionNumber = Number(item.document.latestVersionNumber || 0);
+	const leadingItems = React.useMemo(
+		() => (onOpenNote ? [{ key: 'open-note', icon: faNoteSticky, label: t('attachments.openNote'), onSelect: onOpenNote }] : []),
+		[onOpenNote, t]
+	);
 	return (
-		<article className={styles.tile}>
-			<button type="button" className={styles.tileButton} onClick={props.onOpen}>
-				<div className={styles.thumbWrap}>
-					{item.document.thumbnailUrl && !thumbnailFailed ? (
-						<img className={styles.thumb} src={item.document.thumbnailUrl} alt="" loading="lazy" onError={() => setThumbnailFailed(true)} />
-					) : (
-						<div className={styles.thumbPlaceholder} aria-hidden="true">
-							<FontAwesomeIcon icon={faFileLines} />
-							<span>{extension.slice(0, 4)}</span>
-						</div>
-					)}
+		<GalleryCard
+			thumbnail={item.document.thumbnailUrl && !thumbnailFailed ? (
+				<img className={`${styles.thumb} ${styles.thumbTop}`} src={item.document.thumbnailUrl} alt="" loading="lazy" onError={() => setThumbnailFailed(true)} />
+			) : (
+				<div className={styles.thumbPlaceholder} aria-hidden="true">
+					<FontAwesomeIcon icon={faFileLines} />
+					<span>{extension.slice(0, 4)}</span>
 				</div>
-				<div className={styles.metadata}>
-					<p className={styles.fileName} title={item.document.fileName}>{item.document.fileName}</p>
-					<p className={styles.noteTitle}>{item.noteTitle}</p>
-					{item.collectionPath ? <p className={styles.collectionLine}>{item.collectionPath}</p> : null}
-					<p className={styles.metaLine}>
-						{[
-							extension,
-							(item.document.versionCount ?? 1) > 1 && versionNumber > 0 ? `v${versionNumber}` : null,
-							formatBytes(item.document.byteSize),
-							pages > 0 ? `${pages} ${t(pages === 1 ? 'documents.pageSingular' : 'documents.pagePlural')}` : null,
-						].filter(Boolean).join(' · ')}
-					</p>
-					{item.textMatch ? (
-						<p className={styles.textMatch}>
-							<FontAwesomeIcon icon={faMagnifyingGlass} />
-							<span>{item.textMatch}</span>
-						</p>
-					) : null}
-					<div className={styles.countsLine}>
-						<span className={styles.countBadge}>
-							<FontAwesomeIcon icon={faTag} />
-							<span>{item.labelNames.length}</span>
-						</span>
-						<span className={styles.countBadge}>
-							<FontAwesomeIcon icon={faUsers} />
-							<span>{item.collaboratorCount}</span>
-						</span>
-					</div>
-				</div>
-			</button>
-			<div className={styles.tileActions}>
+			)}
+			// The type is in the details line, so the name doesn't need ".pdf" too. Hover has it all.
+			name={attachmentBaseName(item.document.fileName) || item.document.fileName}
+			nameTooltip={item.document.fileName}
+			noteTitle={item.noteTitle}
+			details={[
+				extension,
+				(item.document.versionCount ?? 1) > 1 && versionNumber > 0 ? `v${versionNumber}` : null,
+				formatAttachmentBytes(item.document.byteSize),
+				pages > 0 ? `${pages} ${t(pages === 1 ? 'documents.pageSingular' : 'documents.pagePlural')}` : null,
+				// When this version was added. A rename doesn't move it, a new version does.
+				formatAddedDay(item.document.versionCreatedAt || item.document.createdAt, props.now),
+			].filter(Boolean).join(' · ')}
+			textMatch={item.textMatch}
+			onOpen={props.onOpen}
+			actions={(
 				<DocumentShareMenu
 					document={item.document}
 					t={t}
@@ -273,9 +256,12 @@ function DocumentTile(props: {
 					onDownloadOriginal={props.onDownload}
 					buttonClassName={styles.iconButton}
 					buttonActiveClassName={styles.iconButtonActive}
+					leadingItems={leadingItems}
+					buttonIcon={leadingItems.length > 0 ? faEllipsis : undefined}
+					buttonLabel={leadingItems.length > 0 ? t('attachments.moreActions') : undefined}
 				/>
-			</div>
-		</article>
+			)}
+		/>
 	);
 }
 
@@ -293,7 +279,6 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 	const [textViewerDocument, setTextViewerDocument] = React.useState<NoteDocumentRecord | null>(null);
 	const docsByIdRef = React.useRef<Record<string, Y.Doc>>({});
 	const pendingDocLoadsRef = React.useRef<Set<string>>(new Set());
-	const sectionRef = React.useRef<HTMLElement | null>(null);
 	const websocketUrl = manager.getWebsocketUrl();
 
 	const resolveMediaDocId = React.useCallback((noteId: string): string => {
@@ -509,7 +494,8 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 		};
 	}, [refreshAllDocuments, reloadOneNote]);
 
-	// Sharing counts, for the tiles and the collaborator filter.
+	// Who each note is shared with, for the sidebar's collaborator filter. (The cards used to show a
+	// count too; they don't any more, so nothing here is needed until that filter is on.)
 	const visibleNoteEntriesRef = React.useRef(visibleNoteEntries);
 	visibleNoteEntriesRef.current = visibleNoteEntries;
 	const mergeCollaboratorSummaries = React.useCallback((rows: ReadonlyArray<{ noteId: string; summary: NoteCardCollaboratorSummary | null }>): void => {
@@ -544,8 +530,10 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 		};
 	}, [mergeCollaboratorSummaries, props.authUserId, visibleNoteEntriesSignature]);
 
-	// The server, only for notes that have documents: a note without any never gets a tile, so its
-	// count is never on screen. This used to ask about every note in the workspace on every open.
+	// The server, only while the collaborator filter is on, and only for notes that have documents: a
+	// note without any never gets a card. This used to ask about every note in the workspace on every
+	// open.
+	const collaboratorFilterActive = Boolean(props.activeCollaboratorFilter);
 	const entriesWithDocuments = visibleNoteEntries.filter((entry) => (documentsByDocId[entry.docId]?.length ?? 0) > 0);
 	const entriesWithDocumentsRef = React.useRef(entriesWithDocuments);
 	entriesWithDocumentsRef.current = entriesWithDocuments;
@@ -563,7 +551,7 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 	}, [props.authUserId, props.refreshCollaboratorsToken]);
 	React.useEffect(() => {
 		const userId = props.authUserId || '';
-		if (!userId || !entriesWithDocumentsSignature) return;
+		if (!userId || !entriesWithDocumentsSignature || !collaboratorFilterActive) return;
 		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 		const synced = collaboratorsSyncedRef.current;
 		const pending = entriesWithDocumentsRef.current.filter((entry) => !synced.has(entry.docId));
@@ -581,7 +569,7 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 				mergeCollaboratorSummaries(rows);
 			}
 		})();
-	}, [entriesWithDocumentsSignature, mergeCollaboratorSummaries, props.authUserId, props.refreshCollaboratorsToken]);
+	}, [collaboratorFilterActive, entriesWithDocumentsSignature, mergeCollaboratorSummaries, props.authUserId, props.refreshCollaboratorsToken]);
 
 	const collectionPathById = React.useMemo(() => {
 		const map = new Map<string, string>();
@@ -613,9 +601,9 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 			if (!documents || documents.length === 0) continue;
 			const noteContent = buildSearchableNoteBody(docsById[entry.noteId] ?? null, entry.noteId);
 			const noteTitle = noteContent.title || snapshot.title || t('note.untitled');
+			// Not on the card any more, but still searched: "basement" finds the PDFs in that collection.
 			const collectionPath = snapshot.collectionId ? collectionPathById.get(snapshot.collectionId) || null : null;
 			const labelNames = snapshot.labelIds.map((labelId) => labelNameById.get(labelId) || labelId).filter(Boolean);
-			const collaboratorCount = collaboratorSummariesByNoteId[entry.noteId]?.count || 0;
 			for (const document of documents) {
 				const documentText = document.ocrText || '';
 				const searchText = [
@@ -633,15 +621,12 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 					docId: entry.docId,
 					document,
 					noteTitle,
-					collectionPath,
-					labelNames,
-					collaboratorCount,
 					textMatch: searchNeedle && !document.fileName.toLowerCase().includes(searchNeedle) ? buildTextMatch(documentText, searchNeedle) : null,
 				});
 			}
 		}
 		return items;
-	}, [collaboratorSummariesByNoteId, collectionPathById, docsById, documentsByDocId, filteredVisibleNoteEntries, labelNameById, noteSnapshotById, props.searchQuery, t]);
+	}, [collectionPathById, docsById, documentsByDocId, filteredVisibleNoteEntries, labelNameById, noteSnapshotById, props.searchQuery, t]);
 
 	const itemsByNoteId = React.useMemo(() => {
 		const map = new Map<string, GalleryItem[]>();
@@ -689,19 +674,23 @@ export function WorkspaceDocumentsGallery(props: WorkspaceDocumentsGalleryProps)
 		if (blob) saveBlobToDevice(blob, document.fileName);
 	}, []);
 
+	const now = new Date();
+	const { onOpenNote } = props;
 	const renderTile = (item: GalleryItem): React.JSX.Element => (
-		<DocumentTile
+		<DocumentCard
 			key={item.key}
 			item={item}
+			now={now}
 			websocketUrl={websocketUrl}
 			t={t}
 			onOpen={() => handleOpen(item.document)}
+			onOpenNote={onOpenNote ? () => onOpenNote(item.noteId) : undefined}
 			onDownload={(target) => void handleDownload(target)}
 		/>
 	);
 
 	return (
-		<section ref={sectionRef} className={styles.section}>
+		<section className={styles.section}>
 			<div className={styles.heroAside}>
 				<div className={styles.heroMeta}>
 					<div className={styles.statRow}><span className={styles.statLabel}>{t('editors.mediaTabDocuments')}</span><span className={styles.statValue}>{summaryCounts.documentCount}</span></div>

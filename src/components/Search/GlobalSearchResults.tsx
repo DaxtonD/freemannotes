@@ -8,6 +8,7 @@ import {
 	faFilter,
 	faImage,
 } from '@fortawesome/free-solid-svg-icons';
+import { realImageName } from '../../core/attachmentCardText';
 import { useI18n } from '../../core/i18n';
 import { isArchivedHere } from '../../core/noteArchive';
 import type { NoteSearchDocumentMatch, NoteSearchMatchKind, NoteSearchResult } from '../../core/noteMediaApi';
@@ -261,7 +262,7 @@ export function GlobalSearchResults(props: GlobalSearchResultsProps) {
 											>
 												<SearchMatchThumb url={match.thumbnailUrl} icon={faImage} />
 												<span className="global-search-result-match-body">
-													<span className="global-search-result-match-name">{match.fileName || t('media.imageLabel')}</span>
+													<span className="global-search-result-match-name">{realImageName(match.fileName) || t('media.imageLabel')}</span>
 													<span className="global-search-result-match-snippet"><SearchHighlight text={match.snippet} query={deferredSearchQuery} /></span>
 												</span>
 											</button>

@@ -1,10 +1,11 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowsRotate, faDownload, faFile, faPen, faShareNodes } from '@fortawesome/free-solid-svg-icons';
+import { faArrowsRotate, faDownload, faFile, faPen, faShareNodes, type IconDefinition } from '@fortawesome/free-solid-svg-icons';
 import type { PDFDocumentLoadingTask } from 'pdfjs-dist';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { resolveNoteDocumentBlob, resolveNoteDocumentViewBlob } from '../../core/noteDocumentStore';
+import { floatingMenuStyle, stopMenuEventPropagation as stopPropagation, useFloatingMenu } from '../NoteAttachments/useFloatingMenu';
 import type { PageViewportSource } from './markup/exportMarkupPdf';
 import { loadPdfjs } from './markup/loadPdfjs';
 import type { BlankPage } from './markup/markupSheets';
@@ -34,7 +35,8 @@ export type DocumentMarkupContent = {
 
 type MarkupLookup = { versionId: string; checking: boolean; content: DocumentMarkupContent | null };
 
-type FloatingPosition = { right: number; top?: number; bottom?: number; maxHeight: number };
+/** Something else the menu offers, above its share and download items: the gallery's "Open note". */
+export type DocumentMenuExtraItem = { key: string; icon: IconDefinition; label: string; onSelect: () => void };
 
 /**
  * Layers the viewer has hidden. An export from the viewer follows what's on screen, so their markup
@@ -62,22 +64,20 @@ type DocumentShareMenuProps = {
 	buttonClassName: string;
 	buttonActiveClassName?: string;
 	disabled?: boolean;
+	/** Items above the share and download ones. With any, the button always opens the menu. */
+	leadingItems?: readonly DocumentMenuExtraItem[];
+	/** The button's icon and name, when it's more than "download or share" (the gallery's "···"). */
+	buttonIcon?: IconDefinition;
+	buttonLabel?: string;
 };
 
-// Room the floating menu wants below its button before it opens upwards instead.
-const MENU_MIN_SPACE_PX = 280;
-const VIEWPORT_MARGIN_PX = 8;
 const EMPTY_MARKUP: DocumentMarkupContent = { items: [], replies: [], pageScales: new Map(), blankPages: [], overlays: [] };
+const NO_EXTRA_ITEMS: readonly DocumentMenuExtraItem[] = [];
 
 const isOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
 
-// The floating menu lives in a portal, but React still bubbles its events up through the list,
-// the modal and any sheet it sits in. Stop them here so a tap on the menu can't start a sheet drag
-// or count as a tap on the backdrop.
-const stopPropagation = (event: React.SyntheticEvent): void => event.stopPropagation();
-
 export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Element {
-	const { document: noteDocument, t, live = null, markupVersionId = null, websocketUrl = null, floating = false } = props;
+	const { document: noteDocument, t, live = null, markupVersionId = null, websocketUrl = null, floating = false, leadingItems = NO_EXTRA_ITEMS } = props;
 	const [open, setOpen] = React.useState(false);
 	const [includeResolved, setIncludeResolved] = React.useState(true);
 	const [includeHiddenLayers, setIncludeHiddenLayers] = React.useState(false);
@@ -87,10 +87,8 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 	const [pendingShare, setPendingShare] = React.useState<{ blob: Blob; fileName: string } | null>(null);
 	const [error, setError] = React.useState<string | null>(null);
 	const [lookup, setLookup] = React.useState<MarkupLookup | null>(null);
-	const [position, setPosition] = React.useState<FloatingPosition | null>(null);
-	const wrapRef = React.useRef<HTMLDivElement | null>(null);
-	const buttonRef = React.useRef<HTMLButtonElement | null>(null);
-	const menuRef = React.useRef<HTMLDivElement | null>(null);
+	const closeMenu = React.useCallback(() => setOpen(false), []);
+	const { wrapRef, buttonRef, menuRef, position } = useFloatingMenu({ open, close: closeMenu, floating });
 	const mountedRef = React.useRef(true);
 	const versionRef = React.useRef(markupVersionId);
 	versionRef.current = markupVersionId;
@@ -119,7 +117,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 	// In the list a document that can carry markup opens the menu before anyone knows whether it has any.
 	const mayHaveMarkup = live ? hasMarkup : Boolean(markupVersionId);
 	// Nothing to share to and no markup: Download is just the file, as it always was.
-	const hasChoices = mayHaveMarkup || canShareOriginal;
+	const hasChoices = mayHaveMarkup || canShareOriginal || leadingItems.length > 0;
 
 	// Look the markup up each time the menu opens, so something drawn since last time counts. A lookup
 	// already running is left to finish, even if the menu closes, so reopening shows its answer.
@@ -147,59 +145,7 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 		})();
 	}, [live, markupVersionId, open, websocketUrl]);
 
-	const placeMenu = React.useCallback((): void => {
-		const button = buttonRef.current;
-		if (!button || typeof window === 'undefined') return;
-		const rect = button.getBoundingClientRect();
-		const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
-		const spaceBelow = viewportHeight - rect.bottom - VIEWPORT_MARGIN_PX;
-		const spaceAbove = rect.top - VIEWPORT_MARGIN_PX;
-		const right = Math.max(VIEWPORT_MARGIN_PX, window.innerWidth - rect.right);
-		if (spaceBelow >= MENU_MIN_SPACE_PX || spaceBelow >= spaceAbove) {
-			setPosition({ right, top: rect.bottom + 6, maxHeight: Math.max(120, spaceBelow - 6) });
-		} else {
-			setPosition({ right, bottom: viewportHeight - rect.top + 6, maxHeight: Math.max(120, spaceAbove - 6) });
-		}
-	}, []);
-
-	React.useLayoutEffect(() => {
-		if (open && floating) placeMenu();
-		else setPosition(null);
-	}, [floating, open, placeMenu]);
-
-	// Closes on a press anywhere else. Escape closes the menu before the viewer or modal behind it.
-	React.useEffect(() => {
-		if (!open) return undefined;
-		const inside = (target: EventTarget | null): boolean => target instanceof Node
-			&& Boolean(wrapRef.current?.contains(target) || menuRef.current?.contains(target));
-		const onPointerDown = (event: PointerEvent): void => {
-			if (!inside(event.target)) setOpen(false);
-		};
-		const onKeyDown = (event: KeyboardEvent): void => {
-			if (event.key !== 'Escape') return;
-			event.preventDefault();
-			event.stopPropagation();
-			setOpen(false);
-		};
-		// A floating menu is pinned where its button was; if the list scrolls away under it, close it
-		// rather than leave it hanging over the wrong document.
-		const onScroll = (event: Event): void => {
-			if (floating && !inside(event.target)) setOpen(false);
-		};
-		const onResize = (): void => {
-			if (floating) placeMenu();
-		};
-		document.addEventListener('pointerdown', onPointerDown, true);
-		document.addEventListener('keydown', onKeyDown, true);
-		document.addEventListener('scroll', onScroll, true);
-		window.addEventListener('resize', onResize);
-		return () => {
-			document.removeEventListener('pointerdown', onPointerDown, true);
-			document.removeEventListener('keydown', onKeyDown, true);
-			document.removeEventListener('scroll', onScroll, true);
-			window.removeEventListener('resize', onResize);
-		};
-	}, [floating, open, placeMenu]);
+	// Placing the floating menu and closing it on a press elsewhere, Escape or a scroll: useFloatingMenu.
 
 	// "With markup": the PDF the viewer shows (the converted copy for office files) with the markup
 	// drawn in and a comment summary at the end, built on the device so it works offline.
@@ -307,13 +253,29 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 			// Rendered at the page root: tells the editor's attachments sheet not to treat a click in
 			// here as a click outside itself.
 			data-note-editor-overlay={floating ? 'true' : undefined}
-			style={floating && position ? { right: position.right, top: position.top, bottom: position.bottom, maxHeight: position.maxHeight } : undefined}
+			style={floating ? floatingMenuStyle(position) : undefined}
 			onClick={floating ? stopPropagation : undefined}
 			onPointerDown={floating ? stopPropagation : undefined}
 			onTouchStart={floating ? stopPropagation : undefined}
 			onTouchMove={floating ? stopPropagation : undefined}
 			onTouchEnd={floating ? stopPropagation : undefined}
 		>
+			{leadingItems.map((item) => (
+				<button
+					key={item.key}
+					type="button"
+					role="menuitem"
+					className={styles.menuItem}
+					onClick={() => {
+						setOpen(false);
+						item.onSelect();
+					}}
+				>
+					<FontAwesomeIcon icon={item.icon} />
+					<span>{item.label}</span>
+				</button>
+			))}
+			{leadingItems.length > 0 ? <span className={styles.menuDivider} aria-hidden="true" /> : null}
 			{canShareOriginal ? (
 				<button type="button" role="menuitem" className={styles.menuItem} onClick={() => void runExport('share-original')} disabled={busy !== null}>
 					<FontAwesomeIcon icon={busy === 'share-original' ? faArrowsRotate : faShareNodes} spin={busy === 'share-original'} />
@@ -391,12 +353,12 @@ export function DocumentShareMenu(props: DocumentShareMenuProps): React.JSX.Elem
 				className={`${props.buttonClassName}${open && props.buttonActiveClassName ? ` ${props.buttonActiveClassName}` : ''}`}
 				onClick={toggle}
 				disabled={props.disabled}
-				aria-label={hasChoices ? t('documents.shareMenuLabel') : t('documents.download')}
+				aria-label={props.buttonLabel ?? (hasChoices ? t('documents.shareMenuLabel') : t('documents.download'))}
 				aria-haspopup={hasChoices ? 'menu' : undefined}
 				aria-expanded={hasChoices ? open : undefined}
-				title={hasChoices ? t('documents.shareMenuLabel') : t('documents.download')}
+				title={props.buttonLabel ?? (hasChoices ? t('documents.shareMenuLabel') : t('documents.download'))}
 			>
-				<FontAwesomeIcon icon={faDownload} />
+				<FontAwesomeIcon icon={props.buttonIcon ?? faDownload} />
 			</button>
 			{floating && menu && typeof document !== 'undefined' ? createPortal(menu, document.body) : menu}
 		</div>

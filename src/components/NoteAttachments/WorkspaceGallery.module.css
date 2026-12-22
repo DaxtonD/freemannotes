@@ -1,4 +1,6 @@
-/* Documents across the notes you can see, opened from the sidebar. */
+/* The Images and Documents galleries (Sidebar -> Images / Documents). One stylesheet for both, so
+   they can't drift apart again: they used to have a stylesheet each, and ended up with different
+   cards, different headers and different sizes for the same job. */
 
 .section {
 	display: flex;
@@ -85,7 +87,9 @@
 	gap: 12px;
 }
 
-.tile {
+/* ── One card: the picture, its name, the note it's in, one line of details ── */
+
+.card {
 	position: relative;
 	display: flex;
 	flex-direction: column;
@@ -94,14 +98,21 @@
 	border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
 	background: color-mix(in srgb, var(--color-surface-2) 34%, transparent);
 	overflow: hidden;
+	transition: border-color 160ms ease;
 }
 
-.tileButton {
+/* A colour change only: a card that lifts under the pointer is a card that moves under the pointer. */
+.card:hover,
+.card:focus-within {
+	border-color: color-mix(in srgb, var(--color-accent) 40%, var(--color-border));
+}
+
+.cardButton {
 	flex: 1 1 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
-	padding: 0 0 10px;
+	gap: 0;
+	padding: 0;
 	border: 0;
 	background: transparent;
 	font: inherit;
@@ -111,11 +122,11 @@
 	min-width: 0;
 }
 
+/* Square for both: the usual shape for photos, and it shows more of a portrait page than 4:3 did. */
 .thumbWrap {
 	position: relative;
 	width: 100%;
-	aspect-ratio: 4 / 3;
-	max-width: 100%;
+	aspect-ratio: 1 / 1;
 	background: color-mix(in srgb, var(--color-surface) 70%, transparent);
 	overflow: hidden;
 }
@@ -124,8 +135,12 @@
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
-	object-position: top center;
 	display: block;
+}
+
+/* A document's first page: its top, where the title is, rather than its middle. */
+.thumbTop {
+	object-position: top center;
 }
 
 .thumbPlaceholder {
@@ -146,50 +161,61 @@
 	letter-spacing: 0.06em;
 }
 
-.metadata {
+.cardText {
 	display: flex;
 	flex-direction: column;
-	gap: 3px;
-	padding: 0 10px;
+	gap: 2px;
+	padding: 8px 10px 10px;
 	min-width: 0;
 }
 
-.fileName {
+.cardName {
 	margin: 0;
 	font-size: 14px;
 	font-weight: 600;
+	line-height: 1.3;
 	color: var(--color-text);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.noteTitle {
+.cardNote {
 	margin: 0;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
 	font-size: 12px;
+	line-height: 1.3;
 	color: var(--color-text-muted);
+}
+
+.cardNote svg {
+	flex: none;
+	font-size: 10px;
+	opacity: 0.85;
+}
+
+.cardNote span {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.collectionLine {
-	margin: 0;
+.cardDetails {
+	margin: 1px 0 0;
 	font-size: 11px;
-	color: var(--color-text-muted);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.metaLine {
-	margin: 2px 0 0;
-	font-size: 11px;
+	line-height: 1.3;
 	color: var(--color-text-muted);
 	font-variant-numeric: tabular-nums;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
-/* The line of the document's own text that matched a search. */
+/* The line of a document's own text that matched a search. */
 .textMatch {
 	display: flex;
 	align-items: flex-start;
@@ -203,22 +229,7 @@
 	background: color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 
-.countsLine {
-	display: flex;
-	gap: 8px;
-	margin-top: 4px;
-}
-
-.countBadge {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 11px;
-	color: var(--color-text-muted);
-	font-variant-numeric: tabular-nums;
-}
-
-.tileActions {
+.cardActions {
 	position: absolute;
 	top: 8px;
 	right: 8px;
@@ -229,7 +240,7 @@
 	border-radius: 999px;
 	width: 32px;
 	height: 32px;
-	font-size: 12px;
+	font-size: 14px;
 	cursor: pointer;
 	color: var(--color-text);
 	background: color-mix(in srgb, var(--color-surface) 88%, transparent);
@@ -268,6 +279,7 @@
 	color: var(--color-text-muted);
 }
 
+/* Two across on a phone, for both. */
 @media (max-width: 767px) {
 	.grid {
 		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

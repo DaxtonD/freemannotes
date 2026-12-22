@@ -1,7 +1,8 @@
 import React from 'react';
 import type * as Y from 'yjs';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faImage, faMagnifyingGlass, faTag, faUsers } from '@fortawesome/free-solid-svg-icons';
+import { faImage, faMagnifyingGlass } from '@fortawesome/free-solid-svg-icons';
+import { describeImageForCard, realImageName } from '../../core/attachmentCardText';
 import { useDocumentManager } from '../../core/DocumentManagerContext';
 import { getChecklistTextWithCountPrefix } from '../../core/checklistCounts';
 import { useI18n } from '../../core/i18n';
@@ -33,9 +34,11 @@ import type { CollectionRecord } from '../../services/collectionService';
 import type { LabelRecord } from '../../services/labelService';
 import { getVisibleNotes, type NoteGroupingMode, type NoteSortMode, type ReminderFilterMode, type SortDirection, type VisibleNoteSnapshot } from '../../utilities/getVisibleNotes';
 import { buildNoteGroupSections } from '../../utilities/noteGrouping';
+import { GalleryCard } from '../NoteAttachments/GalleryCard';
+import styles from '../NoteAttachments/WorkspaceGallery.module.css';
+import { ImageCardMenu } from './ImageCardMenu';
 import { NoteImageViewer } from './NoteImageViewer';
 import { useResolvedNoteImageSource } from './useResolvedNoteImageSource';
-import styles from './WorkspaceImagesGallery.module.css';
 
 type CollaboratorFilter = {
 	key: string;
@@ -60,6 +63,8 @@ type WorkspaceImagesGalleryProps = {
 	refreshCollaboratorsToken?: number;
 	sharedNotes?: readonly SharedNotePlacement[];
 	searchQuery?: string;
+	/** Opens the note a picture is in, over the gallery; Done comes back here. */
+	onOpenNote?: (noteId: string) => void;
 };
 
 type NoteCardCollaborator = {
@@ -87,23 +92,19 @@ type GalleryItem = {
 	key: string;
 	noteId: string;
 	docId: string;
-	imageId: string;
+	image: NoteImageRecord;
 	noteTitle: string;
 	collectionPath: string | null;
 	labelNames: string[];
-	collaboratorCount: number;
-	ocrText: string;
-	createdAt: string;
-	updatedAt: string;
 	originalUrl: string;
 	thumbnailUrl: string;
 	previewBlob: Blob | null;
-	searchText: string;
 };
 
 type ViewerState = {
 	items: Array<{
 		src: string;
+		thumbnailUrl?: string | null;
 		fallbackThumbnailBlob?: Blob | null;
 		title: string;
 		subtitle?: string | null;
@@ -211,46 +212,45 @@ function buildSearchableNoteBody(doc: Y.Doc | null, noteId: string): { title: st
 	};
 }
 
-function TileImage(props: { item: GalleryItem; onOpen: () => void }): React.JSX.Element {
+function ImageCard(props: {
+	item: GalleryItem;
+	now: Date;
+	t: (key: string) => string;
+	onOpen: () => void;
+	onOpenNote?: () => void;
+}): React.JSX.Element {
 	const resolvedImage = useResolvedNoteImageSource({
 		fullUrl: props.item.originalUrl,
 		thumbnailUrl: props.item.thumbnailUrl,
 		offlineThumbnailBlob: props.item.previewBlob,
 		mode: 'thumbnail',
 	});
-	const labelCount = props.item.labelNames.length;
-	const formattedDate = new Date(props.item.updatedAt).toLocaleDateString();
+	// Its own name, or when it was added if a camera or phone named it (attachmentCardText.ts).
+	const card = describeImageForCard(props.item.image, props.now);
 	return (
-		<article className={styles.tile}>
-			<button type="button" className={styles.tileButton} onClick={props.onOpen}>
-				<div className={styles.thumbWrap}>
-					{resolvedImage.showPlaceholder || !resolvedImage.src ? (
-						<div className={styles.thumbPlaceholder} aria-hidden="true">
-							<FontAwesomeIcon icon={faImage} />
-						</div>
-					) : (
-						<img className={styles.thumb} src={resolvedImage.src} alt={props.item.noteTitle} onLoad={resolvedImage.onImageLoad} onError={resolvedImage.fallbackToOfflinePreview} />
-					)}
+		<GalleryCard
+			thumbnail={resolvedImage.showPlaceholder || !resolvedImage.src ? (
+				<div className={styles.thumbPlaceholder} aria-hidden="true">
+					<FontAwesomeIcon icon={faImage} />
 				</div>
-				<div className={styles.metadata}>
-					<p className={styles.noteTitle}>{props.item.noteTitle}</p>
-					{props.item.collectionPath ? <p className={styles.collectionLine}>{props.item.collectionPath}</p> : null}
-					<div className={styles.countsLine}>
-						<span className={styles.countBadge}>
-							<FontAwesomeIcon icon={faTag} />
-							<span>{labelCount}</span>
-						</span>
-						<span className={styles.countBadge}>
-							<FontAwesomeIcon icon={faUsers} />
-							<span>{props.item.collaboratorCount}</span>
-						</span>
-					</div>
-					<div className={styles.footerLine}>
-						<span className={styles.footerValue}>{formattedDate}</span>
-					</div>
-				</div>
-			</button>
-		</article>
+			) : (
+				<img className={styles.thumb} src={resolvedImage.src} alt={card.title} onLoad={resolvedImage.onImageLoad} onError={resolvedImage.fallbackToOfflinePreview} />
+			)}
+			name={card.title}
+			nameTooltip={card.named ? props.item.image.fileName || undefined : undefined}
+			noteTitle={props.item.noteTitle}
+			details={card.details}
+			onOpen={props.onOpen}
+			actions={(
+				<ImageCardMenu
+					image={props.item.image}
+					t={props.t}
+					onOpenNote={props.onOpenNote}
+					buttonClassName={styles.iconButton}
+					buttonActiveClassName={styles.iconButtonActive}
+				/>
+			)}
+		/>
 	);
 }
 
@@ -264,11 +264,9 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 	const [metadataVersion, setMetadataVersion] = React.useState(0);
 	const [collaboratorSummariesByNoteId, setCollaboratorSummariesByNoteId] = React.useState<Record<string, NoteCardCollaboratorSummary>>({});
 	const [mediaByDocId, setMediaByDocId] = React.useState<Record<string, DocMediaState>>({});
-	const [mobileColumns, setMobileColumns] = React.useState(2);
 	const [viewerState, setViewerState] = React.useState<ViewerState | null>(null);
 	const docsByIdRef = React.useRef<Record<string, Y.Doc>>({});
 	const pendingDocLoadsRef = React.useRef<Set<string>>(new Set());
-	const sectionRef = React.useRef<HTMLElement | null>(null);
 
 	const resolveMediaDocId = React.useCallback((noteId: string): string => {
 		// Guard first: manager.resolveRoomName() never throws for unregistered aliases
@@ -523,7 +521,8 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 		};
 	}, [refreshAllMedia, reloadOneNote]);
 
-	// Sharing counts, for the tiles and the collaborator filter.
+	// Who each note is shared with, for the sidebar's collaborator filter. (The cards used to show a
+	// count too; they don't any more, so nothing here is needed until that filter is on.)
 	const visibleNoteEntriesRef = React.useRef(visibleNoteEntries);
 	visibleNoteEntriesRef.current = visibleNoteEntries;
 	const mergeCollaboratorSummaries = React.useCallback((rows: ReadonlyArray<{ noteId: string; summary: NoteCardCollaboratorSummary | null }>): void => {
@@ -558,10 +557,11 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 		};
 	}, [mergeCollaboratorSummaries, props.authUserId, visibleNoteEntriesSignature]);
 
-	// The server, only for notes that have photos: a note without any never gets a tile, so its
-	// count is never on screen. This used to ask about every note in the workspace, six at a time,
-	// on every open and every time the list moved, which after a big import was another thousand
-	// requests competing with the photos.
+	// The server, only while the collaborator filter is on, and only for notes that have photos: a
+	// note without any never gets a card, so whether it matches doesn't matter. This used to ask
+	// about every note in the workspace, six at a time, on every open and every time the list moved,
+	// which after a big import was another thousand requests competing with the photos.
+	const collaboratorFilterActive = Boolean(props.activeCollaboratorFilter);
 	const entriesWithImages = visibleNoteEntries.filter((entry) => (mediaByDocId[entry.docId]?.remoteImages.length ?? 0) > 0);
 	const entriesWithImagesRef = React.useRef(entriesWithImages);
 	entriesWithImagesRef.current = entriesWithImages;
@@ -579,7 +579,7 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 	}, [props.authUserId, props.refreshCollaboratorsToken]);
 	React.useEffect(() => {
 		const userId = props.authUserId || '';
-		if (!userId || !entriesWithImagesSignature) return;
+		if (!userId || !entriesWithImagesSignature || !collaboratorFilterActive) return;
 		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 		const synced = collaboratorsSyncedRef.current;
 		const pending = entriesWithImagesRef.current.filter((entry) => !synced.has(entry.docId));
@@ -598,28 +598,7 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 				mergeCollaboratorSummaries(rows);
 			}
 		})();
-	}, [entriesWithImagesSignature, mergeCollaboratorSummaries, props.authUserId, props.refreshCollaboratorsToken]);
-
-	React.useEffect(() => {
-		if (typeof window === 'undefined') return undefined;
-		const updateColumns = (): void => {
-			const width = sectionRef.current?.clientWidth ?? window.innerWidth;
-			if (window.innerWidth > 767) {
-				setMobileColumns(3);
-				return;
-			}
-			setMobileColumns(Math.max(1, Math.min(3, Math.floor(width / 118))));
-		};
-		updateColumns();
-		const onResize = (): void => updateColumns();
-		window.addEventListener('resize', onResize);
-		const observer = sectionRef.current ? new ResizeObserver(() => updateColumns()) : null;
-		if (sectionRef.current && observer) observer.observe(sectionRef.current);
-		return () => {
-			window.removeEventListener('resize', onResize);
-			observer?.disconnect();
-		};
-	}, []);
+	}, [collaboratorFilterActive, entriesWithImagesSignature, mergeCollaboratorSummaries, props.authUserId, props.refreshCollaboratorsToken]);
 
 	const collectionPathById = React.useMemo(() => {
 		const map = new Map<string, string>();
@@ -661,10 +640,11 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 			const visibleRemoteImages = filterRemoteNoteImagesByPendingDeletes(mediaState.remoteImages, mediaState.queuedDeletions);
 			const collectionPath = snapshot.collectionId ? collectionPathById.get(snapshot.collectionId) || null : null;
 			const labelNames = snapshot.labelIds.map((labelId) => labelNameById.get(labelId) || labelId).filter(Boolean);
-			const collaboratorCount = collaboratorSummariesByNoteId[entry.noteId]?.count || 0;
 			for (const image of visibleRemoteImages) {
 				const noteTitle = noteContent.title || snapshot.title || t('note.untitled');
 				const searchText = [
+					// Its name, if it has a real one: a search for "photo" shouldn't match every photo-1.
+					realImageName(image.fileName) || '',
 					noteTitle,
 					noteContent.bodyText,
 					collectionPath || '',
@@ -676,30 +656,27 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 					key: `${entry.noteId}:${image.id}`,
 					noteId: entry.noteId,
 					docId: entry.docId,
-					imageId: image.id,
+					image,
 					noteTitle,
 					collectionPath,
 					labelNames,
-					collaboratorCount,
-					ocrText: image.ocrText || '',
-					createdAt: image.createdAt,
-					updatedAt: image.updatedAt,
 					originalUrl: image.originalUrl,
 					thumbnailUrl: image.thumbnailUrl,
 					previewBlob: previewByRemoteId.get(image.id)?.thumbnailBlob || null,
-					searchText,
 				});
 			}
 		}
 		return items;
-	}, [collaboratorSummariesByNoteId, collectionPathById, docsById, filteredVisibleNoteEntries, labelNameById, mediaByDocId, noteSnapshotById, props.searchQuery, t]);
+	}, [collectionPathById, docsById, filteredVisibleNoteEntries, labelNameById, mediaByDocId, noteSnapshotById, props.searchQuery, t]);
 
-	const viewerItems = React.useMemo(() => galleryItems.map((item, index) => ({
+	// The viewer's top line is the card's; the line under it says where the picture lives: the note,
+	// its collection, its labels (what the card leaves out).
+	const viewerItems = React.useMemo(() => galleryItems.map((item) => ({
 		src: item.originalUrl,
 		thumbnailUrl: item.thumbnailUrl,
 		fallbackThumbnailBlob: item.previewBlob,
-		title: item.noteTitle || `${t('media.imageLabel')} ${index + 1}`,
-		subtitle: [item.collectionPath ? `Collection: ${item.collectionPath}` : null, item.labelNames.length > 0 ? `Labels: ${item.labelNames.join(', ')}` : null].filter(Boolean).join(' · ') || null,
+		title: describeImageForCard(item.image).title || t('media.imageLabel'),
+		subtitle: [item.noteTitle, item.collectionPath, item.labelNames.join(', ')].filter(Boolean).join(' · ') || null,
 	})), [galleryItems, t]);
 
 	React.useEffect(() => {
@@ -723,7 +700,7 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 			else map.set(item.noteId, [item]);
 		}
 		for (const list of map.values()) {
-			list.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+			list.sort((left, right) => Date.parse(right.image.createdAt) - Date.parse(left.image.createdAt));
 		}
 		return map;
 	}, [galleryItems]);
@@ -745,44 +722,43 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 			.filter((section) => section.items.length > 0);
 	}, [filteredVisibleNoteIds, itemsByNoteId, noteSnapshotById, props.sortGrouping, props.sortMode]);
 
-	const summaryCounts = React.useMemo(() => {
-		const noteCount = new Set(galleryItems.map((item) => item.noteId)).size;
-		const collectionCount = new Set(galleryItems.map((item) => item.collectionPath).filter(Boolean)).size;
-		return { imageCount: galleryItems.length, noteCount, collectionCount };
-	}, [galleryItems]);
+	const summaryCounts = React.useMemo(() => ({
+		imageCount: galleryItems.length,
+		noteCount: new Set(galleryItems.map((item) => item.noteId)).size,
+	}), [galleryItems]);
 
 	const openViewerAtIndex = React.useCallback((index: number): void => {
 		setViewerState({ items: viewerItems, index });
 	}, [viewerItems]);
 
-	const galleryGrid = (
-		<div className={styles.grid} style={{ ['--gallery-mobile-columns' as const]: String(mobileColumns) } as React.CSSProperties}>
-			{galleryItems.map((item, index) => (
-				<TileImage key={item.key} item={item} onOpen={() => openViewerAtIndex(index)} />
-			))}
-		</div>
+	const indexByKey = React.useMemo(() => new Map(galleryItems.map((item, index) => [item.key, index] as const)), [galleryItems]);
+	const now = new Date();
+	const { onOpenNote } = props;
+	const renderCard = (item: GalleryItem): React.JSX.Element => (
+		<ImageCard
+			key={item.key}
+			item={item}
+			now={now}
+			t={t}
+			onOpen={() => openViewerAtIndex(indexByKey.get(item.key) ?? 0)}
+			onOpenNote={onOpenNote ? () => onOpenNote(item.noteId) : undefined}
+		/>
 	);
 
-	const emptyTitle = props.searchQuery ? 'No images match this search.' : t('media.emptyTitle');
-	const emptyBody = props.searchQuery
-		? 'Try a different term. Image search matches OCR text, labels, collections, and note content in the current workspace.'
-		: 'Images attached to visible notes in this workspace will appear here.';
-
 	return (
-		<section ref={sectionRef} className={styles.section}>
+		<section className={styles.section}>
 			<div className={styles.heroAside}>
 				<div className={styles.heroMeta}>
-					<div className={styles.statRow}><span className={styles.statLabel}>{t('media.imagePlural')}</span><span className={styles.statValue}>{summaryCounts.imageCount}</span></div>
-					<div className={styles.statRow}><span className={styles.statLabel}>Visible notes</span><span className={styles.statValue}>{summaryCounts.noteCount}</span></div>
-					<div className={styles.statRow}><span className={styles.statLabel}>Collections</span><span className={styles.statValue}>{summaryCounts.collectionCount}</span></div>
+					<div className={styles.statRow}><span className={styles.statLabel}>{t('media.galleryImagesStat')}</span><span className={styles.statValue}>{summaryCounts.imageCount}</span></div>
+					<div className={styles.statRow}><span className={styles.statLabel}>{t('documents.galleryNotesStat')}</span><span className={styles.statValue}>{summaryCounts.noteCount}</span></div>
 				</div>
 				{props.searchQuery ? <div className={styles.searchBadge}><FontAwesomeIcon icon={faMagnifyingGlass} /> {props.searchQuery}</div> : null}
 			</div>
 
 			{galleryItems.length === 0 ? (
 				<div className={styles.empty}>
-					<h3 className={styles.emptyTitle}>{emptyTitle}</h3>
-					<p className={styles.emptyBody}>{emptyBody}</p>
+					<h3 className={styles.emptyTitle}>{props.searchQuery ? t('media.gallerySearchEmptyTitle') : t('media.galleryEmptyTitle')}</h3>
+					<p className={styles.emptyBody}>{props.searchQuery ? t('media.gallerySearchEmptyBody') : t('media.galleryEmptyBody')}</p>
 				</div>
 			) : groupedSections.length > 0 ? (
 				groupedSections.map((section) => (
@@ -791,15 +767,12 @@ export function WorkspaceImagesGallery(props: WorkspaceImagesGalleryProps): Reac
 							<h3 className={styles.groupTitle}>{section.label}</h3>
 							<div className={styles.groupMeta}>{section.items.length} {section.items.length === 1 ? t('media.imageSingular') : t('media.imagePlural')}</div>
 						</div>
-						<div className={styles.grid} style={{ ['--gallery-mobile-columns' as const]: String(mobileColumns) } as React.CSSProperties}>
-							{section.items.map((item) => {
-								const index = galleryItems.findIndex((candidate) => candidate.key === item.key);
-								return <TileImage key={item.key} item={item} onOpen={() => openViewerAtIndex(index)} />;
-							})}
-						</div>
+						<div className={styles.grid}>{section.items.map(renderCard)}</div>
 					</div>
 				))
-			) : galleryGrid}
+			) : (
+				<div className={styles.grid}>{galleryItems.map(renderCard)}</div>
+			)}
 
 			{viewerState ? (
 				<NoteImageViewer
