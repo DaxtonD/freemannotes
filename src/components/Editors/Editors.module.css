@@ -1891,7 +1891,14 @@
 		display: block;
 		position: relative;
 		min-height: var(--media-sheet-peek-height, 56px);
+		/* clip, not hidden. `overflow: hidden` makes this a scroll container, and a scroll container
+		   can be scrolled by code: a scrollIntoView on anything inside the closed sheet scrolled this
+		   slot by ~300px and slid the handle out of its 28px window, so the handle "disappeared a
+		   moment after the note opened" (shared photo landing in the panel, his report 2026-12-22).
+		   `clip` clips the same and can't be scrolled at all. `hidden` stays as the fallback for
+		   browsers without `clip` (Safari before 16). */
 		overflow: hidden;
+		overflow: clip;
 		z-index: 1;
 	}
 

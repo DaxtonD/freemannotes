@@ -112,6 +112,38 @@ function formatRelativeDate(value: string, locale: string): string {
 	return rtf.format(dayDelta, 'day');
 }
 
+/**
+ * Scrolls the nearest scrolling list around `element` just enough to show it (like scrollIntoView
+ * with 'nearest'), and touches nothing further out: not clipping containers (overflow hidden or
+ * clip, which aren't lists), not the editor, not the page. See the effect that calls it.
+ */
+function revealInOwnScroller(element: HTMLElement): void {
+	if (typeof window === 'undefined') return;
+	for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+		const style = window.getComputedStyle(node);
+		const listX = /(auto|scroll)/.test(style.overflowX);
+		const listY = /(auto|scroll)/.test(style.overflowY);
+		// The first container that is a list at all is the boundary, even when it has too little in
+		// it to scroll right now: the walk must never carry on past it to the editor or the page.
+		// (In the media sheet that's the sheet's own body, measured 2026-12-22.)
+		if (!listX && !listY) continue;
+		const scrollsX = listX && node.scrollWidth > node.clientWidth;
+		const scrollsY = listY && node.scrollHeight > node.clientHeight;
+		if (!scrollsX && !scrollsY) return;
+		const target = element.getBoundingClientRect();
+		const box = node.getBoundingClientRect();
+		const nearest = (start: number, end: number, boxStart: number, boxEnd: number): number => {
+			if (start < boxStart) return start - boxStart;
+			if (end > boxEnd) return end - boxEnd;
+			return 0;
+		};
+		const left = scrollsX ? nearest(target.left, target.right, box.left, box.right) : 0;
+		const top = scrollsY ? nearest(target.top, target.bottom, box.top, box.bottom) : 0;
+		if (left !== 0 || top !== 0) node.scrollBy({ left, top, behavior: 'smooth' });
+		return;
+	}
+}
+
 function getDisplayImageTitle(fileName: string | null | undefined, fallback: string): string {
 	const trimmed = String(fileName || '').trim();
 	if (!trimmed) return fallback;
@@ -135,15 +167,6 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 	const [storedPreviewRows, setStoredPreviewRows] = React.useState<readonly StoredNoteImagePreviewRecord[]>([]);
 	const newestQueuedTileRef = React.useRef<HTMLDivElement | null>(null);
 	const previousQueuedCountRef = React.useRef(0);
-	// Suppress the queued-tile scrollIntoView for 500ms after the panel first mounts
-	// or its docId changes. Without this guard, the initial IDB hydration of queued images
-	// fires scrollIntoView on the tile (which is inside the peek-position media sheet), and
-	// the browser tries to scroll the nearest scrollable ancestor to bring the hidden tile
-	// into view. This nudges the visual viewport or the editor scroll container, causing
-	// the media sheet to appear to slide upward and then close without user interaction.
-	const skipQueuedScrollUntilRef = React.useRef<number>(
-		typeof performance !== 'undefined' ? performance.now() + 500 : Date.now() + 500
-	);
 	const tileTouchStartRef = React.useRef<{ index: number; x: number; y: number } | null>(null);
 	const lastTouchOpenRef = React.useRef<{ index: number; at: number } | null>(null);
 	const deleteTouchHandledRef = React.useRef<{ id: string; at: number } | null>(null);
@@ -231,21 +254,22 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 		};
 	}, [queuedImages, storedPreviewRows]);
 
-	// Reset the scroll-suppress window whenever the panel switches to a different note.
-	React.useEffect(() => {
-		skipQueuedScrollUntilRef.current = (
-			typeof performance !== 'undefined' ? performance.now() : Date.now()
-		) + 500;
-	}, [props.docId]);
-
+	// A photo just queued: bring its tile into view in the panel's OWN list, and nowhere else.
+	//
+	// This was scrollIntoView, which scrolls every scrollable ancestor it finds, and the panel sits
+	// inside the editor's media sheet, inside a 28px slot that clips the closed sheet down to its
+	// handle. The slot was `overflow: hidden`, which counts as scrollable, so a tile appearing while
+	// the sheet was closed scrolled the slot ~300px and the handle slid out of sight: "a moment after
+	// the note opened, the drag handle disappeared" (sharing a photo into a note, 2026-12-22,
+	// measured with ?syncDiag=1 and reproduced at phone speed). It also nudged the editor's own
+	// scroller, which is what the old guard was for: no scrolling for 500ms after the panel mounted.
+	// That only ever worked when the photo loaded faster than 500ms, so it failed on a phone, where
+	// a shared photo's preview takes longer. Scrolling just the list needs no window at all: when
+	// the sheet is closed it's invisible, and when it opens the newest photo is already in view.
 	React.useEffect(() => {
 		if (localPreviewItems.length > previousQueuedCountRef.current) {
-			const isSuppressed = typeof performance !== 'undefined'
-				? performance.now() < skipQueuedScrollUntilRef.current
-				: false;
-			if (!isSuppressed) {
-				newestQueuedTileRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-			}
+			const tile = newestQueuedTileRef.current;
+			if (tile) revealInOwnScroller(tile);
 		}
 		previousQueuedCountRef.current = localPreviewItems.length;
 	}, [localPreviewItems]);

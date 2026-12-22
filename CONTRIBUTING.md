@@ -2579,7 +2579,7 @@ note's database: a second page sits on "Loading editor…" for that note only. F
 bug filed; Chromium treats frozen pages as inactive, which evidently doesn't cover this.
 
 **Fix:** `src/core/yIndexeddb.ts` is our copy of y-indexeddb 9.0.12 (MIT, same storage layout) with
-`pause()`/`resume()` built on `src/core/pausableWrites.ts`. DocumentManager pauses every room's
+`pause()`/`resume()` built on `src/core/pausableWrites.ts`. On touch devices only (`pointer: coarse`, where Android freezes a backgrounded copy and a share opens a second; desktop saves exactly as before), DocumentManager pauses every room's
 provider on `visibilitychange` → hidden, `pagehide` and `freeze`, resumes on visible, `pageshow` and
 `resume`, and creates rooms paused while hidden. While paused nothing opens a transaction: updates
 wait in memory (written back as one merged update on resume), and the first read and compactions
@@ -2587,7 +2587,7 @@ wait too. A hidden page runs for a while before it's frozen, so what was in flig
 frozen page holds no lock. Nothing that matters is lost: nobody edits a hidden page, and what
 arrives from others while it's hidden is on the server. Verified in Playwright: typing while
 (faked) hidden starts no transactions on the note's database, coming back writes one, and a page
-frozen after going hidden no longer blocks a second page.
+frozen after going hidden no longer blocks a second page; an item typed offline, then the page hidden at once and hard-killed, is in the note's IndexedDB on relaunch; and a desktop (non-touch) page still writes while hidden.
 
 **The gap that's left:** transactions created *before* the page went hidden still need a moment to
 finish. Normally there's plenty (the user spends seconds in another app), but it isn't a hard

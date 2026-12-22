@@ -344,8 +344,15 @@ export class DocumentManager {
 	 * pausableWrites.ts). A copy of the app that Android freezes in the background must not be
 	 * frozen holding a write lock, or the next copy (a share opens one) waits on that note for ever.
 	 * Rooms created while hidden start paused; everything resumes when the page is visible again.
+	 *
+	 * Phones and tablets only (`pointerCoarse`). That's where Android freezes a backgrounded copy of
+	 * the app and a share opens a second one; a desktop tab keeps saving exactly as it always has,
+	 * so the change reaches no further than the bug it fixes.
 	 */
-	private storagePaused = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+	private readonly pauseStorageWhenHidden = typeof window !== 'undefined'
+		&& typeof window.matchMedia === 'function'
+		&& window.matchMedia('(pointer: coarse)').matches;
+	private storagePaused = this.pauseStorageWhenHidden && typeof document !== 'undefined' && document.visibilityState === 'hidden';
 	// Becomes true once the notes registry doc has been fully hydrated from
 	// IndexedDB plus websocket provider wiring has been established.
 	private registryHydrated = false;
@@ -2859,6 +2866,7 @@ export class DocumentManager {
 	}
 
 	private setStoragePaused(paused: boolean, reason: string): void {
+		if (!this.pauseStorageWhenHidden) return;
 		if (this.storagePaused === paused) return;
 		this.storagePaused = paused;
 		let held = 0;
