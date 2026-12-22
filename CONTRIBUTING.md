@@ -964,6 +964,15 @@ numbers for that path are different and worth having separately.
   `editor: loading` / `loaded` / `FAILED` around every note the editor opens, what the editor
   looked like once up (touch layout, keyboard, where the attachments sheet sits), and every
   **uncaught promise failure** with the rooms still waiting on their storage at that moment
+- **BACK BUTTON / HISTORY** — the last 80 history steps (`src/core/historyDiagnostics.ts`): every
+  `push`, `replace`, `back()` and `go()` with the entry it came from, every `LANDED`, and
+  `tap=yes/no` (whether Chrome counted a user tap at that moment; its back button skips entries a
+  page pushed without one). `[ROOT grid]` is the exit guard, `[app note=1a2b3c4d]` an editor
+  entry, `{__moreMenu}` and friends are dismiss layers. A hardware Back press is a `LANDED` with no
+  `back()` just before it. App code adds notes at its own forks (`Done: …`, `goBack: …`), so
+  the list says which way the close path went as well as what the browser did. Read this before
+  theorising about any back-button bug: the Android back button has a long record of making
+  source-reading diagnoses wrong
 
 > Room names contain note ids, not titles or content. Still worth a glance before pasting a
 > report somewhere public.
@@ -1498,6 +1507,14 @@ retired in 2026-12; the plan and its decisions live in the gitignored `drawings-
   `beforeLeave`, which closes the sheet, takes its entry off, and closes the drawing when that
   popstate actually lands (an event, not a timer). Anything new that closes the drawing from inside
   the editor needs the same.
+
+  **The note editor's attachments sheet has the same trap, with one twist**, and went without the
+  fix until 2026-12-22 (open a note, swipe the sheet up, Done, Back: the note reopened). There the
+  sheet's clean-up Back doesn't reopen the note straight away, because the editor's unmount cancels
+  it; so the grid shows, both entries stay in history, and the *next* Back lands on the editor's
+  entry instead. Done and Cancel now go through `leaveAfterMediaSheet` in `NoteEditor.tsx`, the
+  same shape as `beforeLeave`. Anything new that closes a note from inside its editor while the
+  sheet can be up should go through it too.
 - **Schematic symbols** (`markup/schematicSymbols.ts`, labels in `markup/symbolLabels.ts`). A
   plain data file in the same little shape language as the rest of the library, imported into
   `SYMBOLS`; it imports only *types* from markupSymbols.tsx, so there's no runtime cycle. House

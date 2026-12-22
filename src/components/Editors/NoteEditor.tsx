@@ -101,6 +101,7 @@ import { syncNoteShareCollaborators } from '../../core/noteShareApi';
 import { removeCompletedDuplicates } from '../../core/checklistDuplicates';
 import { takeNoteScrollToEnd } from '../../core/noteScrollRequest';
 import { recordSyncDiagEvent, SYNC_DIAG_ENABLED } from '../../core/syncTimingDiagnostics';
+import { recordHistoryNote } from '../../core/historyDiagnostics';
 
 export type NoteEditorProps = {
 	noteId: string;
@@ -1387,6 +1388,9 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 	const mediaSheetSwipeStartRef = React.useRef<{ x: number; y: number } | null>(null);
 	const mediaDockHistoryTokenRef = React.useRef(`note-editor-media-dock:${Math.random().toString(36).slice(2, 10)}`);
 	const pendingMediaDockCleanupRef = React.useRef<number | null>(null);
+	// Set while leaveAfterMediaSheet is taking the sheet's history entry away itself, so the sheet's
+	// own clean-up doesn't step back a second time.
+	const mediaDockHandedOffRef = React.useRef(false);
 	const clampMediaSheetProgress = React.useCallback((value: number): number => Math.max(0, Math.min(1, value)), []);
 	const getMediaSheetHeight = React.useCallback((): number => {
 		const currentHeight = mediaSheetRef.current?.getBoundingClientRect().height ?? 0;
@@ -1554,6 +1558,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		}
 		let active = true;
 		let didPush = false;
+		mediaDockHandedOffRef.current = false;
 		const token = mediaDockHistoryTokenRef.current;
 		const onPopState = (event: PopStateEvent): void => {
 			if (!active) return;
@@ -1586,7 +1591,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		return () => {
 			active = false;
 			window.removeEventListener('popstate', onPopState);
-			if (!didPush) return;
+			if (!didPush || mediaDockHandedOffRef.current) return;
 			pendingMediaDockCleanupRef.current = window.setTimeout(() => {
 				pendingMediaDockCleanupRef.current = null;
 				const state = window.history.state as { __noteEditorMediaDock?: string } | null;
@@ -3710,18 +3715,48 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		// Collapsed-heading "Writing..." is session UI only; clear it on every close/save path.
 		finalizeCollapsedHeadingWritingForNote(props.noteId, textEditor);
 	}, [props.noteId, textEditor, type]);
+	// Done (or Cancel) with the attachments sheet still up on a phone. The sheet's history entry sits
+	// on top of the editor's, so App can't step back over the editor's own entry and closes it in
+	// place instead, and the sheet's clean-up Back is cancelled when the editor unmounts (it would land
+	// on the editor's entry and reopen the note). Both entries were left behind, and the next phone
+	// Back reopened the note (Dax, 2026-12-22: open a note, swipe the sheet up, Done, Back). The
+	// drawing editor's sheets had the same bug and got the same fix (useSheetBackEntry.beforeLeave):
+	// close the sheet, step back off its entry, and leave once that Back has landed. Waiting on the
+	// popstate itself, not a timer, so a slow phone can't get the order wrong.
+	const leaveAfterMediaSheet = React.useCallback((leave: () => void): void => {
+		const state = typeof window === 'undefined' ? null : window.history.state as { __noteEditorMediaDock?: unknown } | null;
+		if (state?.__noteEditorMediaDock !== mediaDockHistoryTokenRef.current) {
+			leave();
+			return;
+		}
+		// A second tap while the first is still on its way out: one Back is plenty.
+		if (mediaDockHandedOffRef.current) return;
+		mediaDockHandedOffRef.current = true;
+		if (pendingMediaDockCleanupRef.current != null) {
+			window.clearTimeout(pendingMediaDockCleanupRef.current);
+			pendingMediaDockCleanupRef.current = null;
+		}
+		recordHistoryNote('Done: attachments sheet still up, taking its entry off first');
+		const onLanded = (): void => {
+			window.removeEventListener('popstate', onLanded);
+			leave();
+		};
+		window.addEventListener('popstate', onLanded);
+		setMediaDockOpen(false);
+		window.history.back();
+	}, []);
 	const handleClose = React.useCallback((): void => {
 		pruneEmptyChecklistRows();
 		finalizeRichHeadingWritingState();
 		runCloseTimeUrlAutoLink();
-		void props.onClose();
-	}, [finalizeRichHeadingWritingState, pruneEmptyChecklistRows, props, runCloseTimeUrlAutoLink]);
+		leaveAfterMediaSheet(() => void props.onClose());
+	}, [finalizeRichHeadingWritingState, leaveAfterMediaSheet, pruneEmptyChecklistRows, props, runCloseTimeUrlAutoLink]);
 	const handleSavePendingNew = React.useCallback((): void => {
 		pruneEmptyChecklistRows();
 		finalizeRichHeadingWritingState();
 		runCloseTimeUrlAutoLink();
-		void props.onSavePendingNew?.();
-	}, [finalizeRichHeadingWritingState, pruneEmptyChecklistRows, props, runCloseTimeUrlAutoLink]);
+		leaveAfterMediaSheet(() => void props.onSavePendingNew?.());
+	}, [finalizeRichHeadingWritingState, leaveAfterMediaSheet, pruneEmptyChecklistRows, props, runCloseTimeUrlAutoLink]);
 	// Cancel and Done, in words, the same in every editor, drawings included (Dax, 2026-12-14: the
 	// old X and floppy-disk icons go). A new note can be cancelled (App throws it away), and offers
 	// Done once it has something worth keeping. An open note saves as you type, so it only needs

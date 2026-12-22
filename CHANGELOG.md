@@ -2,6 +2,16 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Fixed
+
+- **Back no longer reopens a note you just closed with Done.** Open a note, swipe the attachments sheet up, press Done with it still showing, and you land on the grid like you should. Then press Back, expecting the "exit the app?" prompt, and the note you just left pops right back open. The sheet keeps a history entry of its own on top of the note's, so Back closes the sheet before the note, and Done never took it off: it couldn't step back past an entry that wasn't the note's, so it closed the note in place and left both entries sitting there for the next Back to trip over. The drawing editor's sheets had exactly this bug a week ago and got fixed then; the attachments sheet, the one that's been around longest, never got the memo. Now Done (and Cancel) close the sheet, take its entry off, and close the note once that has landed. Found by Dax, who narrowed it down to "only when the sheet is open" before we'd written a line of code.
+
+### Behind the scenes
+
+- **The sync report now records the back button.** Built to catch the bug above before Dax pinned it down by hand, and kept because the Android back button has made fools of us from the source more times than we'd like to count. With `?syncDiag=1` on, the report gets a BACK BUTTON / HISTORY list of the last 80 history steps: what was pushed and replaced, where each Back landed, which way Done went, and whether Chrome thought a finger was involved. Does nothing unless the report is switched on.
+
 ## 1.47.0 - 2026-12-22
 
 ### Added

@@ -142,6 +142,7 @@ import {
 } from './core/noteShareApi';
 import { lookupSharesBeforeTrash } from './core/trashShareGate';
 import { useNoteSelection } from './core/noteSelection';
+import { describeHistoryEntry, recordHistoryNote } from './core/historyDiagnostics';
 import { deleteNotesForever, restoreNotes, setNotesArchived, trashNotes, type BatchProgress, type NoteBatchDeps } from './core/noteBatchActions';
 import { NoteSelectionBar, type NoteSelectionScope } from './components/NoteSelection/NoteSelectionBar';
 import {
@@ -2059,10 +2060,16 @@ export function App(): React.JSX.Element {
 
 	const goBackIfOverlayHistory = React.useCallback((): boolean => {
 		if (!shouldUseMobileOverlayHistory(isMobileViewport) || typeof window === 'undefined') return false;
-		if (!isOverlayHistoryState(window.history.state)) return false;
+		if (!isOverlayHistoryState(window.history.state)) {
+			recordHistoryNote(`goBack: top entry isn't ours ${describeHistoryEntry(window.history.state)}, nothing stepped back`);
+			return false;
+		}
 		// Prevent queuing multiple history.back() from rapid taps; the guard
 		// is cleared in the popstate handler once navigation completes.
-		if (isNavigatingBackRef.current) return true;
+		if (isNavigatingBackRef.current) {
+			recordHistoryNote('goBack: skipped, an earlier back() never landed');
+			return true;
+		}
 		isNavigatingBackRef.current = true;
 		window.history.back();
 		return true;
@@ -3300,9 +3307,11 @@ export function App(): React.JSX.Element {
 			if (closingNoteId) {
 				setDraftNoteId((prev) => prev === closingNoteId ? null : prev);
 			}
+			recordHistoryNote(`Done: leaving a note chain of ${navHistoryDepth}`);
 			window.history.go(-navHistoryDepth);
 			return;
 		}
+		recordHistoryNote('Done: stepping back off the editor entry');
 		if (goBackIfOverlayHistory()) {
 			if (closingNoteId) {
 				setDraftNoteId((prev) => prev === closingNoteId ? null : prev);
@@ -3311,12 +3320,17 @@ export function App(): React.JSX.Element {
 			if (typeof window !== 'undefined') {
 				window.setTimeout(() => {
 					isNavigatingBackRef.current = false;
-					if (selectedNoteIdRef.current !== closingNoteId) return;
+					if (selectedNoteIdRef.current !== closingNoteId) {
+						recordHistoryNote('Done timer: the back() had already landed');
+						return;
+					}
+					recordHistoryNote('Done timer: back() not landed yet, closing the editor here');
 					collapseEditorOverlay();
 				}, 0);
 			}
 			return;
 		}
+		recordHistoryNote('Done: closed in place, no history step');
 		setSelectedNoteId(null);
 		setEditorMode('none');
 		setPendingMentionScrollNodeId(null);

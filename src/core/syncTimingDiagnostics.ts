@@ -28,6 +28,7 @@
  */
 
 import { readStickyDiagToggle } from './noteCardDiagnostics';
+import { historyReportLines, installHistoryRecorder } from './historyDiagnostics';
 
 export const SYNC_DIAG_ENABLED = readStickyDiagToggle('syncDiag', 'freemannotes.syncDiag');
 
@@ -306,6 +307,8 @@ function roomsWaitingOnStorage(): RoomRecord[] {
 }
 
 if (SYNC_DIAG_ENABLED && typeof window !== 'undefined') {
+	// Before App mounts and arms its exit guard, so the first push is in the list too.
+	installHistoryRecorder(now);
 	// The failures that leave nothing else behind. Recorded with the rooms still waiting on their
 	// storage at that moment, since the error itself doesn't say which room it was.
 	window.addEventListener('unhandledrejection', (event) => {
@@ -646,6 +649,8 @@ export function formatSyncDiagReport(): string {
 		}
 		lines.push('');
 	}
+
+	lines.push(...historyReportLines());
 
 	if (lifecycleEvents.length > 0) {
 		lines.push('--- LIFECYCLE (app-level actions that hit every room at once) ---');
