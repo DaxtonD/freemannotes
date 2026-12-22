@@ -10951,9 +10951,17 @@ export function App(): React.JSX.Element {
 
 	// Back closes the mobile search bar. The results it produced used to stay on screen behind it,
 	// covering the grid with a list you could no longer see the query for.
+	//
+	// And the field let go of the focus only if you closed it with the X (tapping the X takes the
+	// focus). Close it with back and the invisible field kept it, so the phone kept the keyboard up
+	// for it: on the grid, over every note you opened, and the editor never had the focus to show its
+	// formatting toolbar. Closed is closed, however it happened.
 	React.useEffect(() => {
 		const wasOpen = previousMobileSearchOpenRef.current;
 		previousMobileSearchOpenRef.current = isMobileSearchOpen;
+		if (!isMobileSearchOpen && typeof document !== 'undefined' && document.activeElement === mobileSearchInputRef.current) {
+			mobileSearchInputRef.current?.blur();
+		}
 		if (wasOpen && !isMobileSearchOpen) clearSearchAfterOpening();
 	}, [clearSearchAfterOpening, isMobileSearchOpen]);
 
@@ -11348,7 +11356,8 @@ export function App(): React.JSX.Element {
 								{authProfileImage ? <img className="avatar-img" src={authProfileImage} alt="" /> : <span aria-hidden="true">👤</span>}
 							</button>
 						</div>
-						<div className={`app-header-searchrow mobile-searchrow${isMobileSearchOpen ? ' is-open' : ''}`}>
+						{/* Inert while closed: it's only see-through then, and an invisible field shouldn't be able to take the focus. */}
+						<div className={`app-header-searchrow mobile-searchrow${isMobileSearchOpen ? ' is-open' : ''}`} inert={!isMobileSearchOpen}>
 							<div className="mobile-search-overlay">
 								<input
 									ref={mobileSearchInputRef}
