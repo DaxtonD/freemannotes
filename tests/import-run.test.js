@@ -118,6 +118,20 @@ describe('an import', () => {
 describe('importing twice', () => {
 	const picked = () => [keepFile('One', { textContent: 'x', attachments: [{ filePath: 'a.jpg' }] }), keepFile('Two', { textContent: 'y', createdTimestampUsec: USEC + 1 }), photo('a.jpg')];
 
+	it('the source label goes on new notes only, and is not made when nothing is new', async () => {
+		const test = makeApp();
+		await test.run(picked());
+		const labelNames = () => (test.world.rows.has(`${WS}:__labels_registry__`) ? test.world.read(`${WS}:__labels_registry__`).getArray('labels').toArray().map((row) => row.get('name')) : []);
+		const nothingNew = await test.run(picked(), { target: { kind: 'existing', workspaceId: WS, sourceLabel: 'Keep' } });
+		assert.equal(nothingNew.saved, 0);
+		assert.deepEqual(labelNames(), [], 'a label on nothing is not made');
+
+		await test.run([...picked(), keepFile('Three', { textContent: 'z', createdTimestampUsec: USEC + 2 })], { target: { kind: 'existing', workspaceId: WS, sourceLabel: 'Keep' } });
+		const keepId = test.world.read(`${WS}:__labels_registry__`).getArray('labels').toArray().find((row) => row.get('name') === 'Keep').get('id');
+		const labelled = test.order().map(test.note).filter((note) => note.labelIds.includes(keepId)).map((note) => note.title);
+		assert.deepEqual(labelled, ['Three'], 'notes that were here already are left alone');
+	});
+
 	it('adds only what is new', async () => {
 		const test = makeApp();
 		await test.run(picked());

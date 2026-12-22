@@ -58,7 +58,9 @@ const sameName = (name: string): string => name.trim().toLocaleLowerCase();
 export async function runImport(options: ImportOptions, services: ImportServices): Promise<ImportResult> {
 	const { parsed, target, userId, signal, onProgress } = options;
 	// The "where did these come from" label rides along as one more label on every note, so it's
-	// made, found by name and undone by exactly the same code as the labels the notes brought.
+	// found by name and undone by exactly the same code as the labels the notes brought. It's only
+	// MADE once we know at least one note is new, though: notes that are here already from an earlier
+	// import are left alone, and a label on nothing is just clutter in the sidebar.
 	const sourceLabel = target.kind === 'existing' ? target.sourceLabel?.trim() ?? '' : '';
 	const notes = sourceLabel
 		? parsed.notes.map((note) => ({ ...note, labels: [...note.labels, sourceLabel] }))
@@ -67,7 +69,7 @@ export async function runImport(options: ImportOptions, services: ImportServices
 	const importId = services.newId();
 
 	// "Home" and "home" are one label. It gets the spelling of the note touched last, which comes first.
-	const labels = [...new Map(notes.flatMap((note) => note.labels).reverse().map((name) => [sameName(name), name])).values()].reverse();
+	const labels = [...new Map(parsed.notes.flatMap((note) => note.labels).reverse().map((name) => [sameName(name), name])).values()].reverse();
 	const collections = [...new Map(notes.filter((note) => note.collectionPath.length > 0).map((note) => [JSON.stringify(note.collectionPath), note.collectionPath])).values()];
 	const prepared = await prepareImport({ importId, workspaceId, source: parsed.platform, labels, collections, sourceKeys: notes.map((note) => note.sourceKey) }, signal);
 	const labelIds = new Map(labels.map((name, index) => [sameName(name), prepared.labelIds[index]]));
@@ -104,6 +106,12 @@ export async function runImport(options: ImportOptions, services: ImportServices
 	// Links point at the id a note was going to get. For one that's here already, that's the id it has.
 	const keptIds = new Map(notes.filter((note) => existing.has(note.sourceKey)).map((note) => [note.noteId, existing.get(note.sourceKey)!.noteId]));
 	const fresh = notes.filter((note) => !existing.has(note.sourceKey));
+	if (sourceLabel && fresh.length > 0 && !labelIds.has(sameName(sourceLabel))) {
+		// Same request again, now just for this one label. The server keeps adding to what the import
+		// made, so undoing it still takes the label away.
+		const again = await prepareImport({ importId, workspaceId, source: parsed.platform, labels: [sourceLabel], collections: [], sourceKeys: [] }, signal);
+		labelIds.set(sameName(sourceLabel), again.labelIds[0]);
+	}
 	const colorInNote = fresh.filter((note) => noteColor(note)).length + services.colorCount() > PREFERENCE_ROOM;
 
 	// Last batch first. New notes go to the top of the list, so the one sent last ends up highest.
