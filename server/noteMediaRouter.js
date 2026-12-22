@@ -913,6 +913,7 @@ async function buildAccessibleDocContext(prisma, userId) {
 			},
 			select: {
 				workspaceId: true,
+				role: true,
 				workspace: { select: { name: true, systemKind: true, ownerUserId: true } },
 			},
 		}),
@@ -927,7 +928,7 @@ async function buildAccessibleDocContext(prisma, userId) {
 				targetWorkspaceId: true,
 				folderName: true,
 				collaborator: {
-					select: { docId: true, sourceWorkspaceId: true, sourceNoteId: true },
+					select: { docId: true, sourceWorkspaceId: true, sourceNoteId: true, role: true },
 				},
 				invitation: {
 					select: { inviter: { select: { name: true, email: true } } },
@@ -946,6 +947,9 @@ async function buildAccessibleDocContext(prisma, userId) {
 			openWorkspaceId: membership.workspaceId,
 			openNoteId: null,
 			folderName: null,
+			// Whether this user may write to the workspace's notes. The share-to picker greys out the
+			// rest instead of letting a pick fail afterwards; the Yjs socket enforces it either way.
+			canEdit: membership.role !== 'VIEWER',
 		});
 	}
 	for (const placement of placements) {
@@ -960,6 +964,7 @@ async function buildAccessibleDocContext(prisma, userId) {
 			openWorkspaceId: placement.targetWorkspaceId,
 			openNoteId: `shared-placement:${placement.id}`,
 			folderName: placement.folderName || null,
+			canEdit: placement.collaborator.role === 'EDITOR',
 		});
 	}
 
@@ -2227,6 +2232,7 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							openWorkspaceId: row.workspaceId,
 							openNoteId: null,
 							folderName: null,
+							canEdit: true,
 						};
 						const noteId = context.noteId || (String(row.docId).includes(':') ? String(row.docId).split(':').slice(1).join(':') : row.docId);
 						const matchKinds = [];
@@ -2329,6 +2335,7 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							openWorkspaceId: context.openWorkspaceId || context.workspaceId || null,
 							openNoteId: context.openNoteId || noteId,
 							folderName: context.folderName || null,
+							canEdit: context.canEdit !== false,
 						});
 					}
 					jsonResponse(res, 200, { query, results, count: results.length });
@@ -2358,4 +2365,6 @@ module.exports = {
 	// broadcast to every connected client - and that deserves assertions of its own rather than
 	// being reachable only through a full router with a database behind it.
 	publishNoteMediaMetadataChange,
+	// Exported for tests: who may write to which note, as search reports it (canEdit).
+	buildAccessibleDocContext,
 };

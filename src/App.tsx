@@ -71,7 +71,9 @@ import { NoteCollectionModal } from './components/Workspaces/NoteCollectionModal
 import { NoteLabelsModal } from './components/Workspaces/NoteLabelsModal';
 import { QuickReminderModal } from './components/Workspaces/QuickReminderModal';
 import { useLaunchShortcut } from './core/useLaunchShortcut';
-import { useShareTarget, type ShareDraft } from './core/sharedInbox';
+import type { ShareDraft } from './core/sharedInbox';
+import { ShareDestinationScreen } from './components/Share/ShareDestinationScreen';
+import { useShareIntoNote } from './components/Share/useShareIntoNote';
 import { queueShareDraftFiles } from './core/shareDraftFiles';
 import { ReminderModal } from './components/Workspaces/ReminderModal';
 import { WorkspaceSwitcherModal } from './components/Workspaces/WorkspaceSwitcherModal';
@@ -8942,16 +8944,39 @@ export function App(): React.JSX.Element {
 		if (shortcut === 'quick-reminder') setIsQuickReminderOpen(true);
 		else void openCreateEditorForCurrentContext(shortcut === 'new-checklist' ? 'checklist' : shortcut === 'new-drawing' ? 'drawing' : 'text');
 	});
-	// Shared to the app from another one: a new note holding it, in the current workspace.
-	useShareTarget(authStatus === 'authed' && activeWorkspaceRole !== null, (arrival) => {
-		if (arrival.kind === 'failed') {
-			showBriefDialog(t('shareTarget.failed'));
-			return;
-		}
-		void openCreateEditorForCurrentContext('text', { prefill: arrival.draft });
-		if (arrival.draft.leftOut.length > 0) showBriefDialog(t('shareTarget.leftOut').replace('{names}', arrival.draft.leftOut.join(', ')));
-		if (arrival.draft.filesSkipped > 0) showBriefDialog(t('shareTarget.filesNeedUpdate').replace('{count}', String(arrival.draft.filesSkipped)));
+	// Shared to the app from another one: the "Save to" screen asks where it goes, a new note or one
+	// that already exists in any workspace. Everything but these few App-only actions lives in
+	// useShareIntoNote; the screen is rendered with the other overlays below.
+	const shareIntoNote = useShareIntoNote({
+		ready: authStatus === 'authed' && activeWorkspaceRole !== null,
+		manager,
+		authUserId,
+		authWorkspaceId,
+		offlineMode: authOfflineMode,
+		// keepOverlays: on a phone the switch otherwise steps back through history to shut the
+		// sidebar, which would pop the screen's own entry and cancel the share mid-pick.
+		activateWorkspace: (workspaceId, options) => activateWorkspaceFromSidebar(workspaceId, { activeSharedFolder: options.activeSharedFolder, keepOverlays: true }),
+		refreshSharedNotes: () => refreshNoteShareStateRef.current(),
+		openNote: (target) => {
+			if (target.groupKind === 'shared') setActiveSharedFolder(target.folderName ?? null);
+			setSidebarView(isArchivedHere(target.openNoteId, target.archived) ? 'archive' : 'notes');
+			openNoteEditor(target.openNoteId);
+		},
+		openNewNote: (draft) => void openCreateEditorForCurrentContext('text', { prefill: draft }),
+		showBriefDialog,
+		t,
 	});
+	const sharePlacementsForScreen = React.useMemo(() => {
+		const byAlias = new Map<string, SharedNotePlacement>();
+		for (const placement of [...activeWorkspaceSharedPlacements, ...sharedPlacements]) {
+			if (!byAlias.has(placement.aliasId)) byAlias.set(placement.aliasId, placement);
+		}
+		return Array.from(byAlias.values());
+	}, [activeWorkspaceSharedPlacements, sharedPlacements]);
+	const workspaceNameById = React.useMemo(
+		() => new Map(sidebarWorkspaces.map((workspace) => [workspace.id, getWorkspaceDisplayName(workspace, t)] as const)),
+		[sidebarWorkspaces, t]
+	);
 
 	const headerIconSrc = React.useMemo(() => {
 		return isLightTheme(themeId) ? APP_HEADER_LIGHT_ICON_SRC : APP_HEADER_DARK_ICON_SRC;
@@ -12922,6 +12947,26 @@ export function App(): React.JSX.Element {
 					void handleCreateQuickReminder(value);
 				}}
 			/>
+
+			{shareIntoNote.draft && authWorkspaceId ? (
+				<ShareDestinationScreen
+					draft={shareIntoNote.draft}
+					status={shareIntoNote.status}
+					manager={manager}
+					authUserId={authUserId}
+					workspaceId={authWorkspaceId}
+					workspaceName={resolvedActiveWorkspaceName || t('workspace.unnamed')}
+					workspaceCanEdit={canEditActiveWorkspace}
+					workspaceNameById={workspaceNameById}
+					sharedPlacements={sharePlacementsForScreen}
+					collections={collections}
+					labels={labels}
+					offlineMode={authOfflineMode}
+					onClose={shareIntoNote.cancel}
+					onNewNote={shareIntoNote.newNote}
+					onPick={shareIntoNote.pick}
+				/>
+			) : null}
 
 			{/* Rendered here, at the top level, rather than from the menu that triggers it - so it
 			    is never a child overlay and there is no orphaned __moreMenu entry to consume. */}

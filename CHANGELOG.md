@@ -2,6 +2,12 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Added
+
+- **Share into a note you already have.** Sharing a photo, a downloaded PDF or some selected text to Freeman Notes used to make a new note, every time, which is great right up until you want the recipe's ingredients on the grocery list. Now a "Save to" screen asks first: New note (one tap, same as before), the notes you last shared into, this workspace's notes in grid order, and a search that reaches every workspace. Text goes on the end of a note as new lines; on a checklist, each line becomes an item at the bottom, with the "- " and "•" bullets taken off, and ticked-off copies cleared the same way typing does it. Photos and documents attach like they always have. Then the note opens at the bottom, right on what you added. A note you can only view, or a drawing when you're sharing text, stays in the list greyed out with the reason underneath, rather than vanishing or failing after you pick it. Late search results go underneath the ones already showing, so nothing jumps just as your thumb lands on it. And if you pick a note that hasn't reached your phone yet while you're offline, it says so on that row and lets you pick something else; the share isn't lost.
+
 ## 1.46.0 - 2026-12-21
 
 ### Added

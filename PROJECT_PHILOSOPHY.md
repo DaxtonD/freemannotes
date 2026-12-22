@@ -251,6 +251,23 @@ editing to stay honest. Both were tried and both were reverted. Hold the *change
 or animates size feeds the layout loop it was meant to protect. Treatments are drawn over the card,
 out of layout, participating in nothing.
 
+**It is not just the grid.** The same rule holds on every surface: lists in sheets and modals,
+search results, settings, menus, anything under somebody's finger, cursor or eyes. Something that
+moves on its own makes people wonder what just happened, and the wondering is the cost. The changes
+chip exists so nobody has to wonder.
+
+When something does change, it should be the obvious consequence of what the user just did,
+happening where they are already looking. Typing in a search field at the top and watching the
+results under it change is predictable: the cause is in your hands and the effect is right below
+it. Results arriving late and pushing down the row you were about to tap is not. So, for anything
+new:
+
+* Late arrivals go below what is already shown, never above it or in between.
+* Something that becomes unavailable stays where it is, greyed out, rather than vanishing and
+  closing the gap.
+* A control does not jump to a new place because its state changed.
+* This is designed in from the first sketch. It is very hard to add afterwards.
+
 ---
 
 ### Collaboration Without Compromise

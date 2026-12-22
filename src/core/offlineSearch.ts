@@ -19,7 +19,18 @@ type SearchOfflineNotesArgs = {
 	collections?: readonly CollectionRecord[];
 	labels?: readonly LabelRecord[];
 	sharedPlacements?: readonly SharedNotePlacement[];
+	/** False when the user is a viewer in the active workspace. Unset counts as able to edit. */
+	activeWorkspaceCanEdit?: boolean;
 };
+
+/**
+ * Whether the user may write to this note: a shared note by its share's role, anything else by the
+ * user's role in the workspace. Same answer the server gives in its own results (canEdit).
+ */
+function canEditResult(placement: SharedNotePlacement | null, args: SearchOfflineNotesArgs): boolean {
+	if (placement) return placement.role !== 'VIEWER';
+	return args.activeWorkspaceCanEdit !== false;
+}
 
 function normalizeText(value: unknown): string {
 	return String(value || '').replace(/\s+/g, ' ').trim();
@@ -160,6 +171,7 @@ export async function searchLoadedNotes(args: SearchOfflineNotesArgs): Promise<r
 			openWorkspaceId: workspaceId,
 			openNoteId: noteId,
 			folderName: placement?.folderName ?? null,
+			canEdit: canEditResult(placement, args),
 		});
 	}
 
@@ -286,6 +298,7 @@ export async function searchOfflineNotes(args: SearchOfflineNotesArgs): Promise<
 			openWorkspaceId: workspaceId,
 			openNoteId: noteId,
 			folderName: placement?.folderName ?? null,
+			canEdit: canEditResult(placement, args),
 		};
 	}));
 

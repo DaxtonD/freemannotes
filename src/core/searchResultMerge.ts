@@ -85,6 +85,8 @@ export function mergeSearchResults(
 			thumbnailUrl: current.thumbnailUrl || result.thumbnailUrl,
 			imageCount: Math.max(current.imageCount, result.imageCount),
 			updatedAt: Date.parse(current.updatedAt) >= Date.parse(result.updatedAt) ? current.updatedAt : result.updatedAt,
+			// The server's answer when it gave one; an older server doesn't, and the device's does.
+			canEdit: current.canEdit ?? result.canEdit,
 		});
 	}
 	// Relevance first, recency as the tie-break within a bucket. Scores are computed once per

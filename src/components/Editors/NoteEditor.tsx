@@ -99,6 +99,7 @@ import { writeNoteBannerWarmCacheFile } from '../../core/noteBannerWarmCache';
 import { closeReferenceSuggestion } from '../../core/extensions/ReferenceExtension';
 import { syncNoteShareCollaborators } from '../../core/noteShareApi';
 import { removeCompletedDuplicates } from '../../core/checklistDuplicates';
+import { takeNoteScrollToEnd } from '../../core/noteScrollRequest';
 
 export type NoteEditorProps = {
 	noteId: string;
@@ -2247,6 +2248,31 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 			stopActiveScrollAnimation();
 		};
 	}, [noteAutoScrollEnabled, props.docId, scrollNoteBodyToBottom, stopActiveScrollAnimation, type]);
+
+	// Something was just added to the end of this note from outside the editor (a share into it,
+	// useShareIntoNote) and asked for the note to open at the bottom, once, whatever the auto-scroll
+	// preference says. Same scroll and same wait for the body to mount as the preference uses. The
+	// request is held in a ref until it has actually scrolled, so React running this twice in a row
+	// can't use it up on a body that wasn't there yet.
+	const scrollToEndForDocRef = React.useRef<string | null>(null);
+	React.useEffect(() => {
+		if (takeNoteScrollToEnd(props.docId)) scrollToEndForDocRef.current = props.docId;
+		if (scrollToEndForDocRef.current !== props.docId) return;
+		let cancelled = false;
+		const tryScroll = (remaining: number): void => {
+			if (cancelled) return;
+			if (scrollNoteBodyToBottom(true)) {
+				scrollToEndForDocRef.current = null;
+				return;
+			}
+			if (remaining <= 0 || typeof window === 'undefined') return;
+			window.setTimeout(() => tryScroll(remaining - 1), 24);
+		};
+		tryScroll(12);
+		return () => {
+			cancelled = true;
+		};
+	}, [props.docId, scrollNoteBodyToBottom]);
 
 	// iOS caret visibility fix: after keyboard animation settles, re-check caret visibility.
 	React.useEffect(() => {

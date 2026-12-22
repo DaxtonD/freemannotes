@@ -1,0 +1,279 @@
+/* "Save to" (ShareDestinationScreen.tsx): one full screen over everything, not a sheet. A sheet
+   resizes under the keyboard and the rows move with it; a full screen doesn't. Above the note editor
+   and the PDF viewer (10040), below the brief notices (20000) so "some files were left out" shows. */
+
+.screen {
+	position: fixed;
+	inset: 0;
+	z-index: 10050;
+	display: flex;
+	flex-direction: column;
+	background: var(--color-app-bg);
+	color: var(--color-text);
+	padding-top: env(safe-area-inset-top, 0px);
+	overscroll-behavior: none;
+}
+
+.topbar {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 16px 8px;
+	flex: none;
+}
+
+.close {
+	display: grid;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font-size: 1.05rem;
+	cursor: pointer;
+}
+
+.title {
+	margin: 0;
+	font-size: 1.15rem;
+	font-weight: 700;
+}
+
+/* The one scroller. Contain, or a list too short to scroll hands the swipe to the grid behind. */
+.body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	touch-action: pan-y;
+	padding: 4px 16px calc(env(safe-area-inset-bottom, 0px) + 24px);
+	width: min(640px, 100%);
+	margin: 0 auto;
+	box-sizing: border-box;
+}
+
+.summary {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 10px 12px;
+	margin-bottom: 12px;
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
+	background: var(--color-surface);
+}
+
+.thumb {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 44px;
+	height: 44px;
+	overflow: hidden;
+	border-radius: 10px;
+	background: var(--color-app-bg);
+	border: 1px solid var(--color-border);
+	color: var(--color-text-muted);
+	font-size: 1.1rem;
+}
+
+.thumb img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.summaryText,
+.rowText {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	gap: 2px;
+}
+
+.summaryWhat {
+	font-weight: 600;
+	font-size: 0.92rem;
+}
+
+.summaryDetail {
+	color: var(--color-text-muted);
+	font-size: 0.82rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.search {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 12px;
+	margin-bottom: 12px;
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
+	background: var(--color-surface);
+}
+
+.search:focus-within {
+	border-color: var(--color-accent);
+}
+
+.searchIcon {
+	color: var(--color-text-muted);
+	flex: none;
+}
+
+.searchInput {
+	flex: 1;
+	min-width: 0;
+	padding: 12px 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: var(--color-input-text, var(--color-text));
+	font: inherit;
+	/* 16px or more, or iOS zooms the page in when the field takes the focus. */
+	font-size: 1rem;
+}
+
+.newNote {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	padding: 12px;
+	margin-bottom: 8px;
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: inherit;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+.newNoteIcon {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	background: var(--color-accent);
+	color: var(--color-on-accent, #fff);
+}
+
+.label {
+	margin: 14px 2px 6px;
+	font-size: 0.72rem;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--color-text-muted);
+}
+
+.list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.list li + li .row {
+	border-top: 1px solid var(--color-border);
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	min-height: 56px;
+	padding: 8px 6px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.row:hover:not(:disabled),
+.row:focus-visible {
+	background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+/* Greyed in place, never removed: the reason is in the meta line. */
+.row[data-unavailable='true'] {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.row[data-busy='true'] .rowMeta {
+	color: var(--color-accent);
+}
+
+.row[data-error='true'] .rowMeta {
+	color: var(--color-danger);
+	white-space: normal;
+}
+
+.rowIcon {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 34px;
+	height: 34px;
+	border-radius: 10px;
+	background: var(--color-surface);
+	color: var(--color-accent);
+	font-size: 0.95rem;
+}
+
+.rowText {
+	flex: 1;
+}
+
+.rowTitle {
+	font-weight: 600;
+	font-size: 0.95rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.rowTitle[data-untitled='true'] {
+	font-weight: 500;
+	color: var(--color-text-muted);
+}
+
+.rowMeta {
+	color: var(--color-text-muted);
+	font-size: 0.8rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.tag {
+	flex: none;
+	max-width: 40%;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: var(--color-surface);
+	color: var(--color-text-muted);
+	font-size: 0.72rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.note {
+	margin: 10px 2px;
+	font-size: 0.82rem;
+	line-height: 1.45;
+	color: var(--color-text-muted);
+}

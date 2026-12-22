@@ -99,6 +99,11 @@ export type NoteSearchResult = {
 	openWorkspaceId: string | null;
 	openNoteId: string | null;
 	folderName: string | null;
+	/**
+	 * Whether this user may write to the note (a workspace viewer or a view-only share may not).
+	 * Missing from older servers: treat missing as yes, and let the note itself have the last word.
+	 */
+	canEdit?: boolean;
 };
 
 export type NoteSearchResponse = {

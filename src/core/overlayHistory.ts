@@ -138,6 +138,8 @@ export function isMobileDismissLayerHistoryState(value: unknown): boolean {
 	if (state.__confirmModal === true) return true;
 	// Select mode (noteSelection.ts). Its own popstate listener does the leaving.
 	if (state.__noteSelection === true) return true;
+	// The "Save to" screen for something shared from another app (useShareIntoNote.ts).
+	if (state.__shareDestination === true) return true;
 	const chipOverlay = state.__chipOverlay;
 	return chipOverlay === 'collaborator' || chipOverlay === 'attachments';
 }
