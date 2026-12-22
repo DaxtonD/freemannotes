@@ -100,7 +100,7 @@ import { closeReferenceSuggestion } from '../../core/extensions/ReferenceExtensi
 import { syncNoteShareCollaborators } from '../../core/noteShareApi';
 import { removeCompletedDuplicates } from '../../core/checklistDuplicates';
 import { takeNoteScrollToEnd } from '../../core/noteScrollRequest';
-import { recordSyncDiagEvent } from '../../core/syncTimingDiagnostics';
+import { recordSyncDiagEvent, SYNC_DIAG_ENABLED } from '../../core/syncTimingDiagnostics';
 
 export type NoteEditorProps = {
 	noteId: string;
@@ -2254,6 +2254,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 	// report of a note opened from a share with no attachments handle above the toolbar, where the
 	// handle's only conditions are a touch screen and the keyboard being down.
 	React.useEffect(() => {
+		if (!SYNC_DIAG_ENABLED) return;
 		const frame = window.requestAnimationFrame(() => {
 			const sheet = mediaSheetRef.current;
 			const rect = sheet?.getBoundingClientRect();
@@ -2261,7 +2262,39 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 				`editor: shown ${props.docId} type=${type} touch=${isCoarsePointer} keyboardOpen=${mobileKeyboardOpen} attachmentsSheet=${sheet ? `top=${Math.round(rect?.top ?? 0)} h=${Math.round(rect?.height ?? 0)} of ${window.innerHeight}` : 'absent'}`
 			);
 		});
-		return () => window.cancelAnimationFrame(frame);
+		// Round two of that report (2026-12-22): the sheet WAS laid out where it belongs (top 654 of
+		// 744, the 28px handle peeking above the toolbar, identical to a run where it shows) and the
+		// handle still wasn't on screen. So: what is actually on top at the handle's centre a little
+		// later, and is anything about the sheet hiding it. Hit-testing finds the handle if it's just
+		// not being painted; anything else names what's covering it.
+		const describe = (element: Element | null): string => {
+			if (!element) return 'nothing';
+			const label = element.getAttribute('aria-label');
+			const className = typeof element.className === 'string' ? element.className.split(' ').slice(0, 2).join('.') : '';
+			return `${element.tagName.toLowerCase()}${className ? `.${className}` : ''}${label ? `[${label}]` : ''}`;
+		};
+		const sample = (afterMs: number): void => {
+			const sheet = mediaSheetRef.current;
+			if (!sheet) {
+				recordSyncDiagEvent(`editor: handle +${afterMs}ms: no attachments sheet`);
+				return;
+			}
+			const rect = sheet.getBoundingClientRect();
+			const x = Math.round(rect.left + rect.width / 2);
+			const y = Math.round(rect.top + 14);
+			const onTop = document.elementFromPoint(x, y);
+			const style = window.getComputedStyle(sheet);
+			const slot = sheet.parentElement;
+			const slotRect = slot?.getBoundingClientRect();
+			recordSyncDiagEvent(
+				`editor: handle +${afterMs}ms at (${x},${y}) on top: ${describe(onTop)} < ${describe(onTop?.parentElement ?? null)}; sheet top=${Math.round(rect.top)} opacity=${style.opacity} visibility=${style.visibility} transform=${style.transform}; slot top=${Math.round(slotRect?.top ?? 0)} h=${Math.round(slotRect?.height ?? 0)}; visible=${document.visibilityState}`
+			);
+		};
+		const timers = [500, 2000, 5000].map((afterMs) => window.setTimeout(() => sample(afterMs), afterMs));
+		return () => {
+			window.cancelAnimationFrame(frame);
+			for (const timer of timers) window.clearTimeout(timer);
+		};
 		// Once per note, plus whenever the two flags that decide the handle change.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [props.docId, isCoarsePointer, mobileKeyboardOpen]);

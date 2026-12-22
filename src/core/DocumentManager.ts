@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { IndexeddbPersistence } from 'y-indexeddb';
+import { IndexeddbPersistence } from './yIndexeddb';
 import { WebsocketProvider } from 'y-websocket';
 import { touchUpdatedAt, setNoteArchived, setNoteTrashed, readTrashState, setNoteCollection, setNoteLabelIds, readCollectionState, readDrawingLinkState, readLabelState } from './noteModel';
 import { RICHTEXT_INTERNAL_ORIGIN } from './richText';
@@ -44,6 +44,7 @@ import {
 	recordSyncDiagIdbReady,
 	recordSyncDiagConnectionIntent,
 	recordSyncDiagLifecycle,
+	recordSyncDiagEvent,
 	setSyncDiagLiveCountsReader,
 	recordSyncDiagRequested,
 	recordSyncDiagStatus,
@@ -338,6 +339,13 @@ export class DocumentManager {
 	private pooledRooms: ReadonlySet<string> = new Set<string>();
 	private connectionState: ConnectionState = 'connecting';
 	private browserOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+	/**
+	 * True while the page is hidden: no room's IndexedDB provider starts a transaction (see
+	 * pausableWrites.ts). A copy of the app that Android freezes in the background must not be
+	 * frozen holding a write lock, or the next copy (a share opens one) waits on that note for ever.
+	 * Rooms created while hidden start paused; everything resumes when the page is visible again.
+	 */
+	private storagePaused = typeof document !== 'undefined' && document.visibilityState === 'hidden';
 	// Becomes true once the notes registry doc has been fully hydrated from
 	// IndexedDB plus websocket provider wiring has been established.
 	private registryHydrated = false;
@@ -454,6 +462,28 @@ export class DocumentManager {
 				document.addEventListener('visibilitychange', onVisibilityChange);
 			}
 
+			// ── Storage pause while hidden ─────────────────────────────────
+			// Separate from the reconnect above on purpose: that one is about sockets the OS killed,
+			// this one about IndexedDB locks a frozen page would hold. `freeze` and `pagehide` are
+			// belt and braces for a page frozen or cached without being hidden first.
+			const onStorageVisibility = (): void => {
+				if (typeof document === 'undefined') return;
+				this.setStoragePaused(document.visibilityState === 'hidden', `visibility ${document.visibilityState}`);
+			};
+			const onStoragePageHide = (): void => this.setStoragePaused(true, 'pagehide');
+			const onStorageFreeze = (): void => this.setStoragePaused(true, 'freeze');
+			const onStorageBack = (event: Event): void => {
+				if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+				this.setStoragePaused(false, event.type);
+			};
+			if (typeof document !== 'undefined') {
+				document.addEventListener('visibilitychange', onStorageVisibility);
+				document.addEventListener('freeze', onStorageFreeze);
+				document.addEventListener('resume', onStorageBack);
+			}
+			window.addEventListener('pagehide', onStoragePageHide);
+			window.addEventListener('pageshow', onStorageBack);
+
 			this.lifecycleCleanup = () => {
 				clearOnlineReconnectTimer();
 				this.firstLoad?.setEnabled(false);
@@ -475,7 +505,12 @@ export class DocumentManager {
 				window.removeEventListener('offline', onOffline);
 				if (typeof document !== 'undefined') {
 					document.removeEventListener('visibilitychange', onVisibilityChange);
+					document.removeEventListener('visibilitychange', onStorageVisibility);
+					document.removeEventListener('freeze', onStorageFreeze);
+					document.removeEventListener('resume', onStorageBack);
 				}
+				window.removeEventListener('pagehide', onStoragePageHide);
+				window.removeEventListener('pageshow', onStorageBack);
 			};
 		}
 
@@ -1844,8 +1879,8 @@ export class DocumentManager {
 			);
 		}
 
-		// One IndexedDB room per Yjs room name.
-		const provider = new IndexeddbPersistence(roomName, doc);
+		// One IndexedDB room per Yjs room name. Paused from the start if the page is hidden.
+		const provider = new IndexeddbPersistence(roomName, doc, { paused: this.storagePaused });
 		this.providers.set(roomName, provider);
 		recordSyncDiagRequested(roomName);
 		logClientEvent('IDB_LIFECYCLE', { ...peekNoteDebugContext(roomName), event: 'hydration-start' });
@@ -2823,6 +2858,18 @@ export class DocumentManager {
 		});
 	}
 
+	private setStoragePaused(paused: boolean, reason: string): void {
+		if (this.storagePaused === paused) return;
+		this.storagePaused = paused;
+		let held = 0;
+		for (const provider of this.providers.values()) {
+			held += provider.heldUpdates;
+			if (paused) provider.pause();
+			else provider.resume();
+		}
+		recordSyncDiagEvent(`storage ${paused ? 'paused' : 'resumed'} (${reason}) rooms=${this.providers.size}${paused ? '' : ` held updates written=${held}`}`);
+	}
+
 	private waitForSynced(roomName: string, provider: IndexeddbPersistence): Promise<void> {
 		const alreadySynced = (provider as any).synced === true;
 		if (alreadySynced) {
@@ -2830,7 +2877,7 @@ export class DocumentManager {
 			return Promise.resolve();
 		}
 
-		return new Promise<void>((resolve, reject) => {
+		return new Promise<void>((resolve) => {
 			this.readyPromiseResolvers.set(roomName, () => {
 				cleanup();
 				resolve();
@@ -2843,10 +2890,19 @@ export class DocumentManager {
 				resolve();
 			};
 
+			// The room's IndexedDB copy couldn't be opened or read (yIndexeddb.ts emits this; the
+			// package used to fail silently and leave this promise pending for ever). Carry on
+			// without it: the doc stays as it is, which for a note this device holds nothing
+			// readable for is an empty stub, and everything downstream already treats that as
+			// "not on this device yet" and fetches the server's copy. Rejecting instead would
+			// throw into callers that have never had to handle it (this path never ran before).
 			const onError = (error: unknown): void => {
-				logClientEvent('IDB_LIFECYCLE', { ...peekNoteDebugContext(roomName), event: 'hydration-error', error: error instanceof Error ? error.message : String(error) });
+				const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+				logClientEvent('IDB_LIFECYCLE', { ...peekNoteDebugContext(roomName), event: 'hydration-error', error: message });
+				recordSyncDiagEvent(`storage FAILED ${roomName}: ${message}; carrying on without this device's copy`);
+				console.warn(`[idb] could not read this device's copy of ${roomName}; using the server's`, error);
 				cleanup();
-				reject(error instanceof Error ? error : new Error(String(error)));
+				resolve();
 			};
 
 			const cleanup = (): void => {

@@ -2562,6 +2562,45 @@ connected**. What remains is the non-destructive case only: attach a provider to
 has none. Anything that tears down a working connection in the hope of a better one needs
 evidence first.
 
+## A Paused Copy of the App Can Hold a Note's Storage
+
+**Symptom (2026-12-22, Android PWA):** share a photo into a note, leave, share another, and that one
+note sits on "Loading editor…" (or the share row on "Adding…") until site data is cleared. Every
+other note opens. `?syncDiag=1` showed it plainly: the room under **STORAGE NEVER FINISHED
+LOADING**, `destroys=0`, no uncaught error, and `history.length=1` when the share opened the page,
+a fresh copy of the app.
+
+**Cause:** a page Android freezes in the background keeps whatever IndexedDB transaction was in
+flight when it froze, and with it the lock on that note's database. y-indexeddb opens a readwrite
+transaction for every update and for the first read, so the next copy of the app asked for the
+same note and queued behind the frozen one for ever: no error, no timeout, nothing. Playwright
+reproduces it exactly by freezing a page (CDP `Page.setWebLifecycleState`) that holds a write on one
+note's database: a second page sits on "Loading editor…" for that note only. Firefox has the same
+bug filed; Chromium treats frozen pages as inactive, which evidently doesn't cover this.
+
+**Fix:** `src/core/yIndexeddb.ts` is our copy of y-indexeddb 9.0.12 (MIT, same storage layout) with
+`pause()`/`resume()` built on `src/core/pausableWrites.ts`. DocumentManager pauses every room's
+provider on `visibilitychange` → hidden, `pagehide` and `freeze`, resumes on visible, `pageshow` and
+`resume`, and creates rooms paused while hidden. While paused nothing opens a transaction: updates
+wait in memory (written back as one merged update on resume), and the first read and compactions
+wait too. A hidden page runs for a while before it's frozen, so what was in flight finishes and the
+frozen page holds no lock. Nothing that matters is lost: nobody edits a hidden page, and what
+arrives from others while it's hidden is on the server. Verified in Playwright: typing while
+(faked) hidden starts no transactions on the note's database, coming back writes one, and a page
+frozen after going hidden no longer blocks a second page.
+
+**The gap that's left:** transactions created *before* the page went hidden still need a moment to
+finish. Normally there's plenty (the user spends seconds in another app), but it isn't a hard
+guarantee. If the report ever shows the room stuck again, the next step is the safety net we
+discussed and didn't build: let a room waiting on its storage resolve once the server's copy has
+synced, so the note opens from that.
+
+**Also changed:** the package rejected a promise nobody catches when a database couldn't be opened
+or read, so it emitted neither `synced` nor `error` and the room waited for ever. Our copy emits
+`error`; `waitForSynced` records it (`storage FAILED` in the diagnostics) and resolves, so the room
+carries on as a no-local-copy stub and fetches the server's copy like a fresh install would.
+Bubble view's cross-workspace viewer and PDF markup still use the package.
+
 ## Diagnosing an Unexpected Reload
 
 The app can restart for three reasons, and before the boot forensics existed they were
