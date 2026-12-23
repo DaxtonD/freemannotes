@@ -14,6 +14,11 @@ type NoteImageViewerProps = {
 	fallbackThumbnailBlob?: Blob | null;
 	title: string;
 	subtitle?: string | null;
+	/**
+	 * A line over the bottom of the picture: the text a search found in it, with the match marked,
+	 * when the picture was opened from search. Display only; gestures pass straight through it.
+	 */
+	caption?: React.ReactNode;
 	onClose: () => void;
 	hasPrevious?: boolean;
 	hasNext?: boolean;
@@ -247,6 +252,7 @@ export function NoteImageViewer(props: NoteImageViewerProps): React.JSX.Element 
 							</div>
 						)}
 					</div>
+					{props.caption ? <div className={styles.caption}>{props.caption}</div> : null}
 					{props.hasPrevious ? (
 						<button type="button" className={`${styles.navButton} ${styles.navButtonPrev}`} onClick={handlePrevious} aria-label={t('common.previous')}>
 							<FontAwesomeIcon icon={faChevronLeft} />

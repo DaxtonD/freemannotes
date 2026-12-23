@@ -11,7 +11,7 @@ import {
 import { realImageName } from '../../core/attachmentCardText';
 import { useI18n } from '../../core/i18n';
 import { isArchivedHere } from '../../core/noteArchive';
-import type { NoteSearchDocumentMatch, NoteSearchMatchKind, NoteSearchResult } from '../../core/noteMediaApi';
+import type { NoteSearchDocumentMatch, NoteSearchImageMatch, NoteSearchMatchKind, NoteSearchResult } from '../../core/noteMediaApi';
 import { formatRelativeReminderDate } from '../../core/relativeDate';
 import type { ThemeId } from '../../core/theme';
 import { SearchFacetRow } from './SearchFacetRow';
@@ -39,8 +39,14 @@ type GlobalSearchResultsProps = {
 	themeId: ThemeId;
 	onSelectResult: (result: NoteSearchResult) => void;
 	onOpenDocumentMatch: (match: NoteSearchDocumentMatch, query: string) => void;
-	/** Opens the image browser for the result's note. The search is already cleared by then. */
-	onOpenImageMatch: (result: NoteSearchResult) => void;
+	/** Opens that picture itself, with what matched in it. App closes the search on the way. */
+	onOpenImageMatch: (result: NoteSearchResult, match: NoteSearchImageMatch, query: string) => void;
+	/**
+	 * Opens a matched link in a new tab. Through App, like every other result, because opening
+	 * anything from search has to close the phone's search bar too: clearing only the text left an
+	 * empty, open search bar behind whatever was opened, which came back when it was closed.
+	 */
+	onOpenLinkMatch: (url: string) => void;
 };
 
 // Which match kind a result's badge names. Most specific first: a result that matched both a
@@ -72,7 +78,6 @@ export function GlobalSearchResults(props: GlobalSearchResultsProps) {
 		searchFacetsExpanded,
 		formatSearchMatchLabel,
 		formatSearchGroupLabel,
-		clearSearchAfterOpening,
 	} = search;
 
 	return (
@@ -255,10 +260,7 @@ export function GlobalSearchResults(props: GlobalSearchResultsProps) {
 												key={`image:${match.id}`}
 												type="button"
 												className="global-search-result-match"
-												onClick={() => {
-													clearSearchAfterOpening();
-													props.onOpenImageMatch(result);
-												}}
+												onClick={() => props.onOpenImageMatch(result, match, deferredSearchQuery)}
 											>
 												<SearchMatchThumb url={match.thumbnailUrl} icon={faImage} />
 												<span className="global-search-result-match-body">
@@ -272,10 +274,7 @@ export function GlobalSearchResults(props: GlobalSearchResultsProps) {
 												key={`link:${match.url}`}
 												type="button"
 												className="global-search-result-match"
-												onClick={() => {
-													clearSearchAfterOpening();
-													window.open(match.url, '_blank', 'noopener,noreferrer');
-												}}
+												onClick={() => props.onOpenLinkMatch(match.url)}
 											>
 												<SearchMatchThumb url={match.imageUrl} icon={faArrowUpRightFromSquare} />
 												<span className="global-search-result-match-body">

@@ -59,6 +59,7 @@ import { WorkspaceImagesGallery } from './components/NoteMedia/WorkspaceImagesGa
 import { WorkspaceDocumentsGallery } from './components/NoteDocuments/WorkspaceDocumentsGallery';
 import { DocumentTextViewer } from './components/NoteDocuments/DocumentTextViewer';
 import { GlobalSearchResults } from './components/Search/GlobalSearchResults';
+import { SearchImageMatchViewer } from './components/Search/SearchImageMatchViewer';
 import { useGlobalSearch } from './components/Search/useGlobalSearch';
 import { saveBlobToDevice } from './components/NoteDocuments/saveBlobToDevice';
 import type { NoteDocumentRecord } from './core/noteDocumentApi';
@@ -201,7 +202,7 @@ import { addNotePreviewLinkToDoc, extractNoteLinksFromDoc, getNotePreviewLinksFr
 import { debugLog } from './core/debugLog';
 import { acceptShareToken, flushPendingShareLinkRequests, getShareTokenMetadata } from './core/shareLinks';
 import { listFailedNoteLinks, type FailedNoteLinkRecord } from './core/noteLinkApi';
-import type { NoteSearchDocumentMatch, NoteSearchResult } from './core/noteMediaApi';
+import type { NoteSearchDocumentMatch, NoteSearchImageMatch, NoteSearchResult } from './core/noteMediaApi';
 import { emptyTrashNow, moveNoteToWorkspace } from './core/noteManagementApi';
 import { getAppDebugSessionId, logClientEvent } from './core/debugLogger';
 import { beginMoveDebugTrace, logMoveDebugClient } from './core/moveDebugTrace';
@@ -1385,6 +1386,8 @@ export function App(): React.JSX.Element {
 	// The rest of global search lives in useGlobalSearch, called after viewMode below.
 	// A document opened straight from a search result, with the text that was searched for.
 	const [searchDocumentView, setSearchDocumentView] = React.useState<SearchDocumentView | null>(null);
+	// A picture opened straight from a search result: the note's matching pictures and which one.
+	const [searchImageView, setSearchImageView] = React.useState<{ matches: readonly NoteSearchImageMatch[]; index: number; noteTitle: string; query: string } | null>(null);
 	const previousMobileSearchOpenRef = React.useRef(false);
 	const [noteGridCollaboratorFilter, setNoteGridCollaboratorFilter] = React.useState<NoteGridCollaboratorFilter | null>(null);
 	const [workspaceCollaborators, setWorkspaceCollaborators] = React.useState<SidebarCollaboratorEntry[]>([]);
@@ -1946,6 +1949,9 @@ export function App(): React.JSX.Element {
 	// Guard: prevent queuing multiple history.back() calls from rapid taps.
 	// Reset in the popstate handler once the navigation actually completes.
 	const isNavigatingBackRef = React.useRef(false);
+	// Set while "leave this view" (the X on the Documents / Images / Archive / Trash chip) steps back
+	// off the view's history entries; the popstate handler carries it on. See exitSpecialSidebarView.
+	const exitingSpecialViewRef = React.useRef<{ steps: number } | null>(null);
 	const currentOverlaySnapshotRef = React.useRef<OverlaySnapshot>(EMPTY_OVERLAY_SNAPSHOT);
 	// Populated synchronously (no network/async gap) the instant the user leaves a shared
 	// note from inside its own editor. The collaborator modal's own close already pops one
@@ -5931,15 +5937,32 @@ export function App(): React.JSX.Element {
 		return activeWorkspaceSidebarPath;
 	}, [activeWorkspaceSidebarPath, sidebarView, t, viewMode]);
 
+	// The X on the Documents / Images / Archive / Trash chip: back to the notes grid, closing anything
+	// opened on top of the view (the search bar) with it.
+	//
+	// On a phone the view has history entries of its own: [grid] [Documents], plus [Documents +
+	// search] once search is open. This used to repaint only the top one as "notes, search still
+	// open", so the search bar stayed up and the [Documents] entry under it survived: closing the
+	// search, or pressing Back, landed on it and the gallery came straight back. Now it steps back
+	// off every one of the view's entries until it reaches the grid's, the way Back would, and the
+	// popstate handler skips drawing the entries it passes (no gallery flash on the way).
 	const exitSpecialSidebarView = React.useCallback(() => {
 		const current = getOverlaySnapshot();
+		const state = typeof window !== 'undefined' ? window.history.state : null;
+		if (shouldUseMobileOverlayHistory(isMobileViewport) && isOverlayHistoryState(state) && state.kind !== 'root') {
+			exitingSpecialViewRef.current = { steps: 0 };
+			recordHistoryNote(`Exit ${current.sidebarView}: stepping back off its entries`);
+			if (goBackIfOverlayHistory()) return;
+			exitingSpecialViewRef.current = null;
+		}
 		replaceActiveOverlaySnapshot({
 			...current,
 			sidebarView: 'notes',
+			isMobileSearchOpen: false,
 			isMobileSidebarOpen: false,
 			isFabOpen: false,
 		});
-	}, [getOverlaySnapshot, replaceActiveOverlaySnapshot]);
+	}, [getOverlaySnapshot, goBackIfOverlayHistory, isMobileViewport, replaceActiveOverlaySnapshot]);
 
 	const moveNoteWorkspaceOptions = React.useMemo(() => {
 		return sidebarWorkspaces.filter((workspace) => workspace.id !== authWorkspaceId && workspace.systemKind !== 'SHARED_WITH_ME' && canEditWorkspaceContent(workspace.role));
@@ -9853,6 +9876,47 @@ export function App(): React.JSX.Element {
 			// Clear the rapid-tap guard so the next close gesture can navigate.
 			isNavigatingBackRef.current = false;
 			const state = event.state as unknown;
+
+			// "Leave this view" under way (exitSpecialSidebarView): keep stepping back past the view's
+			// own entries (and anything left on top of them) without drawing them, then land on the
+			// first entry that isn't the view and make sure it shows the notes grid.
+			const exiting = exitingSpecialViewRef.current;
+			if (exiting) {
+				const landing = isOverlayHistoryState(state) ? state : null;
+				const stillInView = landing
+					? landing.kind !== 'root' && landing.snapshot.sidebarView !== 'notes' && !landing.snapshot.selectedNoteId
+					: isMobileDismissLayerHistoryState(state) || isNoteImageViewerHistoryState(state) || isNotePdfViewerHistoryState(state) || isNoteEditorMediaDockHistoryState(state) || isNoteImageUploadHistoryState(state);
+				if (stillInView && exiting.steps < 8) {
+					exiting.steps += 1;
+					isNavigatingBackRef.current = true;
+					window.history.back();
+					return;
+				}
+				exitingSpecialViewRef.current = null;
+				exitBackPressRef.current.count = 0;
+				if (landing) {
+					const gridSnapshot: OverlaySnapshot = {
+						...landing.snapshot,
+						sidebarView: 'notes',
+						isMobileSearchOpen: false,
+						isMobileSidebarOpen: false,
+						isFabOpen: false,
+					};
+					try {
+						window.history.replaceState({ ...landing, snapshot: gridSnapshot } satisfies OverlayHistoryState, '');
+					} catch { /* ignore */ }
+					recordHistoryNote(`Exit view: landed ${describeHistoryEntry(landing)} after ${exiting.steps + 1} step(s)`);
+					applyOverlaySnapshot(gridSnapshot);
+					return;
+				}
+				// Stepped off the bottom of the app's own history: the view was the first thing on it
+				// (a restored session, say). Stay in the app, on the grid, rather than asking to exit.
+				recordHistoryNote('Exit view: ran out of app history, staying on the grid');
+				applyOverlaySnapshot(EMPTY_OVERLAY_SNAPSHOT);
+				ensureRootGuard();
+				return;
+			}
+
 			const hadActiveOverlay = hasOverlaySnapshotContent(currentOverlaySnapshotRef.current);
 			if (isOverlayHistoryState(state)) {
 				// On coarse-pointer (mobile/touchscreen) devices, NoteCardMoreMenu pushes
@@ -10995,7 +11059,8 @@ export function App(): React.JSX.Element {
 				themeId={themeId}
 				onSelectResult={(result) => void handleSearchResultSelect(result)}
 				onOpenDocumentMatch={openSearchDocumentMatch}
-				onOpenImageMatch={(result) => openNoteAttachmentBrowser('images', result.openNoteId || result.noteId, result.docId, result.title, false)}
+				onOpenImageMatch={openSearchImageMatch}
+				onOpenLinkMatch={openSearchLinkMatch}
 			/>
 		);
 	}
@@ -11021,12 +11086,58 @@ export function App(): React.JSX.Element {
 		if (blob) saveBlobToDevice(blob, document.fileName);
 	}, []);
 
+	// Opening a picture or document from search closes the phone's search bar first: it steps back
+	// off the search's history entry, and opens the thing once that has landed, so the viewer's own
+	// entry goes where the search's was. Back from the viewer is then back where you were before you
+	// searched, in one press.
+	//
+	// These results used to clear only the text, leaving an empty search bar open underneath, and
+	// closing the picture (or the image browser it used to open) landed back on it. Repainting the
+	// search entry as "closed" instead isn't enough either: that leaves a second copy of the grid's
+	// entry, and the next Back visibly does nothing.
+	const openAfterClosingMobileSearch = React.useCallback((open: () => void): void => {
+		clearSearchAfterOpening();
+		if (!isMobileViewport || !getOverlaySnapshot().isMobileSearchOpen || typeof window === 'undefined') {
+			open();
+			return;
+		}
+		// Registered after App's own popstate handler, so it runs once the landing has been applied.
+		const onLanded = (): void => {
+			window.removeEventListener('popstate', onLanded);
+			open();
+		};
+		window.addEventListener('popstate', onLanded);
+		recordHistoryNote('Search result: stepping back off the search entry before opening it');
+		if (goBackIfOverlayHistory()) return;
+		window.removeEventListener('popstate', onLanded);
+		replaceActiveOverlaySnapshot({ ...getOverlaySnapshot(), isMobileSearchOpen: false });
+		open();
+	}, [clearSearchAfterOpening, getOverlaySnapshot, goBackIfOverlayHistory, isMobileViewport, replaceActiveOverlaySnapshot]);
+
 	// A document hit opens the file itself. When the words were found inside it (rather than in its
 	// name), the viewer starts on its own search so it lands on the page that says them.
 	const openSearchDocumentMatch = React.useCallback((match: NoteSearchDocumentMatch, query: string): void => {
+		openAfterClosingMobileSearch(() => setSearchDocumentView({ document: match.document, query: match.matchedText ? query : '' }));
+	}, [openAfterClosingMobileSearch]);
+
+	// A picture hit opens that picture, with the text the search found in it shown and marked.
+	const openSearchImageMatch = React.useCallback((result: NoteSearchResult, match: NoteSearchImageMatch, query: string): void => {
+		const matches = result.imageMatches && result.imageMatches.length > 0 ? result.imageMatches : [match];
+		openAfterClosingMobileSearch(() => setSearchImageView({
+			matches,
+			index: Math.max(0, matches.findIndex((candidate) => candidate.id === match.id)),
+			noteTitle: result.title,
+			query,
+		}));
+	}, [openAfterClosingMobileSearch]);
+
+	// A link opens in a new tab, which has to happen inside the tap (browsers block a window opened
+	// later), so this one opens first and closes the search bar after.
+	const openSearchLinkMatch = React.useCallback((url: string): void => {
+		window.open(url, '_blank', 'noopener,noreferrer');
 		clearSearchAfterOpening();
-		setSearchDocumentView({ document: match.document, query: match.matchedText ? query : '' });
-	}, [clearSearchAfterOpening]);
+		if (isMobileViewport && getOverlaySnapshot().isMobileSearchOpen) closeMobileSearch();
+	}, [clearSearchAfterOpening, closeMobileSearch, getOverlaySnapshot, isMobileViewport]);
 
 	const handleSearchResultSelect = React.useCallback(async (result: NoteSearchResult) => {
 		clearSearchAfterOpening();
@@ -12537,6 +12648,16 @@ export function App(): React.JSX.Element {
 							onDownload={(target) => void downloadSearchDocument(target)}
 						/>
 					)
+			) : null}
+			{/* A picture opened from a search result, with what matched in it. */}
+			{searchImageView ? (
+				<SearchImageMatchViewer
+					matches={searchImageView.matches}
+					startIndex={searchImageView.index}
+					noteTitle={searchImageView.noteTitle}
+					query={searchImageView.query}
+					onClose={() => setSearchImageView(null)}
+				/>
 			) : null}
 			<NoteMediaBrowserModal
 				isOpen={noteAttachmentBrowserState?.kind === 'images'}

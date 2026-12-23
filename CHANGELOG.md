@@ -2,6 +2,16 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Fixed
+
+- **A picture in your search results now opens the picture.** Tapping one opened a little window of every picture in that note instead, and left you to find the right one yourself. Now it opens the picture you tapped, with the text the search found in it shown along the bottom and the word you searched for marked. If the note had other matching pictures, the arrows (or a swipe) step through those.
+
+- **The search bar stopped coming back from the dead.** Open a picture or a document from your search results, close it, and there was the search bar again: open, empty, and in the way. Opening one only cleared the text you'd typed and left the bar itself sitting underneath. Now opening anything from search closes the bar properly, and Back from the picture takes you to where you were before you searched, in one press. (The first try at this fix left a ghost copy of the grid behind, so the next Back did nothing at all. The end-to-end test caught it before you could.)
+
+- **The X on the Documents (or Images) chip really leaves.** Open the Documents gallery, open search, tap the X on the "Documents / Personal" chip, and you got the notes grid with the search bar stuck open. Close the search, or press Back, and the Documents gallery came right back. The X only repainted the top layer, and the gallery's own layer underneath survived to be landed on. Now the X steps back off the gallery and everything open on top of it, straight to the grid, without the gallery flashing past on the way. Back from there offers to exit, like it should.
+
 ## 1.48.0 - 2026-12-22
 
 ### Changed
