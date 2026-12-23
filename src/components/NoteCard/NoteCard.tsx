@@ -21,7 +21,7 @@ import { getChecklistCountPrefix, normalizeChecklistCountValue } from '../../cor
 import { highlightReactStyle } from '../../core/highlightColors';
 import { normalizeChecklistHierarchy, sortCompletedChecklistItemsByRecency, toggleChecklistItemCompleted } from '../../core/checklistHierarchy';
 import { buildCollapsibleHeadingLayout } from '../../core/collapsibleRichHeadings';
-import { getCollapsedRichHeadingPrefsForNoteVersion, getRichHeadingCollapsed, subscribeCollapsedRichHeadingPrefsForNote } from '../../core/collapsibleHeadingPreferences';
+import { getCollapsedRichHeadingPrefsForNoteVersion, getSavedRichHeadingCollapsed, subscribeCollapsedRichHeadingPrefsForNote } from '../../core/collapsibleHeadingPreferences';
 import { recordHeadingCollapseDebug } from '../../core/collapsibleHeadingCollapseDebug';
 import { getDeviceId } from '../../core/deviceId';
 import {
@@ -772,7 +772,9 @@ function renderRichPreview(
 ): React.ReactNode {
 	if (!json?.content) return null;
 	const visibleBlocks = noteId
-		? buildCollapsibleHeadingLayout(json.content, (collapseId) => getRichHeadingCollapsed(noteId, collapseId))
+		// Saved state only: a section the editor opened for one visit (search found something in it)
+		// must not change this card's height behind the open editor.
+		? buildCollapsibleHeadingLayout(json.content, (collapseId) => getSavedRichHeadingCollapsed(noteId, collapseId))
 			.filter((item) => !item.hidden)
 			.map((item) => item.block)
 		: json.content;

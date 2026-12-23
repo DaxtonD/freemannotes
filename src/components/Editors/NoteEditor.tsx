@@ -102,6 +102,13 @@ import { removeCompletedDuplicates } from '../../core/checklistDuplicates';
 import { takeNoteScrollToEnd } from '../../core/noteScrollRequest';
 import { recordSyncDiagEvent, SYNC_DIAG_ENABLED } from '../../core/syncTimingDiagnostics';
 import { recordHistoryNote } from '../../core/historyDiagnostics';
+import { collapsedHeadingsHidingMatches, findTextMatches, type FindSegment } from '../../core/noteFind';
+import { collectDocFindMatches } from '../../core/noteFindMarks';
+import { closeRichHeadingsOpenedForVisit, getSavedRichHeadingCollapsed, openRichHeadingsForVisit } from '../../core/collapsibleHeadingPreferences';
+import { NoteFindBar } from './noteFind/NoteFindBar';
+import { TitleFindOverlay } from './noteFind/TitleFindOverlay';
+import { markFindMatches } from './noteFind/markFindMatches';
+import { FIND_TITLE_KEY, useNoteFind } from './noteFind/useNoteFind';
 
 export type NoteEditorProps = {
 	noteId: string;
@@ -158,6 +165,13 @@ export type NoteEditorProps = {
 	readOnly?: boolean;
 	initialShowCompleted?: boolean;
 	onShowCompletedChange?: (next: boolean) => void;
+	/**
+	 * Opened from a global search result: what was searched for. The note marks every match, opens
+	 * scrolled to the first, and shows a find bar (noteFind/). Null: an ordinary open.
+	 */
+	findQuery?: string | null;
+	/** The find bar's X: the marks go. */
+	onFindClose?: () => void;
 	allowQuickDelete?: boolean;
 	toolbarMode?: EditorToolbarMode;
 	/** Preferences → Editor → "Show Markdown toggle". Gates the toolbar button; off by default. */
@@ -611,6 +625,10 @@ type ChecklistRowContentProps = {
 	 *  produced no immediate inbox card, and nothing appeared until the server flushed the
 	 *  mention (editor close / socket drop). Looked like checklists just didn't notify. */
 	onSelfMentionInserted?: (nodeId: string) => void;
+	/** What a global search found, to mark in this row; '' for none. */
+	findQuery?: string;
+	/** Which of this row's matches is the current one, or null. */
+	findCurrentLocal?: number | null;
 };
 
 const ChecklistRowContent = React.memo(function ChecklistRowContent(props: ChecklistRowContentProps): React.JSX.Element {
@@ -775,7 +793,7 @@ const ChecklistRowContent = React.memo(function ChecklistRowContent(props: Check
 					onTouchStart={handleRowTouchStart}
 					onTouchEnd={handleRowTouchEnd}
 				>
-					{renderChecklistPreviewContent(item, richPreview || item.text || '\u00A0')}
+					{renderChecklistPreviewContent(item, markFindMatches(richPreview || item.text || '\u00A0', props.findQuery ?? '', props.findCurrentLocal ?? null))}
 				</div>
 				<div className={styles.rowActions}>
 				{!item.completed ? (
@@ -886,6 +904,8 @@ const ChecklistRowContent = React.memo(function ChecklistRowContent(props: Check
 							onScrollToMentionComplete={props.onScrollToMentionComplete}
 							mentionRoleCache={props.mentionRoleCache}
 							onSelfMentionInserted={props.onSelfMentionInserted}
+							findQuery={props.findQuery || null}
+							findCurrentIndex={props.findCurrentLocal ?? null}
 						/>
 						{autocompleteSuffix ? (
 							<div className={styles.checklistAutocompleteOverlay}>
@@ -982,7 +1002,11 @@ const ChecklistRowContent = React.memo(function ChecklistRowContent(props: Check
 	prev.onArrowUpAtBoundary === next.onArrowUpAtBoundary &&
 	prev.onArrowDownAtBoundary === next.onArrowDownAtBoundary &&
 	prev.scrollToMentionNodeId === next.scrollToMentionNodeId &&
-	prev.onScrollToMentionComplete === next.onScrollToMentionComplete
+	prev.onScrollToMentionComplete === next.onScrollToMentionComplete &&
+	// The search marks: without these, the marks never moved on and never cleared (caught by the
+	// end-to-end check). Any new prop that changes what a row shows has to be listed here too.
+	prev.findQuery === next.findQuery &&
+	prev.findCurrentLocal === next.findCurrentLocal
 ));
 
 export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
@@ -2236,6 +2260,10 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		}
 	}, [noteAutoScrollEnabled, props.authUserId, props.docId, scrollNoteBodyToBottom, stopActiveScrollAnimation, type]);
 
+	// Opened from a search result: the note opens on the first match instead of at the bottom. Counted
+	// as done, so closing the find bar later doesn't suddenly send the note to the bottom either.
+	const openedFromSearchRef = React.useRef(false);
+	openedFromSearchRef.current = Boolean((props.findQuery ?? '').trim());
 	React.useEffect(() => {
 		if (!noteAutoScrollEnabled) {
 			autoScrollAppliedForRef.current = null;
@@ -2244,6 +2272,10 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 		}
 		const scrollKey = `${props.docId}:${type}`;
 		if (autoScrollAppliedForRef.current === scrollKey) return;
+		if (openedFromSearchRef.current) {
+			autoScrollAppliedForRef.current = scrollKey;
+			return;
+		}
 		let cancelled = false;
 		const tryScroll = (remaining: number): void => {
 			if (cancelled) return;
@@ -2692,6 +2724,66 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 			});
 		return sortCompletedChecklistItemsByRecency(filtered, normalizedItems);
 	}, [normalizedItems, animatingCompletionById]);
+
+	// ── Find in note: opened from a global search result ─────────────────────────────────────────
+	// Every match is marked (title, body or checklist rows), the note opens scrolled to the first, and
+	// the find bar steps through them. The marks are drawn over the text, never saved into it.
+	// See noteFind/ and core/noteFind.ts.
+	const findQuery = (props.findQuery ?? '').trim();
+	const [bodyFindCount, setBodyFindCount] = React.useState<number | null>(null);
+	React.useEffect(() => {
+		setBodyFindCount(null);
+	}, [findQuery, props.noteId]);
+	const findSegments = React.useMemo<FindSegment[]>(() => {
+		if (!findQuery) return [];
+		const segments: FindSegment[] = [{ key: FIND_TITLE_KEY, count: findTextMatches(title, findQuery).length }];
+		if (type === 'checklist') {
+			// Reading order: the open items, then the completed ones (opened below if they hold a match).
+			for (const item of [...activeItems, ...completedItems]) {
+				segments.push({ key: `item:${item.id}`, count: findTextMatches(item.text, findQuery).length });
+			}
+		} else {
+			segments.push({ key: 'body', count: bodyFindCount ?? 0 });
+		}
+		return segments;
+	}, [activeItems, bodyFindCount, completedItems, findQuery, title, type]);
+	const editorSectionRef = React.useRef<HTMLElement | null>(null);
+	const findFallbackElement = React.useCallback((key: string): HTMLElement | null => (
+		key.startsWith('item:') ? rowContainersRef.current.get(key.slice('item:'.length)) ?? null : null
+	), []);
+	const noteFind = useNoteFind({
+		query: findQuery,
+		segments: findSegments,
+		countsReady: type === 'checklist' || bodyFindCount !== null,
+		containerRef: editorSectionRef,
+		fallbackElement: findFallbackElement,
+	});
+
+	// A match among the completed items: open that list for this visit. Only the local state, not
+	// onShowCompletedChange, so this device's saved choice is untouched.
+	const completedHoldsFindMatch = type === 'checklist' && Boolean(findQuery)
+		&& completedItems.some((item) => findTextMatches(item.text, findQuery).length > 0);
+	React.useEffect(() => {
+		if (completedHoldsFindMatch) setShowCompleted(true);
+	}, [completedHoldsFindMatch]);
+
+	// A match inside a collapsed section: open that section for this visit (never saved). Again once
+	// the body has reported its count, which is when the shared copy of the note has loaded.
+	React.useEffect(() => {
+		if (!findQuery || type === 'checklist' || !textEditor || textEditor.isDestroyed) return;
+		const doc = textEditor.state.doc;
+		const matchedBlocks = new Set(collectDocFindMatches(doc, findQuery).map((match) => match.blockIndex));
+		if (matchedBlocks.size === 0) return;
+		const blocks: import('@tiptap/pm/model').Node[] = [];
+		doc.forEach((block) => { blocks.push(block); });
+		const toOpen = collapsedHeadingsHidingMatches(blocks, (index) => matchedBlocks.has(index), (collapseId) => getSavedRichHeadingCollapsed(props.noteId, collapseId));
+		if (toOpen.length > 0) openRichHeadingsForVisit(props.noteId, toOpen);
+	}, [bodyFindCount, findQuery, props.noteId, textEditor, type]);
+	// The visit is over when the note closes (or another opens in its place).
+	React.useEffect(() => {
+		const noteId = props.noteId;
+		return () => closeRichHeadingsOpenedForVisit(noteId);
+	}, [props.noteId]);
 	// buildChecklistCompletedRows decides inclusion (and ghost-parent rows) purely
 	// off item.completed, so it needs the same section-membership override as
 	// activeItems/completedItems above to avoid an item appearing in both
@@ -4161,6 +4253,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 			onClick={(event) => handleOverlayBackdropClick(event, handleClose)}
 		>
 			<section
+				ref={editorSectionRef}
 				aria-label={`Editor ${props.noteId}`}
 				className={`${styles.fullscreenEditor} ${styles.editorContainer} ${styles.editorBlurred}${mediaDockOpen ? ` ${styles.mediaOpen}` : ''}${interactionGuardActive ? ` ${styles.editorInteractionGuardActive}` : ''}${isCoarsePointer ? ` ${styles.mobileHideToolbar}` : ''}`}
 				// Keyboard-open branch:
@@ -4274,6 +4367,16 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 					// See the other ChecklistProgressBar mount above for why key={props.noteId} is here.
 					<ChecklistProgressBar key={props.noteId} completed={completedItems.length} total={activeItems.length + completedItems.length} />
 				) : null}
+				{noteFind.active ? (
+					<NoteFindBar
+						query={noteFind.query}
+						current={noteFind.current}
+						total={noteFind.total}
+						onPrevious={noteFind.previous}
+						onNext={noteFind.next}
+						onClose={() => props.onFindClose?.()}
+					/>
+				) : null}
 				<div className={styles.titleRow}>
 				{type === 'checklist' ? (
 					<textarea
@@ -4329,6 +4432,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 						placeholder={t('editors.titlePlaceholder')}
 					/>
 				)}
+				{findQuery ? <TitleFindOverlay fieldRef={titleFieldRef} text={title} query={findQuery} currentLocal={noteFind.localFor(FIND_TITLE_KEY)} /> : null}
 				{!isCoarsePointer ? renderEditorActions() : null}
 				</div>
 
@@ -4382,6 +4486,9 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 							props.onSelfMentionInserted?.(props.noteId, workspaceId, nodeId, noteTitle);
 						}}
 						mentionRoleCache={mentionRoleCache}
+						findQuery={findQuery || null}
+						findCurrentIndex={noteFind.localFor('body')}
+						onFindMatchCount={setBodyFindCount}
 						/>
 					</div>
 				) : null}
@@ -4525,6 +4632,8 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 																onScrollToMentionComplete={handleMentionScrollComplete}
 																mentionRoleCache={mentionRoleCache}
 																onSelfMentionInserted={handleChecklistSelfMentionInserted}
+																findQuery={findQuery}
+																findCurrentLocal={noteFind.localFor(`item:${item.id}`)}
 															/>
 														</li>
 															);
@@ -4627,6 +4736,8 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 															onScrollToMentionComplete={handleMentionScrollComplete}
 															mentionRoleCache={mentionRoleCache}
 															onSelfMentionInserted={handleChecklistSelfMentionInserted}
+															findQuery={findQuery}
+															findCurrentLocal={noteFind.localFor(`item:${item.id}`)}
 													/>
 												</li>
 											))}

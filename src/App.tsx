@@ -1388,6 +1388,12 @@ export function App(): React.JSX.Element {
 	const [searchDocumentView, setSearchDocumentView] = React.useState<SearchDocumentView | null>(null);
 	// A picture opened straight from a search result: the note's matching pictures and which one.
 	const [searchImageView, setSearchImageView] = React.useState<{ matches: readonly NoteSearchImageMatch[]; index: number; noteTitle: string; query: string } | null>(null);
+	// A note opened from a search result, and what was searched for: the editor marks the matches.
+	// Forgotten as soon as a different note (or none) is open, so reopening it later is a normal open.
+	const [noteFind, setNoteFind] = React.useState<{ noteId: string; query: string } | null>(null);
+	React.useEffect(() => {
+		setNoteFind((current) => (current && current.noteId !== selectedNoteId ? null : current));
+	}, [selectedNoteId]);
 	const previousMobileSearchOpenRef = React.useRef(false);
 	const [noteGridCollaboratorFilter, setNoteGridCollaboratorFilter] = React.useState<NoteGridCollaboratorFilter | null>(null);
 	const [workspaceCollaborators, setWorkspaceCollaborators] = React.useState<SidebarCollaboratorEntry[]>([]);
@@ -11057,7 +11063,7 @@ export function App(): React.JSX.Element {
 				variantClassName={variantClassName}
 				search={globalSearch}
 				themeId={themeId}
-				onSelectResult={(result) => void handleSearchResultSelect(result)}
+				onSelectResult={(result, query) => void handleSearchResultSelect(result, query)}
 				onOpenDocumentMatch={openSearchDocumentMatch}
 				onOpenImageMatch={openSearchImageMatch}
 				onOpenLinkMatch={openSearchLinkMatch}
@@ -11139,7 +11145,7 @@ export function App(): React.JSX.Element {
 		if (isMobileViewport && getOverlaySnapshot().isMobileSearchOpen) closeMobileSearch();
 	}, [clearSearchAfterOpening, closeMobileSearch, getOverlaySnapshot, isMobileViewport]);
 
-	const handleSearchResultSelect = React.useCallback(async (result: NoteSearchResult) => {
+	const handleSearchResultSelect = React.useCallback(async (result: NoteSearchResult, query = '') => {
 		clearSearchAfterOpening();
 		setNoteGridCollaboratorFilter(null);
 		if (isMobileViewport) {
@@ -11157,6 +11163,8 @@ export function App(): React.JSX.Element {
 		}
 		setSidebarView(isArchivedHere(result.openNoteId ?? result.docId, result.archived) ? 'archive' : 'notes');
 		if (result.openNoteId) {
+			// The note marks what was searched for and opens on the first match (NoteEditor findQuery).
+			setNoteFind(query.trim() ? { noteId: result.openNoteId, query: query.trim() } : null);
 			openNoteEditor(result.openNoteId, { replaceTop: true });
 		}
 	}, [activateWorkspaceFromSidebar, authWorkspaceId, clearSearchAfterOpening, getOverlaySnapshot, isMobileViewport, openNoteEditor, replaceActiveOverlaySnapshot]);
@@ -12916,6 +12924,8 @@ export function App(): React.JSX.Element {
 						onShowBriefDialog={showBriefDialog}
 						readOnly={selectedNoteReadOnly}
 						initialShowCompleted={checklistShowCompletedPref}
+						findQuery={noteFind && noteFind.noteId === selectedNoteId ? noteFind.query : null}
+						onFindClose={() => setNoteFind(null)}
 						allowQuickDelete={quickDeleteChecklistPref}
 						toolbarMode={editorToolbarModePref}
 						showMarkdownToggleEnabled={showMarkdownTogglePref}

@@ -2,6 +2,12 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Added
+
+- **Notes opened from search show you what was found.** Tap a note in your search results and it opens already scrolled to the first match, with every match ringed and the one you're on filled in. A strip at the top says "inbox · 1 of 7", with arrows to step through them and an X to clear the rings. The rings look nothing like a highlight you made yourself (those are plain fills), they're only drawn on your screen and never saved into the note, so nobody else ever sees them, and you can type away with them showing; a ring just follows its word. If a match is hiding in a collapsed section or among the ticked-off checklist items, that part opens for this visit only: next time you open the note it's folded up again, just how you left it. The note's title gets ringed too. And if the note normally jumps to the bottom when it opens, it doesn't when you came from search, because the match is the point. Checked end to end on a phone-sized screen, including a checklist where the rings refused to move or go away until we told the rows they were allowed to.
+
 ## 1.48.1 - 2026-12-22
 
 ### Fixed

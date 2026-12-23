@@ -30,6 +30,7 @@ import { getDeviceId } from './deviceId';
 import { getExternalLinkRel, getExternalLinkTarget } from './externalLinks';
 import { ReferenceExtension } from './extensions/ReferenceExtension';
 import { MarkdownShortcuts } from './extensions/MarkdownShortcuts';
+import { NoteFindMarks } from './noteFindMarks';
 import { createMarkdownParser } from './markdown/markdownParser';
 import { highlightStyleAttribute } from './highlightColors';
 
@@ -1684,6 +1685,8 @@ export function createRichTextExtensions(args: {
 	authUserId?: string | null;
 	onSelfMentionInserted?: ((nodeId: string) => void) | null;
 	mentionRoleCache?: Map<string, 'VIEWER' | 'EDITOR'> | null;
+	/** How many search matches this editor is marking (noteFindMarks.ts). Must be a stable function. */
+	onFindMatchCount?: ((count: number) => void) | null;
 }): Extensions {
 	const enableUndoRedo = args.includeCollaboration !== true;
 	const extensions: Extensions = [
@@ -1705,6 +1708,10 @@ export function createRichTextExtensions(args: {
 	// Markdown typed as you go that the stock extensions miss: "- [ ] " tasks (full notes only,
 	// checklist rows have no task lists) and [text](url) links (both).
 	extensions.push(MarkdownShortcuts.configure({ taskLists: args.variant === 'full' }));
+
+	// What a global search found, marked when a note is opened from the results. Drawn over the text,
+	// never saved into it; adds nothing to the schema.
+	extensions.push(NoteFindMarks.configure({ onMatchCount: args.onFindMatchCount ?? null }));
 
 	if (args.variant === 'full') {
 		extensions.push(

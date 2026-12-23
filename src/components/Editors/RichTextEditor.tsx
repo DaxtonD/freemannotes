@@ -47,6 +47,7 @@ import { formatInsertableDate } from '../../core/editorDateInsert';
 import { promptForDateToInsert } from '../../core/editorDatePicker';
 import { isMediaDockTabTap } from './mediaDockTabs';
 import { createRichTextExtensions, getMarkdownPasteHtml, TASK_ITEM_CHECKBOX_TOGGLE_META, type RichTextVariant } from '../../core/richText';
+import { setNoteFind } from '../../core/noteFindMarks';
 import { ReferenceSuggestionKey } from '../../core/extensions/ReferenceExtension';
 import { convertToMarkdown, prepareEditorCopyPayload } from '../../core/clipboardConversion';
 import { looksLikeWordProcessorHtml, sanitizePastedHtml } from '../../core/pastedHtml';
@@ -107,6 +108,11 @@ type RichTextEditorProps = {
 	authUserId?: string | null;
 	onSelfMentionInserted?: (nodeId: string) => void;
 	mentionRoleCache?: Map<string, 'VIEWER' | 'EDITOR'> | null;
+	/** What a global search found, to mark in this editor (noteFindMarks.ts). Empty or null: no marks. */
+	findQuery?: string | null;
+	/** Which of this editor's own matches is the current one, or null if it's elsewhere in the note. */
+	findCurrentIndex?: number | null;
+	onFindMatchCount?: (count: number) => void;
 };
 
 type RichTextToolbarProps = {
@@ -2463,6 +2469,12 @@ export function RichTextEditor(props: RichTextEditorProps): React.JSX.Element {
 	const stableSelfMentionCb = React.useRef<(nodeId: string) => void>(
 		(nodeId) => onSelfMentionInsertedRef.current?.(nodeId),
 	).current;
+	// Same trick for the search-match count: never part of the editor's identity.
+	const onFindMatchCountRef = React.useRef(props.onFindMatchCount);
+	onFindMatchCountRef.current = props.onFindMatchCount;
+	const stableFindMatchCountCb = React.useRef<(count: number) => void>(
+		(count) => onFindMatchCountRef.current?.(count),
+	).current;
 
 	// Copy and cut both put rich HTML *and* Markdown on the clipboard, so the destination
 	// decides which it wants rather than the writer choosing a mode beforehand. This replaced a
@@ -2500,6 +2512,7 @@ export function RichTextEditor(props: RichTextEditorProps): React.JSX.Element {
 				authUserId: props.authUserId ?? null,
 				onSelfMentionInserted: stableSelfMentionCb,
 				mentionRoleCache: props.mentionRoleCache ?? null,
+				onFindMatchCount: stableFindMatchCountCb,
 			}),
 			editable: props.editable !== false,
 			content: props.fragment ? undefined : props.content ?? undefined,
@@ -2776,6 +2789,14 @@ export function RichTextEditor(props: RichTextEditorProps): React.JSX.Element {
 			props.onEditorChange?.(null);
 		};
 	}, [editor, props.onEditorChange]);
+
+	// Search marks. A layout effect, so a mark the parent asked to scroll to exists before the
+	// parent's own layout effect (which runs after this one) goes looking for it.
+	const findQuery = props.findQuery ?? '';
+	const findCurrentIndex = props.findCurrentIndex ?? null;
+	React.useLayoutEffect(() => {
+		setNoteFind(editor, findQuery, findQuery ? findCurrentIndex : null);
+	}, [editor, findCurrentIndex, findQuery]);
 
 	// Markdown-source view: read-only, computed on demand, never a separate editor state.
 	//

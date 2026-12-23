@@ -37,7 +37,8 @@ type GlobalSearchResultsProps = {
 	variantClassName: string;
 	search: GlobalSearch;
 	themeId: ThemeId;
-	onSelectResult: (result: NoteSearchResult) => void;
+	/** Opens the note, with what was searched for so the note can mark it. */
+	onSelectResult: (result: NoteSearchResult, query: string) => void;
 	onOpenDocumentMatch: (match: NoteSearchDocumentMatch, query: string) => void;
 	/** Opens that picture itself, with what matched in it. App closes the search on the way. */
 	onOpenImageMatch: (result: NoteSearchResult, match: NoteSearchImageMatch, query: string) => void;
@@ -195,7 +196,7 @@ export function GlobalSearchResults(props: GlobalSearchResultsProps) {
 								<button
 									type="button"
 									className="global-search-result-card"
-									onClick={() => props.onSelectResult(result)}
+									onClick={() => props.onSelectResult(result, deferredSearchQuery)}
 								>
 									<SearchResultThumb
 										thumbnailUrl={result.thumbnailUrl}

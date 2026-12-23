@@ -1,0 +1,15 @@
+/* The see-through copy of the title that carries its search marks (TitleFindOverlay.tsx). Box,
+   font and wrapping are copied from the textarea inline; this only makes the copy invisible apart
+   from the marks, and keeps it out of the pointer's way. */
+.overlay {
+	position: absolute;
+	margin: 0;
+	border-style: solid;
+	border-color: transparent;
+	color: transparent;
+	background: transparent;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
+	z-index: 1;
+}

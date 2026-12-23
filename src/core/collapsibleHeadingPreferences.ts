@@ -163,14 +163,60 @@ export function makeCollapsedRichHeadingKey(noteId: string, collapseId: string):
 	return `${noteId}::${collapseId}`;
 }
 
+// Sections opened for one visit to a note, because a search found something inside them ("find in
+// note", noteFind.ts). Never saved and never sent anywhere: this device's choice of what's
+// collapsed stays exactly as it was, and the note's next visit shows it that way again. Only the
+// editor sees them; the grid's cards read getSavedRichHeadingCollapsed, so a card behind the open
+// editor never changes height.
+const openedForVisit = new Set<string>();
+
+/** Collapsed in the editor right now: saved as collapsed, and not opened for this visit. */
 export function getRichHeadingCollapsed(noteId: string, collapseId: string | null | undefined): boolean {
 	if (!collapseId) return false;
+	const key = makeCollapsedRichHeadingKey(noteId, collapseId);
+	if (openedForVisit.has(key)) return false;
+	return cache[key] === true;
+}
+
+/** What this device has saved, ignoring anything opened for one visit. For the grid's cards. */
+export function getSavedRichHeadingCollapsed(noteId: string, collapseId: string | null | undefined): boolean {
+	if (!collapseId) return false;
 	return cache[makeCollapsedRichHeadingKey(noteId, collapseId)] === true;
+}
+
+/** Opens these collapsed sections in the editor until closeRichHeadingsOpenedForVisit. Saves nothing. */
+export function openRichHeadingsForVisit(noteId: string, collapseIds: readonly string[]): void {
+	let changed = false;
+	for (const collapseId of collapseIds) {
+		const key = makeCollapsedRichHeadingKey(noteId, collapseId);
+		if (cache[key] !== true || openedForVisit.has(key)) continue;
+		openedForVisit.add(key);
+		changed = true;
+	}
+	if (changed) notifyGlobalListeners();
+}
+
+/** The note's visit is over: its sections go back to however they're saved. */
+export function closeRichHeadingsOpenedForVisit(noteId: string): void {
+	let changed = false;
+	for (const key of Array.from(openedForVisit)) {
+		if (extractNoteIdFromPrefKey(key) !== noteId) continue;
+		openedForVisit.delete(key);
+		changed = true;
+	}
+	if (changed) notifyGlobalListeners();
 }
 
 export function setRichHeadingCollapsed(noteId: string, collapseId: string | null | undefined, collapsed: boolean): void {
 	if (!collapseId) return;
 	const key = makeCollapsedRichHeadingKey(noteId, collapseId);
+	// Somebody toggled it themselves: their choice wins over "opened for this visit".
+	const wasOpenedForVisit = openedForVisit.delete(key);
+	if (wasOpenedForVisit && collapsed && cache[key] === true) {
+		notifyListenersOnPrefChange(noteId);
+		dispatchHeadingToggleEvent(noteId, collapsed);
+		return;
+	}
 	if (collapsed) {
 		cache = { ...cache, [key]: true };
 	} else if (key in cache) {
