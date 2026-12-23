@@ -2,6 +2,20 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Fixed
+
+- **Search results stopped jumping around while you just sat there.** Type a search, take your hands off the phone, and the list kept changing: 30 results, then 18, then 12, then 30 again, with "Loading…" blinking in between. Offline it was quick and steady. The search quietly started over every time the app refreshed its list of shared notes, its collections or its labels, and online those get refreshed all the time: on any change anyone makes in the workspace, and on every push notification. Each restart threw away the server's half-finished answer, showed this device's quick results, then its fuller ones, then the server's again, and on a slow connection the server's answer sometimes never arrived at all. Now a search uses those lists as they were when you stopped typing and runs once. A share that arrives mid-search shows up in your next one. Found by Dax, who noticed it was happening while he wasn't typing, which pinned it.
+
+- **There's an Images filter now.** Pictures did have filters, two of them, called "OCR" and "Image name", which is what a database would call them. One "Images" chip now, next to "Document". Pictures only come back from the server, so the restarts above could also stop either chip appearing at all.
+
+- **Filter chips on a computer can all be reached.** A row with more chips than fit scrolled sideways, which is great with a finger and impossible with a mouse wheel. On a computer the chips wrap onto another line instead. Phones still swipe.
+
+### Behind the scenes
+
+- **The sync report now times searches.** With `?syncDiag=1` on, each search gets a line when it starts, one when this device's results arrive, and one for the server's, including how much of the wait was the server's own work (loading every note versus reading them) and over how many notes. Searching online is still slower than it should be, and the server re-reads every note you can see on every search; this is to find out how much that costs before deciding what to do about it.
+
 ## 1.49.0 - 2026-12-22
 
 ### Added

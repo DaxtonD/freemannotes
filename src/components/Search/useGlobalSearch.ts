@@ -5,6 +5,7 @@ import { searchNotes, type NoteSearchMatchKind, type NoteSearchResult } from '..
 import type { SharedNotePlacement } from '../../core/noteShareApi';
 import { searchLoadedNotes, searchOfflineNotes } from '../../core/offlineSearch';
 import { mergeSearchResults } from '../../core/searchResultMerge';
+import { recordSyncDiagEvent } from '../../core/syncTimingDiagnostics';
 import type { CollectionRecord } from '../../services/collectionService';
 import type { LabelRecord } from '../../services/labelService';
 
@@ -88,11 +89,19 @@ export type SearchFacet = {
 const searchFacetKeyForGroup = (group: NoteSearchResult['group']): string =>
 	`where:${group.kind}:${group.workspaceId ?? group.label}`;
 
+/**
+ * Which "why" chip a match kind belongs to. A picture can match by the text read off it ('ocr') or
+ * by its name ('imageName'); those were two chips, "OCR" and "Image name", and nobody looking for
+ * "the results that are pictures" recognised either. One "Images" chip now, beside "Document".
+ */
+type SearchFacetKind = NoteSearchMatchKind | 'image';
+const facetKindFor = (kind: NoteSearchMatchKind): SearchFacetKind => (kind === 'ocr' || kind === 'imageName' ? 'image' : kind);
+
 /** Does `result` satisfy the chips selected on one axis? Within an axis, selections are OR. */
 const matchesSearchFacetAxis = (result: NoteSearchResult, axis: SearchFacetAxis, selected: ReadonlySet<string>): boolean => {
 	if (axis === 'where') return selected.has(searchFacetKeyForGroup(result.group));
 	if (axis === 'what') return selected.has(`what:${result.type}`);
-	return result.matchKinds.some((kind) => selected.has(`why:${kind}`));
+	return result.matchKinds.some((kind) => selected.has(`why:${facetKindFor(kind)}`));
 };
 
 type UseGlobalSearchArgs = {
@@ -125,6 +134,17 @@ export function useGlobalSearch(args: UseGlobalSearchArgs) {
 		sharedPlacements,
 	} = args;
 	const { t } = useI18n();
+
+	// What a search reads but must not restart for. These lists are replaced all the time while the
+	// app is online and idle: every share refresh replaces the shared-note list (twice, cached then
+	// fresh), and one runs on any workspace event over the socket (somebody's edit, an upload) and on
+	// every push. As effect dependencies, each replacement aborted the server search and started over,
+	// so a search you weren't touching kept blinking "Loading…" and jumping 30 → 18 → 12 → 30 results,
+	// and on a slow link the server's answer never arrived at all. Offline nothing replaces them,
+	// which is why offline search was fast and steady. Now a search uses the lists as they were when
+	// it started; a share that arrives mid-search is in the next one.
+	const searchInputsRef = React.useRef({ manager, activeWorkspaceName, collections, labels, sharedPlacements, t });
+	searchInputsRef.current = { manager, activeWorkspaceName, collections, labels, sharedPlacements, t };
 
 	const [searchQuery, setSearchQuery] = React.useState('');
 	const deferredSearchQuery = React.useDeferredValue(searchQuery.trim());
@@ -168,22 +188,31 @@ export function useGlobalSearch(args: UseGlobalSearchArgs) {
 		}
 
 		let cancelled = false;
+		const inputs = searchInputsRef.current;
 		const searchArgs = {
-			manager,
+			manager: inputs.manager,
 			query: deferredSearchQuery,
 			authUserId,
 			activeWorkspaceId: authWorkspaceId,
-			activeWorkspaceName,
-			collections,
-			labels,
-			sharedPlacements,
+			activeWorkspaceName: inputs.activeWorkspaceName,
+			collections: inputs.collections,
+			labels: inputs.labels,
+			sharedPlacements: inputs.sharedPlacements,
 		};
+		const startedAt = performance.now();
+		const elapsed = (): number => Math.round(performance.now() - startedAt);
+		// ?syncDiag=1: one line per search and per answer, so a report shows whether searches restart
+		// on their own and how long the server takes (the query's length, never its text).
+		recordSyncDiagEvent(`search: started (${deferredSearchQuery.length} characters)`);
+		// Set once the full search has put something on screen. The quick pass below can resolve
+		// after it, and must not replace a fuller list with its shorter one.
+		let fullResultsShown = false;
 
 		// Phase 1: search already-loaded in-memory Yjs docs synchronously (no IDB
 		// reads). Produces near-instant first results for title/content matches in
 		// the warm case (user has been using the app and docs are resident).
 		void searchLoadedNotes(searchArgs).then((fastResults) => {
-			if (!cancelled && fastResults.length > 0) {
+			if (!cancelled && !fullResultsShown && fastResults.length > 0) {
 				// Through the same ordering as everything else, or the instant results arrive in
 				// recency order and then visibly reshuffle when the real search lands a moment
 				// later. Merging against an empty remote side is just "sort these".
@@ -230,11 +259,12 @@ export function useGlobalSearch(args: UseGlobalSearchArgs) {
 				if (merged.length === 0 && offlineFailed && remoteFailed) {
 					// Both sides are genuinely gone. This is the only case that earns an error,
 					// and it still doesn't wipe whatever Phase 1 already put on screen.
-					setSearchResultsError(t('search.failed'));
+					setSearchResultsError(searchInputsRef.current.t('search.failed'));
 					setSearchResultsBusy(false);
 					return;
 				}
 
+				fullResultsShown = true;
 				setSearchResults(merged);
 				setSearchResultsError(null);
 				// There is something on screen, so stop saying "Loading…" over the top of it.
@@ -248,15 +278,30 @@ export function useGlobalSearch(args: UseGlobalSearchArgs) {
 			};
 
 			const offlineRequest = searchOfflineNotes(searchArgs)
-				.then((results) => { offlineResults = results; })
+				.then((results) => {
+					offlineResults = results;
+					if (!cancelled) recordSyncDiagEvent(`search: this device found ${results.length} in ${elapsed()} ms`);
+				})
 				.catch(() => { offlineFailed = true; })
 				.finally(publish);
 
 			const remoteRequest = skipRemote
 				? Promise.resolve()
 				: searchNotes(deferredSearchQuery, { signal: remoteAbort.signal, timeoutMs: SEARCH_REMOTE_TIMEOUT_MS })
-					.then((response) => { remoteResults = response.results; })
-					.catch(() => { remoteFailed = true; })
+					.then((response) => {
+						remoteResults = response.results;
+						if (cancelled) return;
+						// The server says how much of the wait was its own work, so the report can tell
+						// a slow network from a slow server.
+						const timing = response.timing;
+						recordSyncDiagEvent(timing
+							? `search: server found ${response.results.length} in ${elapsed()} ms (server work ${timing.totalMs} ms: loading ${timing.loadMs}, reading ${timing.decodeMs}, over ${timing.documents} notes)`
+							: `search: server found ${response.results.length} in ${elapsed()} ms`);
+					})
+					.catch(() => {
+						remoteFailed = true;
+						if (!cancelled) recordSyncDiagEvent(`search: server failed or timed out after ${elapsed()} ms`);
+					})
 					.finally(() => { remoteSettled = true; publish(); });
 
 			void Promise.all([offlineRequest, remoteRequest]).finally(() => {
@@ -274,7 +319,9 @@ export function useGlobalSearch(args: UseGlobalSearchArgs) {
 			// bandwidth as the one whose answer is actually wanted.
 			remoteAbort.abort();
 		};
-	}, [activeWorkspaceName, authOfflineMode, authStatus, authUserId, authWorkspaceId, collections, deferredSearchQuery, labels, manager, sharedPlacements, sidebarView, t, viewMode]);
+		// Only what should start a new search: the query, who is signed in and which workspace,
+		// going offline, and the view. Not the lists in searchInputsRef (see there).
+	}, [authOfflineMode, authStatus, authUserId, authWorkspaceId, deferredSearchQuery, sidebarView, viewMode]);
 
 	const clearSearch = React.useCallback(() => {
 		setSearchQuery('');
@@ -383,9 +430,10 @@ export function useGlobalSearch(args: UseGlobalSearchArgs) {
 			bump(searchFacetKeyForGroup(result.group), 'where', result.group.label);
 			bump(`what:${result.type}`, 'what', t(`search.noteType.${result.type}`));
 			// A result carries every kind it matched, so it counts once per chip it belongs to.
-			// These are overlapping sets, not a partition of the total.
-			for (const kind of new Set(result.matchKinds)) {
-				bump(`why:${kind}`, 'why', formatSearchMatchLabel(kind));
+			// These are overlapping sets, not a partition of the total. A picture matched by both its
+			// text and its name is still one result under "Images".
+			for (const kind of new Set(result.matchKinds.map(facetKindFor))) {
+				bump(`why:${kind}`, 'why', kind === 'image' ? t('search.matchImages') : formatSearchMatchLabel(kind));
 			}
 		}
 

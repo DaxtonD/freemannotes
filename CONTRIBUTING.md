@@ -3033,6 +3033,8 @@ Also worth knowing before writing a journey that cares which workspace it starts
 
 Three rules fall out of that, all of them learned the hard way:
 
+- **The search effect restarts only for what should start a new search**: the query, who's signed in and which workspace, going offline, and the view. The lists it reads (shared placements, collections, labels, the manager, the workspace name, `t`) come through `searchInputsRef`, **never** its dependency array. They used to be dependencies, and online they're replaced constantly (every `refreshNoteShareState` sets `sharedPlacements` twice, and it runs on every workspace socket event and push), so an idle search kept aborting the server request and starting over: "Loading…" blinking and the count going 30 → 18 → 12 → 30 with nobody typing. Offline nothing replaces them, so it never showed there.
+- **The quick in-memory pass can't overwrite the full result.** `searchLoadedNotes` can resolve after the device index has already published; `fullResultsShown` keeps its shorter list off the screen.
 - **`searchResultsBusy` means "nothing to show yet", not "a request is open."** Otherwise the header reads "Loading…" over results rendered beneath it for the whole length of the timeout.
 - **An empty local result is not an answer while the server is still being asked.** Publishing it flashes "0 notes" and then contradicts itself. `publish()` holds an empty merge back until everything has settled.
 - **A superseded query is aborted**, via an `AbortSignal` passed to `searchNotes` and `remoteAbort.abort()` in the effect cleanup. This is what makes `SEARCH_REMOTE_TIMEOUT_MS` (12 s) safe; without it, a long deadline piles abandoned searches onto the bad connection that motivated it. `requestName: 'global-search'` tags those requests in the `NETWORK_REQUEST_*` telemetry so the timeout can eventually be set from measured latency rather than judgement.
@@ -3059,6 +3061,10 @@ Checked end to end in a phone-sized "installed" browser (standalone faked) again
 - Opening from search skips "scroll to the bottom on open" (marked as done, so closing the bar later doesn't trigger it either).
 
 Checked end to end (scratchpad `share-repro/step22-note-find.cjs`): rich text 10/10 (bar, 7 marks, opened at 25% down, collapsed section opened and still saved collapsed, step to 2 at ~40%, X clears, reopen shows nothing and re-collapses) and checklist 5/5 (completed list opens, step to the ticked-off match, X clears).
+
+**The "why" chips merge the two picture kinds.** `ocr` and `imageName` are one chip, "Images" (`facetKindFor`); badges on the results still say which. On a computer (`pointer: fine`) chip rows wrap instead of scrolling sideways, because a mouse wheel can't scroll them and the scrollbar is hidden.
+
+**Search timing in `?syncDiag=1`.** `/api/search` returns `timing: { documents, loadMs, decodeMs, totalMs }` (its own work: loading every accessible note's Yjs state, and decoding them), and the hook records a line per search start, device answer and server answer in SHARE, EDITOR AND STORAGE EVENTS. The server decodes every note on every query; whether to cache decoded snapshots by `(docId, updatedAt)` waits on these numbers from production.
 
 **Every count in the results panel counts notes.** The header and each filter chip report how many *notes* match, which is why a chip can read 6 while seven document rows are visible — one note can match through two of its documents. The chip counts have to work that way: a filter count's job is to predict how many cards you will be left with. The header says "notes" rather than "results" so the number is checkable against what's on screen.
 

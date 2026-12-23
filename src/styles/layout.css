@@ -3268,6 +3268,29 @@
 	-webkit-mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
 }
 
+/* With a mouse the row can't be scrolled sideways (the wheel goes up and down, and the scrollbar
+   is hidden), so chips past the edge were simply out of reach. On desktop they wrap onto another
+   line instead: every chip visible, nothing to scroll. The chip set only changes once typing has
+   settled (useGlobalSearch), so the lines don't reflow while you type. Phones keep the swipe. */
+@media (pointer: fine) {
+	.global-search-facet-scroller {
+		flex-wrap: wrap;
+		overflow-x: visible;
+		row-gap: 6px;
+	}
+
+	.global-search-facet-scroller[data-edges] {
+		mask-image: none;
+		-webkit-mask-image: none;
+	}
+
+	/* Level with the first line of chips, not floating in the middle of two or three. */
+	.global-search-facet-row-label {
+		align-self: start;
+		padding-top: 10px;
+	}
+}
+
 .global-search-facet {
 	flex: 0 0 auto;
 	display: inline-flex;

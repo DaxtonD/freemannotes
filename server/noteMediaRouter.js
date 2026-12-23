@@ -2026,6 +2026,9 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 						return;
 					}
 
+					// Timed for the ?syncDiag=1 report: how much of a search's wait is this server's own
+					// work, and how much of that is loading every note versus reading them.
+					const searchStartedAt = performance.now();
 					const { docContext, workspaceIds, sharedDocIds } = await buildAccessibleDocContext(prisma, session.userId);
 					const docWhere = [];
 					if (workspaceIds.length > 0) docWhere.push({ workspaceId: { in: workspaceIds } });
@@ -2114,6 +2117,8 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							},
 						}),
 					]);
+					const loadMs = Math.round(performance.now() - searchStartedAt);
+					let decodeMs = 0;
 					const imagesByDocId = new Map();
 					for (const image of noteImages) {
 						const next = imagesByDocId.get(image.docId) || [];
@@ -2181,7 +2186,9 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							row.docId === LABELS_REGISTRY_DOC_ID ||
 							row.docId.endsWith(`:${LABELS_REGISTRY_DOC_ID}`)
 						) continue;
+						const decodeStartedAt = performance.now();
 						const snapshot = decodeDocumentState(row.state);
+						decodeMs += performance.now() - decodeStartedAt;
 						if (snapshot.trashed) continue;
 						const collectionPathById = collectionPathsByWorkspaceId.get(row.workspaceId) || new Map();
 						const labelNamesById = labelNamesByWorkspaceId.get(row.workspaceId) || new Map();
@@ -2338,7 +2345,12 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							canEdit: context.canEdit !== false,
 						});
 					}
-					jsonResponse(res, 200, { query, results, count: results.length });
+					jsonResponse(res, 200, {
+						query,
+						results,
+						count: results.length,
+						timing: { documents: docs.length, loadMs, decodeMs: Math.round(decodeMs), totalMs: Math.round(performance.now() - searchStartedAt) },
+					});
 				} catch (err) {
 					console.error('[note-media] search error:', err.message);
 					jsonResponse(res, 500, { error: 'Internal server error' });

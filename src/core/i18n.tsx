@@ -1288,6 +1288,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		matchNote: 'note',
 		matchOcr: 'OCR',
 		matchImageName: 'Image name',
+		matchImages: 'Images',
 		matchCollaborator: 'Collaborator',
 		matchLink: 'Link',
 		matchDocument: 'Document',

@@ -110,6 +110,8 @@ export type NoteSearchResponse = {
 	query: string;
 	results: NoteSearchResult[];
 	count: number;
+	/** How long the server's own work took, for the ?syncDiag=1 report. Absent from older servers. */
+	timing?: { documents: number; loadMs: number; decodeMs: number; totalMs: number };
 };
 
 /** A list is a few hundred bytes; this is how long a first try gets. Retries get longer (noteMediaStore). */
