@@ -168,3 +168,52 @@ describe('mergeSearchResults relevance ordering', () => {
 		}
 	});
 });
+
+// The rows under a card (pictures, documents, links). The device builds them now too, so an
+// offline search has the same shape as an online one, and the merge has to combine both sides'
+// rows instead of keeping only the server's.
+describe('mergeSearchResults rows under a card', () => {
+	const image = (id, snippet = id) => ({ id, fileName: `${id}.png`, originalUrl: `/o/${id}`, thumbnailUrl: `/t/${id}`, snippet });
+	const doc = (id) => ({ document: { id, fileName: `${id}.pdf` }, snippet: id, matchedText: false });
+	const link = (url) => ({ url, title: url, hostname: 'example.com', imageUrl: null, snippet: '' });
+
+	it('keeps the device rows when the server sent none', () => {
+		const merged = mergeSearchResults([result({ matchKinds: ['ocr'] })], [result({ matchKinds: ['ocr'], imageMatches: [image('a')] })]);
+		assert.deepEqual(merged[0].imageMatches.map((m) => m.id), ['a']);
+	});
+
+	it("unions both sides' rows: the server's first and winning, a device-only row after", () => {
+		const remote = [result({ matchKinds: ['ocr'], imageMatches: [image('a', 'server text')] })];
+		const offline = [result({ matchKinds: ['ocr'], imageMatches: [image('a', 'device text'), image('b')] })];
+		const merged = mergeSearchResults(remote, offline);
+		assert.deepEqual(merged[0].imageMatches.map((m) => m.id), ['a', 'b']);
+		assert.equal(merged[0].imageMatches[0].snippet, 'server text');
+	});
+
+	it('rows the two sides list in the same order stay in that order, whichever arrives first', () => {
+		// Phase one shows the device's rows; when the server lands they must not swap places.
+		const device = [result({ matchKinds: ['document'], documentMatches: [doc('d1'), doc('d2')], linkMatches: [link('https://a'), link('https://b')] })];
+		const server = [result({ matchKinds: ['document'], documentMatches: [doc('d1'), doc('d2')], linkMatches: [link('https://a'), link('https://b')] })];
+		const shownFirst = mergeSearchResults([], device)[0];
+		const merged = mergeSearchResults(server, device)[0];
+		assert.deepEqual(merged.documentMatches.map((m) => m.document.id), shownFirst.documentMatches.map((m) => m.document.id));
+		assert.deepEqual(merged.linkMatches.map((m) => m.url), shownFirst.linkMatches.map((m) => m.url));
+	});
+
+	it('stops at four rows of a kind, like the server', () => {
+		const remote = [result({ matchKinds: ['ocr'], imageMatches: [image('a'), image('b'), image('c')] })];
+		const offline = [result({ matchKinds: ['ocr'], imageMatches: [image('d'), image('e')] })];
+		assert.deepEqual(mergeSearchResults(remote, offline)[0].imageMatches.map((m) => m.id), ['a', 'b', 'c', 'd']);
+	});
+
+	it("takes the card's text from the side that found the match in the note itself", () => {
+		// The device holds an edit the server hasn't seen: only it found the word in the note, and
+		// the server's text is the note's plain opening, which would not show the match.
+		const remote = [result({ matchKinds: ['ocr'], snippet: 'Groceries eggs milk' })];
+		const offline = [result({ matchKinds: ['note', 'ocr'], snippet: '... Hair dye - see pic' })];
+		assert.equal(mergeSearchResults(remote, offline)[0].snippet, '... Hair dye - see pic');
+		// Both found it: the server's, from the full text.
+		const both = [result({ matchKinds: ['note'], snippet: 'from the server' })];
+		assert.equal(mergeSearchResults(both, [result({ matchKinds: ['note'], snippet: 'from this device' })])[0].snippet, 'from the server');
+	});
+});

@@ -2,6 +2,20 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Changed
+
+- **Search results say what they found, and where.** Search "hair" with a grocery list holding the item "Hair dye - see pic" and a photo of the box, and you got a card wearing a photo of your rewards card, quoting the checklist, with a badge saying "OCR" over it, plus a row underneath reading "Hair Dye.png IMPORTANT... LOREAL" that didn't say it was a picture at all. Every part of that was technically true and the whole of it was baffling. Now the card is the note: its own banner or colour (the rewards card was just whichever picture the server happened to find first), and its own words, with the match marked. When the note's own text didn't match (only something inside it did), the card says "No match in the note itself" instead of borrowing someone else's words. The badge is gone. Each row underneath says what it is (Image, Document or Link) above its name, with what matched below: the text the camera read, without the file name glued to the front of it, or for a link, the bit of the page that matched when its title doesn't show it.
+
+- **Searching offline lists the pictures, documents and links that matched too.** Last release's notes said pictures only come back from the server. That was wrong: your phone has always searched the names and text of the pictures, documents and links it has stored. It just never said which one had matched, so the list looked different the moment you went online. Now it builds the same rows the server does, and going online adds to the list instead of rearranging it. Open a picture from an offline search and you get the preview stored on your phone when the full picture never made it down.
+
+- **The "note" filter chip is called "Note text",** because that's what it filters by.
+
+### Behind the scenes
+
+- **The rows under a result stay where they are when the second answer arrives.** Your phone's results usually land first and the server's a moment later. The server listed a note's pictures, documents and links in whatever order the database felt like, so rows could swap places under your eyes; it now uses the order the note itself does, the same one the phone stores. The phone's and the server's copies of "which rows, saying what" are run through the same test cases, so they can't quietly drift apart. They already had: the phone was still trimming snippets the old way, with dots at both ends, which the server stopped doing ages ago.
+
 ## 1.49.1 - 2026-12-22
 
 ### Fixed

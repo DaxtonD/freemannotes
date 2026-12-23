@@ -75,6 +75,11 @@ export type NoteSearchLinkMatch = {
 	title: string;
 	hostname: string;
 	imageUrl: string | null;
+	/**
+	 * The page text around the match, when the match is somewhere the title doesn't show (the
+	 * page's description or text). Empty when the title shows it; absent from older servers.
+	 */
+	snippet?: string;
 };
 
 export type NoteSearchResult = {
@@ -89,6 +94,10 @@ export type NoteSearchResult = {
 	collaboratorMatches: string[];
 	collectionMatches: string[];
 	labelMatches: string[];
+	/**
+	 * The note's own text: centred on the match when the note itself matched ('note' in
+	 * matchKinds), its opening otherwise. Never an attachment's text: that belongs to its row.
+	 */
 	snippet: string;
 	documentMatches?: NoteSearchDocumentMatch[];
 	imageMatches?: NoteSearchImageMatch[];

@@ -1,6 +1,7 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faFileLines, faImage, faLink, faNoteSticky, faTag, faUsers } from '@fortawesome/free-solid-svg-icons';
+import { faListCheck, faNoteSticky, faPenNib } from '@fortawesome/free-solid-svg-icons';
+import type { NoteSearchNoteType } from '../../core/noteMediaApi';
 import { getNoteBannerAssetUrl } from '../../core/noteBannerApi';
 import { getUserNoteBannerFile } from '../../core/noteBannerPreferences';
 import { guessNoteBannerCategory } from '../../core/noteBannerCategoryGuess';
@@ -23,29 +24,28 @@ import styles from './SearchResultThumb.module.css';
  * another workspace whose prefs aren't loaded simply falls through to the next option.
  *
  * The ladder, most to least specific:
- *   1. a real picture      — a document's first page, a photo, a link's preview image
- *   2. the note's banner art                        (explicitly chosen)
- *   3. the note's colour, as a tint                 (explicitly chosen)
- *   4. banner art guessed from the title            (inferred — see noteBannerCategoryGuess)
- *   5. a neutral tile
+ *   1. the note's banner art                        (explicitly chosen)
+ *   2. the note's colour, as a tint                 (explicitly chosen)
+ *   3. banner art guessed from the title            (inferred — see noteBannerCategoryGuess)
+ *   4. a neutral tile
  * Explicit choices outrank the guess: if you coloured a note yellow you expect to see yellow, even
  * though a topical picture would arguably scan better.
  *
- * The kind glyph appears on the rungs where the tile alone can't tell you what you're looking at —
- * a real photo could be anything, and a bare tile needs to say something. Banner rungs skip it:
- * their artwork is already the signifier, and the right-hand rail states the kind in words on
- * every row regardless, so a second marker on a 52px square is clutter rather than clarity.
+ * There used to be a rung above all of these: "a real picture", the first photo, document page or
+ * link image the server found in the note. It was whichever one came first, not the one that
+ * matched, so a Groceries list wore a rewards card, and offline (no server, no picture) the same
+ * note wore its banner instead: the card changed face depending on the connection. The tile is
+ * the NOTE now, the same everywhere; the pictures that matched each get their own row under it.
+ *
+ * The glyph says what kind of note it is (note, checklist, drawing), on the rungs where the tile
+ * alone can't. It used to say what had matched (a document, an image), which is the rows' job
+ * and differed online and offline. Banner rungs skip it: their artwork is already the signifier.
  */
 
-type ThumbKind = 'note' | 'document' | 'image' | 'link' | 'collaborator' | 'label';
-
-const KIND_ICON: Record<ThumbKind, typeof faNoteSticky> = {
-	note: faNoteSticky,
-	document: faFileLines,
-	image: faImage,
-	link: faLink,
-	collaborator: faUsers,
-	label: faTag,
+const TYPE_ICON: Record<NoteSearchNoteType, typeof faNoteSticky> = {
+	text: faNoteSticky,
+	checklist: faListCheck,
+	drawing: faPenNib,
 };
 
 /**
@@ -75,49 +75,17 @@ function resolveBannerTile(fileName: string, themeId: ThemeId): { url: string; v
 	return { url, variant: /w\.[a-z0-9]+$/i.test(url) ? 'wide' : 'card' };
 }
 
-/** The most specific thing this result matched: that's what the tile should say it is. */
-function pickKind(matchKinds: readonly string[]): ThumbKind {
-	if (matchKinds.includes('document')) return 'document';
-	if (matchKinds.includes('ocr') || matchKinds.includes('imageName')) return 'image';
-	if (matchKinds.includes('link')) return 'link';
-	if (matchKinds.includes('collaborator')) return 'collaborator';
-	if (matchKinds.includes('label') || matchKinds.includes('collection')) return 'label';
-	return 'note';
-}
-
 export function SearchResultThumb(props: {
-	thumbnailUrl: string | null;
 	title: string;
-	matchKinds: readonly string[];
+	/** 'text' for anything an older server doesn't say, which is what a plain note is. */
+	noteType: NoteSearchNoteType;
 	noteId: string;
 	themeId: ThemeId;
 }): React.JSX.Element {
-	const [failed, setFailed] = React.useState(false);
-	React.useEffect(() => setFailed(false), [props.thumbnailUrl]);
+	const kind: NoteSearchNoteType = TYPE_ICON[props.noteType] ? props.noteType : 'text';
+	const glyph = <FontAwesomeIcon className={styles.kindIcon} icon={TYPE_ICON[kind]} />;
 
-	const kind = pickKind(props.matchKinds);
-	const glyph = <FontAwesomeIcon className={styles.kindIcon} icon={KIND_ICON[kind]} />;
-
-	// Rung 1: a real picture. Pictures fail more often than you'd expect (offline, a deleted file,
-	// a hotlink-blocked link image) and a broken-image icon looked like a bug, so a failure drops
-	// to the rungs below rather than showing the browser's placeholder.
-	if (props.thumbnailUrl && !failed) {
-		return (
-			<span className={styles.tile}>
-				<img
-					className={styles.image}
-					src={props.thumbnailUrl}
-					alt=""
-					loading="lazy"
-					decoding="async"
-					onError={() => setFailed(true)}
-				/>
-				<span className={styles.glyphScrim} aria-hidden="true">{glyph}</span>
-			</span>
-		);
-	}
-
-	// Rung 2: the note's own banner.
+	// Rung 1: the note's own banner.
 	//
 	// Rendered as a background rather than an <img> so it can be cropped to the artwork's icon.
 	// These banners are 520x240 with the icon at translate(420,120) — far to the right, on a clean
@@ -137,7 +105,7 @@ export function SearchResultThumb(props: {
 		);
 	}
 
-	// Rung 3: the note's colour, as a tint. An explicit choice, so it outranks the guess below.
+	// Rung 2: the note's colour, as a tint. An explicit choice, so it outranks the guess below.
 	const colorToken = getUserNoteColorToken(props.noteId);
 	if (colorToken) {
 		const scheme = resolveThemeNoteColorModel(props.themeId).tokens[colorToken];
@@ -158,7 +126,7 @@ export function SearchResultThumb(props: {
 		);
 	}
 
-	// Rung 4: banner art guessed from the title. Same artwork and same crop as rung 2 — a guessed
+	// Rung 3: banner art guessed from the title. Same artwork and same crop as rung 1 — a guessed
 	// tile is meant to sit beside a chosen one without looking like a different kind of thing.
 	const guessedCategory = guessNoteBannerCategory(props.title);
 	if (guessedCategory) {
@@ -173,7 +141,7 @@ export function SearchResultThumb(props: {
 		);
 	}
 
-	// Rung 5: nothing to go on. A quiet kind-tinted tile.
+	// Rung 4: nothing to go on. A quiet tile with the note type's glyph.
 	return (
 		<span className={styles.tile} data-kind={kind} aria-hidden="true">
 			<span className={styles.glyphOnly}>{glyph}</span>

@@ -3438,6 +3438,12 @@
 	color: var(--color-text-muted);
 }
 
+/* "No match in the note itself": the app speaking, not the note's words, so a step quieter than
+   a real snippet. The rows underneath say what did match. */
+.global-search-result-snippet--none {
+	opacity: 0.8;
+}
+
 /* The thing you actually searched for. Previously nothing marked it at all, so every result made
    you scan its snippet by hand for the word you had just typed. */
 .global-search-mark {
@@ -4811,6 +4817,18 @@
 	display: flex;
 	flex-direction: column;
 	gap: 1px;
+}
+
+/* What the row is: Image, Document, Link. The rows used to be told apart by their 28px thumbnail
+   alone, and a photo of a box reads as a document. Small and uppercase so it reads as a label, not
+   content, and the same colour on every row so the eye can run down a column of them. */
+.global-search-result-match-kind {
+	font-size: 10px;
+	font-weight: 800;
+	line-height: 1.3;
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+	color: var(--color-accent);
 }
 
 .global-search-result-match-name {

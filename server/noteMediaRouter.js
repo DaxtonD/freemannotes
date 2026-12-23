@@ -27,6 +27,7 @@ const { createDocumentThumbnailQueue } = require('./documentThumbnails');
 const { listVersionsWithMarkup } = require('./markupRooms');
 const { MAX_AUTOMATIC_VERSIONS, describeVersionDeletion, isSameStoredFile, liveVersionsNewestFirst, planVersionRetention } = require('./noteDocumentVersions');
 const { buildSearchSnippet, decodeDocumentState, normalizeText } = require('./noteSnapshot');
+const { buildSearchAttachmentMatches } = require('./searchAttachmentMatches');
 const { queueNoteImageOcr } = require('./ocr');
 const { normalizeMoveDebugTraceId, recordMoveDebugTrace } = require('./moveDebugTrace');
 const { attachmentNameExtension, cleanAttachmentBaseName, imageNameExtension, looksLikeUuid } = require('./attachmentNames');
@@ -2053,6 +2054,10 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 								deletedAt: null,
 								assetStatus: 'READY',
 							},
+							// The order the note's own lists use, and so the order the device stores them
+							// in. The rows under a result come from both sides; listed the same way, they
+							// stay put when the second answer lands instead of swapping places.
+							orderBy: { createdAt: 'asc' },
 							select: {
 								id: true,
 								docId: true,
@@ -2082,6 +2087,8 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 								docId: { in: docIds },
 								deletedAt: null,
 							},
+							// Same order as the note's link list (see the images above for why).
+							orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
 							select: {
 								id: true,
 								docId: true,
@@ -2100,6 +2107,8 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 								docId: { in: docIds },
 								deletedAt: null,
 							},
+							// Same order as the note's document list (see the images above for why).
+							orderBy: { createdAt: 'asc' },
 							// The whole record, so a search hit can be opened straight from the results.
 							// Search looks at the latest version only; older versions are history.
 							include: LATEST_DOCUMENT_VERSION_INCLUDE,
@@ -2210,7 +2219,6 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 						// is so they can find it again by that name) — kept separate from OCR
 						// text so a filename match doesn't show a misleading "OCR" badge.
 						const imageNameText = normalizeText(imageRows.map((image) => image.fileName || '').join(' '));
-						const collaboratorText = normalizeText(collaboratorLabels.join(' '));
 						const linkText = normalizeText(linkRows.map((link) => [
 							link.originalUrl,
 							link.rootDomain,
@@ -2228,7 +2236,6 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 						const collaboratorMatch = collaboratorMatches.length > 0;
 						const linkMatch = linkText.toLowerCase().includes(normalizedQuery);
 						const documentMatch = documentText.toLowerCase().includes(normalizedQuery);
-						const matchesQuery = (value) => normalizeText(value || '').toLowerCase().includes(normalizedQuery);
 						const collectionMatch = collectionPath.toLowerCase().includes(normalizedQuery);
 						const labelMatch = labelMatches.length > 0;
 						if (!noteMatch && !ocrMatch && !imageNameMatch && !collaboratorMatch && !linkMatch && !documentMatch && !collectionMatch && !labelMatch) continue;
@@ -2251,19 +2258,12 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 						if (documentMatch) matchKinds.push('document');
 						if (collectionMatch) matchKinds.push('collection');
 						if (labelMatch) matchKinds.push('label');
-						const linkSnippetSource = linkRows.map((link) => [
-							link.title,
-							link.description,
-							link.mainContent,
-							link.rootDomain,
-							link.originalUrl,
-						].filter(Boolean).join(' ')).join(' ');
 						// What the note itself says, with no match centring — used when the thing that
-						// actually matched was an attachment. The indented row for that document or
-						// image already shows the matching text in full, and showing it up here too
-						// printed the same sentence twice in two slightly different crops, which
-						// read as the two rows having matched different things. An empty query is
-						// how buildSearchSnippet is asked for a plain opening preview.
+						// matched was something other than the note's own text. An attachment's row
+						// already shows its matching text in full, and showing it up here too printed
+						// the same sentence twice in two slightly different crops, which read as the
+						// two rows having matched different things. An empty query is how
+						// buildSearchSnippet is asked for a plain opening preview.
 						const noteOwnPreview = buildSearchSnippet(snapshot.plainText, '');
 						results.push({
 							docId: row.docId,
@@ -2282,56 +2282,15 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							collaboratorMatches: collaboratorMatches.slice(0, 3),
 							collectionMatches: collectionMatch ? [collectionPath] : [],
 							labelMatches: labelMatches.slice(0, 4),
-							// Attachment matches (document text, image OCR, image file name) deliberately
-							// fall through to the note's own preview: they each get their own indented
-							// row below, and that row is where their matching text belongs.
-							snippet: noteMatch
-								? buildSearchSnippet(snapshot.plainText, query)
-								: collaboratorMatch
-									? buildSearchSnippet(collaboratorText, query)
-									: linkMatch
-										? buildSearchSnippet(linkSnippetSource, query)
-										: collectionMatch
-											? buildSearchSnippet(collectionPath, query)
-											: labelMatch
-												? buildSearchSnippet(labelMatches.join(' '), query)
-												: noteOwnPreview,
+							// The note's own text, always: centred on the match when the note itself
+							// matched, its plain opening otherwise. A picture's OCR text, a link's page or
+							// a label's name each have their own row or chip, and borrowing them here put
+							// words on the card the note doesn't contain. The search card shows this only
+							// when 'note' matched; the share-to picker uses it as the note's preview.
+							snippet: noteMatch ? buildSearchSnippet(snapshot.plainText, query) : noteOwnPreview,
 							// What actually matched, so the result can open the document, image or link
 							// itself instead of only the note it hangs off.
-							documentMatches: documentMatch
-								? documentRows
-									.filter((document) => document.record && (matchesQuery(document.fileName) || matchesQuery(document.originalFileName) || matchesQuery(document.ocrText)))
-									.slice(0, 4)
-									.map((document) => ({
-										document: document.record,
-										snippet: buildSearchSnippet([document.fileName, document.ocrText].filter(Boolean).join(' '), query),
-										// A name match opens the file; a text match is worth jumping to inside it.
-										matchedText: !matchesQuery(document.fileName) && !matchesQuery(document.originalFileName),
-									}))
-								: [],
-							imageMatches: (ocrMatch || imageNameMatch)
-								? imageRows
-									.filter((image) => matchesQuery(image.fileName) || matchesQuery(image.ocrText))
-									.slice(0, 4)
-									.map((image) => ({
-										id: image.id,
-										fileName: image.fileName || '',
-										originalUrl: toPublicUploadPath(image.originalPath),
-										thumbnailUrl: toPublicUploadPath(image.thumbnailPath),
-										snippet: buildSearchSnippet([image.fileName, image.ocrText].filter(Boolean).join(' '), query),
-									}))
-								: [],
-							linkMatches: linkMatch
-								? linkRows
-									.filter((link) => matchesQuery([link.originalUrl, link.title, link.description, link.mainContent, link.siteName, link.hostname].filter(Boolean).join(' ')))
-									.slice(0, 4)
-									.map((link) => ({
-										url: link.originalUrl,
-										title: link.title || link.siteName || link.hostname || link.originalUrl,
-										hostname: link.hostname || link.rootDomain || '',
-										imageUrl: link.imageUrl || null,
-									}))
-								: [],
+							...buildSearchAttachmentMatches({ query, imageRows, documentRows, linkRows, toPublicPath: toPublicUploadPath }),
 							imageCount: imageRows.length,
 							thumbnailUrl: imageRows[0]
 								? toPublicUploadPath(imageRows[0].thumbnailPath)

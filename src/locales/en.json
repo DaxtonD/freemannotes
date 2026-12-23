@@ -1293,7 +1293,7 @@
     "offlineResultsHint": "Couldn't reach the server, so these are the notes stored on this device. Anything only the server knows about is missing.",
     "noteSingular": "note",
     "notePlural": "notes",
-    "matchNote": "note",
+    "matchNote": "Note text",
     "matchOcr": "OCR",
     "matchImageName": "Image name",
     "matchImages": "Images",
@@ -1307,7 +1307,11 @@
     "sharedPrefix": "Shared:",
     "collaboratorPrefix": "Collaborator:",
     "collectionPrefix": "Collection:",
-    "labelPrefix": "Label:"
+    "labelPrefix": "Label:",
+    "noNoteMatch": "No match in the note itself",
+    "rowKindImage": "Image",
+    "rowKindDocument": "Document",
+    "rowKindLink": "Link"
   },
   "note": {
     "addReminder": "Add reminder",

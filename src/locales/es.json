@@ -1293,7 +1293,7 @@
     "offlineResultsHint": "No se pudo conectar con el servidor, así que estas son las notas guardadas en este dispositivo. Falta todo lo que solo el servidor conoce.",
     "noteSingular": "nota",
     "notePlural": "notas",
-    "matchNote": "nota",
+    "matchNote": "Texto de la nota",
     "matchOcr": "OCR",
     "matchImageName": "Nombre de imagen",
     "matchImages": "Imágenes",
@@ -1307,7 +1307,11 @@
     "sharedPrefix": "Compartido:",
     "collaboratorPrefix": "Colaborador:",
     "collectionPrefix": "Colección:",
-    "labelPrefix": "Etiqueta:"
+    "labelPrefix": "Etiqueta:",
+    "noNoteMatch": "Sin coincidencias en la propia nota",
+    "rowKindImage": "Imagen",
+    "rowKindDocument": "Documento",
+    "rowKindLink": "Enlace"
   },
   "note": {
     "addReminder": "Añadir recordatorio",

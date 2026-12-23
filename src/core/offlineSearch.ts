@@ -9,6 +9,14 @@ import { readCachedNoteShareCollaborators, type SharedNotePlacement } from './no
 import { readStoredNoteLinks } from './noteLinkStore';
 import { readStoredRemoteNoteImages } from './noteMediaStore';
 import { readStoredRemoteNoteDocuments } from './noteDocumentStore';
+import {
+	buildDocumentMatches,
+	buildImageMatches,
+	buildLinkMatches,
+	buildNoteCardSnippet,
+	includesSearchQuery as includesQuery,
+	normalizeSearchText as normalizeText,
+} from './searchAttachmentMatches';
 
 type SearchOfflineNotesArgs = {
 	manager: DocumentManager;
@@ -30,29 +38,6 @@ type SearchOfflineNotesArgs = {
 function canEditResult(placement: SharedNotePlacement | null, args: SearchOfflineNotesArgs): boolean {
 	if (placement) return placement.role !== 'VIEWER';
 	return args.activeWorkspaceCanEdit !== false;
-}
-
-function normalizeText(value: unknown): string {
-	return String(value || '').replace(/\s+/g, ' ').trim();
-}
-
-function buildSearchSnippet(haystack: unknown, query: string): string {
-	const normalizedHaystack = normalizeText(haystack);
-	const normalizedQuery = normalizeText(query).toLowerCase();
-	if (!normalizedHaystack) return '';
-	if (!normalizedQuery) return normalizedHaystack.slice(0, 180);
-	const lowerHaystack = normalizedHaystack.toLowerCase();
-	const index = lowerHaystack.indexOf(normalizedQuery);
-	if (index === -1) return normalizedHaystack.slice(0, 180);
-	const start = Math.max(0, index - 48);
-	const end = Math.min(normalizedHaystack.length, index + normalizedQuery.length + 96);
-	const prefix = start > 0 ? '... ' : '';
-	const suffix = end < normalizedHaystack.length ? ' ...' : '';
-	return `${prefix}${normalizedHaystack.slice(start, end)}${suffix}`;
-}
-
-function includesQuery(value: unknown, normalizedQuery: string): boolean {
-	return normalizeText(value).toLowerCase().includes(normalizedQuery);
 }
 
 function uniqueIds(values: readonly string[]): string[] {
@@ -143,12 +128,6 @@ export async function searchLoadedNotes(args: SearchOfflineNotesArgs): Promise<r
 		if (labelMatches.length > 0) matchKinds.push('label');
 		if (matchKinds.length === 0) continue;
 
-		const snippetSource = matchKinds.includes('note')
-			? `${title} ${noteText}`
-			: matchKinds.includes('collection')
-				? collectionPath
-				: labelMatches.join(' ');
-
 		const group: NoteSearchGroup = placement
 			? { kind: 'shared', label: workspaceLabel, workspaceId }
 			: { kind: 'workspace', label: workspaceLabel, workspaceId };
@@ -164,7 +143,7 @@ export async function searchLoadedNotes(args: SearchOfflineNotesArgs): Promise<r
 			collaboratorMatches: [],
 			collectionMatches: collectionPath && includesQuery(collectionPath, normalizedQuery) ? [collectionPath] : [],
 			labelMatches: labelMatches.slice(0, 4),
-			snippet: buildSearchSnippet(snippetSource, normalizedQuery),
+			snippet: buildNoteCardSnippet(`${title} ${noteText}`, matchKinds.includes('note'), normalizedQuery),
 			imageCount: 0,
 			thumbnailUrl: null,
 			updatedAt: metadataUpdatedAtIso(doc),
@@ -239,7 +218,9 @@ export async function searchOfflineNotes(args: SearchOfflineNotesArgs): Promise<
 			.map((collaborator) => [collaborator.user?.name, collaborator.user?.email].filter(Boolean).join(' ').trim())
 			.filter((label) => includesQuery(label, normalizedQuery));
 		const linkText = linkRows
-			.map((link) => [link.title, link.description, link.mainContent, link.rootDomain, link.originalUrl].filter(Boolean).join(' '))
+			// The same fields as the server's, and as the link rows below, so a link that earns a row
+			// also counts as a link match for the filter chips.
+			.map((link) => [link.title, link.description, link.mainContent, link.rootDomain, link.hostname, link.siteName, link.originalUrl].filter(Boolean).join(' '))
 			.join(' ');
 		const imageOcrText = imageRows.map((image) => image.ocrText || '').join(' ');
 		// The name the user gave an image in the upload dialog — kept separate from
@@ -260,22 +241,6 @@ export async function searchOfflineNotes(args: SearchOfflineNotesArgs): Promise<
 		if (labelMatches.length > 0) matchKinds.push('label');
 		if (matchKinds.length === 0) return null;
 
-		const snippetSource = matchKinds.includes('note')
-			? `${title} ${noteText}`
-			: matchKinds.includes('ocr')
-				? imageOcrText
-				: matchKinds.includes('imageName')
-					? imageNameText
-					: matchKinds.includes('document')
-						? documentText
-						: matchKinds.includes('link')
-							? linkText
-							: matchKinds.includes('collection')
-								? collectionPath
-								: matchKinds.includes('label')
-									? labelMatches.join(' ')
-							: collaboratorMatches.join(' ');
-
 		const group: NoteSearchGroup = placement
 			? { kind: 'shared', label: workspaceLabel, workspaceId }
 			: { kind: 'workspace', label: workspaceLabel, workspaceId };
@@ -291,7 +256,14 @@ export async function searchOfflineNotes(args: SearchOfflineNotesArgs): Promise<
 			collaboratorMatches,
 			collectionMatches: collectionPath && includesQuery(collectionPath, normalizedQuery) ? [collectionPath] : [],
 			labelMatches: labelMatches.slice(0, 4),
-			snippet: buildSearchSnippet(snippetSource, normalizedQuery),
+			snippet: buildNoteCardSnippet(`${title} ${noteText}`, matchKinds.includes('note'), normalizedQuery),
+			// Which pictures, documents and links matched, as rows under the card: the same rows the
+			// server sends, so going online adds to the list instead of changing its shape. Only
+			// what this device has stored, so a link whose page text it never saw stays the
+			// server's to find.
+			documentMatches: buildDocumentMatches(documentRows, normalizedQuery),
+			imageMatches: buildImageMatches(imageRows, normalizedQuery),
+			linkMatches: buildLinkMatches(linkRows, normalizedQuery),
 			imageCount: imageRows.length,
 			thumbnailUrl: null,
 			updatedAt: metadataUpdatedAtIso(doc),

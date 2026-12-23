@@ -1387,7 +1387,7 @@ export function App(): React.JSX.Element {
 	// A document opened straight from a search result, with the text that was searched for.
 	const [searchDocumentView, setSearchDocumentView] = React.useState<SearchDocumentView | null>(null);
 	// A picture opened straight from a search result: the note's matching pictures and which one.
-	const [searchImageView, setSearchImageView] = React.useState<{ matches: readonly NoteSearchImageMatch[]; index: number; noteTitle: string; query: string } | null>(null);
+	const [searchImageView, setSearchImageView] = React.useState<{ matches: readonly NoteSearchImageMatch[]; index: number; noteTitle: string; docId: string; query: string } | null>(null);
 	// A note opened from a search result, and what was searched for: the editor marks the matches.
 	// Forgotten as soon as a different note (or none) is open, so reopening it later is a normal open.
 	const [noteFind, setNoteFind] = React.useState<{ noteId: string; query: string } | null>(null);
@@ -11133,6 +11133,7 @@ export function App(): React.JSX.Element {
 			matches,
 			index: Math.max(0, matches.findIndex((candidate) => candidate.id === match.id)),
 			noteTitle: result.title,
+			docId: result.docId,
 			query,
 		}));
 	}, [openAfterClosingMobileSearch]);
@@ -12663,6 +12664,7 @@ export function App(): React.JSX.Element {
 					matches={searchImageView.matches}
 					startIndex={searchImageView.index}
 					noteTitle={searchImageView.noteTitle}
+					docId={searchImageView.docId}
 					query={searchImageView.query}
 					onClose={() => setSearchImageView(null)}
 				/>

@@ -40,6 +40,34 @@ function relevanceScore(result: NoteSearchResult, foldedQuery: string): number {
 	return score;
 }
 
+/** The most rows of each kind under one card; the server and the device each stop at the same. */
+const ATTACHMENT_ROW_LIMIT = 4;
+
+/**
+ * The rows under a card (pictures, documents, links), from both sides. The server's come first and
+ * its copy of a row wins, since it read the full extracted text; a row only the device found is
+ * added after them. Both sides list a note's attachments in the same order (oldest first, links by
+ * their place in the note), so whichever side answers first, the rows already on screen stay where
+ * they are and anything new lands below them.
+ */
+function unionMatches<T>(server: readonly T[] | undefined, device: readonly T[] | undefined, keyOf: (item: T) => string): T[] | undefined {
+	if (!device || device.length === 0) return server ? [...server] : undefined;
+	if (!server || server.length === 0) return device.slice(0, ATTACHMENT_ROW_LIMIT);
+	const seen = new Set(server.map(keyOf));
+	return [...server, ...device.filter((item) => !seen.has(keyOf(item)))].slice(0, ATTACHMENT_ROW_LIMIT);
+}
+
+/**
+ * The card's text is the note's own (see NoteSearchResult.snippet): centred on the match when the
+ * note matched, its opening otherwise. When only one side found the query in the note itself (this
+ * device holds an edit the server hasn't seen yet, or the reverse), that side's text is the one that
+ * shows the match, so it wins. Otherwise the server's, which comes from the full text.
+ */
+function pickSnippet(server: NoteSearchResult, device: NoteSearchResult): string {
+	if (device.matchKinds.includes('note') && !server.matchKinds.includes('note')) return device.snippet || server.snippet;
+	return server.snippet || device.snippet;
+}
+
 /** The same note can arrive from both sides; this is what counts as "the same note". */
 function resultKey(result: NoteSearchResult): string {
 	// openNoteId is part of the identity on purpose: one underlying doc legitimately appears
@@ -57,9 +85,9 @@ function resultKey(result: NoteSearchResult): string {
  * Both sides can legitimately find the same note by different routes — the server knows about
  * OCR'd document text and collaborator names, the device knows about notes it holds locally —
  * so a note found twice keeps the union of *why* it matched rather than whichever copy was
- * written last. The server wins on the scalar fields it is authoritative for (its snippet comes
- * from the full extracted text, the device only has a partial cache), with the local value as
- * the fallback for anything the server left empty.
+ * written last, rows under the card included. The server wins on the scalar fields it is
+ * authoritative for (its snippet comes from the full extracted text, the device only has a
+ * partial cache), with the local value as the fallback for anything the server left empty.
  */
 export function mergeSearchResults(
 	remote: readonly NoteSearchResult[],
@@ -81,7 +109,10 @@ export function mergeSearchResults(
 			collaboratorMatches: Array.from(new Set([...current.collaboratorMatches, ...result.collaboratorMatches])).slice(0, 3),
 			collectionMatches: Array.from(new Set([...current.collectionMatches, ...result.collectionMatches])).slice(0, 3),
 			labelMatches: Array.from(new Set([...current.labelMatches, ...result.labelMatches])).slice(0, 4),
-			snippet: current.snippet || result.snippet,
+			snippet: pickSnippet(current, result),
+			documentMatches: unionMatches(current.documentMatches, result.documentMatches, (match) => match.document.id),
+			imageMatches: unionMatches(current.imageMatches, result.imageMatches, (match) => match.id),
+			linkMatches: unionMatches(current.linkMatches, result.linkMatches, (match) => match.url),
 			thumbnailUrl: current.thumbnailUrl || result.thumbnailUrl,
 			imageCount: Math.max(current.imageCount, result.imageCount),
 			updatedAt: Date.parse(current.updatedAt) >= Date.parse(result.updatedAt) ? current.updatedAt : result.updatedAt,

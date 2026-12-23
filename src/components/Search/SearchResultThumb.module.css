@@ -1,5 +1,5 @@
 /* The tile at the left of a search result. See SearchResultThumb.tsx for the fallback ladder —
-   real picture, then the note's banner, then its colour, then neutral. Every rung is the same
+   the note's banner, then its colour, then a guessed banner, then neutral. Every rung is the same
    fixed square so a column of results reads as a column and not a staircase. */
 
 .tile {
@@ -55,31 +55,8 @@
 	opacity: 0.88;
 }
 
-.image {
-	display: block;
-	width: 100%;
-	height: 100%;
-	object-fit: cover;
-}
-
-/* On a real picture or a banner the glyph needs its own backing to stay legible, because it can
-   land on anything. A small scrim in the corner is enough and keeps the picture the thing you see. */
-.glyphScrim {
-	position: absolute;
-	right: 3px;
-	bottom: 3px;
-	width: 18px;
-	height: 18px;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	border-radius: 7px;
-	background: color-mix(in srgb, #000000 58%, transparent);
-	color: #ffffff;
-}
-
-/* With no picture the glyph is the whole content, so it gets centred and sized up — it is now
-   carrying the "what is this" job on its own rather than hiding in a corner behind a letter. */
+/* On the tinted and neutral rungs the glyph is the whole content, so it gets centred and sized up:
+   it carries the "what kind of note is this" job on its own. */
 .glyphOnly {
 	position: absolute;
 	inset: 0;
@@ -97,44 +74,20 @@
 	font-size: 10px;
 }
 
-/* Neutral tiles get a faint wash keyed to what the result is, so an untinted, unbannered list
-   still has some rhythm to it. Kept deliberately quiet: this is the least informative rung of
-   the ladder and it should not out-shout the title.
+/* Neutral tiles get a faint accent wash, so an untinted, unbannered list still has some rhythm to
+   it. Kept deliberately quiet: this is the least informative rung of the ladder and it should not
+   out-shout the title. (There were per-kind washes here, blue for a document hit, green for an
+   image hit; the tile is the note now, not what matched, so they went with that.)
 
-   `[data-kind]` in these selectors is NOT decoration — do not simplify it away. Only the glyph
-   rungs carry data-kind; banner rungs don't. Without it these rules also matched banner tiles,
-   and because they use the `background` SHORTHAND they reset background-size and
-   background-position to auto/0% 0% — silently undoing the icon crop above (they win on
-   specificity, 0,2,0 against .banner's 0,1,0, and come later in the file). The inline
-   background-image survived, so the banner still appeared, just showing the top-left corner of a
-   520px-wide image: pure background texture and no icon. */
+   `[data-kind]` in this selector is NOT decoration — do not simplify it away. Only the glyph rungs
+   carry data-kind; banner rungs don't. Without it this rule also matched banner tiles, and
+   because it uses the `background` SHORTHAND it reset background-size and background-position to
+   auto/0% 0% — silently undoing the icon crop above. The inline background-image survived, so the
+   banner still appeared, just showing the top-left corner of a 520px-wide image: pure background
+   texture and no icon. */
 .tile[data-kind]:not([data-tinted]) {
 	background:
 		linear-gradient(145deg, color-mix(in srgb, var(--color-accent) 13%, transparent), transparent 64%),
-		color-mix(in srgb, var(--color-surface-2) 78%, transparent);
-}
-
-.tile:not([data-tinted])[data-kind='document'] {
-	background:
-		linear-gradient(145deg, color-mix(in srgb, #2563eb 17%, transparent), transparent 64%),
-		color-mix(in srgb, var(--color-surface-2) 78%, transparent);
-}
-
-.tile:not([data-tinted])[data-kind='image'] {
-	background:
-		linear-gradient(145deg, color-mix(in srgb, #0e9f6e 17%, transparent), transparent 64%),
-		color-mix(in srgb, var(--color-surface-2) 78%, transparent);
-}
-
-.tile:not([data-tinted])[data-kind='link'] {
-	background:
-		linear-gradient(145deg, color-mix(in srgb, #7c3aed 17%, transparent), transparent 64%),
-		color-mix(in srgb, var(--color-surface-2) 78%, transparent);
-}
-
-.tile:not([data-tinted])[data-kind='collaborator'] {
-	background:
-		linear-gradient(145deg, color-mix(in srgb, #ea580c 17%, transparent), transparent 64%),
 		color-mix(in srgb, var(--color-surface-2) 78%, transparent);
 }
 
