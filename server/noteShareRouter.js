@@ -11,6 +11,7 @@ const {
 const { normalizeWorkspaceRole, canEditWorkspaceContent, canManageWorkspace, canViewWorkspace } = require('./workspaceRoles');
 const { normalizeMoveDebugTraceId, recordMoveDebugTrace } = require('./moveDebugTrace');
 const { checkAttachedDrawingTarget } = require('./attachedDrawingAccess');
+const { acceptInvitation, claimInvitation, declineInvitation, revokeCollaborator } = require('./noteShareLifecycle');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -420,6 +421,11 @@ const {
 	emitShareAccessChangedActivity,
 	revealInvitationActivity,
 } = require('./activityEmitter');
+
+/** The question an invitation asks has been answered or withdrawn already. */
+function sendInvitationClosed(res) {
+	jsonResponse(res, 409, { error: 'This invitation is no longer open. Ask for a new one.', code: 'STALE_INVITATION' });
+}
 
 /**
  * @param {{ prisma: any, onWorkspaceMetadataChanged?: Function | null, persistence?: { readLiveDocState?: (docId: string) => Uint8Array | null } | null }} deps
@@ -888,6 +894,10 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 					// EDITORs propagate access to all parent note collaborators.
 					// VIEWERs (and any other non-editor role) only register themselves
 					// so they can open the drawing without causing a WS auth loop.
+					// A view-only member of the workspace needs no row at all: they can open the
+					// drawing as a member, and a row would still be there after they'd left.
+					const viaWorkspace = access.via === 'workspace-member';
+					const selfOnly = viaWorkspace ? [] : [{ userId: session.userId, role: access.accessRole }];
 					const collaboratorsToSync = access.accessRole === 'EDITOR'
 						? await prisma.noteCollaborator.findMany({
 							where: {
@@ -896,7 +906,7 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 							},
 							select: { userId: true, role: true },
 						})
-						: [{ userId: session.userId, role: access.accessRole }];
+						: selfOnly;
 
 					// Check which rows already exist with the correct role so we can skip
 					// upserts (and the metadata event) when nothing actually changed.
@@ -908,20 +918,25 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 						where: {
 							docId: drawingDocId,
 							userId: { in: collaboratorsToSync.map((c) => c.userId) },
-							revokedAt: null,
 						},
-						select: { userId: true, role: true },
+						select: { userId: true, role: true, revokedAt: true },
 					});
-					const existingMap = new Map(existingRows.map((r) => [r.userId, r.role]));
-					const needsUpsert = collaboratorsToSync.filter(
-						(c) => !existingMap.has(c.userId) || existingMap.get(c.userId) !== c.role
-					);
+					const existingMap = new Map(existingRows.map((r) => [r.userId, r]));
+					const needsUpsert = collaboratorsToSync.filter((c) => {
+						const row = existingMap.get(c.userId);
+						if (!row) return true;
+						// A revoked row means this person was taken off the note this drawing hangs on.
+						// Only somebody in the workspace brings it back here. From outside, being on some
+						// other note would be enough to ask for it. Being let back onto the note itself
+						// restores its drawings too (noteShareLifecycle.js), so nobody gets stuck.
+						if (row.revokedAt) return viaWorkspace;
+						return row.role !== c.role;
+					});
 
 					if (needsUpsert.length > 0) {
-						// `revokedAt: null` below brings a revoked row back, which is only right because
-						// access to an attached drawing follows access to its parent, and everyone in
-						// this list has the parent right now (checked above). Don't copy it anywhere
-						// that isn't true.
+						// `revokedAt: null` below brings a revoked row back. Right here and not in general:
+						// everyone in this list is on the parent note now, and a revoked row only gets this
+						// far when somebody in the workspace is asking (the filter above).
 						await prisma.$transaction(needsUpsert.map((collaborator) => prisma.noteCollaborator.upsert({
 							where: { docId_userId: { docId: drawingDocId, userId: collaborator.userId } },
 							update: {
@@ -1123,17 +1138,14 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 						return;
 					}
 
-					if (invitation.status !== 'PENDING' || invitation.revokedAt) {
+					// One guarded write, so an accept that lands at the same moment can't end up as a
+					// withdrawn invitation with somebody on the note anyway.
+					if (!(await claimInvitation(prisma, invitation.id, { status: 'REVOKED', revokedAt: new Date() }))) {
 						jsonResponse(res, 409, { error: 'Invitation changed before this action could sync', code: 'STALE_INVITATION' });
 						return;
 					}
-
-					const revoked = await prisma.noteShareInvitation.update({
+					const revoked = await prisma.noteShareInvitation.findUnique({
 						where: { id: invitation.id },
-						data: {
-							status: 'REVOKED',
-							revokedAt: new Date(),
-						},
 						include: {
 							inviter: { select: { id: true, name: true, email: true, profileImage: true } },
 							placement: true,
@@ -1204,20 +1216,14 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 					}
 
 					if (action === 'decline') {
-						const declined = await prisma.noteShareInvitation.update({
-							where: { id: invitationId },
-							data: {
-								inviteeUserId: user.id,
-								inviteeName: user.name,
-								status: 'DECLINED',
-								respondedAt: new Date(),
-							},
-							include: {
-								inviter: { select: { id: true, name: true, email: true } },
-								placement: true,
-							},
-						});
-						jsonResponse(res, 200, { invitation: mapInvitation(declined) });
+						const result = await declineInvitation({ prisma, invitation, user });
+						if (result.outcome === 'stale') {
+							sendInvitationClosed(res);
+							return;
+						}
+						jsonResponse(res, 200, { invitation: mapInvitation(result.invitation) });
+						// The same decline sent twice: everybody has heard about it already.
+						if (result.outcome === 'repeat') return;
 
 						// A decline used to vanish without trace on both sides. Now both get a
 						// card: the inviter needs to know their share went nowhere, and the
@@ -1272,69 +1278,18 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 						? body.folderName.trim().slice(0, 120)
 						: '';
 
-					const accepted = await prisma.$transaction(async (tx) => {
-						const targetWorkspaceId = await resolveTargetWorkspaceId(tx, user.id, targetKind);
-						if (!targetWorkspaceId) {
-							throw new Error('No target workspace available');
-						}
-
-						const collaborator = await tx.noteCollaborator.upsert({
-							where: { docId_userId: { docId: invitation.docId, userId: user.id } },
-							update: {
-								sourceWorkspaceId: invitation.sourceWorkspaceId,
-								sourceNoteId: invitation.sourceNoteId,
-								invitationId: invitation.id,
-								role: invitation.role,
-								revokedAt: null,
-							},
-							create: {
-								docId: invitation.docId,
-								sourceWorkspaceId: invitation.sourceWorkspaceId,
-								sourceNoteId: invitation.sourceNoteId,
-								userId: user.id,
-								invitationId: invitation.id,
-								role: invitation.role,
-							},
-						});
-
-						const placement = await tx.noteSharePlacement.upsert({
-							where: { collaboratorId: collaborator.id },
-							update: {
-								userId: user.id,
-								invitationId: invitation.id,
-								targetWorkspaceId,
-								folderName: folderName || null,
-								collectionId: null,
-								labelIds: [],
-								deletedAt: null,
-							},
-							create: {
-								userId: user.id,
-								invitationId: invitation.id,
-								collaboratorId: collaborator.id,
-								targetWorkspaceId,
-								folderName: folderName || null,
-								collectionId: null,
-								labelIds: [],
-							},
-						});
-
-						const updatedInvitation = await tx.noteShareInvitation.update({
-							where: { id: invitation.id },
-							data: {
-								inviteeUserId: user.id,
-								inviteeName: user.name,
-								status: 'ACCEPTED',
-								respondedAt: new Date(),
-							},
-							include: {
-								inviter: { select: { id: true, name: true, email: true } },
-								placement: true,
-							},
-						});
-
-						return { invitation: updatedInvitation, placement };
+					const accepted = await acceptInvitation({
+						prisma,
+						persistence,
+						invitation,
+						user,
+						folderName,
+						resolveTargetWorkspaceId: (tx) => resolveTargetWorkspaceId(tx, user.id, targetKind),
 					});
+					if (accepted.outcome === 'stale') {
+						sendInvitationClosed(res);
+						return;
+					}
 
 					jsonResponse(res, 200, {
 						invitation: mapInvitation(accepted.invitation),
@@ -1347,6 +1302,10 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 							labelIds: normalizeLabelIds(accepted.placement.labelIds),
 						},
 					});
+
+					// The same accept sent twice (a reply lost on a bad connection): they've had their
+					// answer again, and the inviter doesn't need a second card about it.
+					if (accepted.outcome === 'repeat') return;
 
 					// Accepting used to ARCHIVE the acceptor's card, which is why the inbox
 					// card vanished the moment you hit Accept & View. Now it does the
@@ -1491,6 +1450,7 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 						include: {
 							invitation: true,
 							placement: true,
+							user: { select: { email: true } },
 						},
 					});
 					if (!collaborator) {
@@ -1505,24 +1465,14 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 						return;
 					}
 
-					await prisma.$transaction(async (tx) => {
-						await tx.noteCollaborator.update({
-							where: { id: collaborator.id },
-							data: { revokedAt: new Date() },
-						});
-						if (collaborator.invitationId) {
-							await tx.noteShareInvitation.update({
-								where: { id: collaborator.invitationId },
-								data: { status: 'REVOKED', revokedAt: new Date() },
-							});
-						}
-						if (collaborator.placement) {
-							await tx.noteSharePlacement.update({
-								where: { id: collaborator.placement.id },
-								data: { deletedAt: new Date() },
-							});
-						}
-					});
+					// Asked twice (the app repeats a request whose reply got lost). They're off already,
+					// and moving the moment it happened would kill a link made to let them back on.
+					if (collaborator.revokedAt) {
+						jsonResponse(res, 200, { ok: true, collaboratorId: collaborator.id });
+						return;
+					}
+
+					await revokeCollaborator({ prisma, persistence, collaborator, bySelf: isSelf });
 
 					jsonResponse(res, 200, { ok: true, collaboratorId: collaborator.id });
 

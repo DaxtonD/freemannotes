@@ -5,12 +5,13 @@
 // Read-only audit: collaborator rows the attached-drawing route should never have made.
 //
 // Before server/attachedDrawingAccess.js existed, that route would hand out ANY room in the
-// parent note's workspace. Every row it creates has no invitation behind it (invitation and
-// share-link accepts always set one, and moving a note only renames existing rows), so those are
-// the rows worth looking at. Each one is judged with the same rules the route now applies:
+// parent note's workspace. Every row it creates has no invitation behind it, so those are the
+// rows worth looking at. Each one is judged with the same rules the route now applies:
 //
-//   SHOULD NOT EXIST    the room is a registry, a note in the workspace's list, or not a
-//                       drawing. Nothing legitimate makes one of these.
+//   SHOULD NOT EXIST    a registry or another system room. Nothing legitimate makes one.
+//   CHECK               an ordinary note. Either it was grabbed, or it's a genuine share whose
+//                       invitation is gone because the person who sent it had their account
+//                       deleted. The row can't tell you which; you'd know.
 //   NOT ATTACHED        a drawing, but no note in the workspace lists it in `drawingIds` any
 //                       more. Usually a drawing someone detached; worth a glance, not proof.
 //   ok                  a drawing some note still lists.
@@ -28,8 +29,7 @@ try {
 	// Optional: the container sets DATABASE_URL itself.
 }
 
-const Y = require('yjs');
-const { judgeRoomContents, judgeRoomNames } = require('./attachedDrawingAccess');
+const { judgeRoomContents, judgeRoomNames, readAttachedDrawingIds: readListedDrawings, readRegistryNoteIds } = require('./attachedDrawingAccess');
 const { splitDocRoomId } = require('./noteShareRouter');
 
 async function readSavedState(prisma, docId) {
@@ -42,19 +42,7 @@ async function readAttachedDrawingIds(prisma, workspaceId) {
 	const rows = await prisma.document.findMany({ where: { workspaceId }, select: { state: true } });
 	const ids = new Set();
 	for (const row of rows) {
-		if (!row.state || row.state.length === 0) continue;
-		const doc = new Y.Doc();
-		try {
-			Y.applyUpdate(doc, new Uint8Array(row.state));
-			for (const value of doc.getArray('drawingIds').toArray()) {
-				const id = String(value ?? '').trim();
-				if (id) ids.add(id);
-			}
-		} catch {
-			// A row we can't decode lists nothing.
-		} finally {
-			doc.destroy();
-		}
+		for (const id of readListedDrawings(row.state)) ids.add(id);
 	}
 	return ids;
 }
@@ -78,14 +66,14 @@ async function auditAttachedDrawingGrants(prisma) {
 		}
 		const workspaceId = room.sourceWorkspaceId;
 		if (!registryByWorkspace.has(workspaceId)) {
-			registryByWorkspace.set(workspaceId, await readSavedState(prisma, `${workspaceId}:__notes_registry__`));
+			registryByWorkspace.set(workspaceId, readRegistryNoteIds(await readSavedState(prisma, `${workspaceId}:__notes_registry__`)));
 		}
 		const byContents = judgeRoomContents(room.sourceNoteId, {
-			registryState: registryByWorkspace.get(workspaceId),
+			registryNoteIds: registryByWorkspace.get(workspaceId),
 			targetState: await readSavedState(prisma, row.docId),
 		});
 		if (!byContents.ok) {
-			findings.push({ verdict: 'SHOULD NOT EXIST', reason: byContents.reason, row });
+			findings.push({ verdict: 'CHECK', reason: byContents.reason, row });
 			continue;
 		}
 		if (!attachedByWorkspace.has(workspaceId)) {

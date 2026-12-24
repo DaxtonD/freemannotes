@@ -10,6 +10,8 @@ const {
 } = require('./systemWorkspaces');
 const { findLiveWorkspace, findLiveWorkspaceMembership, resolveLiveWorkspaceId } = require('./workspaceAccess');
 const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
+const { findNoteDrawings, restoreDrawings } = require('./attachedDrawingAccess');
+const { removedSinceLinkWasMade } = require('./noteShareLifecycle');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -162,15 +164,31 @@ async function resolveWorkspaceForCreation(prisma, session, workspaceId) {
 	return workspace;
 }
 
+/**
+ * A link lets people in on its maker's say-so, so it stops working when they lose the say.
+ * Without this, somebody about to be removed could make themselves a link and walk back in.
+ * The rules are the ones for making a link in the first place (above).
+ */
+async function makerMayStillShare(prisma, share) {
+	if (!share.creator || share.creator.disabled) return false;
+	const isWorkspace = share.entityType === 'WORKSPACE';
+	const workspaceId = isWorkspace ? share.entityId : splitDocRoomId(share.entityId)?.sourceWorkspaceId;
+	if (!workspaceId) return false;
+	// Asking for more than the role skips the 30 s membership cache: this has to be true now.
+	const membership = await findLiveWorkspaceMembership(prisma, share.createdByUserId, workspaceId, { role: true, workspaceId: true });
+	return Boolean(membership) && (!isWorkspace || canManageWorkspace(membership.role));
+}
+
 async function readShareMetadata(prisma, token) {
 	const share = await prisma.shareAccessToken.findUnique({
 		where: { token },
 		include: {
-			creator: { select: { id: true, name: true, email: true } },
+			creator: { select: { id: true, name: true, email: true, disabled: true } },
 			sourceWorkspace: { select: { id: true, name: true } },
 		},
 	});
 	if (!share || share.revokedAt) return null;
+	if (!(await makerMayStillShare(prisma, share))) return null;
 
 	if (share.entityType === 'WORKSPACE') {
 		const workspace = await findLiveWorkspace(prisma, share.entityId, { id: true, name: true });
@@ -241,7 +259,7 @@ async function acceptWorkspaceShare(prisma, session, metadata) {
 	};
 }
 
-async function acceptNoteShare(prisma, session, metadata, targetKind) {
+async function acceptNoteShare(prisma, session, metadata, targetKind, persistence) {
 	const room = splitDocRoomId(metadata.docId);
 	if (!room) {
 		return { statusCode: 410, body: { error: 'Shared note no longer exists' } };
@@ -264,15 +282,17 @@ async function acceptNoteShare(prisma, session, metadata, targetKind) {
 		};
 	}
 
-	const existingCollaborator = await prisma.noteCollaborator.findFirst({
-		where: {
-			docId: metadata.docId,
-			userId: session.userId,
-			revokedAt: null,
-		},
+	const existingCollaborator = await prisma.noteCollaborator.findUnique({
+		where: { docId_userId: { docId: metadata.docId, userId: session.userId } },
 		include: { placement: true },
 	});
-	if (existingCollaborator) {
+	if (removedSinceLinkWasMade(existingCollaborator, metadata.share)) {
+		return {
+			statusCode: 403,
+			body: { error: 'You are no longer on this note, so this link will not open it. Ask for a new link or an invitation.', code: 'ACCESS_ENDED' },
+		};
+	}
+	if (existingCollaborator && !existingCollaborator.revokedAt) {
 		return {
 			statusCode: 200,
 			body: {
@@ -297,6 +317,7 @@ async function acceptNoteShare(prisma, session, metadata, targetKind) {
 		return { statusCode: 403, body: { error: 'Forbidden' } };
 	}
 
+	const drawings = await findNoteDrawings({ prisma, persistence, parentRoom: room });
 	const accepted = await prisma.$transaction(async (tx) => {
 		// Was hardcoded to Shared With Me, which is why a link accept never asked where the note
 		// should go while an invitation accept always did. Same helper as the invitation path now,
@@ -339,6 +360,8 @@ async function acceptNoteShare(prisma, session, metadata, targetKind) {
 			},
 		});
 
+		await restoreDrawings(tx, { userId: user.id, role: permissionToNoteRole(metadata.share.permission), drawings });
+
 		const placement = await tx.noteSharePlacement.upsert({
 			where: { collaboratorId: collaborator.id },
 			update: {
@@ -376,7 +399,7 @@ async function acceptNoteShare(prisma, session, metadata, targetKind) {
 	};
 }
 
-function createShareRouter({ prisma }) {
+function createShareRouter({ prisma, persistence = null }) {
 	async function createShareLink(req, res, args) {
 		const session = requireAuth(req, res);
 		if (!session) return;
@@ -423,6 +446,17 @@ function createShareRouter({ prisma }) {
 		// silently created a second token for the same note. The list below could then show links
 		// nobody remembered making, and each had to be revoked separately. One live link per
 		// (creator, entity, permission) is what people assume they already have.
+		//
+		// Except when somebody has been taken off the note since that link was made. It won't let
+		// them back in (removedSinceLinkWasMade), so handing it out again could be handing out a
+		// dud: whoever is asking may be asking in order to let them back. Only a newer one will do.
+		const lastRemoval = entityType === 'NOTE'
+			? await prisma.noteCollaborator.findFirst({
+				where: { docId: entityId, revokedAt: { not: null } },
+				orderBy: { revokedAt: 'desc' },
+				select: { revokedAt: true },
+			})
+			: null;
 		const existing = await prisma.shareAccessToken.findFirst({
 			where: {
 				entityType,
@@ -431,6 +465,7 @@ function createShareRouter({ prisma }) {
 				createdByUserId: session.userId,
 				revokedAt: null,
 				expiresAt: { gt: new Date() },
+				...(lastRemoval ? { createdAt: { gt: lastRemoval.revokedAt } } : {}),
 			},
 			orderBy: { expiresAt: 'desc' },
 		});
@@ -642,7 +677,7 @@ function createShareRouter({ prisma }) {
 					const targetKind = normalizePlacementTarget(body && typeof body === 'object' ? body.target : null);
 					const result = metadata.entityType === 'WORKSPACE'
 						? await acceptWorkspaceShare(prisma, session, metadata)
-						: await acceptNoteShare(prisma, session, metadata, targetKind);
+						: await acceptNoteShare(prisma, session, metadata, targetKind, persistence);
 					jsonResponse(res, result.statusCode, result.body);
 				} catch (err) {
 					console.error('[share] accept error:', err.message);

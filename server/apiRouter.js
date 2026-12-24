@@ -2817,7 +2817,7 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 
 					// Check accepted note collaboration (share)
 					const collab = await prisma.noteCollaborator.findFirst({
-						where: { docId: doc.docId, userId },
+						where: { docId: doc.docId, userId, revokedAt: null },
 						select: { docId: true },
 					});
 					if (collab) {

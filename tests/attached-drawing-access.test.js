@@ -203,7 +203,7 @@ test('route: a real attached drawing is still granted, at the role Bob has on th
 	assert.equal(prisma.upserts[0].create.role, 'VIEWER');
 });
 
-test('audit: grabbed rooms are flagged, a drawing no note lists is "not attached", a listed drawing is fine', async () => {
+test('audit: a system room is flagged, a plain note needs a look, a drawing no note lists is "not attached"', async () => {
 	const { auditAttachedDrawingGrants } = require('../server/auditAttachedDrawingGrants');
 	const documents = savedDocuments();
 	// The parent lists DRAWING as its attached drawing.
@@ -227,7 +227,7 @@ test('audit: grabbed rooms are flagged, a drawing no note lists is "not attached
 		},
 	};
 	const verdicts = Object.fromEntries((await auditAttachedDrawingGrants(prisma)).map((finding) => [finding.row.id, finding.verdict]));
-	assert.deepEqual(verdicts, { g1: 'SHOULD NOT EXIST', g2: 'SHOULD NOT EXIST', g3: 'ok', g4: 'NOT ATTACHED' });
+	assert.deepEqual(verdicts, { g1: 'SHOULD NOT EXIST', g2: 'CHECK', g3: 'ok', g4: 'NOT ATTACHED' });
 });
 
 test('route: without access to the parent nothing is checked or granted at all', async () => {

@@ -712,7 +712,7 @@ if (DATABASE_URL.length > 0) {
 
 		try {
 			const { createShareRouter } = require('./server/shareRouter');
-			shareRouter = createShareRouter({ prisma, timezone: PGTIMEZONE || null });
+			shareRouter = createShareRouter({ prisma, persistence: persistAdapter, timezone: PGTIMEZONE || null });
 			console.info('[server] Share API router initialized');
 		} catch (err) {
 			console.error('[server] Failed to initialize Share API router:', err.message);
