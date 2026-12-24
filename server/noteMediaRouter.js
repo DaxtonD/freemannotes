@@ -16,6 +16,7 @@ const {
 } = require('./noteDocumentPreview');
 const { extractDocumentTextInWorker } = require('./documentTextExtraction');
 const { buildLinkSeed, isLikelyBadPreviewImageUrl, resolveNoteLinkPreview } = require('./noteLinkPreview');
+const { fetchUserUrl } = require('./outboundFetch');
 const { resolveDocAccess, resolveDocRoomId } = require('./noteShareRouter');
 const { listForManyDocs, readListManyDocIds } = require('./attachmentListMany');
 const { listManifestDocuments } = require('./noteDocumentManifest');
@@ -885,24 +886,26 @@ async function syncNoteLinks({ prisma, access, userId, links, hydrate = true }) 
 	return hydrateNoteLinkRows(prisma, rows);
 }
 
+// The app waits 45 s for /api/note-media/import-url (importNoteImageUrl in noteMediaApi.ts).
+// The download gets 30 of them so there's time left to resize, store and answer; a slower
+// download fails here with a message instead of the app timing out with none.
+const IMPORT_URL_TIMEOUT_MS = 30_000;
+
+// Through outboundFetch, like link previews: this used to fetch any address it was given,
+// keep whatever image came back and run OCR on it, and its error text said which internal
+// hosts and ports were alive.
 async function fetchImportUrlBuffer(imageUrl) {
-	const response = await fetch(imageUrl, { redirect: 'follow' });
-	if (!response.ok) {
-		throw new Error(`Image URL request failed (${response.status})`);
-	}
-	const mimeType = String(response.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
-	if (!mimeType.startsWith('image/')) {
-		throw new Error('URL did not return an image');
-	}
-	const contentLength = Number(response.headers.get('content-length') || '0');
-	if (Number.isFinite(contentLength) && contentLength > MAX_IMPORT_URL_BYTES) {
-		throw new Error('Image URL is too large');
-	}
-	const arrayBuffer = await response.arrayBuffer();
-	if (arrayBuffer.byteLength > MAX_IMPORT_URL_BYTES) {
-		throw new Error('Image URL is too large');
-	}
-	return { buffer: Buffer.from(arrayBuffer), mimeType };
+	const result = await fetchUserUrl(imageUrl, {
+		timeoutMs: IMPORT_URL_TIMEOUT_MS,
+		maxBytes: MAX_IMPORT_URL_BYTES,
+		overflow: 'error',
+		headers: { accept: 'image/*', 'user-agent': 'FreemanNotes Image Import/1.0' },
+		expectContentType: (contentType) => contentType.startsWith('image/'),
+		unexpectedContentTypeMessage: 'URL did not return an image',
+		tooLargeMessage: 'Image URL is too large',
+	});
+	const mimeType = result.contentType.split(';')[0].trim();
+	return { buffer: result.body, mimeType };
 }
 
 async function buildAccessibleDocContext(prisma, userId) {
@@ -1520,7 +1523,9 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 					await publishNoteMediaMetadataChangeWithRecipients(onWorkspaceMetadataChanged, accessResult.access, 'note-media-created', session.userId);
 					jsonResponse(res, 201, { image: mapNoteImage(image) });
 				} catch (err) {
-					console.error('[note-media] import-url error:', err.message);
+					// detail is the real reason (e.g. "resolves to blocked address 10.0.0.5"): fine for
+					// the operator's log, never for the response, which gets err.message.
+					console.error('[note-media] import-url error:', err.detail || err.message);
 					jsonResponse(res, 400, { error: err.message || 'Image import failed' });
 				}
 			})();

@@ -2,6 +2,16 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## Unreleased (on dev)
+
+### Security
+
+- **Link previews and "add image from URL" no longer fetch addresses on your own network.** Paste a link and the server fetches the page to build the preview card. It would fetch any address at all, including the machine it runs on and the home network around it, and it followed redirects wherever they went. So anyone with an account could point it at your router's admin page, your NAS or another container, and read the title and opening text back out of their own note. "Add image from URL" was worse: it kept whatever image came back, ran OCR on it, and its error messages said which internal addresses answered. Both now go through one guard. It looks the address up once, refuses anything private or local, checks every redirect, connects only to the address it checked, and gives up after one overall time limit and size cap. Ugur Celik ([ucsurf](https://uc.surf)) reported it privately with a working proof and a suggested fix; thank you. If you want previews of your own network's pages and trust every account on your instance, `ALLOW_PRIVATE_NETWORK_FETCH=true` lets private addresses through (the server itself and cloud metadata addresses stay blocked either way). And while you're here: if you don't need strangers signing up, `AUTH_ALLOW_REGISTER=false`.
+
+### Behind the scenes
+
+- **Link previews read each page once.** The fallback parser for thin pages used to fetch the page a second time on its own, with no checks at all. It now reads the copy we already have, which is also one request fewer to sites that don't love bots.
+
 ## 1.50.0 - 2026-12-22
 
 ### Changed

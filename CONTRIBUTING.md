@@ -986,6 +986,25 @@ rather than subscribing, so nothing the probe records can trigger a React render
 
 ---
 
+## Fetching an Address a User Gave You
+
+**Every request the server makes to a URL that came from a user goes through `fetchUserUrl` in `server/outboundFetch.js`.** Today that's link previews (`noteLinkPreview.js`) and "add image from URL" (`fetchImportUrlBuffer` in `noteMediaRouter.js`). Both used to call `fetch()` directly. The server lives inside somebody's home network, so anybody with an account could have it read the router's admin page, the NAS, other containers, or anything that trusts local traffic, and then read the result out of their own note. The image path also told you which internal hosts and ports answered. Reported 2026-12-22 by Ugur Celik (ucsurf).
+
+What the guard does, and why each part matters:
+
+- **Look the name up once, refuse it if any address is private or local, then connect to exactly those addresses** (the `lookup` option on `http.request`). If you check the name and let the HTTP client look it up again, the second answer can be 127.0.0.1: that's DNS rebinding.
+- **Redirects are followed by hand, and every hop is checked again.** A public page that 302s to `http://192.168.1.1/` is the usual way round a check that only looks at the first address.
+- **One deadline covers DNS, every hop and the body.** A socket idle timeout doesn't: a server dripping one byte a second never goes idle.
+- **The body cap counts decompressed bytes**, so a small gzip bomb can't expand past it. HTML is truncated at the cap; images over it are refused.
+- **Blocked, unresolvable and unreachable all give the same message** ("Couldn't reach that address"). The real reason is on `error.detail`, which goes in the server log and never in a response.
+- **Local** (loopback, link-local including 169.254.169.254, multicast, reserved) is always refused. **Private** (RFC 1918, CGNAT/Tailscale 100.64/10, IPv6 ULA, Docker networks) is refused unless the operator sets `ALLOW_PRIVATE_NETWORK_FETCH=true`. IPv4 hiding inside IPv6 (`::ffff:`, NAT64 `64:ff9b::`, 6to4 `2002:`) is judged by the IPv4 address inside it.
+
+`article-extractor` is used through `extractFromHtml` on the page we already have. Its `extract(url)` fetches the page itself, without the guard; that was a second, quieter way in.
+
+`tests/outbound-fetch.test.js` holds the address table, the reporter's list of URLs, redirect, rebinding and deadline tests, and a **tripwire**: it fails if any file in `server/` calls `fetch(`, `http(s).get/request(` or `extract(` without being on its short list of fixed destinations (Google push, Gotenberg, the startup health check). If you add an outbound call, either route it through `fetchUserUrl` or add it to that list with the reason.
+
+---
+
 ## Documents and Uploaded Files
 
 **Who can read `/uploads/`** is decided in `server/uploadAccess.js`, not by the static file handler. The path shape says what a file is:

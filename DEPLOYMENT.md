@@ -175,6 +175,7 @@ Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults a
 |---|---|---|
 | `AUTH_JWT_SECRET` | a placeholder | Signs everyone's session. **Change it**: anyone who knows it can sign in as anybody. Changing it later signs everyone out |
 | `AUTH_ALLOW_REGISTER` | `true` | `false` stops new sign-ups. Admins can still invite people |
+| `ALLOW_PRIVATE_NETWORK_FETCH` | `false` | Link previews and "add image from URL" skip addresses on your own network (192.168.x.x, 10.x.x.x, Tailscale, other containers), so nobody with an account can make the server read pages off your router or NAS. `true` lets them through: only if you trust every account. The server itself and cloud metadata addresses stay blocked either way |
 | `AUTH_SESSION_DAYS` | `14` | Days before you have to sign in again, counted from your last visit. `never` keeps you signed in |
 | `AUTH_COOKIE_SECURE` | *(automatic)* | `true` or `false` overrides what the proxy's headers say. Don't set `true` on a plain `http://` address, or nobody can stay signed in |
 | `AUTH_COOKIE_NAME` | `freemannotes_session` | Change it if you run two instances on one domain |

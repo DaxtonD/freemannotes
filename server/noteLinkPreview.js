@@ -3,7 +3,14 @@
 // Server-side link preview resolver. The goal is not perfect "reader mode" output;
 // it is resilient enough metadata and imagery to make note-card link chips useful.
 
-const { extract } = require('@extractus/article-extractor');
+// extractFromHtml, not extract: extract() fetches the page itself, a second time and with
+// none of outboundFetch's checks. This parses the copy we already fetched.
+const { extractFromHtml } = require('@extractus/article-extractor');
+const { fetchUserUrl } = require('./outboundFetch');
+
+// Truncated, not refused: the tags a preview needs are at the top of the page, and some
+// shop and video pages run past 2 MB of HTML.
+const LINK_PREVIEW_MAX_HTML_BYTES = 3 * 1024 * 1024;
 
 const SECOND_LEVEL_SUFFIXES = new Set(['ac', 'co', 'com', 'edu', 'gov', 'net', 'org']);
 const HTML_ENTITY_MAP = {
@@ -405,9 +412,9 @@ function shouldUseExtractorFallback(result) {
 	return false;
 }
 
-async function resolveWithArticleExtractor(url) {
+async function resolveWithArticleExtractor(html, url) {
 	try {
-		const result = await extract(url, {
+		const result = await extractFromHtml(html, url, {
 			descriptionLengthThreshold: 120,
 			descriptionTruncateLen: 320,
 			contentLengthThreshold: 120,
@@ -425,107 +432,99 @@ async function resolveWithArticleExtractor(url) {
 	}
 }
 
-async function resolveNoteLinkPreview(rawUrl, { timeoutMs = 8000 } = {}) {
+// `fetchOptions` is a test seam passed straight to fetchUserUrl (fake DNS, address policy).
+async function resolveNoteLinkPreview(rawUrl, { timeoutMs = 8000, fetchOptions = {} } = {}) {
 	const normalized = normalizeUrl(rawUrl);
 	if (!normalized) {
 		throw new Error('Invalid URL');
 	}
-	const controller = typeof AbortController === 'function' ? new AbortController() : null;
-	const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-	try {
-		const response = await fetch(normalized.toString(), {
-			redirect: 'follow',
-			headers: {
-				accept: 'text/html,application/xhtml+xml',
-				'accept-language': 'en-US,en;q=0.9',
-				'user-agent': 'FreemanNotes Link Preview Bot/1.0',
-			},
-			signal: controller ? controller.signal : undefined,
-		});
-		if (!response.ok) {
-			throw new Error(`Link request failed (${response.status})`);
-		}
-		const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-		if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
-			throw new Error('URL did not return HTML content');
-		}
-		const html = await response.text();
-		const metaEntries = readMetaTags(html);
-		const metaMap = new Map(metaEntries.map((entry) => [entry.key.toLowerCase(), entry.value]));
-		const finalUrl = normalizeUrl(response.url || normalized.toString()) || normalized;
-		const jsonLdNodes = readJsonLdNodes(html);
-		const pageTitle = firstNonEmptyString([
-			metaMap.get('og:title'),
-			metaMap.get('twitter:title'),
-			metaMap.get('title'),
-			pickJsonLdText(jsonLdNodes, ['headline', 'name', 'alternativeHeadline']),
-			readTitle(html),
-		]);
-		const description = firstNonEmptyString([
-			metaMap.get('og:description'),
-			metaMap.get('description'),
-			metaMap.get('twitter:description'),
-			pickJsonLdText(jsonLdNodes, ['description', 'abstract']),
-		]);
-		const siteName = firstNonEmptyString([
-			metaMap.get('og:site_name'),
-			metaMap.get('application-name'),
-			metaMap.get('twitter:site'),
-			pickJsonLdText(jsonLdNodes, ['publisher.name', 'isPartOf.name', 'provider.name']),
-			deriveRootDomain(finalUrl.hostname),
-		]).replace(/^@/, '');
-		const bodyText = extractBodyText(html);
-		const imageUrls = collectImageUrls(html, finalUrl.toString(), metaMap, jsonLdNodes);
-		const bestImageUrl = pickBestImageUrl(imageUrls);
-		const mainContent = firstNonEmptyString([
-			pickJsonLdText(jsonLdNodes, ['articleBody', 'text', 'description']),
-			bodyText,
-			description,
-		]);
-		const resolved = {
-			normalizedUrl: finalUrl.toString(),
-			originalUrl: String(rawUrl || '').trim() || normalized.toString(),
-			hostname: finalUrl.hostname.toLowerCase(),
-			rootDomain: deriveRootDomain(finalUrl.hostname),
-			siteName: siteName || null,
-			title: snippet(pageTitle, 220) || null,
-			description: snippet(description, 420) || null,
-			mainContent: snippet(mainContent, 900) || null,
-			imageUrl: bestImageUrl,
-			imageUrls,
-			metadataJson: Object.fromEntries(metaEntries.map((entry) => [entry.key, entry.value])),
-		};
-		// The custom parser is cheaper and preserves site-specific heuristics; only invoke
-		// article-extractor when the result still looks thin or obviously low quality.
-		if (!shouldUseExtractorFallback(resolved)) {
-			return resolved;
-		}
-		const extracted = await resolveWithArticleExtractor(finalUrl.toString());
-		if (!extracted) {
-			return resolved;
-		}
-		return {
-			...resolved,
-			siteName: resolved.siteName || extracted.siteName,
-			title: resolved.title || extracted.title,
-			description: resolved.description || extracted.description,
-			mainContent: resolved.mainContent && resolved.mainContent.length >= 160
-				? resolved.mainContent
-				: extracted.mainContent || resolved.mainContent,
-			imageUrl: resolved.imageUrl && !isLikelyBadPreviewImageUrl(resolved.imageUrl)
-				? resolved.imageUrl
-				: extracted.imageUrl,
-			imageUrls: extracted.imageUrl && !resolved.imageUrls.includes(extracted.imageUrl)
-				? [extracted.imageUrl, ...resolved.imageUrls]
-				: resolved.imageUrls,
-			metadataJson: {
-				...resolved.metadataJson,
-				resolverFallback: 'article-extractor',
-			},
-		};
-	} finally {
-		if (timeoutId) clearTimeout(timeoutId);
+	const response = await fetchUserUrl(normalized.toString(), {
+		...fetchOptions,
+		timeoutMs,
+		maxBytes: LINK_PREVIEW_MAX_HTML_BYTES,
+		overflow: 'truncate',
+		headers: {
+			accept: 'text/html,application/xhtml+xml',
+			'accept-language': 'en-US,en;q=0.9',
+			'user-agent': 'FreemanNotes Link Preview Bot/1.0',
+		},
+		expectContentType: (contentType) => contentType.includes('text/html') || contentType.includes('application/xhtml+xml'),
+		unexpectedContentTypeMessage: 'URL did not return HTML content',
+	});
+	const html = response.body.toString('utf8');
+	const metaEntries = readMetaTags(html);
+	const metaMap = new Map(metaEntries.map((entry) => [entry.key.toLowerCase(), entry.value]));
+	const finalUrl = normalizeUrl(response.url) || normalized;
+	const jsonLdNodes = readJsonLdNodes(html);
+	const pageTitle = firstNonEmptyString([
+		metaMap.get('og:title'),
+		metaMap.get('twitter:title'),
+		metaMap.get('title'),
+		pickJsonLdText(jsonLdNodes, ['headline', 'name', 'alternativeHeadline']),
+		readTitle(html),
+	]);
+	const description = firstNonEmptyString([
+		metaMap.get('og:description'),
+		metaMap.get('description'),
+		metaMap.get('twitter:description'),
+		pickJsonLdText(jsonLdNodes, ['description', 'abstract']),
+	]);
+	const siteName = firstNonEmptyString([
+		metaMap.get('og:site_name'),
+		metaMap.get('application-name'),
+		metaMap.get('twitter:site'),
+		pickJsonLdText(jsonLdNodes, ['publisher.name', 'isPartOf.name', 'provider.name']),
+		deriveRootDomain(finalUrl.hostname),
+	]).replace(/^@/, '');
+	const bodyText = extractBodyText(html);
+	const imageUrls = collectImageUrls(html, finalUrl.toString(), metaMap, jsonLdNodes);
+	const bestImageUrl = pickBestImageUrl(imageUrls);
+	const mainContent = firstNonEmptyString([
+		pickJsonLdText(jsonLdNodes, ['articleBody', 'text', 'description']),
+		bodyText,
+		description,
+	]);
+	const resolved = {
+		normalizedUrl: finalUrl.toString(),
+		originalUrl: String(rawUrl || '').trim() || normalized.toString(),
+		hostname: finalUrl.hostname.toLowerCase(),
+		rootDomain: deriveRootDomain(finalUrl.hostname),
+		siteName: siteName || null,
+		title: snippet(pageTitle, 220) || null,
+		description: snippet(description, 420) || null,
+		mainContent: snippet(mainContent, 900) || null,
+		imageUrl: bestImageUrl,
+		imageUrls,
+		metadataJson: Object.fromEntries(metaEntries.map((entry) => [entry.key, entry.value])),
+	};
+	// The custom parser is cheaper and preserves site-specific heuristics; only invoke
+	// article-extractor when the result still looks thin or obviously low quality.
+	if (!shouldUseExtractorFallback(resolved)) {
+		return resolved;
 	}
+	const extracted = await resolveWithArticleExtractor(html, finalUrl.toString());
+	if (!extracted) {
+		return resolved;
+	}
+	return {
+		...resolved,
+		siteName: resolved.siteName || extracted.siteName,
+		title: resolved.title || extracted.title,
+		description: resolved.description || extracted.description,
+		mainContent: resolved.mainContent && resolved.mainContent.length >= 160
+			? resolved.mainContent
+			: extracted.mainContent || resolved.mainContent,
+		imageUrl: resolved.imageUrl && !isLikelyBadPreviewImageUrl(resolved.imageUrl)
+			? resolved.imageUrl
+			: extracted.imageUrl,
+		imageUrls: extracted.imageUrl && !resolved.imageUrls.includes(extracted.imageUrl)
+			? [extracted.imageUrl, ...resolved.imageUrls]
+			: resolved.imageUrls,
+		metadataJson: {
+			...resolved.metadataJson,
+			resolverFallback: 'article-extractor',
+		},
+	};
 }
 
 module.exports = {

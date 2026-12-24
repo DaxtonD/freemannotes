@@ -54,6 +54,9 @@ services:
       AUTH_SESSION_DAYS: ${AUTH_SESSION_DAYS:-14}
       AUTH_BCRYPT_ROUNDS: ${AUTH_BCRYPT_ROUNDS:-12}
       AUTH_ALLOW_REGISTER: ${AUTH_ALLOW_REGISTER:-true}
+      # Link previews and "add image from URL" skip addresses on your own network
+      # unless this is true. See .env.docker.example before turning it on.
+      ALLOW_PRIVATE_NETWORK_FETCH: ${ALLOW_PRIVATE_NETWORK_FETCH:-false}
 
       # Mail delivery
       SMTP_HOST: ${SMTP_HOST:-}
