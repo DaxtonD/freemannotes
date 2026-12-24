@@ -38,8 +38,12 @@ function _setCachedMembership(userId, workspaceId, value) {
 }
 
 /**
- * Invalidate cached membership for a user+workspace pair. Call this when
- * membership changes (invite acceptance, role change, workspace deletion).
+ * Invalidate cached membership for a user+workspace pair. Call this after EVERY write to
+ * workspaceMember, and after the transaction it's in has finished.
+ *
+ * "Not a member" is cached too, and joining always starts by asking whether you're one already. So
+ * without this somebody who has just joined is turned away for up to 30 seconds, and somebody who
+ * has just lost a role keeps it for as long.
  */
 function invalidateMembershipCache(userId, workspaceId) {
 	if (userId && workspaceId) {

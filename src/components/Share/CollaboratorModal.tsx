@@ -34,6 +34,7 @@ import {
 	type NoteShareLink,
 	type ShareExpiryDays,
 } from '../../core/shareLinks';
+import { isSharingRefusal, onDroppedSharingChange, sharingRefusalMessageKey } from '../../core/sharingRefusal';
 import { useI18n } from '../../core/i18n';
 import { listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
@@ -353,6 +354,14 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 		}
 	}, [loadCachedState, props.authUserId, props.docId, props.offlineCanManageHint, props.onAccessRemoved]);
 
+	const showFailure = React.useCallback((err: unknown, fallbackKey: string): void => {
+		// They could change this when it was drawn and can't now, so get the answer that puts the
+		// controls away. First, because loading clears the message.
+		if (isSharingRefusal(err)) void load();
+		const refusal = sharingRefusalMessageKey(err);
+		setError(refusal ? t(refusal) : err instanceof Error ? err.message : t(fallbackKey));
+	}, [load, t]);
+
 	const loadRef = React.useRef(load);
 
 	React.useEffect(() => {
@@ -409,7 +418,12 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 		};
 		window.addEventListener(eventName, onShareReady as EventListener);
 		window.addEventListener(metadataEventName, onMetadataChanged as EventListener);
+		// App says why. Here it only has to stop saying "waiting for a connection".
+		const stopListening = onDroppedSharingChange(() => {
+			setPendingLinkRequests(props.docId ? readPendingNoteShareLinkRequests(props.docId) : []);
+		});
 		return () => {
+			stopListening();
 			window.removeEventListener(eventName, onShareReady as EventListener);
 			window.removeEventListener(metadataEventName, onMetadataChanged as EventListener);
 		};
@@ -505,11 +519,11 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 				props.onChanged?.();
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t('share.inviteFailed'));
+			showFailure(err, 'share.inviteFailed');
 		} finally {
 			setBusy(false);
 		}
-	}, [identifier, load, loadCachedState, props, role, snapshot, t]);
+	}, [identifier, load, loadCachedState, props, role, showFailure, snapshot, t]);
 
 	const handleGenerateShareLink = React.useCallback(async () => {
 		if (!props.docId) return;
@@ -536,11 +550,11 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 			// that vanishes, and the section goes back to claiming there are no links at all.
 			if (next.pending && props.docId) setPendingLinkRequests(readPendingNoteShareLinkRequests(props.docId));
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t('share.createFailed'));
+			showFailure(err, 'share.createFailed');
 		} finally {
 			setBusy(false);
 		}
-	}, [expiryDays, props.authUserId, props.docId, shareRole, t]);
+	}, [expiryDays, props.authUserId, props.docId, shareRole, showFailure, t]);
 
 	const handleCopyShareLink = React.useCallback(async () => {
 		if (!shareLink?.shareUrl) return;
@@ -587,11 +601,11 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 				props.onChanged?.();
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t('share.revokeFailed'));
+			showFailure(err, 'share.revokeFailed');
 		} finally {
 			setBusy(false);
 		}
-	}, [load, loadCachedState, props, snapshot.collaborators, t]);
+	}, [load, loadCachedState, props, showFailure, snapshot.collaborators]);
 
 	const handleRemove = React.useCallback(async () => {
 		if (!snapshot.selfCollaboratorId || !props.authUserId || !props.docId) return;
@@ -659,11 +673,11 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 			}
 			props.onChanged?.();
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t('invite.cancelInviteFailed'));
+			showFailure(err, 'invite.cancelInviteFailed');
 		} finally {
 			setBusy(false);
 		}
-	}, [load, loadCachedState, props, t]);
+	}, [load, loadCachedState, props, showFailure]);
 
 	const handleRoleChange = React.useCallback(async (collaboratorId: string, collaboratorUserId: string, nextRole: NoteShareRole) => {
 		if (!props.authUserId || !props.docId) return;
@@ -700,11 +714,11 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 				props.onChanged?.();
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t('share.roleUpdateFailed'));
+			showFailure(err, 'share.roleUpdateFailed');
 		} finally {
 			setBusy(false);
 		}
-	}, [load, loadCachedState, props, t]);
+	}, [load, loadCachedState, props, showFailure]);
 
 	const currentUserCollaborator = snapshot.currentUser && (snapshot.selfCollaboratorId || snapshot.sharedBy) ? snapshot.currentUser : null;
 	const visibleCollaboratorCount = snapshot.collaborators.length + (snapshot.sharedBy ? 1 : 0);

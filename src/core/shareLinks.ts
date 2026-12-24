@@ -1,3 +1,4 @@
+import { announceDroppedSharingChange, isSharingRefusal } from './sharingRefusal';
 import { normalizeWorkspaceRole, type WorkspaceRole } from './workspaceRoles';
 
 export type WorkspaceInviteRole = Exclude<WorkspaceRole, 'OWNER'>;
@@ -360,7 +361,13 @@ export async function flushPendingShareLinkRequests(userId: string): Promise<voi
 					permission: request.permission,
 					expiresInDays: request.expiresInDays,
 				});
-			} catch {
+			} catch (err) {
+				if (isSharingRefusal(err)) {
+					// That's an answer, and asking again won't change it. Say so, once.
+					removePendingShareLinkRequest(request.id);
+					announceDroppedSharingChange({ reason: 'not-allowed' });
+					continue;
+				}
 				failed = true;
 				break;
 			}

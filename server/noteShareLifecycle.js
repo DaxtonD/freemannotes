@@ -1,7 +1,7 @@
 'use strict';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Getting onto a shared note, and being taken off it again.
+// Getting onto a shared note, having your role on it changed, and being taken off it again.
 //
 // The rule all of this exists for: once you're off a note, only somebody else can let you back on.
 // It used to be that an old invitation could be accepted again after you'd been removed, because
@@ -15,9 +15,20 @@
 // connection is queued and sent again (flushPendingNoteShareActions), and that must not turn into
 // an error for somebody who did get in. So a repeat of an answer that stuck gets the same reply and
 // changes nothing about who has access.
+//
+// A role works the same way as access: what somebody else set, you can't set back. So changing it
+// also covers the drawings on the note, and any invitation to it they haven't answered yet, which
+// would otherwise hand them their old role the moment they accepted it.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const { findDrawingsToRevoke, findNoteDrawings, restoreDrawings, revokeDrawings } = require('./attachedDrawingAccess');
+const {
+	changeDrawingRoles,
+	findDrawingsHeldThrough,
+	planNoteDrawings,
+	restoreDrawings,
+	revokeDrawings,
+	withDrawingRoles,
+} = require('./attachedDrawingAccess');
 
 const INVITATION_INCLUDE = {
 	inviter: { select: { id: true, name: true, email: true } },
@@ -41,13 +52,27 @@ function roomOf(row) {
 	return { docId: row.docId, sourceWorkspaceId: row.sourceWorkspaceId, sourceNoteId: row.sourceNoteId };
 }
 
+/** Any other invitation to the same note this person hasn't answered. */
+function unansweredInvitationsOf(collaborator) {
+	const email = String(collaborator.user?.email || '').trim().toLowerCase();
+	return {
+		docId: collaborator.docId,
+		status: 'PENDING',
+		revokedAt: null,
+		OR: [
+			{ inviteeUserId: collaborator.userId },
+			...(email ? [{ inviteeUserId: null, inviteeEmail: email }] : []),
+		],
+	};
+}
+
 /**
  * @param {{ resolveTargetWorkspaceId: (tx: any) => Promise<string | null> }} args
  * @returns {Promise<{ outcome: 'accepted' | 'repeat', invitation: any, placement: any } | { outcome: 'stale' }>}
  */
 async function acceptInvitation({ prisma, persistence = null, invitation, user, folderName = '', resolveTargetWorkspaceId }) {
 	// Read before the transaction opens: decoding rooms has no business holding row locks.
-	const drawings = await findNoteDrawings({ prisma, persistence, parentRoom: roomOf(invitation) });
+	const drawings = await planNoteDrawings({ prisma, persistence, parentRoom: roomOf(invitation), userId: user.id, role: invitation.role });
 
 	return prisma.$transaction(async (tx) => {
 		const claimed = await claimInvitation(tx, invitation.id, {
@@ -88,7 +113,7 @@ async function acceptInvitation({ prisma, persistence = null, invitation, user, 
 			update: { ...source, invitationId: invitation.id, role: invitation.role, revokedAt: null },
 			create: { ...source, userId: user.id, invitationId: invitation.id, role: invitation.role },
 		});
-		await restoreDrawings(tx, { userId: user.id, role: invitation.role, drawings });
+		await restoreDrawings(tx, { userId: user.id, drawings });
 		const placement = await place(collaborator.id, invitation.id, 'replace');
 		return { outcome: 'accepted', invitation: await readInvitation(tx, invitation.id), placement };
 	});
@@ -119,7 +144,7 @@ async function declineInvitation({ prisma, invitation, user }) {
  * @param {{ collaborator: { id: string, docId: string, sourceWorkspaceId: string, sourceNoteId: string, userId: string, role: string, invitationId: string | null, user?: { email?: string | null } | null, placement?: { id: string } | null } }} args
  */
 async function revokeCollaborator({ prisma, persistence = null, collaborator, bySelf = false }) {
-	const { drawings, strayRowIds } = await findDrawingsToRevoke({
+	const { drawings, strayRowIds } = await findDrawingsHeldThrough({
 		prisma,
 		persistence,
 		userId: collaborator.userId,
@@ -135,17 +160,8 @@ async function revokeCollaborator({ prisma, persistence = null, collaborator, by
 			});
 		}
 		if (!bySelf) {
-			const email = String(collaborator.user?.email || '').trim().toLowerCase();
 			await tx.noteShareInvitation.updateMany({
-				where: {
-					docId: collaborator.docId,
-					status: 'PENDING',
-					revokedAt: null,
-					OR: [
-						{ inviteeUserId: collaborator.userId },
-						...(email ? [{ inviteeUserId: null, inviteeEmail: email }] : []),
-					],
-				},
+				where: unansweredInvitationsOf(collaborator),
 				data: { status: 'REVOKED', revokedAt },
 			});
 		}
@@ -157,6 +173,31 @@ async function revokeCollaborator({ prisma, persistence = null, collaborator, by
 }
 
 /**
+ * Change what somebody can do on a note, and on everything they have because of it.
+ *
+ * Somebody taken off the note in the meantime stays off: nothing here touches `revokedAt`.
+ */
+async function changeCollaboratorRole({ prisma, persistence = null, collaborator, role }) {
+	const parentRoom = roomOf(collaborator);
+	const { userId } = collaborator;
+	const held = await findDrawingsHeldThrough({ prisma, persistence, userId, parentRoom });
+	const drawings = await withDrawingRoles({ prisma, persistence, parentRoom, userId, role, drawings: held.drawings });
+	return prisma.$transaction(async (tx) => {
+		const updated = await tx.noteCollaborator.update({
+			where: { id: collaborator.id },
+			data: { role },
+			include: { user: { select: { id: true, name: true, email: true, profileImage: true } } },
+		});
+		if (collaborator.invitationId) {
+			await tx.noteShareInvitation.update({ where: { id: collaborator.invitationId }, data: { role } });
+		}
+		await tx.noteShareInvitation.updateMany({ where: unansweredInvitationsOf(collaborator), data: { role } });
+		await changeDrawingRoles(tx, { userId, role, drawings, strayRowIds: held.strayRowIds });
+		return updated;
+	});
+}
+
+/**
  * Was this person taken off the note after the link was made? Then the link is part of what they
  * lost, and it doesn't let them back in. A link made since is somebody sharing the note again.
  */
@@ -164,4 +205,11 @@ function removedSinceLinkWasMade(collaborator, share) {
 	return Boolean(collaborator && collaborator.revokedAt && share.createdAt.getTime() <= collaborator.revokedAt.getTime());
 }
 
-module.exports = { acceptInvitation, claimInvitation, declineInvitation, removedSinceLinkWasMade, revokeCollaborator };
+module.exports = {
+	acceptInvitation,
+	changeCollaboratorRole,
+	claimInvitation,
+	declineInvitation,
+	removedSinceLinkWasMade,
+	revokeCollaborator,
+};

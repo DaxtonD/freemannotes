@@ -36,6 +36,7 @@ const {
 const {
 	findLastActiveWorkspaceId,
 	findLiveWorkspaceMembership,
+	invalidateMembershipCache,
 	resolveLiveWorkspaceId,
 } = require('./workspaceAccess');
 const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
@@ -311,6 +312,8 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						});
 						return { workspace, createdNew: true };
 					});
+					// One made offline has its id already, so the app may have asked for it before now.
+					invalidateMembershipCache(session.userId, created.workspace.id);
 
 					jsonResponse(res, 201, {
 						workspace: {

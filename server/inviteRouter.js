@@ -4,9 +4,9 @@ const crypto = require('crypto');
 const { sendInviteEmail } = require('./mailer');
 const { enforceSameOrigin } = require('./auth');
 const { createRateLimiter, getClientIp } = require('./rateLimit');
-const { findLiveWorkspace, findLiveWorkspaceMembership } = require('./workspaceAccess');
+const { findLiveWorkspace, findLiveWorkspaceMembership, invalidateMembershipCache } = require('./workspaceAccess');
 const { normalizeWorkspaceRole: normalizeStoredWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
-const { removeWorkspaceMember } = require('./workspaceMemberRemoval');
+const { changeWorkspaceMemberRole, removeWorkspaceMember } = require('./workspaceMembers');
 
 const inviteLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 50 });
 const acceptLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 40 });
@@ -482,11 +482,8 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 						jsonResponse(res, 400, { error: 'role must be VIEWER, EDITOR, or ADMIN' });
 						return;
 					}
-					await prisma.workspaceMember.update({
-						where: { userId_workspaceId: { userId: targetUserId, workspaceId } },
-						data: { role },
-					});
-					jsonResponse(res, 200, { ok: true, userId: targetUserId, role });
+					const change = await changeWorkspaceMemberRole(prisma, { workspaceId, userId: targetUserId, fromRole: currentRole, role });
+					jsonResponse(res, 200, { ok: true, userId: targetUserId, role, ...change });
 					await publishWorkspaceInviteMetadataChange(
 						onWorkspaceMetadataChanged,
 						{
@@ -665,6 +662,7 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 						});
 						await tx.inviteToken.update({ where: { id: invite.id }, data: { used: true } });
 					});
+					invalidateMembershipCache(session.userId, invite.workspaceId);
 
 					jsonResponse(res, 200, { ok: true, workspaceId: invite.workspaceId, workspaceName: getWorkspaceDisplayName(workspace.name), role: normalizeWorkspaceRole(invite.role) });
 					await publishWorkspaceInviteMetadataChange(

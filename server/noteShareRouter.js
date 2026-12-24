@@ -8,10 +8,10 @@ const {
 	normalizePlacementTarget,
 	resolveTargetWorkspaceId: resolvePlacementTargetWorkspaceId,
 } = require('./systemWorkspaces');
-const { normalizeWorkspaceRole, canEditWorkspaceContent, canManageWorkspace, canViewWorkspace } = require('./workspaceRoles');
+const { CANNOT_MANAGE_SHARING, normalizeWorkspaceRole, canEditWorkspaceContent, canManageWorkspace, canViewWorkspace } = require('./workspaceRoles');
 const { normalizeMoveDebugTraceId, recordMoveDebugTrace } = require('./moveDebugTrace');
-const { checkAttachedDrawingTarget } = require('./attachedDrawingAccess');
-const { acceptInvitation, claimInvitation, declineInvitation, revokeCollaborator } = require('./noteShareLifecycle');
+const { checkAttachedDrawingTarget, findViewOnlyDrawings } = require('./attachedDrawingAccess');
+const { acceptInvitation, changeCollaboratorRole, claimInvitation, declineInvitation, revokeCollaborator } = require('./noteShareLifecycle');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -665,13 +665,15 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 
 					const access = await resolveDocAccess(prisma, session, body.docId);
 					if (!access || !access.canManage) {
-						jsonResponse(res, 403, { error: 'Forbidden' });
+						// "Can't get at the note" stays a plain 403. A note made offline can be shared
+						// before it has reached us, and the app has to know to try that one again.
+						jsonResponse(res, 403, access ? CANNOT_MANAGE_SHARING : { error: 'Forbidden' });
 						return;
 					}
 
 					const invitee = await resolveInvitee(prisma, body.identifier);
 					if (!invitee || !invitee.email) {
-						jsonResponse(res, 404, { error: 'User not found' });
+						jsonResponse(res, 404, { error: 'User not found', code: 'PERSON_NOT_FOUND' });
 						return;
 					}
 
@@ -898,7 +900,7 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 					// drawing as a member, and a row would still be there after they'd left.
 					const viaWorkspace = access.via === 'workspace-member';
 					const selfOnly = viaWorkspace ? [] : [{ userId: session.userId, role: access.accessRole }];
-					const collaboratorsToSync = access.accessRole === 'EDITOR'
+					const onParentNote = access.accessRole === 'EDITOR'
 						? await prisma.noteCollaborator.findMany({
 							where: {
 								docId: access.docId,
@@ -917,11 +919,27 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 					const existingRows = await prisma.noteCollaborator.findMany({
 						where: {
 							docId: drawingDocId,
-							userId: { in: collaboratorsToSync.map((c) => c.userId) },
+							userId: { in: onParentNote.map((c) => c.userId) },
 						},
 						select: { userId: true, role: true, revokedAt: true },
 					});
 					const existingMap = new Map(existingRows.map((r) => [r.userId, r]));
+					// Being an editor on THIS note doesn't make anybody an editor of a drawing they can
+					// only look at through another one. Only looked up for people who'd gain by it, so
+					// it costs nothing once the rows are right. A row that was taken away still says what
+					// it used to be, so it doesn't count as having it.
+					const editsItNow = (userId) => {
+						const row = existingMap.get(userId);
+						return Boolean(row && !row.revokedAt && row.role === 'EDITOR');
+					};
+					const mayOnlyLook = await findViewOnlyDrawings({
+						prisma,
+						persistence,
+						userIds: onParentNote.filter((c) => c.role === 'EDITOR' && !editsItNow(c.userId)).map((c) => c.userId),
+						drawings: [drawingRoom],
+						exceptDocId: access.docId,
+					});
+					const collaboratorsToSync = onParentNote.map((c) => (mayOnlyLook(c.userId, drawingRoom) ? { ...c, role: 'VIEWER' } : c));
 					const needsUpsert = collaboratorsToSync.filter((c) => {
 						const row = existingMap.get(c.userId);
 						if (!row) return true;
@@ -1134,7 +1152,7 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 
 					const membership = await findLiveWorkspaceMembership(prisma, session.userId, invitation.sourceWorkspaceId, { role: true });
 					if (!membership || !canManageWorkspace(normalizeWorkspaceRole(membership.role, 'VIEWER'))) {
-						jsonResponse(res, 403, { error: 'Forbidden' });
+						jsonResponse(res, 403, CANNOT_MANAGE_SHARING);
 						return;
 					}
 
@@ -1392,27 +1410,16 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 						return;
 					}
 
-					const sourceMembership = await findLiveWorkspaceMembership(prisma, session.userId, collaborator.sourceWorkspaceId, { role: true });
-					if (!sourceMembership) {
-						jsonResponse(res, 403, { error: 'Forbidden' });
+					// Being in the workspace isn't enough: a view-only member could otherwise make
+					// anybody an editor. Same rule as inviting somebody.
+					const membership = await findLiveWorkspaceMembership(prisma, session.userId, collaborator.sourceWorkspaceId, { role: true });
+					if (!membership || !canManageWorkspace(membership.role)) {
+						jsonResponse(res, 403, CANNOT_MANAGE_SHARING);
 						return;
 					}
 
 					const role = normalizeRole(body && typeof body === 'object' ? body.role : null);
-					const updated = await prisma.$transaction(async (tx) => {
-						const nextCollaborator = await tx.noteCollaborator.update({
-							where: { id: collaborator.id },
-							data: { role },
-							include: { user: { select: { id: true, name: true, email: true, profileImage: true } } },
-						});
-						if (collaborator.invitationId) {
-							await tx.noteShareInvitation.update({
-								where: { id: collaborator.invitationId },
-								data: { role },
-							});
-						}
-						return nextCollaborator;
-					});
+					const updated = await changeCollaboratorRole({ prisma, persistence, collaborator, role });
 
 					jsonResponse(res, 200, { collaborator: mapCollaborator(updated) });
 
@@ -1458,10 +1465,14 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 						return;
 					}
 
-					const sourceMembership = await findLiveWorkspaceMembership(prisma, session.userId, collaborator.sourceWorkspaceId, { role: true });
+					// Taking somebody off is open to editors, where letting somebody on is for the owner
+					// and admins. An editor can trash the note, which ends everybody's access to it
+					// anyway, and the app does that by removing people here first (trashShareGate.ts).
+					// Asking for more would only mean editors can't trash a note that's been shared.
+					const membership = await findLiveWorkspaceMembership(prisma, session.userId, collaborator.sourceWorkspaceId, { role: true });
 					const isSelf = collaborator.userId === session.userId;
-					if (!sourceMembership && !isSelf) {
-						jsonResponse(res, 403, { error: 'Forbidden' });
+					if (!isSelf && !(membership && canEditWorkspaceContent(membership.role))) {
+						jsonResponse(res, 403, CANNOT_MANAGE_SHARING);
 						return;
 					}
 

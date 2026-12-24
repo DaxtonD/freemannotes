@@ -13,6 +13,7 @@ import {
 import { isCollaboratorInvitesHeldForDoc } from './pendingCollaboratorInviteHold';
 import { appendMoveDebugQuery, getMoveDebugTraceIdForDocId } from './moveDebugTrace';
 import { requestPwaBackgroundSync } from './pwa';
+import { announceDroppedSharingChange, isPersonNotFound, isSharingRefusal } from './sharingRefusal';
 import { updateKnownUserCache } from './userIdentityCache';
 import { updateAvatarCache } from './userAvatarCache';
 
@@ -108,13 +109,15 @@ export type PendingNoteShareAction = {
 
 const NOTE_SHARE_QUEUE_PREFIX = 'freemannotes.noteShareQueue.v1:';
 
-type HttpError = Error & { status?: number };
+type HttpError = Error & { status?: number; code?: string };
 
 const pendingCollaboratorFlushes = new Map<string, Promise<void>>();
 
-function withHttpStatus(message: string, status: number): HttpError {
+function withHttpStatus(message: string, status: number, code?: unknown): HttpError {
 	const error = new Error(message) as HttpError;
 	error.status = status;
+	// Why the server said no, where it has told us (sharingRefusal.ts).
+	if (typeof code === 'string') error.code = code;
 	return error;
 }
 
@@ -193,7 +196,7 @@ async function fetchJson<T>(input: RequestInfo | URL, init: RequestInit = {}, ti
 	const body = await response.json().catch(() => null);
 	if (!response.ok) {
 		const message = body && typeof body.error === 'string' ? body.error : `Request failed (${response.status})`;
-		throw withHttpStatus(message, response.status);
+		throw withHttpStatus(message, response.status, body?.code);
 	}
 	return body as T;
 }
@@ -804,6 +807,26 @@ export async function queueNoteShareCollaboratorRoleAction(args: { userId: strin
 	});
 }
 
+/**
+ * The server answered a queued sharing change with an error. True when that answer is final, so the
+ * change stops being sent; whoever made it is told, unless what they wanted is how things are now.
+ * False means it may still work later.
+ */
+function isSharingChangeSettled(action: PendingCollaboratorAction, error: unknown): boolean {
+	if (isSharingRefusal(error)) {
+		announceDroppedSharingChange({ reason: 'not-allowed' });
+		return true;
+	}
+	const status = (error as HttpError).status;
+	if (action.kind !== 'invite') return status === 403 || status === 404;
+	if (isPersonNotFound(error)) {
+		announceDroppedSharingChange({ reason: 'person-not-found', name: action.identifier ?? '' });
+		return true;
+	}
+	// 409: they're on the note already. 400: it's your own name. Nothing left to do either way.
+	return status === 400 || status === 409;
+}
+
 export async function flushPendingCollaboratorActions(userId: string): Promise<void> {
 	if (!userId || isOffline()) return;
 	const existing = pendingCollaboratorFlushes.get(userId);
@@ -817,8 +840,13 @@ export async function flushPendingCollaboratorActions(userId: string): Promise<v
 		// of truth to collapse queued placeholders back into canonical state.
 		const pending = await readPendingCollaboratorQueue(userId);
 		const touchedDocIds = new Set<string>();
+		// Notes with a change that has to wait. What was done to them after it waits as well, to
+		// keep the order, but other notes don't: a "remove Bob" must not sit here because an
+		// invitation to some other note can't go out yet.
+		const waitingDocIds = new Set<string>();
 
 		for (const action of pending) {
+			if (waitingDocIds.has(action.docId)) continue;
 			// Notes still awaiting Save hold their queued invites here rather than
 			// letting them go out — see pendingCollaboratorInviteHold.ts. Leave them
 			// queued (don't remove, don't send) until the doc is released.
@@ -841,18 +869,14 @@ export async function flushPendingCollaboratorActions(userId: string): Promise<v
 				touchedDocIds.add(action.docId);
 				await removePendingCollaboratorAction(action.id);
 			} catch (error) {
-				const status = (error as HttpError).status;
-				if ((action.kind === 'revoke' || action.kind === 'update-role') && (status === 403 || status === 404)) {
-					touchedDocIds.add(action.docId);
-					await removePendingCollaboratorAction(action.id);
+				// Not an answer about this change: we couldn't get through, or we're signed out.
+				if (isNetworkUnavailableError(error) || (error as HttpError).status === 401) break;
+				if (!isSharingChangeSettled(action, error)) {
+					waitingDocIds.add(action.docId);
 					continue;
 				}
-				if (action.kind === 'invite' && status === 409) {
-					touchedDocIds.add(action.docId);
-					await removePendingCollaboratorAction(action.id);
-					continue;
-				}
-				break;
+				touchedDocIds.add(action.docId);
+				await removePendingCollaboratorAction(action.id);
 			}
 		}
 

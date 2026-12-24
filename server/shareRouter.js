@@ -8,9 +8,9 @@ const {
 	normalizePlacementTarget,
 	resolveTargetWorkspaceId,
 } = require('./systemWorkspaces');
-const { findLiveWorkspace, findLiveWorkspaceMembership, resolveLiveWorkspaceId } = require('./workspaceAccess');
-const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
-const { findNoteDrawings, restoreDrawings } = require('./attachedDrawingAccess');
+const { findLiveWorkspace, findLiveWorkspaceMembership, invalidateMembershipCache, resolveLiveWorkspaceId } = require('./workspaceAccess');
+const { CANNOT_MANAGE_SHARING, normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
+const { planNoteDrawings, restoreDrawings } = require('./attachedDrawingAccess');
 const { removedSinceLinkWasMade } = require('./noteShareLifecycle');
 
 function jsonResponse(res, status, body) {
@@ -141,8 +141,10 @@ async function resolveNoteForCreation(prisma, session, rawDocId) {
 	if (!document || String(document.workspaceId) !== room.sourceWorkspaceId) {
 		return { error: 'Document not found' };
 	}
-	if (!membership) {
-		return { error: 'Forbidden', status: 403 };
+	// Being in the workspace used to be enough, so a view-only member could make themselves an
+	// editor link and use it from a second account. A link is an invitation, so it takes the same.
+	if (!membership || !canManageWorkspace(membership.role)) {
+		return { ...CANNOT_MANAGE_SHARING, status: 403 };
 	}
 
 	return {
@@ -159,7 +161,7 @@ async function resolveWorkspaceForCreation(prisma, session, workspaceId) {
 	]);
 	if (!workspace) return { error: 'Workspace not found', status: 404 };
 	if (!membership || !canManageWorkspace(membership.role)) {
-		return { error: 'Forbidden', status: 403 };
+		return { ...CANNOT_MANAGE_SHARING, status: 403 };
 	}
 	return workspace;
 }
@@ -167,16 +169,15 @@ async function resolveWorkspaceForCreation(prisma, session, workspaceId) {
 /**
  * A link lets people in on its maker's say-so, so it stops working when they lose the say.
  * Without this, somebody about to be removed could make themselves a link and walk back in.
- * The rules are the ones for making a link in the first place (above).
+ * The rule is the one for making a link in the first place (above), so keep them the same.
  */
 async function makerMayStillShare(prisma, share) {
 	if (!share.creator || share.creator.disabled) return false;
-	const isWorkspace = share.entityType === 'WORKSPACE';
-	const workspaceId = isWorkspace ? share.entityId : splitDocRoomId(share.entityId)?.sourceWorkspaceId;
+	const workspaceId = share.entityType === 'WORKSPACE' ? share.entityId : splitDocRoomId(share.entityId)?.sourceWorkspaceId;
 	if (!workspaceId) return false;
 	// Asking for more than the role skips the 30 s membership cache: this has to be true now.
 	const membership = await findLiveWorkspaceMembership(prisma, share.createdByUserId, workspaceId, { role: true, workspaceId: true });
-	return Boolean(membership) && (!isWorkspace || canManageWorkspace(membership.role));
+	return Boolean(membership) && canManageWorkspace(membership.role);
 }
 
 /**
@@ -267,6 +268,7 @@ async function acceptWorkspaceShare(prisma, session, metadata) {
 		update: { role },
 		create: { userId: session.userId, workspaceId: workspace.id, role },
 	});
+	invalidateMembershipCache(session.userId, workspace.id);
 
 	return {
 		statusCode: 200,
@@ -334,7 +336,8 @@ async function acceptNoteShare(prisma, session, metadata, targetKind, persistenc
 		return { statusCode: 403, body: { error: 'Forbidden' } };
 	}
 
-	const drawings = await findNoteDrawings({ prisma, persistence, parentRoom: room });
+	const noteRole = permissionToNoteRole(metadata.share.permission);
+	const drawings = await planNoteDrawings({ prisma, persistence, parentRoom: room, userId: user.id, role: noteRole });
 	const accepted = await prisma.$transaction(async (tx) => {
 		// Was hardcoded to Shared With Me, which is why a link accept never asked where the note
 		// should go while an invitation accept always did. Same helper as the invitation path now,
@@ -377,7 +380,7 @@ async function acceptNoteShare(prisma, session, metadata, targetKind, persistenc
 			},
 		});
 
-		await restoreDrawings(tx, { userId: user.id, role: permissionToNoteRole(metadata.share.permission), drawings });
+		await restoreDrawings(tx, { userId: user.id, drawings });
 
 		const placement = await tx.noteSharePlacement.upsert({
 			where: { collaboratorId: collaborator.id },
@@ -439,7 +442,7 @@ function createShareRouter({ prisma, persistence = null }) {
 		if (entityType === 'NOTE') {
 			const note = await resolveNoteForCreation(prisma, session, args.entityId);
 			if (note.error) {
-				jsonResponse(res, note.status || 404, { error: note.error });
+				jsonResponse(res, note.status || 404, { error: note.error, code: note.code });
 				return;
 			}
 			permission = normalizeNotePermission(args.permission);
@@ -449,7 +452,7 @@ function createShareRouter({ prisma, persistence = null }) {
 		} else {
 			const workspace = await resolveWorkspaceForCreation(prisma, session, String(args.entityId || '').trim());
 			if (workspace.error) {
-				jsonResponse(res, workspace.status || 404, { error: workspace.error });
+				jsonResponse(res, workspace.status || 404, { error: workspace.error, code: workspace.code });
 				return;
 			}
 			permission = normalizeWorkspacePermission(args.permission);

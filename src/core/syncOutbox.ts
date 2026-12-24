@@ -559,24 +559,38 @@ export async function cancelWorkspaceInviteItem(args: { workspaceId: string; inv
 	});
 }
 
-export async function updateWorkspaceMemberAccess(args: { workspaceId: string; userId: string; role: WorkspaceInviteRole; actorUserId?: string | null; expectedRole?: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER' }): Promise<void> {
+/** What changing a member's role did, so the person who did it can be told. */
+export type WorkspaceMemberRoleChange = {
+	/** Couldn't reach the server: it'll happen on reconnect. */
+	queued: boolean;
+	/** Links they'd made that don't work now that they can't share (server/workspaceMembers.js). */
+	linksStopped: number;
+};
+
+export async function updateWorkspaceMemberAccess(args: { workspaceId: string; userId: string; role: WorkspaceInviteRole; actorUserId?: string | null; expectedRole?: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER' }): Promise<WorkspaceMemberRoleChange> {
 	const workspaceId = normalizeWorkspaceId(args.workspaceId);
 	const userId = String(args.userId || '').trim();
 	if (!workspaceId || !userId) throw new Error('Missing member data');
-	const send = async (): Promise<void> => {
-		await fetchJson(`/api/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, {
+	const send = async (): Promise<WorkspaceMemberRoleChange> => {
+		const result = await fetchJson<{ linksStopped?: number }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, {
 			method: 'PATCH',
 			// Stale-role checks are preserved for offline replay. Online edits should use
 			// the current server row even if the local modal cached an older role.
 			body: JSON.stringify({ role: args.role }),
 		});
-		const remote = await loadRemoteWorkspaceInviteState(workspaceId);
-		await replaceServerWorkspaceInviteSnapshot(workspaceId, remote);
+		// Their role has changed by now. Failing to fetch the new list doesn't undo that, and
+		// letting it throw would queue the change again.
+		try {
+			const remote = await loadRemoteWorkspaceInviteState(workspaceId);
+			await replaceServerWorkspaceInviteSnapshot(workspaceId, remote);
+		} catch {
+			await optimisticUpdateWorkspaceMemberRole({ workspaceId, userId, role: args.role });
+		}
+		return { queued: false, linksStopped: Number(result?.linksStopped) || 0 };
 	};
 	if (!isOffline()) {
 		try {
-			await send();
-			return;
+			return await send();
 		} catch (error) {
 			const message = error instanceof Error ? error.message : 'Request failed';
 			if (!args.actorUserId || !/failed to fetch|networkerror|load failed/i.test(message)) {
@@ -600,13 +614,14 @@ export async function updateWorkspaceMemberAccess(args: { workspaceId: string; u
 		nextRetryAt: null,
 		lastError: null,
 	});
+	return { queued: true, linksStopped: 0 };
 }
 
 /** What removing a member did, so the person who did it can be told. */
 export type WorkspaceMemberRemoval = {
 	/** Couldn't reach the server: it'll happen on reconnect, and nothing has changed for anybody yet. */
 	queued: boolean;
-	/** Links to the workspace that stopped working (server/workspaceMemberRemoval.js says why). */
+	/** Links to the workspace that stopped working (server/workspaceMembers.js says why). */
 	linksTurnedOff: number;
 	/** Who else had made some of them. The people they sent those to need new ones too. */
 	otherLinkMakers: string[];

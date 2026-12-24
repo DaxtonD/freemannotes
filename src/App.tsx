@@ -282,7 +282,8 @@ import { replaceCollapsedRichHeadingPrefs, setCollapsibleHeadingPreferenceScope 
 import { useStartupHydration } from './core/StartupHydrationContext';
 import { cancelSyncOutboxWorker, flushSyncOutbox, getWorkspaceInviteConflictEventName, getWorkspaceInviteStateEventName, scheduleSyncOutboxFlush } from './core/syncOutbox';
 import { listWorkspacePendingInvites } from './core/workspaceInviteApi';
-import { canEditWorkspaceContent, canManageWorkspace, normalizeWorkspaceRole, type WorkspaceRole } from './core/workspaceRoles';
+import { canEditWorkspaceContent, canManageWorkspace, canProbablyManageSharing, normalizeWorkspaceRole, type WorkspaceRole } from './core/workspaceRoles';
+import { describeDroppedSharingChange, onDroppedSharingChange } from './core/sharingRefusal';
 import {
 	cacheActiveWorkspaceSelection,
 	cacheWorkspaceDetails,
@@ -667,7 +668,8 @@ export function App(): React.JSX.Element {
 	// a transient on-screen message.
 	const [briefDialogMessage, setBriefDialogMessage] = React.useState<string | null>(null);
 	const briefDialogTimeoutRef = React.useRef<number | null>(null);
-	const showBriefDialog = React.useCallback((message: string): void => {
+	// `ms` is reading time: the default suits a few words, a sentence or two needs longer.
+	const showBriefDialog = React.useCallback((message: string, ms = 2600): void => {
 		setBriefDialogMessage(message);
 		if (briefDialogTimeoutRef.current !== null) {
 			window.clearTimeout(briefDialogTimeoutRef.current);
@@ -675,7 +677,7 @@ export function App(): React.JSX.Element {
 		briefDialogTimeoutRef.current = window.setTimeout(() => {
 			briefDialogTimeoutRef.current = null;
 			setBriefDialogMessage(null);
-		}, 2600);
+		}, ms);
 	}, []);
 	React.useEffect(() => {
 		logClientEvent('APP_INIT', {
@@ -4915,6 +4917,11 @@ export function App(): React.JSX.Element {
 			window.removeEventListener(eventName, onConflict as EventListener);
 		};
 	}, [showBriefDialog]);
+
+	React.useEffect(
+		() => onDroppedSharingChange((change) => showBriefDialog(describeDroppedSharingChange(change, t), 10_000)),
+		[showBriefDialog, t]
+	);
 
 	const dismissPwaInstallPrompt = React.useCallback((accepted: boolean) => {
 		if (authUserId && typeof localStorage !== 'undefined') {
@@ -13357,7 +13364,7 @@ export function App(): React.JSX.Element {
 				onClose={closeCollaboratorModal}
 				authUserId={authUserId}
 				docId={collaboratorModalState?.docId ?? null}
-				offlineCanManageHint={Boolean(collaboratorModalState && !sharedPlacements.some((item) => item.aliasId === collaboratorModalState.noteId))}
+				offlineCanManageHint={canProbablyManageSharing(collaboratorModalState?.docId, sidebarWorkspaces)}
 				noteTitle={collaboratorModalState?.title ?? ''}
 				isPendingNew={collaboratorModalNoteIsPendingNew}
 				onAccessRemoved={handleCollaboratorAccessRemoved}

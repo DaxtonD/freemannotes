@@ -1,0 +1,55 @@
+/**
+ * When the server won't make a sharing change: what to say, and what to do with one that was made
+ * offline.
+ *
+ * Only a workspace's owner and admins decide who gets into its notes. The app doesn't offer it to
+ * anybody else, but it can be out of date: somebody can stop being an admin while their phone is in
+ * a tunnel, with changes waiting to be sent. "Forbidden" doesn't help them, and saying nothing is
+ * worse, because then they believe the change went through.
+ */
+export type DroppedSharingChange =
+	| { reason: 'not-allowed' }
+	| { reason: 'person-not-found'; name: string };
+
+const DROPPED_EVENT = 'freemannotes:sharing-change-dropped';
+
+function codeOf(error: unknown): string {
+	const code = (error as { code?: unknown } | null | undefined)?.code;
+	return typeof code === 'string' ? code : '';
+}
+
+/** A definite "you can't decide who gets in" (CANNOT_MANAGE_SHARING in server/workspaceRoles.js). */
+export function isSharingRefusal(error: unknown): boolean {
+	return codeOf(error) === 'CANNOT_MANAGE_SHARING';
+}
+
+/** Nobody has that username or email, so an invitation to them can never go out. */
+export function isPersonNotFound(error: unknown): boolean {
+	return codeOf(error) === 'PERSON_NOT_FOUND';
+}
+
+/** The copy for a refusal we have our own words for, or null. */
+export function sharingRefusalMessageKey(error: unknown): string | null {
+	if (isSharingRefusal(error)) return 'share.cannotManage';
+	if (isPersonNotFound(error)) return 'share.personNotFound';
+	return null;
+}
+
+/** A change made offline has been turned down for good. Whoever made it is told (App listens). */
+export function announceDroppedSharingChange(change: DroppedSharingChange): void {
+	if (typeof window === 'undefined') return;
+	window.dispatchEvent(new CustomEvent(DROPPED_EVENT, { detail: change }));
+}
+
+export function onDroppedSharingChange(listener: (change: DroppedSharingChange) => void): () => void {
+	if (typeof window === 'undefined') return () => undefined;
+	const handle = (event: Event): void => listener((event as CustomEvent<DroppedSharingChange>).detail);
+	window.addEventListener(DROPPED_EVENT, handle);
+	return () => window.removeEventListener(DROPPED_EVENT, handle);
+}
+
+export function describeDroppedSharingChange(change: DroppedSharingChange, t: (key: string) => string): string {
+	if (change.reason === 'not-allowed') return t('share.queuedNotAllowed');
+	// A function, so a `$&` in what they typed isn't read as an instruction.
+	return t('share.queuedPersonNotFound').replace('{name}', () => change.name);
+}

@@ -31,11 +31,13 @@ import {
 	updateWorkspaceMemberAccess,
 	type WorkspaceInviteState,
 	type WorkspaceMemberRemoval,
+	type WorkspaceMemberRoleChange,
 } from '../../core/syncOutbox';
+import { sharingRefusalMessageKey } from '../../core/sharingRefusal';
 import { listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { getWorkspaceMetadataChangedEventName } from '../../core/workspaceMetadataStore';
-import { getWorkspaceRoleLabelKey } from '../../core/workspaceRoles';
+import { canManageWorkspace, getWorkspaceRoleLabelKey } from '../../core/workspaceRoles';
 import { PriorCollaboratorSuggestions } from '../Share/PriorCollaboratorSuggestions';
 
 type Props = {
@@ -73,6 +75,15 @@ function describeRemoval(removal: WorkspaceMemberRemoval, name: string, t: Props
 	const message = fill(removal.linksTurnedOff === 1 ? 'invite.memberRemovedLinkOff' : 'invite.memberRemovedLinksOff');
 	if (removal.otherLinkMakers.length === 0) return message;
 	return `${message} ${t('invite.memberRemovedOtherMakers').replace('{names}', () => removal.otherLinkMakers.join(', '))}`;
+}
+
+/** Only worth saying when somebody stops being able to share, because then their links stop too. */
+function describeRoleChange(change: WorkspaceMemberRoleChange, name: string, losesSharing: boolean, t: Props['t']): string | null {
+	const fill = (key: string): string => t(key).replace('{name}', () => name).replace('{count}', String(change.linksStopped));
+	if (!losesSharing) return null;
+	if (change.queued) return fill('invite.roleChangeQueued');
+	if (change.linksStopped === 0) return null;
+	return fill(change.linksStopped === 1 ? 'invite.roleChangedLinkStopped' : 'invite.roleChangedLinksStopped');
 }
 
 export function SendInviteModal(props: Props): React.JSX.Element | null {
@@ -346,7 +357,8 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 			// Refresh the active-links list so the newly generated token appears immediately.
 			if (props.workspaceId) setCachedShareLinks(readAllCachedWorkspaceShareLinks(props.workspaceId));
 		} catch (err) {
-			setError(err instanceof Error ? err.message : props.t('share.createFailed'));
+			const refusal = sharingRefusalMessageKey(err);
+			setError(refusal ? props.t(refusal) : err instanceof Error ? err.message : props.t('share.createFailed'));
 		} finally {
 			setBusy(false);
 		}
@@ -444,9 +456,11 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 		const key = `member-role:${userId}`;
 		setActionBusyKey(key);
 		setError(null);
+		setSuccess(null);
 		try {
 			const current = inviteState.members.find((member) => member.userId === userId);
-			await updateWorkspaceMemberAccess({ workspaceId: props.workspaceId, userId, role: nextRole, actorUserId: props.authUserId, expectedRole: current?.role });
+			const change = await updateWorkspaceMemberAccess({ workspaceId: props.workspaceId, userId, role: nextRole, actorUserId: props.authUserId, expectedRole: current?.role });
+			setSuccess(describeRoleChange(change, current?.name || current?.email || '', canManageWorkspace(current?.role) && !canManageWorkspace(nextRole), props.t));
 			await loadInviteState(false);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : props.t('invite.updateRoleFailed'));

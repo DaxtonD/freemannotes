@@ -19,6 +19,17 @@ export function canManageWorkspace(role: unknown): boolean {
 	return normalized === 'OWNER' || normalized === 'ADMIN';
 }
 
+/**
+ * Whether you'd be able to change who's on this note, going by the workspaces this device knows
+ * about. Only a guess to draw with until the server has answered, and "no" when we can't tell: a
+ * control that turns up a moment later is better than one that's taken away under a finger.
+ */
+export function canProbablyManageSharing(roomId: string | null | undefined, workspaces: ReadonlyArray<{ id: string; role?: unknown }>): boolean {
+	const workspaceId = String(roomId ?? '').split(':')[0];
+	const workspace = workspaceId ? workspaces.find((item) => item.id === workspaceId) : undefined;
+	return Boolean(workspace) && canManageWorkspace(workspace?.role);
+}
+
 export function canEditWorkspaceContent(role: unknown): boolean {
 	const normalized = normalizeWorkspaceRole(role, 'VIEWER');
 	return normalized === 'OWNER' || normalized === 'ADMIN' || normalized === 'EDITOR';

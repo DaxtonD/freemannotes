@@ -28,7 +28,11 @@
 // parent can put any id they like into that list before asking.
 //
 // TAKING BACK. Access to a drawing follows access to its note, so it has to end with it too. It
-// didn't: taking somebody off a note left them on every drawing in it. See findDrawingsToRevoke.
+// didn't: taking somebody off a note left them on every drawing in it. See findDrawingsHeldThrough.
+//
+// AT WHAT ROLE. The same as on the note, and "view only" wins when two notes disagree. Because the
+// list above can't be trusted, somebody who may only look at a drawing through one note could put it
+// in another note they can edit, and be handed it as an editor. See findViewOnlyDrawings.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const Y = require('yjs');
@@ -184,7 +188,61 @@ async function findNoteDrawings({ prisma, persistence = null, parentRoom }) {
 }
 
 /**
- * What somebody has to lose along with a note.
+ * Who may only look at which of these drawings, going by the OTHER notes they're on: a note they
+ * can only view lists the drawing. That list can be relied on where the one they're asking through
+ * can't, because somebody who can only view a note can't have changed it.
+ *
+ * A drawing that was shared with somebody by name, view-only, counts too.
+ *
+ * @returns {Promise<(userId: string, drawing: { docId: string }) => boolean>}
+ */
+async function findViewOnlyDrawings({ prisma, persistence = null, userIds, drawings, exceptDocId }) {
+	const held = new Set();
+	const isHeld = (userId, drawing) => held.has(`${userId} ${drawing.docId}`);
+	if (userIds.length === 0 || drawings.length === 0) return isHeld;
+	const rows = await prisma.noteCollaborator.findMany({
+		where: {
+			userId: { in: userIds },
+			sourceWorkspaceId: drawings[0].sourceWorkspaceId,
+			role: 'VIEWER',
+			revokedAt: null,
+			docId: { not: exceptDocId },
+		},
+		select: { userId: true, docId: true, invitationId: true },
+	});
+	const byRoom = new Map(drawings.map((room) => [room.docId, room]));
+	const listedBy = new Map();
+	for (const row of rows) {
+		if (byRoom.has(row.docId)) {
+			if (row.invitationId) held.add(`${row.userId} ${row.docId}`);
+			continue;
+		}
+		if (!listedBy.has(row.docId)) {
+			listedBy.set(row.docId, new Set(readAttachedDrawingIds(await roomStates().readRoomState(prisma, persistence, row.docId))));
+		}
+		const listed = listedBy.get(row.docId);
+		for (const room of drawings) if (listed.has(room.sourceNoteId)) held.add(`${row.userId} ${room.docId}`);
+	}
+	return isHeld;
+}
+
+/** Give each of a note's drawings the role this person gets on it, now that they have `role` on the note. */
+async function withDrawingRoles({ prisma, persistence = null, parentRoom, userId, role, drawings }) {
+	const mayOnlyLook = role === 'EDITOR'
+		? await findViewOnlyDrawings({ prisma, persistence, userIds: [userId], drawings, exceptDocId: parentRoom.docId })
+		: () => true;
+	return drawings.map((room) => ({ ...room, role: mayOnlyLook(userId, room) ? 'VIEWER' : role }));
+}
+
+/** A note's drawings, each with the role this person gets on it along with the note. */
+async function planNoteDrawings({ prisma, persistence = null, parentRoom, userId, role }) {
+	const drawings = await findNoteDrawings({ prisma, persistence, parentRoom });
+	return withDrawingRoles({ prisma, persistence, parentRoom, userId, role, drawings });
+}
+
+/**
+ * The drawings somebody has because they're on a note: what they lose with it, and what follows
+ * when their role on it changes.
  *
  *   drawings      the ones the note lists.
  *   strayRowIds   bare rows on drawings that no OTHER note they're still on accounts for. An
@@ -194,7 +252,7 @@ async function findNoteDrawings({ prisma, persistence = null, parentRoom }) {
  * Only bare rows on real drawings are ever touched. A row can also be bare because the person who
  * sent its invitation has had their account deleted, and that one is somebody's genuine share.
  */
-async function findDrawingsToRevoke({ prisma, persistence = null, userId, parentRoom }) {
+async function findDrawingsHeldThrough({ prisma, persistence = null, userId, parentRoom }) {
 	const [drawings, rows] = await Promise.all([
 		findNoteDrawings({ prisma, persistence, parentRoom }),
 		prisma.noteCollaborator.findMany({
@@ -242,24 +300,50 @@ async function revokeDrawings(tx, { userId, role, drawings, strayRowIds, revoked
 	});
 }
 
+/** `drawings` come from planNoteDrawings, so each one says what role it gets. */
+async function writeDrawingRoles(tx, { userId, drawings, where, data }) {
+	for (const role of ['VIEWER', 'EDITOR']) {
+		const docIds = drawings.filter((room) => room.role === role).map((room) => room.docId);
+		if (docIds.length === 0) continue;
+		await tx.noteCollaborator.updateMany({
+			where: { userId, docId: { in: docIds }, invitationId: null, ...where },
+			data: { ...data, role },
+		});
+	}
+}
+
 /** The other half: somebody let back onto a note gets its drawings back with it. */
-async function restoreDrawings(tx, { userId, role, drawings }) {
-	if (drawings.length === 0) return;
-	await tx.noteCollaborator.updateMany({
-		where: { userId, docId: { in: drawings.map((room) => room.docId) }, invitationId: null, revokedAt: { not: null } },
-		data: { revokedAt: null, role },
-	});
+async function restoreDrawings(tx, { userId, drawings }) {
+	await writeDrawingRoles(tx, { userId, drawings, where: {}, data: { revokedAt: null } });
+}
+
+/**
+ * Somebody's role on the note changed, so it changes on its drawings. Never gives anything back:
+ * rows that were taken away stay that way.
+ *
+ * Going down to view-only also covers the stray ones, or an editor could take a drawing off the
+ * note's list first and go on editing it.
+ */
+async function changeDrawingRoles(tx, { userId, role, drawings, strayRowIds }) {
+	await writeDrawingRoles(tx, { userId, drawings, where: { revokedAt: null }, data: {} });
+	if (role === 'VIEWER' && strayRowIds.length > 0) {
+		await tx.noteCollaborator.updateMany({ where: { id: { in: strayRowIds }, userId, revokedAt: null }, data: { role } });
+	}
 }
 
 module.exports = {
+	changeDrawingRoles,
 	checkAttachedDrawingTarget,
 	describeRoomContents,
-	findDrawingsToRevoke,
+	findDrawingsHeldThrough,
 	findNoteDrawings,
+	findViewOnlyDrawings,
 	judgeRoomContents,
 	judgeRoomNames,
+	planNoteDrawings,
 	readAttachedDrawingIds,
 	readRegistryNoteIds,
 	restoreDrawings,
 	revokeDrawings,
+	withDrawingRoles,
 };
