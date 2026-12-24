@@ -1,0 +1,229 @@
+'use strict';
+
+// A sign-in cookie can be ended from somewhere else now: a password reset, an admin setting a new
+// password, "Sign out other devices". The cookie records the second it was made, and the account
+// records a cut-off; anything older is refused, and /api/auth/me says why. Open sockets are closed
+// so they come back through the same check.
+
+process.env.AUTH_JWT_SECRET = 'only-for-tests-0123456789abcdef0123456789';
+process.env.AUTH_BCRYPT_ROUNDS = '4';
+process.env.APP_URL = 'https://notes.test';
+
+const { after, beforeEach, describe, it, mock } = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { Readable } = require('node:stream');
+const bcrypt = require('bcryptjs');
+const { makeWorld, table } = require('./helpers/shareWorld');
+
+const mail = { sent: [] };
+const mailer = require.resolve('../server/mailer');
+require.cache[mailer] = { id: mailer, filename: mailer, loaded: true, exports: {
+	isSmtpConfigured: () => true,
+	sendNotificationEmail: async (message) => { mail.sent.push(message); },
+} };
+
+const sessionState = require('../server/sessionState');
+const { CHECK_AGAIN_CODE, accessChanged, closeConnectionsOf, trackConnection } = require('../server/liveConnections');
+
+const PASSWORD = 'correct horse battery';
+const HASH = bcrypt.hashSync(PASSWORD, 4);
+
+mock.method(console, 'warn', () => undefined);
+
+// Cookies count whole seconds, so each step of a story happens a couple of seconds after the last.
+const realNow = Date.now;
+let offset = 0;
+Date.now = () => realNow() + offset;
+const later = () => { offset += 2000; };
+after(() => { Date.now = realNow; });
+
+/** The router plus, in front of it, the same session check server.js makes. */
+function setUp() {
+	delete require.cache[require.resolve('../server/authRouter')];
+	const { createApiAuthRouter } = require('../server/authRouter');
+	const world = makeWorld();
+	for (const user of world.users) {
+		Object.assign(user, { passwordHash: HASH, role: 'USER', createdAt: new Date(), disabled: false, sessionsValidAfter: null, sessionsEndedReason: null });
+		sessionState.forgetSessionState(user.id);
+	}
+	world.prisma.userDevicePreference = table([]);
+	world.prisma.passwordResetToken = table([]);
+	const router = createApiAuthRouter({ prisma: world.prisma });
+
+	const browser = () => {
+		const jar = new Map();
+		const send = async (method, path, body) => {
+			const req = Readable.from([Buffer.from(JSON.stringify(body ?? {}))]);
+			Object.assign(req, {
+				method,
+				url: `/api/auth/${path}`,
+				socket: { remoteAddress: '203.0.115.7' },
+				headers: { host: 'notes.test', origin: 'http://notes.test', cookie: [...jar].map((pair) => pair.join('=')).join('; ') },
+			});
+			const live = await sessionState.readLiveSession(world.prisma, req);
+			req.auth = live.session;
+			req.sessionEndedBecause = live.endedBecause;
+			return new Promise((resolve) => {
+				const out = {};
+				const res = {
+					headersSent: false,
+					getHeader: (name) => out[name],
+					setHeader: (name, value) => { out[name] = value; },
+					writeHead(status) { this.statusCode = status; this.headersSent = true; },
+					end(text) {
+						for (const cookie of [].concat(out['Set-Cookie'] ?? [])) {
+							const [pair, ...attrs] = cookie.split('; ');
+							const [name, value] = [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)];
+							if (attrs.includes('Max-Age=0')) jar.delete(name);
+							else jar.set(name, value);
+						}
+						resolve({ status: this.statusCode, body: text ? JSON.parse(text) : null });
+					},
+				};
+				assert.equal(router(req, res), true, `${method} ${path} was not handled`);
+			});
+		};
+		const me = async () => (await send('GET', 'me')).body;
+		const signIn = (password = PASSWORD) => send('POST', 'login', { email: world.alice.email, password });
+		return { jar, send, me, signIn };
+	};
+	return { ...world, browser };
+}
+
+let app;
+beforeEach(() => {
+	offset += 2000;
+	app = setUp();
+	mail.sent.length = 0;
+});
+
+describe('ending sessions', () => {
+	it('leaves the cookies people already have alone until something ends them', async () => {
+		const phone = app.browser();
+		assert.equal((await phone.signIn()).status, 200);
+		later();
+		assert.equal((await phone.me()).authenticated, true);
+	});
+
+	it('signs every device out when the password is reset by email, and says why', async () => {
+		const phone = app.browser();
+		const laptop = app.browser();
+		await phone.signIn();
+		await laptop.signIn();
+		later();
+		await laptop.send('POST', 'forgot-password', { email: app.alice.email });
+		const token = decodeURIComponent(mail.sent[0].text.match(/resetPassword=(\S+)/)[1]);
+		assert.equal((await laptop.send('POST', 'reset-password', { token, password: 'tractor-lamp-42-river' })).status, 200);
+
+		const answer = await phone.me();
+		assert.equal(answer.authenticated, false);
+		assert.equal(answer.code, 'SIGNED_OUT_PASSWORD_RESET');
+		assert.equal(phone.jar.has('freemannotes_session'), false, 'the dead cookie is cleared');
+		assert.equal((await laptop.me()).code, 'SIGNED_OUT_PASSWORD_RESET', 'the laptop too: the reset signs nobody in');
+
+		later();
+		assert.equal((await phone.signIn('tractor-lamp-42-river')).status, 200);
+		assert.equal((await phone.me()).authenticated, true, 'signing in again works');
+	});
+
+	it('"sign out other devices" keeps this one in and signs the rest out', async () => {
+		const phone = app.browser();
+		const laptop = app.browser();
+		await phone.signIn();
+		await laptop.signIn();
+		later();
+		assert.equal((await laptop.send('POST', 'sign-out-others')).status, 200);
+		assert.equal((await laptop.me()).authenticated, true);
+		const answer = await phone.me();
+		assert.equal(answer.authenticated, false);
+		assert.equal(answer.code, 'SIGNED_OUT_ELSEWHERE');
+	});
+
+	it('refuses "sign out other devices" without a live session', async () => {
+		const phone = app.browser();
+		assert.equal((await phone.send('POST', 'sign-out-others')).status, 401);
+	});
+
+	it('says so when the account has been turned off or deleted', async () => {
+		const phone = app.browser();
+		await phone.signIn();
+		app.alice.disabled = true;
+		sessionState.forgetSessionState(app.alice.id);
+		assert.equal((await phone.me()).code, 'ACCOUNT_DISABLED');
+
+		const laptop = app.browser();
+		app.alice.disabled = false;
+		sessionState.forgetSessionState(app.alice.id);
+		await laptop.signIn();
+		app.users.splice(app.users.indexOf(app.alice), 1);
+		sessionState.forgetSessionState(app.alice.id);
+		assert.equal((await laptop.me()).code, 'ACCOUNT_GONE');
+	});
+});
+
+describe('the cut-off itself', () => {
+	const fakePrisma = (user) => ({ user: {
+		findUnique: async () => (user ? { ...user } : null),
+		update: async ({ data }) => Object.assign(user, data),
+	} });
+
+	it('lets through a cookie made in the same second as the cut-off, and refuses older ones', async () => {
+		const user = { disabled: false, sessionsValidAfter: null, sessionsEndedReason: null };
+		const prisma = fakePrisma(user);
+		const id = 'cut-off-user';
+		sessionState.forgetSessionState(id);
+		const heard = [];
+		const stop = sessionState.onSessionsEnded((userId, reason) => heard.push([userId, reason]));
+		await sessionState.endSessions(prisma, id, 'SIGNED_OUT_ELSEWHERE');
+		stop();
+		const now = Math.floor(Date.now() / 1000);
+		assert.equal(await sessionState.whySessionEnded(prisma, { userId: id, issuedAt: now }), null);
+		assert.equal(await sessionState.whySessionEnded(prisma, { userId: id, issuedAt: now - 1 }), 'SIGNED_OUT_ELSEWHERE');
+		assert.equal(await sessionState.whySessionEnded(prisma, { userId: id }), 'SIGNED_OUT_ELSEWHERE', 'no issue time counts as old');
+		assert.deepEqual(heard, [[id, 'SIGNED_OUT_ELSEWHERE']]);
+	});
+
+	it("won't end sessions for a reason the app can't explain", () => {
+		assert.throws(() => sessionState.endSessionsData('BECAUSE'));
+	});
+});
+
+describe('open sockets', () => {
+	const socket = () => {
+		const conn = new EventEmitter();
+		conn.closedWith = null;
+		conn.close = (code, reason) => { conn.closedWith = [code, reason]; conn.emit('close'); };
+		return conn;
+	};
+
+	it('closes all of somebody\'s sockets so they reconnect and get checked again', () => {
+		const note = socket();
+		const metadata = socket();
+		const someoneElse = socket();
+		trackConnection(note, { userId: 'u1', kind: 'yjs', room: 'w1:n1' });
+		trackConnection(metadata, { userId: 'u1', kind: 'metadata' });
+		trackConnection(someoneElse, { userId: 'u2', kind: 'yjs', room: 'w1:n1' });
+		assert.equal(closeConnectionsOf('u1', { reason: 'session-ended' }), 2);
+		assert.deepEqual(note.closedWith, [CHECK_AGAIN_CODE, 'session-ended']);
+		assert.deepEqual(metadata.closedWith, [CHECK_AGAIN_CODE, 'session-ended']);
+		assert.equal(someoneElse.closedWith, null);
+		assert.equal(closeConnectionsOf('u1'), 0, 'closed sockets are forgotten');
+	});
+
+	it('on an access change, closes only that workspace\'s rooms (and markup, which hangs off notes)', () => {
+		const inside = socket();
+		const markup = socket();
+		const elsewhere = socket();
+		const metadata = socket();
+		trackConnection(inside, { userId: 'u3', kind: 'yjs', room: 'w1:n1' });
+		trackConnection(markup, { userId: 'u3', kind: 'yjs', room: 'markup:v1' });
+		trackConnection(elsewhere, { userId: 'u3', kind: 'yjs', room: 'w2:n1' });
+		trackConnection(metadata, { userId: 'u3', kind: 'metadata' });
+		assert.equal(accessChanged('u3', 'w1'), 2);
+		assert.ok(inside.closedWith && markup.closedWith);
+		assert.equal(elsewhere.closedWith, null);
+		assert.equal(metadata.closedWith, null);
+		assert.equal(accessChanged('u3', 'w1:'), 0, 'a workspace id that merely starts the same matches nothing');
+	});
+});

@@ -92,6 +92,21 @@ const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./server/wo
 
 // ── Phase 11 auth helpers (JWT cookie sessions) ───────────────────────
 const { getSessionFromRequest } = require('./server/auth');
+const { onSessionsEnded, readLiveSession, whySessionEnded } = require('./server/sessionState');
+const { trackConnection, closeConnectionsOf } = require('./server/liveConnections');
+
+// Signed out (a password reset, "sign out other devices"): close everything that person has open, so
+// it all reconnects and is checked again. We can't tell here which sockets belong to the device that
+// pressed the button, and it shouldn't lose anything: it reconnects with its fresh cookie.
+// A cookie from before the cut-off is turned away at connect with SESSION_ENDED_CODE, not 1008,
+// because 1008 makes the app give the room up for good, and the device that pressed the button may
+// reconnect before its new cookie has arrived on a slow link. On this code the app keeps retrying
+// note rooms, and the metadata socket makes it ask /api/auth/me, which shows the sign-in screen with
+// the reason on every device that really was signed out.
+const SESSION_ENDED_CODE = 4401;
+onSessionsEnded((userId) => {
+	closeConnectionsOf(userId, { reason: 'session-ended' });
+});
 const { shareTargetFallback } = require('./server/shareTargetFallback');
 const { createUploadAccessResolver } = require('./server/uploadAccess');
 const { markupRoomName, parseMarkupRoomName, resolveMarkupRoomAccess } = require('./server/markupRooms');
@@ -176,6 +191,8 @@ function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice
 	// inside, so this is a no-op after the first connection to a room.
 	watchNoteDocForMeaningfulChanges(isNoteRoomName(docName) ? doc : null);
 	doc.conns.set(conn, new Set());
+	// So it can be closed the moment this person's access changes (server/liveConnections.js).
+	if (userId) trackConnection(conn, { userId, kind: 'yjs', room: docName });
 
 	conn.on('message', (message) => {
 		try {
@@ -1064,10 +1081,31 @@ function contentTypeFor(filePath) {
 // HTTP server — serves static files, REST API, and SPA fallback.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const server = http.createServer((req, res) => {
+/**
+ * The session a request may use, or null. A cookie from before the account's cut-off (a password
+ * reset, "sign out other devices"), or for an account that's turned off or gone, counts as none, and
+ * `req.sessionEndedBecause` says which so /api/auth/me can tell the person.
+ *
+ * If the lookup itself fails, the cookie is taken at its word, as it always was before: a database
+ * hiccup must not sign everybody out, and the route will hit the same database and fail anyway.
+ */
+async function readRequestSession(req) {
+	const session = getSessionFromRequest(req);
+	if (!session || !prisma) return session;
+	try {
+		const live = await readLiveSession(prisma, req);
+		req.sessionEndedBecause = live.endedBecause;
+		return live.session;
+	} catch (err) {
+		console.warn('[session] could not check a session, letting it through:', err?.message || err);
+		return session;
+	}
+}
+
+const server = http.createServer(async (req, res) => {
 	try {
 		// Attach auth context (if session cookie is present).
-		req.auth = getSessionFromRequest(req);
+		req.auth = await readRequestSession(req);
 
 		const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
@@ -1505,6 +1543,14 @@ metadataWss.on('connection', (conn, req) => {
 	}
 
 	metadataClientSessionMap.set(conn, { userId: session.userId });
+	trackConnection(conn, { userId: session.userId, kind: 'metadata' });
+	// Checked after the handlers are attached, so nothing the app says first is missed. A cookie from
+	// before a sign-out is closed with the code that makes the app ask /api/auth/me why.
+	if (prisma) {
+		whySessionEnded(prisma, session)
+			.then((endedBecause) => { if (endedBecause) conn.close(SESSION_ENDED_CODE, 'session-ended'); })
+			.catch(() => { /* a database hiccup is not a sign-out */ });
+	}
 
 	// The only thing a client ever says here: "are you still there?" (src/core/socketLiveness.ts). A
 	// page can't see the protocol pings above, so it needs an answer it can read.
@@ -1648,6 +1694,12 @@ wss.on('connection', (conn, req) => {
 					path: String(req.url || ''),
 				});
 				conn.close(1008, 'unauthorized');
+				return;
+			}
+			const endedBecause = prisma ? await whySessionEnded(prisma, session).catch(() => null) : null;
+			if (endedBecause) {
+				console.warn('[ws] close session ended', JSON.stringify({ userId: session.userId, endedBecause }));
+				conn.close(SESSION_ENDED_CODE, 'session-ended');
 				return;
 			}
 			if (!prisma) {

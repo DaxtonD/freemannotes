@@ -17,7 +17,11 @@ export type UserModalProps = {
 	busy?: boolean;
 	error?: string | null;
 	onSave: (args: { imageUrl: string; crop: CropAreaPixels | null }) => Promise<void> | void;
+	/** Signs out every other device on the account. False when nothing changed (offline, refused). */
+	onSignOutOtherDevices?: () => Promise<boolean>;
 };
+
+type SignOutOthersState = 'idle' | 'busy' | 'done' | 'failed';
 
 export function UserModal(props: UserModalProps): React.JSX.Element | null {
 	const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -26,9 +30,11 @@ export function UserModal(props: UserModalProps): React.JSX.Element | null {
 	const [crop, setCrop] = React.useState({ x: 0, y: 0 });
 	const [zoom, setZoom] = React.useState(1);
 	const [areaPixels, setAreaPixels] = React.useState<CropAreaPixels | null>(null);
+	const [signOutOthers, setSignOutOthers] = React.useState<SignOutOthersState>('idle');
 
 	React.useEffect(() => {
 		if (props.isOpen) return;
+		setSignOutOthers('idle');
 		setSelectedImageUrl(null);
 		setSelectedFileName('');
 		setCrop({ x: 0, y: 0 });
@@ -161,6 +167,30 @@ export function UserModal(props: UserModalProps): React.JSX.Element | null {
 							{props.busy ? props.t('common.loading') : props.t('common.save')}
 						</button>
 					</div>
+
+					{props.onSignOutOtherDevices ? (
+						<div className={styles.userCopy}>
+							<p className={styles.userTitle}>{props.t('prefs.signOutOthersTitle')}</p>
+							<p className={styles.userDescription}>{props.t('prefs.signOutOthersDescription')}</p>
+							<button
+								type="button"
+								className={styles.footerButton}
+								disabled={signOutOthers === 'busy'}
+								onClick={() => {
+									const run = props.onSignOutOtherDevices;
+									if (!run || signOutOthers === 'busy') return;
+									if (!window.confirm(props.t('prefs.signOutOthersConfirm'))) return;
+									setSignOutOthers('busy');
+									void run().then((ok) => setSignOutOthers(ok ? 'done' : 'failed'));
+								}}
+							>
+								{signOutOthers === 'busy' ? props.t('common.loading') : props.t('prefs.signOutOthersButton')}
+							</button>
+							{/* Last thing in the section, so the answer appearing moves nothing below it. */}
+							{signOutOthers === 'done' ? <p className={styles.userDescription} role="status">{props.t('prefs.signOutOthersDone')}</p> : null}
+							{signOutOthers === 'failed' ? <p className={styles.userError} role="alert">{props.t('prefs.signOutOthersFailed')}</p> : null}
+						</div>
+					) : null}
 				</div>
 
 				<footer className={styles.subFooter}>

@@ -177,6 +177,9 @@ model User {
   role         GlobalRole @default(USER)
   profileImage        String?    @map("profile_image")
   disabled            Boolean    @default(false)
+  // Sign-in cookies made before this stop working (server/sessionState.js), and the reason says why.
+  sessionsValidAfter  DateTime?  @map("sessions_valid_after")
+  sessionsEndedReason String?    @map("sessions_ended_reason")
   lastLogin           DateTime?  @map("last_login")
   createdAt           DateTime   @default(now()) @map("created_at")
   isSupporter         Boolean    @default(false) @map("is_supporter")

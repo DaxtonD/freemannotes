@@ -15,6 +15,12 @@ const MESSAGE_KEYS = new Map([
 	// the meter under the field already says those before anyone presses the button.
 	['PASSWORD_TOO_COMMON', 'auth.passwordTooCommon'],
 	['PASSWORD_IS_YOUR_NAME', 'auth.passwordIsYourName'],
+	// Signed out from somewhere else; /api/auth/me says which (server/sessionState.js).
+	['SIGNED_OUT_PASSWORD_RESET', 'auth.signedOutPasswordReset'],
+	['SIGNED_OUT_ADMIN_RESET', 'auth.signedOutAdminReset'],
+	['SIGNED_OUT_ELSEWHERE', 'auth.signedOutElsewhere'],
+	['ACCOUNT_DISABLED', 'auth.accountDisabled'],
+	['ACCOUNT_GONE', 'auth.accountGone'],
 ]);
 
 /** "in 12 minutes", "in 3 hours". Rounded up, so waiting that long is always long enough. */

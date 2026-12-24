@@ -58,6 +58,7 @@ const {
 } = require('./workspaceAccess');
 const { ensureSharedWithMeWorkspace } = require('./systemWorkspaces');
 const { validatePassword } = require('./passwordPolicy');
+const { endSessionsData, sessionsEnded } = require('./sessionState');
 const { seedWelcomeNote } = require('./seedWelcomeNote');
 
 const BCRYPT_ROUNDS = Number(process.env.AUTH_BCRYPT_ROUNDS || 12);
@@ -574,9 +575,11 @@ function createApiAuthRouter({ prisma }) {
 
 					const passwordHash = await bcrypt.hash(password, Number.isFinite(BCRYPT_ROUNDS) ? BCRYPT_ROUNDS : 12);
 					await prisma.$transaction(async (tx) => {
+						// Signs out every device, including the one somebody else has, which is usually
+						// why you're resetting it.
 						await tx.user.update({
 							where: { id: resetToken.userId },
-							data: { passwordHash },
+							data: { passwordHash, ...endSessionsData('SIGNED_OUT_PASSWORD_RESET') },
 						});
 						await tx.passwordResetToken.update({
 							where: { tokenHash },
@@ -593,12 +596,41 @@ function createApiAuthRouter({ prisma }) {
 					// Opening the link showed the account is theirs. If somebody is guessing at it, or
 					// they'd been guessing themselves, they can still sign in from here.
 					loginGuard.forgetAccount(resetToken.userId);
+					sessionsEnded(resetToken.userId, 'SIGNED_OUT_PASSWORD_RESET');
 					rememberDevice(req, res, resetToken.userId);
 
 					jsonResponse(res, 200, { ok: true, message: 'Password updated successfully' });
 				} catch (err) {
 					console.error('[auth] reset-password error:', err);
 					jsonResponse(res, 500, { error: 'Internal server error' });
+				}
+			})();
+			return true;
+		}
+
+		// ── POST /api/auth/sign-out-others ───────────────────────────────
+		// Every other device signed in to this account is signed out, and this one is handed a fresh
+		// cookie so it stays in. Same-origin is enforced above, like every other change here.
+		if (pathname === '/api/auth/sign-out-others' && method === 'POST') {
+			(async () => {
+				try {
+					const session = req.auth;
+					if (!session) {
+						jsonResponse(res, 401, { error: 'Not signed in' });
+						return;
+					}
+					await prisma.user.update({ where: { id: session.userId }, data: endSessionsData('SIGNED_OUT_ELSEWHERE') });
+					// Before the sockets close, so this device's reconnect carries the new cookie.
+					appendSetCookie(res, makeSessionCookie(signSession({
+						userId: session.userId,
+						role: session.role,
+						workspaceId: session.workspaceId,
+					}), { secure: isSecureRequest(req) }));
+					jsonResponse(res, 200, { ok: true });
+					sessionsEnded(session.userId, 'SIGNED_OUT_ELSEWHERE');
+				} catch (err) {
+					console.error('[auth] sign-out-others error:', err);
+					if (!res.headersSent) jsonResponse(res, 500, { error: 'Internal server error' });
 				}
 			})();
 			return true;
@@ -617,8 +649,16 @@ function createApiAuthRouter({ prisma }) {
 		if (pathname === '/api/auth/me' && method === 'GET') {
 			(async () => {
 				try {
-					const session = req.auth || getSessionFromRequest(req);
+					// server.js has already refused a cookie from before a sign-out; only fall back to
+					// reading the cookie when it didn't look (tests calling the router directly).
+					const session = 'auth' in req ? req.auth : getSessionFromRequest(req);
 					if (!session) {
+						if (req.sessionEndedBecause) {
+							// The app shows this on the sign-in screen (src/core/authRefusal.ts).
+							appendSetCookie(res, makeClearSessionCookie({ secure: isSecureRequest(req) }));
+							jsonResponse(res, 200, { authenticated: false, user: null, workspaceId: null, code: req.sessionEndedBecause });
+							return;
+						}
 						jsonResponse(res, 200, { authenticated: false, user: null, workspaceId: null });
 						return;
 					}
@@ -637,7 +677,7 @@ function createApiAuthRouter({ prisma }) {
 							const secure = isSecureRequest(req);
 							appendSetCookie(res, makeClearSessionCookie({ secure }));
 						}
-						jsonResponse(res, 200, { authenticated: false, user: null, workspaceId: null });
+						jsonResponse(res, 200, { authenticated: false, user: null, workspaceId: null, ...(user ? { code: 'ACCOUNT_DISABLED' } : {}) });
 						return;
 					}
 

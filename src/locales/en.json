@@ -169,6 +169,12 @@
     "userManagement": "User management",
     "sendInvite": "Send Invite",
     "signOut": "Sign out",
+    "signOutOthersTitle": "Other devices",
+    "signOutOthersDescription": "Still signed in on a phone or computer you don't have any more? This signs out everywhere except here.",
+    "signOutOthersButton": "Sign out other devices",
+    "signOutOthersConfirm": "Sign out every other device on this account? This one stays signed in.",
+    "signOutOthersDone": "Every other device has been signed out.",
+    "signOutOthersFailed": "Couldn't reach the server, so nothing has changed. Try again when you're online.",
     "aboutTitle": "About Freeman Notes",
     "aboutBrandingAria": "Freeman Notes branding",
     "aboutIconAlt": "Freeman Notes icon",
@@ -257,7 +263,12 @@
     "resetEmailsSent": "If that address has an account, we've sent it several reset emails already. The newest one still works, so check your spam folder too. You can ask for another {when}.",
     "emailNotSetUp": "This server can't send email, so it can't send you a reset link. Ask the person who runs it to set a new password for you.",
     "passwordTooCommon": "That password is one of the first ones people try when guessing, even with numbers or symbols added. Try three or four words that have nothing to do with each other.",
-    "passwordIsYourName": "Passwords made from your name or email address are among the first ones guessed. Try three or four words that have nothing to do with each other."
+    "passwordIsYourName": "Passwords made from your name or email address are among the first ones guessed. Try three or four words that have nothing to do with each other.",
+    "signedOutPasswordReset": "You were signed out because this account's password was changed. Sign in with the new one.",
+    "signedOutAdminReset": "You were signed out because an admin set a new password for this account. Ask them for it, or reset it yourself.",
+    "signedOutElsewhere": "You were signed out from another device. If that wasn't you, reset your password.",
+    "accountDisabled": "This account has been turned off. Ask the person who runs this server.",
+    "accountGone": "This account no longer exists on this server."
   },
   "pwa": {
     "installTitle": "Install Freeman Notes",

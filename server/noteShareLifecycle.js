@@ -29,6 +29,7 @@ const {
 	revokeDrawings,
 	withDrawingRoles,
 } = require('./attachedDrawingAccess');
+const { accessChanged } = require('./liveConnections');
 
 const INVITATION_INCLUDE = {
 	inviter: { select: { id: true, name: true, email: true } },
@@ -170,6 +171,13 @@ async function revokeCollaborator({ prisma, persistence = null, collaborator, by
 		}
 		await revokeDrawings(tx, { userId: collaborator.userId, role: collaborator.role, drawings, strayRowIds, revokedAt });
 	});
+	// What they have open of it (the note, its drawings) reconnects and is turned away.
+	accessChanged(collaborator.userId, workspaceOfRoom(collaborator.docId));
+}
+
+/** `<workspaceId>:<noteId>` -> the workspace, which is how liveConnections finds the rooms. */
+function workspaceOfRoom(docId) {
+	return String(docId || '').split(':')[0];
 }
 
 /**
@@ -193,6 +201,10 @@ async function changeCollaboratorRole({ prisma, persistence = null, collaborator
 		}
 		await tx.noteShareInvitation.updateMany({ where: unansweredInvitationsOf(collaborator), data: { role } });
 		await changeDrawingRoles(tx, { userId, role, drawings, strayRowIds: held.strayRowIds });
+		return updated;
+	}).then((updated) => {
+		// They were let in at the old role; reconnecting lets them back in at this one.
+		accessChanged(userId, workspaceOfRoom(collaborator.docId));
 		return updated;
 	});
 }

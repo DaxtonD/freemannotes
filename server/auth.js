@@ -196,6 +196,9 @@ function getSessionFromRequest(req) {
 			userId,
 			role: String(payload.role || 'USER'),
 			workspaceId: payload.workspaceId ? String(payload.workspaceId) : undefined,
+			// When the cookie was made, in seconds. server/sessionState.js refuses ones older than the
+			// account's cut-off, so nothing here alone says a session is still good.
+			issuedAt: Number(payload.iat) || 0,
 		};
 	} catch {
 		return null;

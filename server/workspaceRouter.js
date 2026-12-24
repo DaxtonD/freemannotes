@@ -40,6 +40,7 @@ const {
 	resolveLiveWorkspaceId,
 } = require('./workspaceAccess');
 const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
+const { accessChanged } = require('./liveConnections');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -550,6 +551,8 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						deletedWorkspaceId: workspaceId,
 						activeWorkspaceId: result.nextActiveWorkspaceId || null,
 					});
+					// Everybody's open notes in it reconnect and find it gone.
+					for (const memberId of result.userIds || []) accessChanged(memberId, workspaceId);
 
 					if (typeof onWorkspaceMetadataChanged === 'function') {
 						try {

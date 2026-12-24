@@ -169,6 +169,12 @@
     "userManagement": "Gestión de usuario",
     "sendInvite": "Enviar invitación",
     "signOut": "Cerrar sesión",
+    "signOutOthersTitle": "Otros dispositivos",
+    "signOutOthersDescription": "¿Sigues con la sesión abierta en un móvil u ordenador que ya no tienes? Esto cierra la sesión en todas partes menos aquí.",
+    "signOutOthersButton": "Cerrar sesión en otros dispositivos",
+    "signOutOthersConfirm": "¿Cerrar la sesión en todos los demás dispositivos de esta cuenta? En este seguirás dentro.",
+    "signOutOthersDone": "Se ha cerrado la sesión en todos los demás dispositivos.",
+    "signOutOthersFailed": "No se ha podido conectar con el servidor, así que no ha cambiado nada. Vuelve a intentarlo cuando tengas conexión.",
     "aboutTitle": "Acerca de Freeman Notes",
     "aboutBrandingAria": "Marca de Freeman Notes",
     "aboutIconAlt": "Icono de Freeman Notes",
@@ -257,7 +263,12 @@
     "resetEmailsSent": "Si esa dirección tiene una cuenta, ya le hemos enviado varios correos para restablecer la contraseña. El más reciente sigue funcionando, así que mira también en la carpeta de spam. Podrás pedir otro {when}.",
     "emailNotSetUp": "Este servidor no puede enviar correos, así que no puede mandarte un enlace para restablecer la contraseña. Pide a quien lo administra que te ponga una nueva.",
     "passwordTooCommon": "Esa contraseña es de las primeras que se prueban al intentar adivinarla, aunque le añadas números o símbolos. Prueba con tres o cuatro palabras que no tengan nada que ver entre sí.",
-    "passwordIsYourName": "Las contraseñas hechas con tu nombre o tu correo son de las primeras que se prueban. Prueba con tres o cuatro palabras que no tengan nada que ver entre sí."
+    "passwordIsYourName": "Las contraseñas hechas con tu nombre o tu correo son de las primeras que se prueban. Prueba con tres o cuatro palabras que no tengan nada que ver entre sí.",
+    "signedOutPasswordReset": "Se ha cerrado tu sesión porque se cambió la contraseña de esta cuenta. Entra con la nueva.",
+    "signedOutAdminReset": "Se ha cerrado tu sesión porque un administrador puso una contraseña nueva a esta cuenta. Pídesela o restablécela tú.",
+    "signedOutElsewhere": "Se ha cerrado tu sesión desde otro dispositivo. Si no fuiste tú, restablece tu contraseña.",
+    "accountDisabled": "Esta cuenta está desactivada. Pregunta a quien administra este servidor.",
+    "accountGone": "Esta cuenta ya no existe en este servidor."
   },
   "pwa": {
     "installTitle": "Instalar Freeman Notes",

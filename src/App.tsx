@@ -4047,6 +4047,15 @@ export function App(): React.JSX.Element {
 		return true;
 	}, [manager, primeThemeForAuthenticatedUser]);
 
+	// Read through a ref so probeSession doesn't change, and re-run everything that depends on it,
+	// whenever the language does.
+	const authRefusalTextRef = React.useRef({ t, locale });
+	authRefusalTextRef.current = { t, locale };
+	// Set while this device is asking the server to sign out the others. Its own sockets are closed
+	// too, and the new cookie that keeps it signed in arrives with that request's answer, which on a
+	// slow link can land after the close does. Asking "am I still signed in?" before then would get
+	// "no" and sign this device out as well, so the question waits for the answer.
+	const signingOutOtherDevicesRef = React.useRef<Promise<unknown> | null>(null);
 	const probeSession = React.useCallback(
 		async (opts?: { allowOfflineRestore?: boolean }) => {
 			// Session probe:
@@ -4091,6 +4100,11 @@ export function App(): React.JSX.Element {
 				const role = body?.user?.role ? normalizeGlobalUserRole(body.user.role) : null;
 				const workspaceId = body?.workspaceId ? String(body.workspaceId) : null;
 				if (!userId) {
+					// Signed out from somewhere else (a password reset, another device, an admin): say so
+					// on the sign-in screen rather than just dropping them there.
+					const { t: translate, locale: currentLocale } = authRefusalTextRef.current;
+					const endedBecause = describeAuthRefusal(body, translate, currentLocale);
+					if (endedBecause) setAuthError(endedBecause);
 					setAuthStatus('unauth');
 					setAuthUserId(null);
 					setAuthUserRole(null);
@@ -4335,6 +4349,30 @@ export function App(): React.JSX.Element {
 		},
 		[deviceId, manager, primeAuthenticatedThemeBeforeWorkspaceLoad, restoreCachedAuthSession]
 	);
+	// For the metadata socket, which is set up once and mustn't be torn down just to see a new probeSession.
+	const probeSessionRef = React.useRef(probeSession);
+	probeSessionRef.current = probeSession;
+
+	/**
+	 * Signs out every other device on this account; this one stays in. Returns false when the server
+	 * couldn't be reached or said no, and nothing changed.
+	 */
+	const signOutOtherDevices = React.useCallback(async (): Promise<boolean> => {
+		const request = fetchWithTimeout('/api/auth/sign-out-others', {
+			method: 'POST',
+			credentials: 'include',
+			timeoutMs: 30000,
+			requestName: 'sign-out-others',
+		});
+		signingOutOtherDevicesRef.current = request;
+		try {
+			return (await request).ok;
+		} catch {
+			return false;
+		} finally {
+			if (signingOutOtherDevicesRef.current === request) signingOutOtherDevicesRef.current = null;
+		}
+	}, []);
 
 	const refreshAuthenticatedProfile = React.useCallback(async (): Promise<string | null> => {
 		if (authStatus !== 'authed') return null;
@@ -8139,9 +8177,19 @@ export function App(): React.JSX.Element {
 				}
 			});
 
-			nextSocket.addEventListener('close', () => {
+			nextSocket.addEventListener('close', (event) => {
 				if (socket === nextSocket) {
 					socket = null;
+				}
+				// 4401: this cookie was signed out (server.js SESSION_ENDED_CODE). Ask whether we're still
+				// signed in, which shows the sign-in screen with the reason if not. If this device is the
+				// one signing the others out, wait for its new cookie first.
+				if (event.code === 4401) {
+					void Promise.resolve(signingOutOtherDevicesRef.current)
+						.catch(() => undefined)
+						.then(() => probeSessionRef.current?.({ allowOfflineRestore: false }))
+						.finally(() => { if (!disposed) scheduleReconnect(); });
+					return;
 				}
 				scheduleReconnect();
 			});
@@ -13178,6 +13226,7 @@ export function App(): React.JSX.Element {
 				email={authIdentity?.email ?? null}
 				busy={userModalBusy}
 				error={userModalError}
+				onSignOutOtherDevices={signOutOtherDevices}
 				onSave={handleSaveUserAvatar}
 			/>
 

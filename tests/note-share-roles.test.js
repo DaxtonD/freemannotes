@@ -261,3 +261,40 @@ describe('a view-only role can\'t be got around', () => {
 		assert.equal(roleOn(world, world.room.drawing), 'EDITOR');
 	});
 });
+
+describe('what somebody already has open', () => {
+	const { EventEmitter } = require('node:events');
+	const { trackConnection } = require('../server/liveConnections');
+	/** A socket that's open in this room, as the server would track it. */
+	const openRoom = (user, room) => {
+		const conn = new EventEmitter();
+		conn.closedWith = null;
+		conn.close = (code) => { conn.closedWith = code; conn.emit('close'); };
+		trackConnection(conn, { userId: user.id, kind: 'yjs', room });
+		return conn;
+	};
+
+	it('is closed when they are removed from the workspace, or their role changes', async () => {
+		const world = makeWorld();
+		const sam = world.addPerson('Sam', 'EDITOR');
+		const first = openRoom(sam.user, world.room.note);
+		const elsewhere = openRoom(sam.user, 'some-other-workspace:note');
+		await setMemberRole(world, sam.user, 'VIEWER');
+		assert.equal(first.closedWith, 4000, 'reconnects, and comes back view-only');
+		assert.equal(elsewhere.closedWith, null, 'nothing outside this workspace');
+		const second = openRoom(sam.user, world.room.note);
+		assert.equal((await world.call.aliceMembers('DELETE', `/api/workspaces/${world.ws}/members/${sam.user.id}`, {})).status, 200);
+		assert.equal(second.closedWith, 4000, 'reconnects, and is turned away');
+	});
+
+	it('is closed when they are taken off a note, or its role changes', async () => {
+		const world = makeWorld();
+		await world.join();
+		const open = openRoom(world.bob, world.room.note);
+		assert.equal((await setRole(world, 'VIEWER')).status, 200);
+		assert.equal(open.closedWith, 4000);
+		const again = openRoom(world.bob, world.room.note);
+		assert.equal((await world.remove()).status, 200);
+		assert.equal(again.closedWith, 4000);
+	});
+});

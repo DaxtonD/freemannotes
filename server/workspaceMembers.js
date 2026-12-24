@@ -21,6 +21,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { invalidateMembershipCache } = require('./workspaceAccess');
+const { accessChanged } = require('./liveConnections');
 const { canManageWorkspace } = require('./workspaceRoles');
 
 /** Email invitations to this workspace that this person hasn't used. Null when they have no email. */
@@ -58,6 +59,8 @@ async function removeWorkspaceMember(prisma, { workspaceId, userId, actorUserId 
 	});
 	// Otherwise the answer "yes, they're a member" would be good for another 30 seconds.
 	invalidateMembershipCache(userId, workspaceId);
+	// And whatever they have open stays open until it reconnects, which on a phone can be days.
+	accessChanged(userId, workspaceId);
 	return result;
 }
 
@@ -73,6 +76,8 @@ async function changeWorkspaceMemberRole(prisma, { workspaceId, userId, fromRole
 	});
 	// Otherwise somebody who's no longer an admin could go on being one for another 30 seconds.
 	invalidateMembershipCache(userId, workspaceId);
+	// Their open notes were let in at their old role: reconnect them at the new one.
+	accessChanged(userId, workspaceId);
 	if (!canManageWorkspace(fromRole) || canManageWorkspace(role)) return { linksStopped: 0 };
 	const linksStopped = await prisma.shareAccessToken.count({
 		where: { createdByUserId: userId, sourceWorkspaceId: workspaceId, revokedAt: null, expiresAt: { gt: new Date() } },

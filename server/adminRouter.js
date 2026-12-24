@@ -40,6 +40,7 @@ const { loginGuard } = require('./loginGuard');
 const { sendRegistrationInviteEmail } = require('./mailer');
 const { decodeDocumentState } = require('./noteSnapshot');
 const { validatePassword } = require('./passwordPolicy');
+const { endSessionsData, sessionsEnded } = require('./sessionState');
 
 const BCRYPT_ROUNDS = Number(process.env.AUTH_BCRYPT_ROUNDS || 12);
 const USER_REGISTRATION_INVITE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -525,10 +526,12 @@ function createAdminRouter({ prisma }) {
 					}
 					const passwordHash = await bcrypt.hash(password, Number.isFinite(BCRYPT_ROUNDS) ? BCRYPT_ROUNDS : 12);
 
+					// Signed out everywhere: if an admin is setting it, the old one may be in the wrong hands.
 					await prisma.user.update({
 						where: { id: userId },
-						data: { passwordHash },
+						data: { passwordHash, ...endSessionsData('SIGNED_OUT_ADMIN_RESET') },
 					});
+					sessionsEnded(userId, 'SIGNED_OUT_ADMIN_RESET');
 					// They may be asking for one because they'd been guessing at the old one.
 					loginGuard.forgetAccount(userId);
 
@@ -570,6 +573,8 @@ function createAdminRouter({ prisma }) {
 						}
 						await tx.user.delete({ where: { id: userId } });
 					});
+					// Their cookies now name nobody; close what they have open and stop remembering them.
+					sessionsEnded(userId, 'SIGNED_OUT_ELSEWHERE');
 
 					jsonResponse(res, 200, { ok: true });
 				} catch (err) {
