@@ -2,6 +2,27 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.53.0 - 2026-12-24
+
+Round three. The sun has set on Christmas Eve and we are still in here.
+
+### Security
+
+- **One link can't freeze the server any more.** Paste a link and the server reads the page to build its preview. It did that on the same thread that runs everything else, with patterns that slow down badly on a page built to defeat them: 640 KB of tags that never close held the whole server for eight seconds, during which nobody's notes synced and nothing answered. A bigger page could have done it for minutes. Reading a page now happens off to the side, two at a time, and gets stopped after ten seconds. A page like that costs one link its preview and nothing else.
+
+- **The sign-in signing secret is never a placeholder.** Every sign-in is signed with `AUTH_JWT_SECRET`, and whoever knows it can sign in as anyone. The Compose file filled in `change-me-before-beta` if you never set it, which is printed right there in the repo, and the server shrugged and started anyway. Now the app ignores that and every other placeholder from our example files, plus anything under 32 characters, and makes its own long random secret the first time it starts, keeping it in the database. You don't have to set it at all any more; if you do set a proper one, yours wins. **If you'd been running on the placeholder, everybody signs in again once after this update.** Everyone else won't notice a thing. [DEPLOYMENT.md](DEPLOYMENT.md#the-signing-secret) has the details, including how to change it.
+
+- **Library updates for the known problems.** The editor's paste handling had a cross-site scripting hole upstream, the Word-document reader and the office-file parser could be made very slow by a crafted upload, and a handful of others had advisories of their own. All updated. The editor (TipTap) moved from 3.20 to 3.35 in one go, every part of it together, and email moved from nodemailer 8 to 11.
+
+### Changed
+
+- **`AUTH_JWT_SECRET` is optional.** The Unraid template no longer insists on it, the example env files leave it empty, and the Compose file no longer makes one up.
+
+### Behind the scenes
+
+- **A new `server_setting` table** for things the server makes for itself, the signing secret being the first. The migration runs on start.
+- **If your emails stop after this update,** look for `EENVELOPE` in the log. nodemailer 11 refuses a badly written sender address it used to quietly fix, so `SMTP_FROM` should look like `Freeman Notes <notes@example.com>` or just `notes@example.com`.
+
 ## 1.52.0 - 2026-12-24
 
 Round two of the Christmas Eve audit. Same day, same coffee, fewer swear words.
