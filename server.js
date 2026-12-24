@@ -723,6 +723,7 @@ if (DATABASE_URL.length > 0) {
 			const { createNoteShareRouter } = require('./server/noteShareRouter');
 			noteShareRouter = createNoteShareRouter({
 				prisma,
+				persistence: persistAdapter,
 				onWorkspaceMetadataChanged: async (event) => {
 					const normalized = normalizeWorkspaceMetadataEvent({
 						...event,

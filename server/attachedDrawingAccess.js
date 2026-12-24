@@ -1,0 +1,135 @@
+'use strict';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Which rooms "attached drawing" access may hand out.
+//
+// A drawing attached to a note lives in a room of its own, so sharing the note doesn't share the
+// drawing. POST /api/note-shares/attached-drawing-access closes that gap: it gives everybody on
+// the note a collaborator row on the drawing's room. It used to take the drawing's id on trust;
+// any room in the same workspace would do. So anyone with ONE shared note could name the
+// workspace's note registry, or any other note in it, and be handed that room too. This is the
+// check that was missing.
+//
+// We judge what the target room IS, never when things happened:
+//   - not a system room (the registries are `__…__`, and nothing with a ':' in its id is a note)
+//   - not the parent note itself
+//   - not a note in the workspace's own list. Attached drawings never go into the registry; you
+//     only reach them through their parent's `drawingIds`. That's true when they're created and
+//     when a note is moved (apiRouter.js keeps them out of the target registry), and the orphan
+//     audit relies on the same rule.
+//   - a drawing, or never written to at all. An empty room has nothing in it to give away, and a
+//     drawing saved offline legitimately asks for access before its first sync reaches us.
+//
+// Deliberately NOT checked: that the parent's `drawingIds` lists the drawing. The client writes
+// that list over the note's websocket and asks for access over HTTP straight after, and nothing
+// orders those two connections. On a phone with two bars the request can arrive first, and we
+// would refuse a perfectly good drawing. It wouldn't stop anyone either: a person who can edit the
+// parent can put any id they like into that list before asking.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const Y = require('yjs');
+
+const NOTES_REGISTRY_ID = '__notes_registry__';
+
+// Note ids are UUIDs (or `<prefix>-<time>-<random>` where crypto.randomUUID is missing, see
+// makeNoteId in src/core/noteModel.ts). Anything else is not a note we'd ever attach.
+const NOTE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+function refuse(reason) {
+	return { ok: false, reason };
+}
+
+/**
+ * The checks that need nothing but the two room names. Cheap, so they run before anything is
+ * read from the database.
+ *
+ * @param {{ sourceWorkspaceId: string, sourceNoteId: string | null }} parentRoom
+ * @param {{ docId: string, sourceWorkspaceId: string, sourceNoteId: string } | null} drawingRoom
+ */
+function judgeRoomNames(parentRoom, drawingRoom) {
+	if (!parentRoom || !drawingRoom) return refuse('invalid-room');
+	if (String(drawingRoom.sourceWorkspaceId) !== String(parentRoom.sourceWorkspaceId)) return refuse('other-workspace');
+	const noteId = String(drawingRoom.sourceNoteId || '');
+	if (!NOTE_ID_PATTERN.test(noteId)) return refuse('not-a-note-room');
+	if (parentRoom.sourceNoteId && noteId === String(parentRoom.sourceNoteId)) return refuse('parent-note');
+	return { ok: true };
+}
+
+/** Every note id the workspace's registry lists, from both of its arrays. */
+function readRegistryNoteIds(state) {
+	const ids = new Set();
+	if (!state || state.length === 0) return ids;
+	const doc = new Y.Doc();
+	try {
+		Y.applyUpdate(doc, new Uint8Array(state));
+		for (const value of doc.getArray('noteOrder').toArray()) {
+			const id = String(value ?? '').trim();
+			if (id) ids.add(id);
+		}
+		for (const item of doc.getArray('notesList').toArray()) {
+			const id = item && typeof item.get === 'function' ? String(item.get('id') ?? '').trim() : '';
+			if (id) ids.add(id);
+		}
+	} finally {
+		doc.destroy();
+	}
+	return ids;
+}
+
+/**
+ * 'empty' when nobody has ever written to the room, its note type when it has one, and
+ * 'untyped' for a room with content but no type, which is not something we attach.
+ */
+function describeRoomContents(state) {
+	if (!state || state.length === 0) return 'empty';
+	const doc = new Y.Doc();
+	try {
+		Y.applyUpdate(doc, new Uint8Array(state));
+		// Every write leaves its client id in the store, so no clients means no writes ever.
+		if (doc.store.clients.size === 0) return 'empty';
+		const type = doc.getMap('metadata').get('type');
+		return typeof type === 'string' && type ? type : 'untyped';
+	} finally {
+		doc.destroy();
+	}
+}
+
+/** The checks that need the rooms' contents. */
+function judgeRoomContents(noteId, { registryState, targetState }) {
+	if (readRegistryNoteIds(registryState).has(String(noteId))) return refuse('listed-note');
+	const contents = describeRoomContents(targetState);
+	if (contents === 'empty') return { ok: true, empty: true };
+	if (contents !== 'drawing') return refuse(contents === 'untyped' ? 'untyped-room' : 'not-a-drawing');
+	return { ok: true, empty: false };
+}
+
+/**
+ * May `drawingRoom` be handed out as a drawing attached to `parentRoom`?
+ *
+ * Reads saved and live state together (a room somebody has open is a few seconds ahead of
+ * PostgreSQL), so a note created a moment ago is already in the registry as far as this is
+ * concerned.
+ *
+ * @returns {Promise<{ ok: true, empty: boolean } | { ok: false, reason: string }>}
+ */
+async function checkAttachedDrawingTarget({ prisma, persistence = null, parentRoom, drawingRoom }) {
+	const byName = judgeRoomNames(parentRoom, drawingRoom);
+	if (!byName.ok) return byName;
+	// Required here, not at the top: workspaceExport requires noteShareRouter while it loads, and
+	// noteShareRouter requires this file, so a top-level require would hand workspaceExport a
+	// half-built noteShareRouter with no resolveDocAccess in it.
+	const { readRoomState } = require('./workspaceExport');
+	const [registryState, targetState] = await Promise.all([
+		readRoomState(prisma, persistence, `${drawingRoom.sourceWorkspaceId}:${NOTES_REGISTRY_ID}`),
+		readRoomState(prisma, persistence, drawingRoom.docId),
+	]);
+	return judgeRoomContents(drawingRoom.sourceNoteId, { registryState, targetState });
+}
+
+module.exports = {
+	checkAttachedDrawingTarget,
+	describeRoomContents,
+	judgeRoomContents,
+	judgeRoomNames,
+	readRegistryNoteIds,
+};

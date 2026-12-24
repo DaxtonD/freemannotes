@@ -10,6 +10,7 @@ const {
 } = require('./systemWorkspaces');
 const { normalizeWorkspaceRole, canEditWorkspaceContent, canManageWorkspace, canViewWorkspace } = require('./workspaceRoles');
 const { normalizeMoveDebugTraceId, recordMoveDebugTrace } = require('./moveDebugTrace');
+const { checkAttachedDrawingTarget } = require('./attachedDrawingAccess');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -420,7 +421,12 @@ const {
 	revealInvitationActivity,
 } = require('./activityEmitter');
 
-function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null }) {
+/**
+ * @param {{ prisma: any, onWorkspaceMetadataChanged?: Function | null, persistence?: { readLiveDocState?: (docId: string) => Uint8Array | null } | null }} deps
+ *   `persistence` lets checks read a room somebody has open, which runs a few seconds ahead of
+ *   PostgreSQL. Optional: without it they read the saved copy only.
+ */
+function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, persistence = null }) {
 	function requireAuth(req, res) {
 		if (!req.auth || !req.auth.userId) {
 			jsonResponse(res, 401, { error: 'Not authenticated' });
@@ -832,6 +838,23 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						return;
 					}
 
+					// Being on the parent note says nothing about the room being asked for. Without
+					// this, any room in the workspace would do, the note registry included (see
+					// server/attachedDrawingAccess.js).
+					const verdict = await checkAttachedDrawingTarget({ prisma, persistence, parentRoom: access, drawingRoom });
+					if (!verdict.ok) {
+						// Logged: a legitimate client never asks for one of these, so it's either a
+						// bug worth hearing about or somebody trying it on.
+						console.warn('[note-share] attached drawing refused', JSON.stringify({
+							userId: session.userId,
+							parentDocId: access.docId,
+							drawingDocId,
+							reason: verdict.reason,
+						}));
+						jsonResponse(res, 403, { error: 'Not a drawing attached to this note' });
+						return;
+					}
+
 					const drawingDocument = await prisma.document.findUnique({
 						where: { docId: drawingDocId },
 						select: { docId: true, workspaceId: true },
@@ -895,6 +918,10 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					);
 
 					if (needsUpsert.length > 0) {
+						// `revokedAt: null` below brings a revoked row back, which is only right because
+						// access to an attached drawing follows access to its parent, and everyone in
+						// this list has the parent right now (checked above). Don't copy it anywhere
+						// that isn't true.
 						await prisma.$transaction(needsUpsert.map((collaborator) => prisma.noteCollaborator.upsert({
 							where: { docId_userId: { docId: drawingDocId, userId: collaborator.userId } },
 							update: {
