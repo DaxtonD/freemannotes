@@ -5,12 +5,27 @@
 
 // extractFromHtml, not extract: extract() fetches the page itself, a second time and with
 // none of outboundFetch's checks. This parses the copy we already fetched.
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
 const { extractFromHtml } = require('@extractus/article-extractor');
 const { fetchUserUrl } = require('./outboundFetch');
 
 // Truncated, not refused: the tags a preview needs are at the top of the page, and some
 // shop and video pages run past 2 MB of HTML.
 const LINK_PREVIEW_MAX_HTML_BYTES = 3 * 1024 * 1024;
+
+// Reading the page happens in a worker thread (noteLinkPreviewWorker.js), never on the main one.
+// The patterns below scan the whole page, and on a page built to defeat them (thousands of tags
+// that never close) the time grows with the square of its size: 640 KB of it held the server
+// for 8 s, and while it ran nobody's notes synced. In a worker it only costs that worker.
+//
+// The limit is CPU time on this machine, not a network wait: an ordinary 3 MB page is read in well
+// under a second even on a small home server, so 10 s is generous, and it fails towards "this link
+// gets no preview", never towards a stuck server. Two at a time, so pasting a page of links can't
+// take every core.
+const READ_TIMEOUT_MS = 10_000;
+const MAX_CONCURRENT_READS = 2;
+const READER_HEAP_MB = 256;
 
 const SECOND_LEVEL_SUFFIXES = new Set(['ac', 'co', 'com', 'edu', 'gov', 'net', 'org']);
 const HTML_ENTITY_MAP = {
@@ -451,10 +466,24 @@ async function resolveNoteLinkPreview(rawUrl, { timeoutMs = 8000, fetchOptions =
 		expectContentType: (contentType) => contentType.includes('text/html') || contentType.includes('application/xhtml+xml'),
 		unexpectedContentTypeMessage: 'URL did not return HTML content',
 	});
-	const html = response.body.toString('utf8');
+	return readPreviewInWorker({
+		html: response.body.toString('utf8'),
+		responseUrl: String(response.url || ''),
+		requestedUrl: normalized.toString(),
+		rawUrl: String(rawUrl || ''),
+	});
+}
+
+/**
+ * Everything about a preview that comes from the page itself. Runs in the worker; call
+ * readPreviewInWorker rather than this from the server.
+ * @param {{ html: string, responseUrl: string, requestedUrl: string, rawUrl: string }} page
+ */
+async function readPreviewFromHtml({ html, responseUrl, requestedUrl, rawUrl }) {
+	const normalized = normalizeUrl(requestedUrl);
 	const metaEntries = readMetaTags(html);
 	const metaMap = new Map(metaEntries.map((entry) => [entry.key.toLowerCase(), entry.value]));
-	const finalUrl = normalizeUrl(response.url) || normalized;
+	const finalUrl = normalizeUrl(responseUrl) || normalized;
 	const jsonLdNodes = readJsonLdNodes(html);
 	const pageTitle = firstNonEmptyString([
 		metaMap.get('og:title'),
@@ -527,8 +556,60 @@ async function resolveNoteLinkPreview(rawUrl, { timeoutMs = 8000, fetchOptions =
 	};
 }
 
+let reading = 0;
+const waitingToRead = [];
+
+function takeReadSlot() {
+	if (reading < MAX_CONCURRENT_READS) {
+		reading += 1;
+		return Promise.resolve();
+	}
+	return new Promise((resolve) => waitingToRead.push(resolve));
+}
+
+function giveBackReadSlot() {
+	const next = waitingToRead.shift();
+	if (next) next();
+	else reading -= 1;
+}
+
+/**
+ * readPreviewFromHtml, in a worker that's stopped if it runs past the limit. Rejects then, and when
+ * the worker fails, so the link is marked as having no preview, as for a page that won't load.
+ */
+async function readPreviewInWorker(page, { timeoutMs = READ_TIMEOUT_MS } = {}) {
+	await takeReadSlot();
+	try {
+		return await new Promise((resolve, reject) => {
+			const worker = new Worker(path.join(__dirname, 'noteLinkPreviewWorker.js'), {
+				workerData: page,
+				resourceLimits: { maxOldGenerationSizeMb: READER_HEAP_MB },
+			});
+			let settled = false;
+			const finish = (settle) => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				void worker.terminate();
+				settle();
+			};
+			const timer = setTimeout(() => finish(() => reject(new Error('The page took too long to read'))), timeoutMs);
+			worker.once('message', (message) => finish(() => {
+				if (message && message.ok) resolve(message.result);
+				else reject(new Error((message && message.error) || 'Could not read the page'));
+			}));
+			worker.once('error', (error) => finish(() => reject(error)));
+			worker.once('exit', (code) => finish(() => reject(new Error(`The page reader stopped unexpectedly (exit ${code})`))));
+		});
+	} finally {
+		giveBackReadSlot();
+	}
+}
+
 module.exports = {
 	buildLinkSeed,
+	readPreviewFromHtml,
+	readPreviewInWorker,
 	deriveRootDomain,
 	isLikelyBadPreviewImageUrl,
 	normalizeUrl,
