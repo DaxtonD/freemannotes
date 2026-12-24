@@ -2,6 +2,40 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.51.0 - 2026-12-24
+
+The day after the link-preview report, we sat down and went through every route that decides who gets to see what. Not a fun Christmas Eve. Most of what we found wasn't clever, it was just checks nobody had made, which is somehow worse. All of it is fixed below. Update soon.
+
+### Security
+
+- **Sharing one note with somebody now shares one note.** A note's attached drawings have their own access, handed out when you open the note. That hand-out checked that you could open the note, and then gave you whatever room you asked for, so somebody you'd shared a single grocery list with could ask for any other note in your workspace and get it. It now only hands out real drawings: never another note, and never a workspace's own lists. If you run your own copy, `docker exec freemannotes node server/auditAttachedDrawingGrants.js` lists any access that shouldn't exist, and changes nothing.
+
+- **Taking somebody off a note keeps them off.** Removed people could walk straight back in: accept the old invitation again, accept another one still waiting from an @mention, reuse the link they joined with, or use a link they'd made themselves before you removed them. Their access to the note's drawings also stayed. All of those are shut. Only somebody who can still manage the note can let them back on, and inviting them again brings the drawings back too. Leaving a note yourself works the same way: to come back, you need a new invite.
+
+- **Removing someone from a workspace turns off its links.** Every link to that workspace, and every email invitation nobody used yet, stops working, so the person you removed can't rejoin with a link they kept. Before you confirm, you're told so, and afterwards you're told how many links stopped and who made them, so you can send fresh ones. Anybody who opens a dead link is told why it's dead and to ask for a new one. That goes for every kind of dead link now: expired, turned off, note deleted, or you're no longer on the note. No more Refresh button that could never help.
+
+- **Only the people who run a workspace can share from it.** View-only members could make edit links, invite people and change collaborators' roles. The app never showed them the buttons, but the server didn't care, and somebody who knows how to send a request doesn't need buttons. Now the Share box, links and role changes need a workspace owner or admin. Changing someone's role also changes it on the note's drawings and on any invitation they haven't answered yet, and making an admin into anything less stops their links at once.
+
+- **Guessing passwords got a hell of a lot harder.** The sign-in limit counted guesses per address, and it read that address from a header anyone can write, so it counted nothing. We tried 200 guesses with made-up addresses and all 200 went through. Now there are three limits that don't trust anything the visitor says: 10 wrong passwords in 15 minutes (or 50 in a day) per account, wherever they come from; the same again, counted separately, for a browser that has signed in to that account before, so a stranger hammering your account can't lock you out of your own phone; and 30 in 15 minutes per real address for everyone else. When you're paused, the app says why, for how long, and that resetting your password gets you in now. Reset emails are capped at five an hour per address. Sign-in no longer gives away which email addresses have accounts.
+
+- **One sign-in request could freeze the whole server.** No account needed: a fake email address long enough made the server's email check grind, and nothing capped how big the request could be. 80 KB of nonsense held up everyone for three seconds, and it got four times worse every time it doubled. Requests to sign in are now capped and the check can't go slow.
+
+- **New passwords can't be the ones everybody guesses first.** `password1`, `P@ssw0rd!!`, `Summer2024!` and `12345678` all used to pass, because they're long and have a number in them. Signing up, resetting a password and an admin setting one now refuse the 10,000 most common passwords, with the decoration seen through, plus runs and repeats, and passwords made from your own name or email address. You're told why, with a suggestion. Passwords you already have keep working; nobody gets locked out of anything.
+
+### Fixed
+
+- **Somebody who'd just joined a workspace could be told they weren't a member** for up to 30 seconds after joining. Not anymore.
+
+- **Offline, Accept said "Declined" and Decline said "Accepted".** The two messages were swapped. They aren't anymore. Christ.
+
+- **"Generate link" could hand you a dead link.** It reused the link saved on your device without checking it still worked, so after a link was turned off you could keep sending the corpse. It now asks the server every time, and if it can't reach the server, it shows the saved one and says it hasn't been checked.
+
+- **Sharing changes made offline that the server turns down now say why.** Some were dropped without a word and others were retried for ever.
+
+### Behind the scenes
+
+- **`TRUSTED_PROXY_COUNT`** is a new, optional setting for how many proxies sit between your visitors and the app. Most setups, Cloudflare included, are worked out on their own and need nothing. It's in the Compose file, `.env.docker.example` and the Unraid template, and [DEPLOYMENT.md](DEPLOYMENT.md#who-a-request-is-from) says how to check yours.
+
 ## 1.50.1 - 2026-12-23
 
 ### Security
