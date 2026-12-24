@@ -284,6 +284,7 @@ import { cancelSyncOutboxWorker, flushSyncOutbox, getWorkspaceInviteConflictEven
 import { listWorkspacePendingInvites } from './core/workspaceInviteApi';
 import { canEditWorkspaceContent, canManageWorkspace, canProbablyManageSharing, normalizeWorkspaceRole, type WorkspaceRole } from './core/workspaceRoles';
 import { describeDroppedSharingChange, onDroppedSharingChange } from './core/sharingRefusal';
+import { describeAuthRefusal } from './core/authRefusal';
 import {
 	cacheActiveWorkspaceSelection,
 	cacheWorkspaceDetails,
@@ -8570,6 +8571,7 @@ export function App(): React.JSX.Element {
 				try {
 					const body = await res.json();
 					if (body && typeof body.error === 'string') message = body.error;
+					message = describeAuthRefusal(body, t, locale) ?? message;
 				} catch {
 					// ignore
 				}
@@ -8755,7 +8757,7 @@ export function App(): React.JSX.Element {
 		} finally {
 			setAuthBusy(false);
 		}
-	}, [authBusy, authEmail, authMode, authName, authPassword, authPasswordConfirm, authPasswordStrengthScore, clearRegistrationInviteFromUrl, deviceId, manager, primeAuthenticatedThemeBeforeWorkspaceLoad, registerAvatar.areaPixels, registerAvatar.url, registrationInviteToken, showBriefDialog, t]);
+	}, [authBusy, authEmail, authMode, authName, authPassword, authPasswordConfirm, authPasswordStrengthScore, clearRegistrationInviteFromUrl, deviceId, locale, manager, primeAuthenticatedThemeBeforeWorkspaceLoad, registerAvatar.areaPixels, registerAvatar.url, registrationInviteToken, showBriefDialog, t]);
 
 	React.useEffect(() => {
 		if (typeof window === 'undefined') return;

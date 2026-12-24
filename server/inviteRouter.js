@@ -3,11 +3,14 @@
 const crypto = require('crypto');
 const { sendInviteEmail } = require('./mailer');
 const { enforceSameOrigin } = require('./auth');
-const { createRateLimiter, getClientIp } = require('./rateLimit');
+const { isValidEmail } = require('./emailAddress');
+const { createRateLimiter } = require('./rateLimit');
 const { findLiveWorkspace, findLiveWorkspaceMembership, invalidateMembershipCache } = require('./workspaceAccess');
 const { normalizeWorkspaceRole: normalizeStoredWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
 const { changeWorkspaceMemberRole, removeWorkspaceMember } = require('./workspaceMembers');
 
+// Per person. Both need you to be signed in, so there's no need to go by address, and counting invites
+// per workspace would let somebody send as many emails as they liked by making more workspaces.
 const inviteLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 50 });
 const acceptLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 40 });
 
@@ -42,10 +45,6 @@ function normalizeEmail(input) {
 
 function normalizeIdentifier(input) {
 	return String(input || '').trim();
-}
-
-function isValidEmail(email) {
-	return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 const LEGACY_PERSONAL_NAME_RE = /^Personal \([0-9a-f-]{36}\)$/i;
@@ -266,15 +265,14 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 
 		if (inviteMatch && method === 'POST') {
 			const workspaceId = decodeURIComponent(inviteMatch[1]);
-			const ip = getClientIp(req);
-			if (!inviteLimiter.allow(`${ip}:invite:${workspaceId}`)) {
-				jsonResponse(res, 429, { error: 'Too many requests' });
-				return true;
-			}
 			(async () => {
 				try {
 					const session = requireAuth(req, res);
 					if (!session) return;
+					if (!inviteLimiter.allow(session.userId)) {
+						jsonResponse(res, 429, { error: 'Too many requests' });
+						return;
+					}
 
 					const member = await requireWorkspaceAdmin(prisma, session.userId, workspaceId);
 					if (!member) {
@@ -615,15 +613,14 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 		}
 
 		if (pathname === '/api/invites/accept' && method === 'POST') {
-			const ip = getClientIp(req);
-			if (!acceptLimiter.allow(`${ip}:invite-accept`)) {
-				jsonResponse(res, 429, { error: 'Too many requests' });
-				return true;
-			}
 			(async () => {
 				try {
 					const session = requireAuth(req, res);
 					if (!session) return;
+					if (!acceptLimiter.allow(session.userId)) {
+						jsonResponse(res, 429, { error: 'Too many requests' });
+						return;
+					}
 					const body = await readJsonBody(req);
 					const invite = await resolveInviteForAcceptance(body);
 					if (!invite || invite.used) {

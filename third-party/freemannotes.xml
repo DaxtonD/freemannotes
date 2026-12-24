@@ -284,6 +284,18 @@
     Required="false"
     Mask="false">true</Config>
 
+  <!-- Only for the limit on wrong passwords. Empty works it out from each request, Cloudflare
+       included. DEPLOYMENT.md, "Who a Request Is From", has the table. -->
+  <Config
+    Name="Trusted Proxy Count"
+    Target="TRUSTED_PROXY_COUNT"
+    Default=""
+    Description="How many proxies a visitor passes through before reaching the app, so the limit on wrong passwords counts the right address. Leave it empty behind one reverse proxy (Nginx Proxy Manager, SWAG, Traefik), behind Cloudflare, or if you're not sure. Set 2 for a Cloudflare Tunnel that goes to a reverse proxy, and 0 for no proxy at all."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false"></Config>
+
   <!-- Link previews and add-image-from-URL refuse local network addresses unless this is true,
        so an account holder can't use the server to read pages off the LAN. -->
   <Config

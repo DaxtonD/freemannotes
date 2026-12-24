@@ -79,12 +79,13 @@ The container runs as user 1000. If you map the uploads folder to a folder on th
 
 ## Reverse Proxy
 
-Send everything to the one port. Four things matter:
+Send everything to the one port. Five things matter:
 
 1. **WebSockets.** Two paths need upgrades: `/yjs` (notes syncing) and `/ws/metadata` (everything else that updates live, such as the bell, sharing and workspace lists). Without them the app loads but stays stuck reconnecting.
 2. **The `Host` header.** Pass the original through, or set `X-Forwarded-Host`. If the app sees a different host from the browser, it refuses to sign anyone in with `Cross-site request blocked`.
 3. **`X-Forwarded-Proto`.** This is how the app knows it's behind HTTPS and marks its cookies Secure. If your proxy can't send it, set `AUTH_COOKIE_SECURE=true`.
-4. **Upload size.** Allow a little more than `DOCUMENT_UPLOAD_MAX_MB`. Cloudflare's free plan stops at 100 MB whatever you set here.
+4. **`X-Forwarded-For`.** The proxy has to add the visitor's address to it. Nearly all of them do. nginx doesn't unless you tell it to, and passes on whatever the visitor wrote there instead, so keep that line from the example below. See [Who a Request Is From](#who-a-request-is-from).
+5. **Upload size.** Allow a little more than `DOCUMENT_UPLOAD_MAX_MB`. Cloudflare's free plan stops at 100 MB whatever you set here.
 
 For nginx:
 
@@ -105,6 +106,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 1h;
@@ -115,6 +117,40 @@ server {
 In Nginx Proxy Manager, turn on **Websockets Support** for the host. Caddy's `reverse_proxy` does all of this by itself.
 
 HTTPS isn't optional if you want the app on a phone's home screen, offline use or push notifications: browsers only allow those on a secure address (or `localhost`).
+
+## Who a Request Is From
+
+Wrong passwords are limited three ways:
+
+- **Per account:** 10 in 15 minutes and 50 in a day, wherever they come from.
+- **Per device**, for one that has signed in to that account before. It has the same limits but its own count, so nobody can lock you out by guessing at your account.
+- **Per address:** 30 in 15 minutes, for everybody else.
+
+The first two don't depend on your network. The last one needs to know the visitor's real address, and behind a proxy the app has to work that out. It knows the usual setups, Cloudflare included, so most people have nothing to do here. For the rest, `TRUSTED_PROXY_COUNT` says how many proxies a visitor passes through:
+
+| How people reach the app | `TRUSTED_PROXY_COUNT` |
+|---|---|
+| One reverse proxy (Nginx Proxy Manager, Caddy, Traefik, nginx) | Leave it empty |
+| Cloudflare (the orange cloud), with or without a reverse proxy | Leave it empty |
+| A Cloudflare Tunnel straight to the app | Leave it empty |
+| A Cloudflare Tunnel to a reverse proxy | `2` |
+| Another CDN or a load balancer, then a reverse proxy | `2` |
+| One reverse proxy on a different machine with a public address | `1` |
+| No proxy: your own network, a VPN, or a port opened to the internet | `0` |
+
+If you're not sure, leave it empty. When the app can't tell visitors apart it counts them together, so the worst you'd see is somebody told to wait because of somebody else's wrong passwords. A number that's too high is worse, because then visitors can make up their own address.
+
+**To check it,** type a wrong password on a phone that isn't on your wifi, then look in the log:
+
+```bash
+docker logs freemannotes 2>&1 | grep "sign-in failed"
+```
+
+`from` should be the phone's public address. If it's one of Docker's (`172.…`) or Cloudflare's, use the table.
+
+**Locked out, with no email set up?** An admin can set a new password for you, which clears the count. So does restarting the app.
+
+**New passwords can't be common ones.** Signing up, resetting a password and an admin setting one all refuse the 10,000 most-guessed passwords (with numbers, symbols and look-alike letters such as `p@ssw0rd` seen through), runs like `12345678`, and passwords made from the person's own name or email address. Passwords already set keep working.
 
 ## Office Documents (Gotenberg)
 
@@ -176,6 +212,7 @@ Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults a
 | `AUTH_JWT_SECRET` | a placeholder | Signs everyone's session. **Change it**: anyone who knows it can sign in as anybody. Changing it later signs everyone out |
 | `AUTH_ALLOW_REGISTER` | `true` | `false` stops new sign-ups. Admins can still invite people |
 | `ALLOW_PRIVATE_NETWORK_FETCH` | `false` | Link previews and "add image from URL" skip addresses on your own network (192.168.x.x, 10.x.x.x, Tailscale, other containers), so nobody with an account can make the server read pages off your router or NAS. `true` lets them through: only if you trust every account. The server itself and cloud metadata addresses stay blocked either way |
+| `TRUSTED_PROXY_COUNT` | *(automatic)* | How many proxies a visitor passes through before reaching the app. Most setups, Cloudflare included, don't need it. See [Who a Request Is From](#who-a-request-is-from) |
 | `AUTH_SESSION_DAYS` | `14` | Days before you have to sign in again, counted from your last visit. `never` keeps you signed in |
 | `AUTH_COOKIE_SECURE` | *(automatic)* | `true` or `false` overrides what the proxy's headers say. Don't set `true` on a plain `http://` address, or nobody can stay signed in |
 | `AUTH_COOKIE_NAME` | `freemannotes_session` | Change it if you run two instances on one domain |
@@ -271,6 +308,7 @@ Keep the uploads path on persistent storage. Behind a reverse proxy, see [Revers
 |---|---|
 | Signing in does nothing, or you're signed out straight away | `AUTH_COOKIE_SECURE=true` on a plain `http://` address |
 | `Cross-site request blocked` | The proxy isn't passing the original `Host` header on |
+| "Too many attempts from your network" for people who haven't tried | The app is counting visitors together. See [Who a Request Is From](#who-a-request-is-from) |
 | The app loads but keeps reconnecting | WebSockets aren't getting through on `/yjs` and `/ws/metadata` |
 | `ENOTFOUND` or `EAI_AGAIN` in the log | The container can't look up an address. Set `DNS_SERVER_1` and `DNS_SERVER_2`, or `--dns` on Unraid |
 | A large upload fails at the same size every time | The proxy's upload limit, or Cloudflare's 100 MB |

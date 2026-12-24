@@ -19,7 +19,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { enforceSameOrigin } = require('./auth');
-const { createRateLimiter, getClientIp } = require('./rateLimit');
+const { createRateLimiter } = require('./rateLimit');
 const { normalizeWorkspaceMetadataEvent, publishWorkspaceMetadataEvent } = require('./workspaceMetadataEvents');
 const {
 	createTestNotificationPayload,
@@ -181,8 +181,7 @@ function createPushRouter({ prisma, redis = null }) {
 		// ── POST /api/push/subscribe — create or update subscription ──────────
 		if (method === 'POST' && url.pathname === '/api/push/subscribe') {
 			if (!enforceSameOrigin(req, res)) return true;
-			const ip = getClientIp(req);
-			if (!subscribeLimiter.allow(`push:subscribe:${ip}`)) {
+			if (!subscribeLimiter.allow(userId)) {
 				jsonResponse(res, 429, { error: 'Too many requests' });
 				return true;
 			}
@@ -237,8 +236,7 @@ function createPushRouter({ prisma, redis = null }) {
 		// ── POST /api/push/test — send test notification ──────────────────────
 		if (method === 'POST' && url.pathname === '/api/push/test') {
 			if (!enforceSameOrigin(req, res)) return true;
-			const ip = getClientIp(req);
-			if (!testLimiter.allow(`push:test:${userId}:${ip}`)) {
+			if (!testLimiter.allow(userId)) {
 				jsonResponse(res, 429, { error: 'Too many requests' });
 				return true;
 			}

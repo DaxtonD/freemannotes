@@ -2,6 +2,7 @@
 
 const Y = require('yjs');
 const { enforceSameOrigin } = require('./auth');
+const { isValidEmail } = require('./emailAddress');
 const { findLiveWorkspaceMembership, resolveLiveWorkspaceId } = require('./workspaceAccess');
 const {
 	ensureSharedWithMeWorkspace,
@@ -39,10 +40,6 @@ function readJsonBody(req) {
 
 function normalizeEmail(input) {
 	return String(input || '').trim().toLowerCase();
-}
-
-function isValidEmail(email) {
-	return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 function normalizeIdentifier(input) {

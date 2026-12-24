@@ -986,6 +986,23 @@ rather than subscribing, so nothing the probe records can trigger a React render
 
 ---
 
+## Wrong Passwords, and Who a Request Is From
+
+**Never read `X-Forwarded-For` yourself.** `clientAddresses` in `server/clientAddress.js` is the only thing that should, and `limiter.takeRequest(req)` uses it for you. Proxies add to the *end* of that header, so the first entry is whatever the visitor typed.
+
+- It can return two addresses. That's for a request that says it came through Cloudflare when we can't tell. It counts against both, because a visitor can fake either one but not both. Nginx Proxy Manager believes `X-Real-IP` from Cloudflare, which is how "take the last one" goes wrong there.
+- When it can't tell visitors apart, it groups them. Keep any change failing in that direction.
+- **The limit that stops password guessing is the one per account** (`server/loginGuard.js`), because it doesn't look at addresses. A browser that has signed in before gets its own count from a signed cookie (`server/knownDevice.js`). Without that, a limit per account is a way to lock somebody out.
+- Count an attempt *before* checking the password and undo it if it was right. The other way round, a thousand sent at once all get checked.
+- An address with no account gets the same answers, limits and delay as one that has one. Keep it that way in anything new on these routes.
+- For a signed-in route, count per user and leave addresses out of it.
+- Sign something new with `deriveKey('its purpose')` from `server/auth.js`, never with the session secret.
+- Use `isValidEmail` from `server/emailAddress.js`. The usual pattern takes the square of the length, so the length has to be checked first.
+
+The tests try each kind of network with a visitor who lies: `tests/client-address.test.js` and `tests/sign-in-limits.test.js`.
+
+---
+
 ## Fetching an Address a User Gave You
 
 **Every request the server makes to a URL that came from a user goes through `fetchUserUrl` in `server/outboundFetch.js`.** Today that's link previews (`noteLinkPreview.js`) and "add image from URL" (`fetchImportUrlBuffer` in `noteMediaRouter.js`). Both used to call `fetch()` directly. The server lives inside somebody's home network, so anybody with an account could have it read the router's admin page, the NAS, other containers, or anything that trusts local traffic, and then read the result out of their own note. The image path also told you which internal hosts and ports answered. Reported 2026-12-22 by Ugur Celik (ucsurf).

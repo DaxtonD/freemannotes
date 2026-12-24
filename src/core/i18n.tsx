@@ -303,6 +303,13 @@ const FALLBACK_MESSAGES: Dictionary = {
 		language: 'Language',
 		languageHint: 'Your welcome note will be created in the selected language.',
 		connectionTimeout: "Couldn't reach the server. Check your connection and try again.",
+		wrongPasswords: "There have been too many wrong passwords for this account, from you or somebody else. Try again {when}, or reset your password to get in now. A device where you've signed in before isn't affected.",
+		wrongPasswordsHere: "That's too many wrong passwords. Try again {when}, or reset your password to get in now.",
+		tooManyAttempts: "There have been too many attempts from your network. Try again {when}.",
+		resetEmailsSent: "If that address has an account, we've sent it several reset emails already. The newest one still works, so check your spam folder too. You can ask for another {when}.",
+		emailNotSetUp: "This server can't send email, so it can't send you a reset link. Ask the person who runs it to set a new password for you.",
+		passwordTooCommon: 'That password is one of the first ones people try when guessing, even with numbers or symbols added. Try three or four words that have nothing to do with each other.',
+		passwordIsYourName: 'Passwords made from your name or email address are among the first ones guessed. Try three or four words that have nothing to do with each other.',
 	},
 	pwa: {
 		installTitle: 'Install Freeman Notes',

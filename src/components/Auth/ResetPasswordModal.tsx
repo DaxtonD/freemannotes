@@ -1,4 +1,6 @@
 import React from 'react';
+import { describeAuthRefusal } from '../../core/authRefusal';
+import { useI18n } from '../../core/i18n';
 import { getPasswordStrengthLabel, getPasswordStrengthScore } from '../../core/passwordStrength';
 
 /**
@@ -18,7 +20,7 @@ import { getPasswordStrengthLabel, getPasswordStrengthScore } from '../../core/p
  * token again after it is cleared short of loading the page, so "reopen and find
  * your old typing still there" was never reachable.
  *
- * The copy is hardcoded English rather than going through `t()`, carried over
+ * Most of the copy is hardcoded English rather than going through `t()`, carried over
  * verbatim, same as ForgotPasswordModal. A refactor that also changes wording is
  * a diff nobody can check. It wants fixing on its own.
  */
@@ -33,6 +35,7 @@ type ResetPasswordModalProps = {
 };
 
 export function ResetPasswordModal({ token, onClose, onPasswordUpdated }: ResetPasswordModalProps) {
+	const { t, locale } = useI18n();
 	const [password, setPassword] = React.useState('');
 	const [confirmPassword, setConfirmPassword] = React.useState('');
 	const [busy, setBusy] = React.useState(false);
@@ -61,7 +64,7 @@ export function ResetPasswordModal({ token, onClose, onPasswordUpdated }: ResetP
 			});
 			const body = await res.json().catch(() => null);
 			if (!res.ok) {
-				setError(typeof body?.error === 'string' ? body.error : 'Unable to reset password');
+				setError(describeAuthRefusal(body, t, locale) ?? (typeof body?.error === 'string' ? body.error : 'Unable to reset password'));
 				return;
 			}
 			setMessage(typeof body?.message === 'string' ? body.message : 'Password updated successfully');
@@ -77,7 +80,7 @@ export function ResetPasswordModal({ token, onClose, onPasswordUpdated }: ResetP
 		} finally {
 			setBusy(false);
 		}
-	}, [busy, confirmPassword, onClose, onPasswordUpdated, password, token]);
+	}, [busy, confirmPassword, locale, onClose, onPasswordUpdated, password, t, token]);
 
 	return (
 		<div className="auth-modal-backdrop" role="presentation" onClick={onClose}>

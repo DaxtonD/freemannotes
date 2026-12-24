@@ -87,8 +87,8 @@ let reusableSessionCookies: Awaited<ReturnType<BrowserContext['cookies']>> | nul
  * Signs in once per worker, then hands later tests the same session cookie
  * instead of typing the password again.
  *
- * Exists because the server allows 30 sign-ins per 15 minutes per IP
- * (`loginLimiter`, server/authRouter.js), and a carve's journey runs ten times
+ * Exists because the server used to allow 30 sign-ins per 15 minutes per IP
+ * (only wrong passwords count now, server/loginGuard.js), and a carve's journey runs ten times
  * over. Five signed-in tests at `--repeat-each=10` is fifty sign-ins: the first 25
  * tests passed, and every one after that "failed" on a sign-in screen saying
  * "Too many requests", which looks exactly like a broken app.

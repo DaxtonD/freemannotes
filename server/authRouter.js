@@ -19,7 +19,7 @@
 //     just to onboard one user.
 //   - All endpoints are cookie-authenticated; CSRF mitigation is enforced via
 //     `enforceSameOrigin` for state-changing requests.
-//   - Authentication attempts are rate-limited in-process to reduce brute force.
+//   - Wrong passwords are limited per account and per address (loginGuard.js), the rest per address.
 //
 // Security notes:
 //   - Passwords are stored as bcrypt hashes (bcryptjs).
@@ -33,8 +33,13 @@
 
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { createRateLimiter, getClientIp } = require('./rateLimit');
-const { sendNotificationEmail } = require('./mailer');
+const { clientAddresses } = require('./clientAddress');
+const { isValidEmail } = require('./emailAddress');
+const { readJsonBody: readBody } = require('./jsonBody');
+const { rememberDevice } = require('./knownDevice');
+const { loginGuard } = require('./loginGuard');
+const { createRateLimiter } = require('./rateLimit');
+const { isSmtpConfigured, sendNotificationEmail } = require('./mailer');
 const {
 	appendSetCookie,
 	baseUrlFromRequest,
@@ -59,10 +64,22 @@ const BCRYPT_ROUNDS = Number(process.env.AUTH_BCRYPT_ROUNDS || 12);
 const ALLOW_REGISTER = String(process.env.AUTH_ALLOW_REGISTER || 'true').trim().toLowerCase() !== 'false';
 const PASSWORD_RESET_WINDOW_MS = 60 * 60 * 1000;
 
-const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 });
+/**
+ * What to check a password against when there's no such account. Checking one is slow on purpose, and
+ * answering straight away when there's nothing to check would say which addresses have an account.
+ */
+let decoyHash = null;
+function getDecoyHash() {
+	decoyHash ??= bcrypt.hash(crypto.randomBytes(16).toString('hex'), Number.isFinite(BCRYPT_ROUNDS) ? BCRYPT_ROUNDS : 12);
+	return decoyHash;
+}
+
 const registerLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10 });
 const forgotPasswordLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10 });
 const resetPasswordLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
+// Reset emails to one address, whoever asks. Without it anybody could fill somebody's inbox. The hour
+// is how long a link lasts, so when this says no the newest one still works.
+const resetEmailLimiter = createRateLimiter({ windowMs: PASSWORD_RESET_WINDOW_MS, max: 5 });
 
 function jsonResponse(res, status, body) {
 	if (res.writableEnded) return;
@@ -82,28 +99,32 @@ function jsonResponse(res, status, body) {
 	}
 }
 
-function readJsonBody(req) {
-	return new Promise((resolve) => {
-		const chunks = [];
-		req.on('data', (chunk) => chunks.push(chunk));
-		req.on('end', () => {
-			try {
-				const raw = Buffer.concat(chunks).toString('utf-8');
-				resolve(JSON.parse(raw));
-			} catch {
-				resolve(null);
-			}
-		});
-		req.on('error', () => resolve(null));
-	});
+/**
+ * Too many tries. The app has its own words for each of these and says when to try again
+ * (src/core/authRefusal.ts). The words here are for anything else.
+ */
+const TOO_MANY = {
+	WRONG_PASSWORDS: 'Too many wrong passwords for this account. Try again later, or reset your password.',
+	WRONG_PASSWORDS_HERE: 'Too many wrong passwords. Try again later, or reset your password.',
+	TOO_MANY_ATTEMPTS: 'Too many attempts. Try again later.',
+	RESET_EMAILS_SENT: 'We have sent several reset emails already. The newest one works, or try again later.',
+};
+
+// What loginGuard.js turned an attempt down for.
+const SIGN_IN_REFUSALS = { account: 'WRONG_PASSWORDS', browser: 'WRONG_PASSWORDS_HERE', address: 'TOO_MANY_ATTEMPTS' };
+
+function tooMany(res, code, retryAfterMs) {
+	const retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+	if (!res.headersSent) res.setHeader('Retry-After', String(retryAfterSeconds));
+	jsonResponse(res, 429, { error: TOO_MANY[code], code, retryAfterSeconds });
 }
+
+// Nobody has to be signed in to send us one of these, and the longest is a name, an email address and
+// a password.
+const readJsonBody = (req) => readBody(req, { maxBytes: 16 * 1024 });
 
 function normalizeEmail(input) {
 	return String(input || '').trim().toLowerCase();
-}
-
-function isValidEmail(email) {
-	return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 function sha256(value) {
@@ -188,9 +209,9 @@ function createApiAuthRouter({ prisma }) {
 
 		// ── POST /api/auth/register ──────────────────────────────────────
 		if (pathname === '/api/auth/register' && method === 'POST') {
-			const ip = getClientIp(req);
-			if (!registerLimiter.allow(`${ip}:register`)) {
-				jsonResponse(res, 429, { error: 'Too many requests' });
+			const attempt = registerLimiter.takeRequest(req);
+			if (!attempt.ok) {
+				tooMany(res, 'TOO_MANY_ATTEMPTS', attempt.retryAfterMs);
 				return true;
 			}
 
@@ -218,9 +239,9 @@ function createApiAuthRouter({ prisma }) {
 						jsonResponse(res, 400, { error: 'Invalid name' });
 						return;
 					}
-					const passwordError = validatePassword(password);
+					const passwordError = validatePassword(password, { email, name });
 					if (passwordError) {
-						jsonResponse(res, 400, { error: passwordError });
+						jsonResponse(res, 400, passwordError);
 						return;
 					}
 
@@ -312,6 +333,7 @@ function createApiAuthRouter({ prisma }) {
 						workspaceId: result.workspace.id,
 					});
 					appendSetCookie(res, makeSessionCookie(sessionJwt, { secure }));
+					rememberDevice(req, res, result.user.id);
 
 					jsonResponse(res, 201, {
 						user: {
@@ -332,12 +354,6 @@ function createApiAuthRouter({ prisma }) {
 
 		// ── POST /api/auth/login ─────────────────────────────────────────
 		if (pathname === '/api/auth/login' && method === 'POST') {
-			const ip = getClientIp(req);
-			if (!loginLimiter.allow(`${ip}:login`)) {
-				jsonResponse(res, 429, { error: 'Too many requests' });
-				return true;
-			}
-
 			(async () => {
 				try {
 					const body = await readJsonBody(req);
@@ -365,16 +381,22 @@ function createApiAuthRouter({ prisma }) {
 						},
 					});
 
-					if (!user || user.disabled) {
-						jsonResponse(res, 401, { error: 'Invalid credentials' });
+					const attempt = loginGuard.begin(req, { userId: user?.id, email });
+					if (!attempt.ok) {
+						tooMany(res, SIGN_IN_REFUSALS[attempt.because], attempt.retryAfterMs);
 						return;
 					}
 
-					const ok = await bcrypt.compare(password, user.passwordHash);
-					if (!ok) {
+					const matches = await bcrypt.compare(password, user ? user.passwordHash : await getDecoyHash());
+					if (!matches || !user || user.disabled) {
+						// Somebody who runs a server can check here that it sees who's really asking
+						// (DEPLOYMENT.md, "Who a request is from"). Not what they typed: people type
+						// their password in the wrong box.
+						console.warn('[auth] sign-in failed', JSON.stringify({ from: clientAddresses(req), userId: user?.id ?? null }));
 						jsonResponse(res, 401, { error: 'Invalid credentials' });
 						return;
 					}
+					attempt.succeeded();
 
 					// Bootstrap: if this is a single-user install, ensure the only user is ADMIN.
 					// This avoids locking the first user out of admin features.
@@ -425,6 +447,7 @@ function createApiAuthRouter({ prisma }) {
 						workspaceId: membership.workspaceId,
 					});
 					appendSetCookie(res, makeSessionCookie(sessionJwt, { secure }));
+					rememberDevice(req, res, user.id);
 
 					jsonResponse(res, 200, {
 						user: { id: user.id, email: user.email, name: user.name, role: user.role },
@@ -440,9 +463,15 @@ function createApiAuthRouter({ prisma }) {
 
 		// ── POST /api/auth/forgot-password ───────────────────────────────
 		if (pathname === '/api/auth/forgot-password' && method === 'POST') {
-			const ip = getClientIp(req);
-			if (!forgotPasswordLimiter.allow(`${ip}:forgot-password`)) {
-				jsonResponse(res, 429, { error: 'Too many requests' });
+			// Said to everybody. Finding out halfway through meant an error for addresses that have an
+			// account and "a link has been sent" for ones that don't.
+			if (!isSmtpConfigured()) {
+				jsonResponse(res, 503, { error: 'This server is not set up to send email. Ask the person who runs it to set a new password for you.', code: 'EMAIL_NOT_SET_UP' });
+				return true;
+			}
+			const attempt = forgotPasswordLimiter.takeRequest(req);
+			if (!attempt.ok) {
+				tooMany(res, 'TOO_MANY_ATTEMPTS', attempt.retryAfterMs);
 				return true;
 			}
 
@@ -452,6 +481,12 @@ function createApiAuthRouter({ prisma }) {
 					const email = normalizeEmail(body?.email);
 					if (!email || !isValidEmail(email)) {
 						jsonResponse(res, 200, { ok: true, message: 'If the email exists, a reset link has been sent.' });
+						return;
+					}
+					// Before looking the account up, so this says nothing about whether there is one.
+					const resetEmail = resetEmailLimiter.take(email);
+					if (!resetEmail.ok) {
+						tooMany(res, 'RESET_EMAILS_SENT', resetEmail.retryAfterMs);
 						return;
 					}
 
@@ -506,9 +541,9 @@ function createApiAuthRouter({ prisma }) {
 
 		// ── POST /api/auth/reset-password ────────────────────────────────
 		if (pathname === '/api/auth/reset-password' && method === 'POST') {
-			const ip = getClientIp(req);
-			if (!resetPasswordLimiter.allow(`${ip}:reset-password`)) {
-				jsonResponse(res, 429, { error: 'Too many requests' });
+			const attempt = resetPasswordLimiter.takeRequest(req);
+			if (!attempt.ok) {
+				tooMany(res, 'TOO_MANY_ATTEMPTS', attempt.retryAfterMs);
 				return true;
 			}
 
@@ -523,7 +558,7 @@ function createApiAuthRouter({ prisma }) {
 					}
 					const passwordError = validatePassword(password);
 					if (passwordError) {
-						jsonResponse(res, 400, { error: passwordError });
+						jsonResponse(res, 400, passwordError);
 						return;
 					}
 
@@ -554,6 +589,11 @@ function createApiAuthRouter({ prisma }) {
 							},
 						});
 					});
+
+					// Opening the link showed the account is theirs. If somebody is guessing at it, or
+					// they'd been guessing themselves, they can still sign in from here.
+					loginGuard.forgetAccount(resetToken.userId);
+					rememberDevice(req, res, resetToken.userId);
 
 					jsonResponse(res, 200, { ok: true, message: 'Password updated successfully' });
 				} catch (err) {
@@ -713,6 +753,8 @@ function createApiAuthRouter({ prisma }) {
 						});
 						appendSetCookie(res, makeSessionCookie(sessionJwt, { secure }));
 					}
+					// For everybody who was signed in already when this came along.
+					rememberDevice(req, res, user.id);
 
 					jsonResponse(res, 200, {
 						authenticated: true,

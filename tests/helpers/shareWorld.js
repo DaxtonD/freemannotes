@@ -25,6 +25,7 @@ function matches(row, where = {}) {
 		if ('in' in want) return want.in.includes(have);
 		if ('not' in want) return have !== want.not;
 		if ('gt' in want) return have !== null && have > want.gt;
+		if ('lt' in want) return have !== null && have < want.lt;
 		throw new Error(`fake database: no support for ${key}: ${JSON.stringify(want)}`);
 	});
 }
@@ -69,6 +70,11 @@ function table(rows, { defaults = () => ({}), unique = [], join = (row) => row, 
 			const row = find(where);
 			if (!row) throw Object.assign(new Error('Record to delete does not exist'), { code: 'P2025' });
 			return rows.splice(rows.indexOf(row), 1)[0];
+		},
+		deleteMany: async ({ where }) => {
+			const gone = select(where);
+			gone.forEach((row) => rows.splice(rows.indexOf(row), 1));
+			return { count: gone.length };
 		},
 		updateMany: async ({ where, data }) => {
 			const found = select(where);
@@ -221,4 +227,4 @@ function makeWorld() {
  */
 const tick = () => new Promise((resolve) => { setTimeout(resolve, 5); });
 
-module.exports = { makeWorld, noteState, registryState, tick };
+module.exports = { makeWorld, noteState, registryState, table, tick };

@@ -24,6 +24,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 'use strict';
 
+const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
 
 const COOKIE_NAME = String(process.env.AUTH_COOKIE_NAME || 'freemannotes_session').trim();
@@ -145,6 +146,16 @@ function requireJwtSecret() {
 	}
 }
 
+/**
+ * A key for signing something that isn't a session. Made from AUTH_JWT_SECRET, so there's nothing
+ * else to set up, but never the same as it: whatever is signed with this can't pass as a session,
+ * and what's signed for one purpose can't pass as another.
+ */
+function deriveKey(purpose) {
+	requireJwtSecret();
+	return crypto.createHmac('sha256', JWT_SECRET).update(`freemannotes:${purpose}`).digest();
+}
+
 function signSession(payload) {
 	// Payload is deliberately small: only identifiers go in the cookie.
 	requireJwtSecret();
@@ -240,6 +251,8 @@ module.exports = {
 	baseUrlFromRequest,
 	isSecureRequest,
 	appendSetCookie,
+	parseCookieHeader,
+	deriveKey,
 	makeSessionCookie,
 	makeClearSessionCookie,
 	signSession,

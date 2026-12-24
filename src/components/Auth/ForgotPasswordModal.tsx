@@ -1,4 +1,6 @@
 import React from 'react';
+import { describeAuthRefusal } from '../../core/authRefusal';
+import { useI18n } from '../../core/i18n';
 
 /**
  * The "email me a reset link" dialog from the sign-in screen.
@@ -17,7 +19,7 @@ import React from 'react';
  * stay mounted, you have to write all three of those by hand and one of them will
  * get forgotten.
  *
- * The copy here is hardcoded English rather than going through `t()`, which is a
+ * Most of the copy here is hardcoded English rather than going through `t()`, which is a
  * pre-existing i18n violation carried over verbatim. It was left alone on purpose:
  * this commit moves code and changes no behaviour, and mixing a translation fix
  * into a refactor makes the diff impossible to check. Worth fixing on its own.
@@ -30,6 +32,7 @@ type ForgotPasswordModalProps = {
 };
 
 export function ForgotPasswordModal({ initialEmail, onClose }: ForgotPasswordModalProps) {
+	const { t, locale } = useI18n();
 	const [email, setEmail] = React.useState(initialEmail);
 	const [busy, setBusy] = React.useState(false);
 	const [message, setMessage] = React.useState<string | null>(null);
@@ -49,7 +52,7 @@ export function ForgotPasswordModal({ initialEmail, onClose }: ForgotPasswordMod
 			});
 			const body = await res.json().catch(() => null);
 			if (!res.ok) {
-				setError(typeof body?.error === 'string' ? body.error : 'Unable to send reset link');
+				setError(describeAuthRefusal(body, t, locale) ?? (typeof body?.error === 'string' ? body.error : 'Unable to send reset link'));
 				return;
 			}
 			setMessage(
@@ -62,7 +65,7 @@ export function ForgotPasswordModal({ initialEmail, onClose }: ForgotPasswordMod
 		} finally {
 			setBusy(false);
 		}
-	}, [busy, email]);
+	}, [busy, email, locale, t]);
 
 	return (
 		<div className="auth-modal-backdrop" role="presentation" onClick={onClose}>

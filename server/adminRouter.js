@@ -35,6 +35,8 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const Y = require('yjs');
 const { baseUrlFromRequest, enforceSameOrigin } = require('./auth');
+const { isValidEmail } = require('./emailAddress');
+const { loginGuard } = require('./loginGuard');
 const { sendRegistrationInviteEmail } = require('./mailer');
 const { decodeDocumentState } = require('./noteSnapshot');
 const { validatePassword } = require('./passwordPolicy');
@@ -77,10 +79,6 @@ function readJsonBody(req) {
 
 function normalizeEmail(input) {
 	return String(input || '').trim().toLowerCase();
-}
-
-function isValidEmail(email) {
-	return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 function isUuid(input) {
@@ -522,7 +520,7 @@ function createAdminRouter({ prisma }) {
 					const password = body && typeof body === 'object' ? String(body.password || '') : '';
 					const passwordError = validatePassword(password);
 					if (passwordError) {
-						jsonResponse(res, 400, { error: passwordError });
+						jsonResponse(res, 400, passwordError);
 						return;
 					}
 					const passwordHash = await bcrypt.hash(password, Number.isFinite(BCRYPT_ROUNDS) ? BCRYPT_ROUNDS : 12);
@@ -531,6 +529,8 @@ function createAdminRouter({ prisma }) {
 						where: { id: userId },
 						data: { passwordHash },
 					});
+					// They may be asking for one because they'd been guessing at the old one.
+					loginGuard.forgetAccount(userId);
 
 					jsonResponse(res, 200, { ok: true });
 				} catch (err) {
@@ -611,9 +611,9 @@ function createAdminRouter({ prisma }) {
 						jsonResponse(res, 400, { error: 'Name is too long' });
 						return;
 					}
-					const passwordError = validatePassword(password);
+					const passwordError = validatePassword(password, { email, name });
 					if (passwordError) {
-						jsonResponse(res, 400, { error: passwordError });
+						jsonResponse(res, 400, passwordError);
 						return;
 					}
 
