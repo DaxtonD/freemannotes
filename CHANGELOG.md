@@ -2,6 +2,26 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.52.0 - 2026-12-24
+
+Round two of the Christmas Eve audit. Same day, same coffee, fewer swear words.
+
+### Security
+
+- **Resetting your password now actually locks the other person out.** A sign-in was a signed cookie the server never looked at again, so nothing could end one early. If you reset your password because you thought someone had your account, their copy carried on working as if nothing had happened, which is the exact opposite of the point. Now every account has a sign-out time, and any sign-in from before it is refused on every request and every open connection. Resetting your password from the email link signs out every device, including the one you used. An admin setting a new password for you does the same. And an account that's been turned off is refused everywhere, not just at the sign-in screen.
+
+- **Taking somebody off a note or a workspace takes effect while they're looking at it.** Access was checked once, when a note opened, so somebody you'd removed (or made view-only) could keep reading and typing into whatever they already had open until their app happened to reconnect. On a phone that stays open, that could be days. Now their open notes are closed the moment you change them, and reopen only if they're still allowed in, at whatever they're allowed to do now. Deleting a workspace does the same for everyone in it.
+
+### Added
+
+- **Sign out other devices.** Preferences → User, under your name and email. Left yourself signed in on a phone you sold, or a computer at work? This signs out everywhere except where you pressed it, and that device stays signed in, open notes and all.
+
+- **Being signed out says why.** Whoever gets signed out lands on the sign-in screen with the reason: the password was changed, an admin set a new one, another device signed them out, or the account was turned off. No more wondering whether the app just forgot you.
+
+### Behind the scenes
+
+- **Two new columns on the user table** for the sign-out time and its reason. The migration runs on start like every other one; there's nothing to set up, and nobody is signed out by updating.
+
 ## 1.51.0 - 2026-12-24
 
 The day after the link-preview report, we sat down and went through every route that decides who gets to see what. Not a fun Christmas Eve. Most of what we found wasn't clever, it was just checks nobody had made, which is somehow worse. All of it is fixed below. Update soon.
