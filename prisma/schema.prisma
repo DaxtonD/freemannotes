@@ -169,6 +169,16 @@ enum ShareAccessPermission {
   EDITOR
 }
 
+/// The server's own settings, made by the server rather than an operator. Today only the
+/// sign-in signing secret when AUTH_JWT_SECRET isn't usable (server/signingSecret.js).
+model ServerSetting {
+  key       String   @id
+  value     String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("server_setting")
+}
+
 model User {
   id           String     @id @default(uuid()) @db.Uuid
   email        String     @unique

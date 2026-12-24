@@ -19,7 +19,7 @@
 //     AUTH_COOKIE_SECURE override.
 //
 // IMPORTANT:
-//   - AUTH_JWT_SECRET must be set in the environment.
+//   - The signing secret is settled by server/signingSecret.js before any request is served.
 //   - Cookie name and max age are configurable via env.
 // ─────────────────────────────────────────────────────────────────────────────
 'use strict';
@@ -28,7 +28,15 @@ const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
 
 const COOKIE_NAME = String(process.env.AUTH_COOKIE_NAME || 'freemannotes_session').trim();
-const JWT_SECRET = String(process.env.AUTH_JWT_SECRET || '').trim();
+// Settled by server.js before it takes requests (server/signingSecret.js): AUTH_JWT_SECRET when it's
+// usable, otherwise one the server made and keeps in the database. Read from the environment here
+// only so scripts and tests that set a good one work without going through server.js.
+let JWT_SECRET = String(process.env.AUTH_JWT_SECRET || '').trim();
+
+/** For server.js, once it knows which secret to sign with. */
+function setSigningSecret(secret) {
+	JWT_SECRET = String(secret || '').trim();
+}
 
 const PERSISTENT_SESSION_MAX_AGE_SEC = 20 * 365 * 24 * 60 * 60;
 const RAW_SESSION_DAYS = String(process.env.AUTH_SESSION_DAYS || '').trim().toLowerCase();
@@ -248,6 +256,7 @@ function enforceSameOrigin(req, res) {
 }
 
 module.exports = {
+	setSigningSecret,
 	COOKIE_NAME,
 	SESSION_IS_NON_EXPIRING,
 	SESSION_MAX_AGE_SEC,

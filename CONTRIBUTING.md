@@ -186,7 +186,7 @@ Edit `.env` at minimum:
 
 ```
 DATABASE_URL=postgresql://freemannotes:freemannotes@localhost:5432/freemannotes?schema=public
-AUTH_JWT_SECRET=any-random-string-for-local-dev
+# AUTH_JWT_SECRET can stay unset: the server makes one and keeps it in your database.
 ```
 
 No PostgreSQL yet? The README's [Local Development](README.md#local-development) section has a one-line container that matches those settings.
@@ -325,8 +325,7 @@ DATABASE_URL=postgresql://USER:PASS@POSTGRES_IP:5432/DBNAME?schema=public
 # Your existing Redis (optional but recommended). Leave empty to run without it:
 REDIS_URL=redis://REDIS_IP:6379          # or redis://:PASSWORD@REDIS_IP:6379
 
-# Any value works locally — you'll just log in fresh on localhost:
-AUTH_JWT_SECRET=local-testing-secret
+# AUTH_JWT_SECRET can stay unset: the server makes one and keeps it in this database.
 ```
 
 **Run the script again** and it builds the image **from your current working tree** (so uncommitted changes and dev flags are included) and starts the container at **http://localhost:27015**.

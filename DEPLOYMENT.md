@@ -26,7 +26,6 @@ There's no manual database step. On every start the server creates the database 
    cp .env.docker.example .env.docker
    ```
 2. Edit `.env.docker` and set at least:
-   - `AUTH_JWT_SECRET`: a long random value. `openssl rand -hex 32` makes a good one
    - `POSTGRES_PASSWORD`, **and the same password inside `DATABASE_URL`**
    - `APP_URL`: the address people will use, such as `https://notes.example.com`
 3. Start it:
@@ -152,6 +151,31 @@ docker logs freemannotes 2>&1 | grep "sign-in failed"
 
 **New passwords can't be common ones.** Signing up, resetting a password and an admin setting one all refuse the 10,000 most-guessed passwords (with numbers, symbols and look-alike letters such as `p@ssw0rd` seen through), runs like `12345678`, and passwords made from the person's own name or email address. Passwords already set keep working.
 
+## The Signing Secret
+
+Every sign-in is a cookie signed with a secret. Whoever knows the secret can make a cookie for any account, admin included, so it has to be long, random and private.
+
+**You don't have to set it.** With `AUTH_JWT_SECRET` empty, the app makes a long random secret the first time it starts and keeps it in the database. It's the same after every restart and for every copy of the app that shares the database, and it's in your database backups, so restoring one keeps everybody signed in.
+
+**When to set your own:** only when something outside this database needs it, such as two servers with separate databases sharing sign-ins. Use `openssl rand -hex 32`. Yours always wins over the one the app made.
+
+**What's ignored:** an empty value, any placeholder from our example files (`change-me-before-beta` and friends), and anything under 32 characters. The app uses its own instead and says so in the log:
+
+```
+[auth] AUTH_JWT_SECRET is one of the example placeholders, which anyone can look up, so it isn't used. Made a new one and kept it in the database. Everybody signed in before will need to sign in again, this once.
+```
+
+If you had been running on a placeholder, that's the one time everybody signs in again. After that, nothing.
+
+**To change it** (because you think it got out, say): set a new `AUTH_JWT_SECRET`, or if you're using the one the app made, delete it and restart, and the app makes a fresh one:
+
+```bash
+docker exec -it freemannotes-postgres psql -U freemannotes -d freemannotes -c "DELETE FROM server_setting WHERE key = 'auth_signing_secret';"
+docker restart freemannotes
+```
+
+Either way, everybody is signed out and signs in again.
+
 ## Office Documents (Gotenberg)
 
 Without Gotenberg, office files still upload, sync, download and work offline, and opening one shows its text. With it, each one gets a PDF copy made in the background, which opens in the same viewer as any PDF. Downloads always give back the original.
@@ -209,7 +233,7 @@ Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults a
 
 | Variable | Default | What it does |
 |---|---|---|
-| `AUTH_JWT_SECRET` | a placeholder | Signs everyone's session. **Change it**: anyone who knows it can sign in as anybody. Changing it later signs everyone out |
+| `AUTH_JWT_SECRET` | *(made for you)* | Signs everyone's session. Leave it empty and the app makes a long random one on first start and keeps it in the database. Set your own only if you need to (two servers sharing sign-ins, say): `openssl rand -hex 32`. Placeholders from the examples and anything under 32 characters are ignored, and the log says so. Anyone who knows it can sign in as anybody, and changing it signs everyone out. See [The Signing Secret](#the-signing-secret) |
 | `AUTH_ALLOW_REGISTER` | `true` | `false` stops new sign-ups. Admins can still invite people |
 | `ALLOW_PRIVATE_NETWORK_FETCH` | `false` | Link previews and "add image from URL" skip addresses on your own network (192.168.x.x, 10.x.x.x, Tailscale, other containers), so nobody with an account can make the server read pages off your router or NAS. `true` lets them through: only if you trust every account. The server itself and cloud metadata addresses stay blocked either way |
 | `TRUSTED_PROXY_COUNT` | *(automatic)* | How many proxies a visitor passes through before reaching the app. Most setups, Cloudflare included, don't need it. See [Who a Request Is From](#who-a-request-is-from) |
@@ -294,7 +318,7 @@ docker compose -f docker-compose.local.yml --env-file .env.docker up -d --build
 
 Use the template in `third-party/freemannotes.xml`. You need a PostgreSQL 16 container first (several are in Community Applications). MariaDB won't do: it isn't PostgreSQL.
 
-- **Required:** `DATABASE_URL` and `AUTH_JWT_SECRET`
+- **Required:** `DATABASE_URL`
 - **Set it too:** `APP_URL`, or links in invitations and notifications won't work
 - **Optional:** `REDIS_URL`, `GOTENBERG_URL` (Gotenberg is in Community Applications too), `SMTP_*`, `VAPID_*`
 

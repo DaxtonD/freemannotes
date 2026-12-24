@@ -260,16 +260,16 @@
        AUTHENTICATION
        ═══════════════════════════════════════════════════════════════════════ -->
 
-  <!-- IMPORTANT: a long random string. Nobody can sign in while it's empty.
-       Generate one with: openssl rand -hex 32 -->
+  <!-- Optional. Empty: the app makes its own on first start and keeps it in the database.
+       Set your own with: openssl rand -hex 32 -->
   <Config
     Name="JWT Secret"
     Target="AUTH_JWT_SECRET"
     Default=""
-    Description="Secret used to sign session cookies. Use a long random value and keep it to yourself: anyone who knows it can sign in as anybody. Generate with: openssl rand -hex 32. Changing it later signs everyone out."
+    Description="Signs everybody's sign-in. Leave empty and the app makes its own on first start and keeps it in the database. To set your own, use a long random value (openssl rand -hex 32) and keep it to yourself: anyone who knows it can sign in as anybody. Placeholders and anything under 32 characters are ignored. Changing it later signs everyone out."
     Type="Variable"
     Display="always"
-    Required="true"
+    Required="false"
     Mask="true"></Config>
 
   <!-- Allow new users to self-register on the login page.

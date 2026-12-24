@@ -12,13 +12,11 @@ else
 	echo "[entrypoint] Warning: UPLOAD_DIR is not writable by uid $(id -u):gid $(id -g): $UPLOAD_DIR" >&2
 fi
 
-# Every placeholder our own examples hand out, plus nothing at all.
+# The server settles the signing secret itself (server/signingSecret.js): a placeholder or an empty
+# AUTH_JWT_SECRET is ignored, and it makes its own and keeps it in the database. Just say so here.
 case "${AUTH_JWT_SECRET:-}" in
-	"")
-		echo "[entrypoint] Warning: AUTH_JWT_SECRET is empty. Nobody will be able to sign in." >&2
-		;;
-	change-me-before-beta|change-me-in-production|replace-with-a-long-random-secret|replace-this*)
-		echo "[entrypoint] Warning: AUTH_JWT_SECRET is still a placeholder from the examples. Anyone can look it up and sign in as anybody. Set a long random value (openssl rand -hex 32)." >&2
+	change-me*|replace-with*|replace-this*)
+		echo "[entrypoint] Note: AUTH_JWT_SECRET is a placeholder from the examples, so it is ignored. The app uses one it made itself instead. You can remove the setting." >&2
 		;;
 esac
 

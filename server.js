@@ -91,7 +91,8 @@ const { splitDocRoomId } = require('./server/noteShareRouter');
 const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./server/workspaceRoles');
 
 // ── Phase 11 auth helpers (JWT cookie sessions) ───────────────────────
-const { getSessionFromRequest } = require('./server/auth');
+const { getSessionFromRequest, setSigningSecret } = require('./server/auth');
+const { settleSigningSecret } = require('./server/signingSecret');
 const { onSessionsEnded, readLiveSession, whySessionEnded } = require('./server/sessionState');
 const { trackConnection, closeConnectionsOf } = require('./server/liveConnections');
 
@@ -2155,6 +2156,11 @@ process.on('uncaughtException', (err) => {
 			console.error('[server] Failed to subscribe to workspace metadata events:', err.message);
 		}
 	}
+
+	// ── The secret sign-in cookies are signed with ─────────────────────
+	// Settled before the first request: AUTH_JWT_SECRET if it's usable, otherwise one this server
+	// made and keeps in the database. Never a placeholder (server/signingSecret.js).
+	setSigningSecret((await settleSigningSecret(prisma)).secret);
 
 	// ── Step 4: Start the HTTP + WebSocket server ──────────────────────
 	server.listen(PORT, HOST, () => {

@@ -173,7 +173,6 @@ cp .env.docker.example .env.docker
 
 Edit `.env.docker` and set at least:
 
-* `AUTH_JWT_SECRET` (a long random value, like the output of `openssl rand -hex 32`)
 * `POSTGRES_PASSWORD`, and the same password inside `DATABASE_URL`
 * `APP_URL`
 
@@ -230,7 +229,6 @@ docker run -d \
   -p 27015:27015 \
   -v freemannotes-uploads:/app/uploads \
   -e APP_URL=http://your-server:27015 \
-  -e AUTH_JWT_SECRET=replace-this-with-something-long-and-random \
   -e "DATABASE_URL=postgresql://user:password@host:5432/freemannotes?schema=public" \
   ghcr.io/daxtond/freemannotes:latest
 ```
@@ -256,7 +254,6 @@ Works as a standard custom container:
 * Set:
 
   * `DATABASE_URL` (you need a PostgreSQL container first; MariaDB won't do)
-  * `AUTH_JWT_SECRET`
   * `APP_URL`
 
 Optional:
