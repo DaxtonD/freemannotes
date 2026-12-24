@@ -511,7 +511,7 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 		}
 	}, [identifier, load, loadCachedState, props, role, snapshot, t]);
 
-	const handleGenerateShareLink = React.useCallback(async (forceRefresh: boolean) => {
+	const handleGenerateShareLink = React.useCallback(async () => {
 		if (!props.docId) return;
 		if (!shareRole) {
 			setError(t('share.roleRequired'));
@@ -526,11 +526,10 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 				docId: props.docId,
 				permission: shareRole,
 				expiresInDays: expiryDays,
-				forceRefresh,
 			});
 			setShareLink(next);
 			if (next.shareUrl) setShareQrModalOpen(true);
-			setSuccess(next.pending ? t('share.linkQueued') : t('share.linkReady'));
+			setSuccess(next.unchecked ? t('share.linkUnchecked') : next.pending ? t('share.linkQueued') : t('share.linkReady'));
 			// Refresh the active-links list so the new token appears immediately.
 			if (props.docId) setLinkRefreshToken((value) => value + 1);
 			// A queued request belongs in the list too, otherwise the only trace of it is a toast
@@ -849,7 +848,7 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 													</label>
 												</div>
 												<div className={styles.inlineActions}>
-													<button type="button" className={styles.primaryButton} onClick={() => void handleGenerateShareLink(false)} disabled={busy || !shareRole}>
+													<button type="button" className={styles.primaryButton} onClick={() => void handleGenerateShareLink()} disabled={busy || !shareRole}>
 														{busy ? t('common.loading') : t('share.generateLink')}
 													</button>
 												</div>
@@ -1024,6 +1023,7 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 								{shareLink.expiresAt ? <span className={styles.rowMeta}>{t('share.expiresAt')}: {formatExpiry(shareLink.expiresAt)}</span> : null}
 							</div>
 							{shareLink.shareUrl ? <div className={styles.linkValue}>{shareLink.shareUrl}</div> : <div className={styles.info}>{t('share.linkQueued')}</div>}
+							{shareLink.unchecked ? <div className={styles.info}>{t('share.linkUnchecked')}</div> : null}
 							{shareQrDataUrl ? (
 								<div className={styles.qrCard}>
 									<img className={styles.qrImage} src={shareQrDataUrl} alt={t('share.qrAlt')} />
@@ -1033,7 +1033,7 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 								<button type="button" className={styles.primaryButton} onClick={() => void handleCopyShareLink()} disabled={!shareLink.shareUrl || busy}>
 									{t('share.copy')}
 								</button>
-								<button type="button" className={styles.primaryButton} onClick={() => void handleGenerateShareLink(true)} disabled={busy || !shareRole}>
+								<button type="button" className={styles.primaryButton} onClick={() => void handleGenerateShareLink()} disabled={busy || !shareRole}>
 									{busy ? t('common.loading') : t('share.refresh')}
 								</button>
 								<button type="button" className={styles.secondaryButton} onClick={() => setShareQrModalOpen(false)}>

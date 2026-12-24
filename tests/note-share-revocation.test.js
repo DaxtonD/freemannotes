@@ -5,6 +5,7 @@ const { Readable } = require('node:stream');
 const Y = require('yjs');
 const { createNoteShareRouter } = require('../server/noteShareRouter');
 const { createShareRouter } = require('../server/shareRouter');
+const { createInviteRouter } = require('../server/inviteRouter');
 
 // The promise: once you're off a note, only somebody else can let you back on. Each test drives the
 // real routes the way a removed person (or their app, resending things) would.
@@ -60,6 +61,11 @@ function table(rows, { defaults = () => ({}), unique = [], join = (row) => row, 
 			const row = find(where);
 			if (!row) throw Object.assign(new Error('Record to update not found'), { code: 'P2025' });
 			return join(change(row, data));
+		},
+		delete: async ({ where }) => {
+			const row = find(where);
+			if (!row) throw Object.assign(new Error('Record to delete does not exist'), { code: 'P2025' });
+			return rows.splice(rows.indexOf(row), 1)[0];
 		},
 		updateMany: async ({ where, data }) => {
 			const found = select(where);
@@ -122,6 +128,7 @@ function makeWorld() {
 		workspace: table(workspaces),
 		workspaceMember: table(members, {
 			unique: [['userId', 'workspaceId']],
+			join: (row) => ({ ...row, user: person(row.userId) }),
 			relate: (row) => ({ ...row, workspace: workspaces.find((item) => item.id === row.workspaceId) || null }),
 		}),
 		document: table(documents),
@@ -133,6 +140,10 @@ function makeWorld() {
 		noteCollaborator: table([], {
 			defaults: () => ({ revokedAt: null, invitationId: null }),
 			unique: [['docId', 'userId'], ['invitationId']],
+		}),
+		inviteToken: table([], {
+			defaults: () => ({ used: false }),
+			join: (row) => ({ ...row, creator: person(row.createdByUserId), workspace: workspaces.find((item) => item.id === row.workspaceId) || null }),
 		}),
 		shareAccessToken: table([], {
 			defaults: () => ({ revokedAt: null }),
@@ -160,6 +171,7 @@ function makeWorld() {
 	const events = [];
 	const router = createNoteShareRouter({ prisma, onWorkspaceMetadataChanged: async (event) => { events.push(event.reason); } });
 	const shareRouter = createShareRouter({ prisma });
+	const inviteRouter = createInviteRouter({ prisma, onWorkspaceMetadataChanged: async (event) => { events.push(event.reason); } });
 	const session = { [alice.id]: { userId: alice.id, workspaceId: ws }, [bob.id]: { userId: bob.id, workspaceId: bobWs } };
 	const as = (user, handler) => (method, url, body = {}) => new Promise((resolve) => {
 		const req = Readable.from([Buffer.from(JSON.stringify(body))]);
@@ -170,7 +182,7 @@ function makeWorld() {
 		};
 		assert.equal(handler(req, res), true, `${method} ${url} was not handled`);
 	});
-	const call = { alice: as(alice, router), bob: as(bob, router), aliceLinks: as(alice, shareRouter), bobLinks: as(bob, shareRouter) };
+	const call = { alice: as(alice, router), bob: as(bob, router), aliceLinks: as(alice, shareRouter), bobLinks: as(bob, shareRouter), aliceMembers: as(alice, inviteRouter), bobMembers: as(bob, inviteRouter) };
 
 	const rowFor = (docId, user = bob) => prisma.noteCollaborator.rows.find((row) => row.docId === docId && row.userId === user.id) || null;
 	const isOn = (docId, user = bob) => { const row = rowFor(docId, user); return Boolean(row && !row.revokedAt); };
@@ -186,7 +198,7 @@ function makeWorld() {
 	};
 	const openDrawing = (parentDocId, drawingDocId, who = call.bob) => who('POST', '/api/note-shares/attached-drawing-access', { parentDocId, drawingDocId });
 	const remove = (docId = room.note, who = call.alice) => who('DELETE', `/api/note-shares/collaborators/${rowFor(docId).id}`);
-	return { prisma, alice, bob, ws, bobWs, ids, room, members, documents, events, call, rowFor, isOn, invite, accept, join, openDrawing, remove };
+	return { prisma, users, alice, bob, ws, bobWs, ids, room, members, documents, events, call, rowFor, isOn, invite, accept, join, openDrawing, remove };
 }
 
 /**
@@ -396,8 +408,9 @@ test('a link stops working when the person who made it loses the workspace', asy
 	const token = await makeLink(world, world.call.bobLinks);
 	assert.equal((await world.call.aliceLinks('GET', `/api/share/${token}`)).status, 200);
 	world.members.splice(world.members.indexOf(membership), 1);
-	assert.equal((await world.call.aliceLinks('GET', `/api/share/${token}`)).status, 404);
-	assert.equal((await useLink(world, token)).status, 404);
+	const shown = await world.call.aliceLinks('GET', `/api/share/${token}`);
+	assert.deepEqual([shown.status, shown.body.code], [410, 'LINK_MAKER_GONE']);
+	assert.equal((await useLink(world, token)).body.code, 'LINK_MAKER_GONE');
 	assert.equal(world.rowFor(world.room.note), null);
 });
 
@@ -405,5 +418,79 @@ test('a link stops working when the account that made it is disabled', async () 
 	const world = makeWorld();
 	const token = await makeLink(world);
 	world.alice.disabled = true;
-	assert.equal((await useLink(world, token)).status, 404);
+	assert.equal((await useLink(world, token)).body.code, 'LINK_MAKER_GONE');
+});
+
+test('every dead link says why, and an unknown one gives nothing away', async () => {
+	const world = makeWorld();
+	const read = async (token) => {
+		const { status, body } = await world.call.bobLinks('GET', `/api/share/${token}`);
+		return [status, body.code, body.entityType];
+	};
+	assert.deepEqual(await read('nonsense'), [404, 'LINK_NOT_FOUND', undefined]);
+	const token = await makeLink(world);
+	const [row] = world.prisma.shareAccessToken.rows;
+	await world.call.aliceLinks('DELETE', `/api/share-links/${row.id}`);
+	assert.deepEqual(await read(token), [410, 'LINK_TURNED_OFF', 'note']);
+	row.revokedAt = null;
+	row.expiresAt = new Date(Date.now() - 1000);
+	assert.deepEqual(await read(token), [410, 'LINK_EXPIRED', 'note']);
+	row.expiresAt = new Date(Date.now() + 60_000);
+	world.documents.splice(world.documents.findIndex((item) => item.docId === world.room.note), 1);
+	assert.deepEqual(await read(token), [410, 'LINK_TARGET_GONE', 'note']);
+});
+
+// ── Workspaces ────────────────────────────────────────────────────────────────────────────────
+
+const makeWorkspaceLink = async (world, permission = 'EDITOR', who = world.call.aliceLinks) => tokenOf(await who('POST', '/api/share-links', { entityType: 'WORKSPACE', entityId: world.ws, permission }));
+const isMember = (world, userId = world.bob.id) => world.members.some((row) => row.userId === userId && row.workspaceId === world.ws);
+const removeMember = (world, userId = world.bob.id, who = world.call.aliceMembers) => who('DELETE', `/api/workspaces/${world.ws}/members/${userId}`);
+
+test('a removed member cannot rejoin with the workspace link they came in on, and is told why', async () => {
+	const world = makeWorld();
+	const token = await makeWorkspaceLink(world);
+	assert.equal((await useLink(world, token)).status, 200);
+	assert.equal(isMember(world), true);
+	assert.equal((await removeMember(world)).status, 200);
+	assert.equal(isMember(world), false);
+	const refused = await useLink(world, token);
+	assert.deepEqual([refused.status, refused.body.code, refused.body.entityType], [410, 'LINK_TURNED_OFF', 'workspace']);
+	assert.equal(isMember(world), false);
+	const fresh = await makeWorkspaceLink(world);
+	assert.notEqual(fresh, token);
+	assert.equal((await useLink(world, fresh)).body.status, 'accepted', 'a new link is somebody letting them back in');
+	assert.equal(isMember(world), true);
+});
+
+test('whoever removes a member hears how many links went and who else made some', async () => {
+	const world = makeWorld();
+	const carol = { id: randomUUID(), email: 'carol@example.com', name: 'Carol', disabled: false };
+	world.users.push(carol);
+	world.members.push({ userId: carol.id, workspaceId: world.ws, role: 'ADMIN' }, { userId: world.bob.id, workspaceId: world.ws, role: 'ADMIN' });
+	await makeWorkspaceLink(world, 'EDITOR');
+	await makeWorkspaceLink(world, 'VIEWER');
+	await makeWorkspaceLink(world, 'VIEWER', world.call.bobLinks);
+	const noteToken = await makeLink(world);
+	const base = { entityType: 'WORKSPACE', permission: 'VIEWER', createdByUserId: carol.id, sourceWorkspaceId: world.ws, entityId: world.ws };
+	const later = new Date(Date.now() + 60_000);
+	await world.prisma.shareAccessToken.create({ data: { ...base, token: 'carols', expiresAt: later } });
+	await world.prisma.shareAccessToken.create({ data: { ...base, token: 'expired', expiresAt: new Date(Date.now() - 1000) } });
+	await world.prisma.shareAccessToken.create({ data: { ...base, token: 'elsewhere', expiresAt: later, sourceWorkspaceId: world.bobWs, entityId: world.bobWs } });
+	const { body } = await removeMember(world);
+	// Alice's two, Bob's one and Carol's live one. Bob is the one leaving, so he isn't somebody to tell.
+	assert.deepEqual([body.linksTurnedOff, body.otherLinkMakers], [4, ['Carol']]);
+	const live = world.prisma.shareAccessToken.rows.filter((row) => !row.revokedAt).map((row) => row.token);
+	assert.deepEqual(live.sort(), ['elsewhere', 'expired', noteToken].sort(), 'other workspaces and note links are left alone');
+});
+
+test('an email invitation somebody never used is closed when they are removed', async () => {
+	const world = makeWorld();
+	const invite = (email) => world.prisma.inviteToken.create({ data: { token: randomUUID(), email, workspaceId: world.ws, createdByUserId: world.alice.id, role: 'EDITOR', expiresAt: new Date(Date.now() + 60_000) } });
+	const unused = await invite(world.bob.email);
+	const somebodyElses = await invite('dave@example.com');
+	await useLink(world, await makeWorkspaceLink(world));
+	await removeMember(world);
+	assert.equal((await world.call.bobMembers('POST', '/api/invites/accept', { token: unused.token })).status, 404);
+	assert.equal(isMember(world), false);
+	assert.equal(world.prisma.inviteToken.rows.find((row) => row.id === somebodyElses.id).used, false);
 });

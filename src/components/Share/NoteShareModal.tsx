@@ -33,7 +33,7 @@ export function NoteShareModal(props: Props): React.JSX.Element | null {
 		setError(null);
 		setSuccess(null);
 		try {
-			const next = await ensureDocShareLink(props.docId, { forceRefresh });
+			const next = await ensureDocShareLink(props.docId);
 			setLink(next);
 			const cached = readCachedNoteShareLink(props.docId);
 			if (!forceRefresh && cached && cached.shareUrl === next.shareUrl && typeof navigator !== 'undefined' && navigator.onLine === false) {

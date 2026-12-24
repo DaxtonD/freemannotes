@@ -179,6 +179,26 @@ async function makerMayStillShare(prisma, share) {
 	return Boolean(membership) && (!isWorkspace || canManageWorkspace(membership.role));
 }
 
+/**
+ * Why a link doesn't work. Whoever is holding it can't find out by themselves, so each reason has
+ * a code, and the app explains it and says how to get a link that works
+ * (src/core/shareLinkFailure.ts). The words here are for anything that isn't the app.
+ */
+const LINK_REFUSALS = {
+	LINK_NOT_FOUND: [404, 'Share link not found'],
+	LINK_TURNED_OFF: [410, 'This link has been turned off. Ask for a new one.'],
+	LINK_EXPIRED: [410, 'This link has expired. Ask for a new one.'],
+	LINK_MAKER_GONE: [410, 'The person who made this link can no longer share this. Ask somebody who can for a new one.'],
+	LINK_TARGET_GONE: [410, 'What this link opened no longer exists'],
+	ACCESS_ENDED: [403, 'You are no longer on this note, so this link will not open it. Ask for a new link or an invitation.'],
+};
+
+function linkRefusal(code, entityType = null) {
+	const [statusCode, error] = LINK_REFUSALS[code];
+	return { statusCode, body: { error, code, ...(entityType ? { entityType: String(entityType).toLowerCase() } : {}) } };
+}
+
+/** What a link opens, or `{ refusal }` when it doesn't open anything any more. */
 async function readShareMetadata(prisma, token) {
 	const share = await prisma.shareAccessToken.findUnique({
 		where: { token },
@@ -187,15 +207,17 @@ async function readShareMetadata(prisma, token) {
 			sourceWorkspace: { select: { id: true, name: true } },
 		},
 	});
-	if (!share || share.revokedAt) return null;
-	if (!(await makerMayStillShare(prisma, share))) return null;
+	if (!share) return { refusal: linkRefusal('LINK_NOT_FOUND') };
+	if (share.revokedAt) return { refusal: linkRefusal('LINK_TURNED_OFF', share.entityType) };
+	if (share.expiresAt.getTime() < Date.now()) return { refusal: linkRefusal('LINK_EXPIRED', share.entityType) };
+	const gone = { refusal: linkRefusal('LINK_TARGET_GONE', share.entityType) };
 
 	if (share.entityType === 'WORKSPACE') {
 		const workspace = await findLiveWorkspace(prisma, share.entityId, { id: true, name: true });
-		if (!workspace) return { share, missing: true };
+		if (!workspace) return gone;
+		if (!(await makerMayStillShare(prisma, share))) return { refusal: linkRefusal('LINK_MAKER_GONE', share.entityType) };
 		return {
 			share,
-			missing: false,
 			entityType: 'WORKSPACE',
 			label: workspace.name,
 			workspaceId: workspace.id,
@@ -206,11 +228,11 @@ async function readShareMetadata(prisma, token) {
 		where: { docId: share.entityId },
 		select: { docId: true, workspaceId: true, state: true },
 	});
-	if (!document) return { share, missing: true };
+	if (!document) return gone;
+	if (!(await makerMayStillShare(prisma, share))) return { refusal: linkRefusal('LINK_MAKER_GONE', share.entityType) };
 	const room = splitDocRoomId(document.docId);
 	return {
 		share,
-		missing: false,
 		entityType: 'NOTE',
 		label: readDocumentTitle(document.state) || (room ? room.sourceNoteId : document.docId),
 		workspaceId: room ? room.sourceWorkspaceId : String(document.workspaceId),
@@ -286,12 +308,7 @@ async function acceptNoteShare(prisma, session, metadata, targetKind, persistenc
 		where: { docId_userId: { docId: metadata.docId, userId: session.userId } },
 		include: { placement: true },
 	});
-	if (removedSinceLinkWasMade(existingCollaborator, metadata.share)) {
-		return {
-			statusCode: 403,
-			body: { error: 'You are no longer on this note, so this link will not open it. Ask for a new link or an invitation.', code: 'ACCESS_ENDED' },
-		};
-	}
+	if (removedSinceLinkWasMade(existingCollaborator, metadata.share)) return linkRefusal('ACCESS_ENDED', 'NOTE');
 	if (existingCollaborator && !existingCollaborator.revokedAt) {
 		return {
 			statusCode: 200,
@@ -613,16 +630,8 @@ function createShareRouter({ prisma, persistence = null }) {
 				try {
 					const token = decodeURIComponent(readMatch[1]);
 					const metadata = await readShareMetadata(prisma, token);
-					if (!metadata) {
-						jsonResponse(res, 404, { error: 'Share not found' });
-						return;
-					}
-					if (metadata.share.expiresAt.getTime() < Date.now()) {
-						jsonResponse(res, 410, { error: 'Share expired' });
-						return;
-					}
-					if (metadata.missing) {
-						jsonResponse(res, 410, { error: 'Shared item no longer exists' });
+					if (metadata.refusal) {
+						jsonResponse(res, metadata.refusal.statusCode, metadata.refusal.body);
 						return;
 					}
 					jsonResponse(res, 200, {
@@ -660,16 +669,8 @@ function createShareRouter({ prisma, persistence = null }) {
 					}
 
 					const metadata = await readShareMetadata(prisma, token);
-					if (!metadata) {
-						jsonResponse(res, 404, { error: 'Share not found' });
-						return;
-					}
-					if (metadata.share.expiresAt.getTime() < Date.now()) {
-						jsonResponse(res, 410, { error: 'Share expired' });
-						return;
-					}
-					if (metadata.missing) {
-						jsonResponse(res, 410, { error: 'Shared item no longer exists' });
+					if (metadata.refusal) {
+						jsonResponse(res, metadata.refusal.statusCode, metadata.refusal.body);
 						return;
 					}
 

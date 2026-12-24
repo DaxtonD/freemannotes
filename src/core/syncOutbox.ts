@@ -1,4 +1,4 @@
-import { normalizeWorkspaceInviteRole, readCachedWorkspaceInviteLink, sendWorkspaceInviteEmail, type WorkspaceInviteLink, type WorkspaceInviteRole } from './shareLinks';
+import { forgetWorkspaceShareLinks, normalizeWorkspaceInviteRole, readCachedWorkspaceInviteLink, sendWorkspaceInviteEmail, type WorkspaceInviteLink, type WorkspaceInviteRole } from './shareLinks';
 import { requestPwaBackgroundSync } from './pwa';
 import { resolveKnownUser, resolveKnownUserProfileImage, updateKnownUserCache } from './userIdentityCache';
 import { getCachedAvatarUrl } from './userAvatarCache';
@@ -602,24 +602,41 @@ export async function updateWorkspaceMemberAccess(args: { workspaceId: string; u
 	});
 }
 
-export async function removeWorkspaceMemberAccess(args: { workspaceId: string; userId: string; actorUserId?: string | null; expectedRole?: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER' }): Promise<void> {
+/** What removing a member did, so the person who did it can be told. */
+export type WorkspaceMemberRemoval = {
+	/** Couldn't reach the server: it'll happen on reconnect, and nothing has changed for anybody yet. */
+	queued: boolean;
+	/** Links to the workspace that stopped working (server/workspaceMemberRemoval.js says why). */
+	linksTurnedOff: number;
+	/** Who else had made some of them. The people they sent those to need new ones too. */
+	otherLinkMakers: string[];
+};
+
+export async function removeWorkspaceMemberAccess(args: { workspaceId: string; userId: string; actorUserId?: string | null; expectedRole?: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER' }): Promise<WorkspaceMemberRemoval> {
 	const workspaceId = normalizeWorkspaceId(args.workspaceId);
 	const userId = String(args.userId || '').trim();
 	if (!workspaceId || !userId) throw new Error('Missing member data');
-	const send = async (): Promise<void> => {
-		await fetchJson(`/api/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, {
+	const send = async (): Promise<WorkspaceMemberRemoval> => {
+		const result = await fetchJson<{ linksTurnedOff?: number; otherLinkMakers?: string[] }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, {
 			method: 'DELETE',
 			// Stale-role checks are preserved for offline replay. Online removals should
 			// delete the current membership row instead of rejecting due to cached role drift.
 			body: JSON.stringify({}),
 		});
-		const remote = await loadRemoteWorkspaceInviteState(workspaceId);
-		await replaceServerWorkspaceInviteSnapshot(workspaceId, remote);
+		forgetWorkspaceShareLinks(workspaceId);
+		// They're out as of the line above. Failing to fetch the new list doesn't change that, and
+		// letting it throw would queue the removal again and say it hadn't happened yet.
+		try {
+			const remote = await loadRemoteWorkspaceInviteState(workspaceId);
+			await replaceServerWorkspaceInviteSnapshot(workspaceId, remote);
+		} catch {
+			await optimisticRemoveWorkspaceMember({ workspaceId, userId });
+		}
+		return { queued: false, linksTurnedOff: Number(result?.linksTurnedOff) || 0, otherLinkMakers: result?.otherLinkMakers ?? [] };
 	};
 	if (!isOffline()) {
 		try {
-			await send();
-			return;
+			return await send();
 		} catch (error) {
 			const message = error instanceof Error ? error.message : 'Request failed';
 			if (!args.actorUserId || (!/failed to fetch|networkerror|load failed/i.test(message) && !isGatewayError(error))) {
@@ -643,6 +660,7 @@ export async function removeWorkspaceMemberAccess(args: { workspaceId: string; u
 		nextRetryAt: null,
 		lastError: null,
 	});
+	return { queued: true, linksTurnedOff: 0, otherLinkMakers: [] };
 }
 
 export async function listWorkspaceInviteState(workspaceId: string, opts?: { preferCache?: boolean }): Promise<WorkspaceInviteState> {
@@ -984,6 +1002,7 @@ export async function flushSyncOutbox(userId: string): Promise<void> {
 						method: 'DELETE',
 						body: JSON.stringify({ expectedRole: payload.expectedRole }),
 					});
+					forgetWorkspaceShareLinks(workspaceId);
 					const remote = await loadRemoteWorkspaceInviteState(workspaceId);
 					await replaceServerWorkspaceInviteSnapshot(workspaceId, remote);
 					await updateSyncOutboxEntry(row.id, (current) => ({

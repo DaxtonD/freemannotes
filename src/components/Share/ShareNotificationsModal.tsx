@@ -49,6 +49,11 @@ type Props = {
 
 type PlacementChoice = 'personal' | 'shared-root' | 'shared-folder';
 
+/** The server's answer to an invitation that was withdrawn, or answered already (STALE_INVITATION). */
+function isInvitationClosed(error: unknown): boolean {
+	return (error as { status?: number } | null)?.status === 409;
+}
+
 function normalizeInvitation(invitation: NoteShareInvitation): NoteShareInvitation {
 	return {
 		...invitation,
@@ -245,7 +250,7 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 				folderName: null,
 				createdAt: new Date().toISOString(),
 			});
-			setNotice(t('share.acceptQueuedOffline'));
+			setNotice(t('share.declineQueuedOffline'));
 		};
 		const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 		try {
@@ -262,7 +267,7 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 				queueThisDecline();
 				return;
 			}
-			setError(err instanceof Error ? err.message : t('share.declineFailed'));
+			setError(isInvitationClosed(err) ? t('share.invitationClosed') : err instanceof Error ? err.message : t('share.declineFailed'));
 		} finally {
 			setBusyId(null);
 		}
@@ -286,7 +291,7 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 				createdAt: new Date().toISOString(),
 			});
 			setAcceptingId(null);
-			setNotice(t('share.declineQueuedOffline'));
+			setNotice(t('share.acceptQueuedOffline'));
 		};
 		const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 		try {
@@ -315,7 +320,7 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 				queueThisAccept();
 				return;
 			}
-			setError(err instanceof Error ? err.message : t('share.acceptFailed'));
+			setError(isInvitationClosed(err) ? t('share.invitationClosed') : err instanceof Error ? err.message : t('share.acceptFailed'));
 		} finally {
 			setBusyId(null);
 		}

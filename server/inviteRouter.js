@@ -6,6 +6,7 @@ const { enforceSameOrigin } = require('./auth');
 const { createRateLimiter, getClientIp } = require('./rateLimit');
 const { findLiveWorkspace, findLiveWorkspaceMembership } = require('./workspaceAccess');
 const { normalizeWorkspaceRole: normalizeStoredWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
+const { removeWorkspaceMember } = require('./workspaceMemberRemoval');
 
 const inviteLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 50 });
 const acceptLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 40 });
@@ -451,8 +452,8 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 							jsonResponse(res, 409, { error: 'Workspace member changed before this action could sync', code: 'STALE_MEMBER_ROLE', currentRole });
 							return;
 						}
-						await prisma.workspaceMember.delete({ where: { userId_workspaceId: { userId: targetUserId, workspaceId } } });
-						jsonResponse(res, 200, { ok: true, userId: targetUserId });
+						const removal = await removeWorkspaceMember(prisma, { workspaceId, userId: targetUserId, actorUserId: session.userId });
+						jsonResponse(res, 200, { ok: true, userId: targetUserId, ...removal });
 						await publishWorkspaceInviteMetadataChange(
 							onWorkspaceMetadataChanged,
 							{

@@ -13,6 +13,7 @@ export type NoteShareLink = {
 	expiresAt: string | null;
 	label?: string;
 	pending?: boolean;
+	unchecked?: boolean;
 };
 
 export type WorkspaceShareLink = {
@@ -22,6 +23,8 @@ export type WorkspaceShareLink = {
 	expiresAt: string | null;
 	label?: string;
 	pending?: boolean;
+	/** Saved on this device, and we couldn't reach the server to ask whether it still works. */
+	unchecked?: boolean;
 };
 
 export type WorkspaceInviteLink = {
@@ -194,8 +197,11 @@ async function fetchJson<T>(input: RequestInfo | URL, init: RequestInit = {}): P
 	const contentType = String(res.headers.get('content-type') || '').toLowerCase();
 	const body = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
 	if (!res.ok) {
-		const error = new Error(body && typeof body.error === 'string' ? body.error : `Request failed (${res.status})`) as Error & { status?: number };
+		const error = new Error(body && typeof body.error === 'string' ? body.error : `Request failed (${res.status})`) as Error & { status?: number; code?: string; entityType?: string };
 		error.status = res.status;
+		// Why a link was refused, for explainShareLinkFailure.
+		if (body && typeof body.code === 'string') error.code = body.code;
+		if (body && typeof body.entityType === 'string') error.entityType = body.entityType;
 		throw error;
 	}
 	return body as T;
@@ -366,129 +372,117 @@ export async function flushPendingShareLinkRequests(userId: string): Promise<voi
 	else flushRetryAttempt = 0;
 }
 
-export async function ensureNoteShareLink(args: {
+/**
+ * A link to share, straight from the server.
+ *
+ * This used to hand back whatever this device had saved, without asking, as long as it hadn't
+ * expired. But a link can be turned off long before that: by hand, or because somebody was removed.
+ * So a person could tap "Generate", send the result, and have it not work, and tapping it again
+ * gave them the same dead link. The server hands out its live link again when there is one, so
+ * asking costs a request and never piles up links.
+ *
+ * The saved copy is for when we can't ask. It comes back marked `unchecked`, so nobody is told it
+ * works when all we know is that it used to.
+ */
+async function ensureSecureShareLink<T extends NoteShareLink | WorkspaceShareLink>(storageKey: string, args: {
+	userId: string | null;
+	entityType: T['entityType'];
+	entityId: string;
+	permission: T['permission'];
+	expiresInDays: ShareExpiryDays;
+}): Promise<T> {
+	const { entityType, permission } = args;
+	const entityId = normalizeId(args.entityId);
+	const expiresInDays = normalizeExpiryDays(args.expiresInDays);
+	const askLater = (): T => {
+		if (args.userId) {
+			enqueuePendingShareLinkRequest({
+				id: `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+				userId: args.userId,
+				entityType,
+				entityId,
+				permission,
+				expiresInDays,
+				createdAt: new Date().toISOString(),
+			});
+		}
+		const cached = readCachedSecureLink<T>(storageKey, entityId, permission, expiresInDays);
+		const saved = cached && isUsableExpiry(cached.expiresAt) ? cached : null;
+		return {
+			entityType,
+			permission,
+			shareUrl: saved?.shareUrl ?? null,
+			expiresAt: saved?.expiresAt ?? null,
+			label: saved?.label,
+			pending: true,
+			unchecked: Boolean(saved?.shareUrl),
+		} as T;
+	};
+	if (isOffline()) return askLater();
+	try {
+		const next = await requestSecureShareLink<T>({ entityType, entityId, permission, expiresInDays });
+		writeCachedSecureLink(storageKey, entityId, permission, expiresInDays, next);
+		return next;
+	} catch (err) {
+		// The server said no: that's an answer. Not reaching it isn't, so ask again later.
+		if (!isGatewayError(err)) throw err;
+		return askLater();
+	}
+}
+
+export function ensureNoteShareLink(args: {
 	userId: string | null;
 	docId: string;
 	permission: NoteShareRole;
 	expiresInDays: ShareExpiryDays;
-	forceRefresh?: boolean;
 }): Promise<NoteShareLink> {
-	const docId = normalizeId(args.docId);
-	const expiresInDays = normalizeExpiryDays(args.expiresInDays);
-	const cached = readCachedSecureLink<NoteShareLink>(NOTE_SHARE_CACHE_KEY, docId, args.permission, expiresInDays);
-	if (!args.forceRefresh && cached && isUsableExpiry(cached.expiresAt)) {
-		return cached;
-	}
-	if (isOffline()) {
-		if (args.userId) {
-			enqueuePendingShareLinkRequest({
-				id: `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-				userId: args.userId,
-				entityType: 'note',
-				entityId: docId,
-				permission: args.permission,
-				expiresInDays,
-				createdAt: new Date().toISOString(),
-			});
-		}
-		return {
-			entityType: 'note',
-			permission: args.permission,
-			shareUrl: cached?.shareUrl ?? null,
-			expiresAt: cached?.expiresAt ?? null,
-			label: cached?.label,
-			pending: true,
-		};
-	}
-	try {
-		const next = await requestSecureShareLink<NoteShareLink>({ entityType: 'note', entityId: docId, permission: args.permission, expiresInDays });
-		writeCachedSecureLink(NOTE_SHARE_CACHE_KEY, docId, args.permission, expiresInDays, next);
-		return next;
-	} catch (err) {
-		if (!isGatewayError(err)) throw err;
-		// Server unreachable (502/503/504) — queue the request and return a pending link.
-		if (args.userId) {
-			enqueuePendingShareLinkRequest({
-				id: `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-				userId: args.userId,
-				entityType: 'note',
-				entityId: docId,
-				permission: args.permission,
-				expiresInDays,
-				createdAt: new Date().toISOString(),
-			});
-		}
-		return {
-			entityType: 'note',
-			permission: args.permission,
-			shareUrl: cached?.shareUrl ?? null,
-			expiresAt: cached?.expiresAt ?? null,
-			label: cached?.label,
-			pending: true,
-		};
-	}
+	return ensureSecureShareLink<NoteShareLink>(NOTE_SHARE_CACHE_KEY, { ...args, entityType: 'note', entityId: args.docId });
 }
 
-export async function ensureWorkspaceShareLink(args: {
+export function ensureWorkspaceShareLink(args: {
 	userId: string | null;
 	workspaceId: string;
 	permission: WorkspaceShareRole;
 	expiresInDays: ShareExpiryDays;
-	forceRefresh?: boolean;
 }): Promise<WorkspaceShareLink> {
-	const workspaceId = normalizeId(args.workspaceId);
-	const expiresInDays = normalizeExpiryDays(args.expiresInDays);
-	const cached = readCachedSecureLink<WorkspaceShareLink>(WORKSPACE_SHARE_CACHE_KEY, workspaceId, args.permission, expiresInDays);
-	if (!args.forceRefresh && cached && isUsableExpiry(cached.expiresAt)) {
-		return cached;
-	}
-	if (isOffline()) {
-		if (args.userId) {
-			enqueuePendingShareLinkRequest({
-				id: `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-				userId: args.userId,
-				entityType: 'workspace',
-				entityId: workspaceId,
-				permission: args.permission,
-				expiresInDays,
-				createdAt: new Date().toISOString(),
-			});
-		}
-		return {
-			entityType: 'workspace',
-			permission: args.permission,
-			shareUrl: cached?.shareUrl ?? null,
-			expiresAt: cached?.expiresAt ?? null,
-			label: cached?.label,
-			pending: true,
-		};
-	}
+	return ensureSecureShareLink<WorkspaceShareLink>(WORKSPACE_SHARE_CACHE_KEY, { ...args, entityType: 'workspace', entityId: args.workspaceId });
+}
+
+/** Drop this device's saved links to a workspace, all of them or the ones `isLive` turns down. */
+function dropWorkspaceShareLinks(workspaceId: string, isLive: (link: WorkspaceShareLink) => boolean): void {
+	const id = normalizeId(workspaceId);
+	if (!id) return;
+	const map = readCacheMap<WorkspaceShareLink>(WORKSPACE_SHARE_CACHE_KEY);
+	const dead = Object.keys(map).filter((key) => key.startsWith(`${id}::`) && !isLive(map[key]));
+	if (dead.length === 0) return;
+	for (const key of dead) delete map[key];
+	writeCacheMap(WORKSPACE_SHARE_CACHE_KEY, map);
+}
+
+/** Removing a member turns off every link to the workspace, so this device's copies are dead too. */
+export function forgetWorkspaceShareLinks(workspaceId: string): void {
+	dropWorkspaceShareLinks(workspaceId, () => false);
+}
+
+function tokenOf(shareUrl: string | null | undefined): string {
+	return String(shareUrl ?? '').split('/share/')[1] ?? '';
+}
+
+/**
+ * Forget saved workspace links the server no longer lists, so a link somebody else's removal turned
+ * off isn't still offered here for copying. Compared by token: the address in front of it depends
+ * on how the app was opened. Can't reach the server, change nothing.
+ */
+export async function pruneWorkspaceShareLinks(workspaceId: string): Promise<void> {
+	const id = normalizeId(workspaceId);
+	if (!id || isOffline() || readAllCachedWorkspaceShareLinks(id).length === 0) return;
 	try {
-		const next = await requestSecureShareLink<WorkspaceShareLink>({ entityType: 'workspace', entityId: workspaceId, permission: args.permission, expiresInDays });
-		writeCachedSecureLink(WORKSPACE_SHARE_CACHE_KEY, workspaceId, args.permission, expiresInDays, next);
-		return next;
-	} catch (err) {
-		if (!isGatewayError(err)) throw err;
-		// Server unreachable (502/503/504) — queue the request and return a pending link.
-		if (args.userId) {
-			enqueuePendingShareLinkRequest({
-				id: `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-				userId: args.userId,
-				entityType: 'workspace',
-				entityId: workspaceId,
-				permission: args.permission,
-				expiresInDays,
-				createdAt: new Date().toISOString(),
-			});
-		}
-		return {
-			entityType: 'workspace',
-			permission: args.permission,
-			shareUrl: cached?.shareUrl ?? null,
-			expiresAt: cached?.expiresAt ?? null,
-			label: cached?.label,
-			pending: true,
-		};
+		const response = await fetchJson<{ links?: Array<{ shareUrl?: string }> }>(`/api/share-links?entityType=workspace&entityId=${encodeURIComponent(id)}`);
+		if (!Array.isArray(response?.links)) return;
+		const live = new Set(response.links.map((link) => tokenOf(link.shareUrl)));
+		dropWorkspaceShareLinks(id, (link) => live.has(tokenOf(link.shareUrl)));
+	} catch {
+		// Not knowing isn't the same as knowing they're dead.
 	}
 }
 
@@ -605,8 +599,8 @@ export async function revokeShareLink(linkId: string): Promise<void> {
 	await fetchJson(`/api/share-links/${encodeURIComponent(linkId)}`, { method: 'DELETE' });
 }
 
-export async function ensureDocShareLink(docId: string, opts?: { forceRefresh?: boolean }): Promise<NoteShareLink> {
-	return ensureNoteShareLink({ userId: null, docId, permission: 'VIEWER', expiresInDays: 7, forceRefresh: opts?.forceRefresh });
+export async function ensureDocShareLink(docId: string): Promise<NoteShareLink> {
+	return ensureNoteShareLink({ userId: null, docId, permission: 'VIEWER', expiresInDays: 7 });
 }
 
 function buildWorkspaceInviteCacheKey(workspaceId: string, identifier: string, role: WorkspaceInviteRole): string {

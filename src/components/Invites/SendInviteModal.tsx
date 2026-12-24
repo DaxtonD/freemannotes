@@ -8,6 +8,7 @@ import {
 	getShareLinkReadyEventName,
 	normalizeWorkspaceInviteRole,
 	normalizeWorkspaceShareRole,
+	pruneWorkspaceShareLinks,
 	readAllCachedWorkspaceShareLinks,
 	readCachedWorkspaceInviteLink,
 	readCachedWorkspaceShareLink,
@@ -29,6 +30,7 @@ import {
 	recordWorkspaceInviteSuccess,
 	updateWorkspaceMemberAccess,
 	type WorkspaceInviteState,
+	type WorkspaceMemberRemoval,
 } from '../../core/syncOutbox';
 import { listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
@@ -60,6 +62,17 @@ function isTransportLikeError(error: unknown): boolean {
 
 function renderRole(role: string, t: Props['t']): string {
 	return t(getWorkspaceRoleLabelKey(role));
+}
+
+/** What just happened, and who needs a new link because of it. Nobody should have to guess that. */
+function describeRemoval(removal: WorkspaceMemberRemoval, name: string, t: Props['t']): string {
+	// Functions, so a `$&` in somebody's name isn't read as an instruction.
+	const fill = (key: string): string => t(key).replace('{name}', () => name).replace('{count}', String(removal.linksTurnedOff));
+	if (removal.queued) return fill('invite.memberRemovalQueued');
+	if (removal.linksTurnedOff === 0) return fill('invite.memberRemoved');
+	const message = fill(removal.linksTurnedOff === 1 ? 'invite.memberRemovedLinkOff' : 'invite.memberRemovedLinksOff');
+	if (removal.otherLinkMakers.length === 0) return message;
+	return `${message} ${t('invite.memberRemovedOtherMakers').replace('{names}', () => removal.otherLinkMakers.join(', '))}`;
 }
 
 export function SendInviteModal(props: Props): React.JSX.Element | null {
@@ -137,7 +150,17 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 			setCachedShareLinks([]);
 			return;
 		}
-		setCachedShareLinks(readAllCachedWorkspaceShareLinks(props.workspaceId));
+		const workspaceId = props.workspaceId;
+		setCachedShareLinks(readAllCachedWorkspaceShareLinks(workspaceId));
+		// Then ask which of them still work: another admin removing somebody turns them off. The list
+		// sits in a section that starts closed, so nothing moves under anybody's finger.
+		let cancelled = false;
+		void pruneWorkspaceShareLinks(workspaceId).then(() => {
+			if (!cancelled) setCachedShareLinks(readAllCachedWorkspaceShareLinks(workspaceId));
+		});
+		return () => {
+			cancelled = true;
+		};
 	}, [props.isOpen, props.workspaceId]);
 
 	React.useEffect(() => {
@@ -297,7 +320,7 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 		}
 	}, [busy, identifier, inviteRole, props]);
 
-	const generateWorkspaceShare = React.useCallback(async (forceRefresh: boolean) => {
+	const generateWorkspaceShare = React.useCallback(async () => {
 		if (busy) return;
 		if (!props.workspaceId) {
 			setError(props.t('invite.noWorkspace'));
@@ -316,11 +339,10 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 				workspaceId: props.workspaceId,
 				permission: linkRole,
 				expiresInDays: expiryDays,
-				forceRefresh,
 			});
 			setShareLink(next);
 			if (next.shareUrl) setShareQrModalOpen(true);
-			setSuccess(next.pending ? props.t('share.linkQueued') : props.t('share.linkReady'));
+			setSuccess(next.unchecked ? props.t('share.linkUnchecked') : next.pending ? props.t('share.linkQueued') : props.t('share.linkReady'));
 			// Refresh the active-links list so the newly generated token appears immediately.
 			if (props.workspaceId) setCachedShareLinks(readAllCachedWorkspaceShareLinks(props.workspaceId));
 		} catch (err) {
@@ -433,18 +455,22 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 		}
 	}, [loadInviteState, props]);
 
-	const handleRemoveMember = React.useCallback(async (userId: string | null) => {
+	const handleRemoveMember = React.useCallback(async (userId: string | null, name: string) => {
 		if (!props.workspaceId || !userId) return;
-		if (typeof window !== 'undefined' && !window.confirm(props.t('invite.removeMemberConfirm'))) {
+		if (typeof window !== 'undefined' && !window.confirm(props.t('invite.removeMemberConfirm').replace('{name}', () => name))) {
 			return;
 		}
 		const key = `member-remove:${userId}`;
 		setActionBusyKey(key);
 		setError(null);
+		setSuccess(null);
 		try {
 			const current = inviteState.members.find((member) => member.userId === userId);
-			await removeWorkspaceMemberAccess({ workspaceId: props.workspaceId, userId, actorUserId: props.authUserId, expectedRole: current?.role });
-			await loadInviteState(false);
+			const removal = await removeWorkspaceMemberAccess({ workspaceId: props.workspaceId, userId, actorUserId: props.authUserId, expectedRole: current?.role });
+			if (!removal.queued) setShareLink(null);
+			setCachedShareLinks(readAllCachedWorkspaceShareLinks(props.workspaceId));
+			setSuccess(describeRemoval(removal, name, props.t));
+			await loadInviteState(removal.queued);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : props.t('invite.removeMemberFailed'));
 		} finally {
@@ -595,7 +621,7 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 										</label>
 									</div>
 									<div className={styles.inlineActions}>
-										<button type="button" onClick={() => void generateWorkspaceShare(false)} disabled={busy || Boolean(actionBusyKey) || !canGenerateShareLink}>
+										<button type="button" onClick={() => void generateWorkspaceShare()} disabled={busy || Boolean(actionBusyKey) || !canGenerateShareLink}>
 											{busy ? props.t('common.loading') : props.t('share.generateLink')}
 										</button>
 									</div>
@@ -654,7 +680,7 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 											</select>
 										) : null}
 										{canManage ? (
-											<button type="button" className={`${styles.secondaryAction} ${styles.memberRemoveButton}`} onClick={() => void handleRemoveMember(member.userId)} disabled={Boolean(actionBusyKey) || busy}>
+											<button type="button" className={`${styles.secondaryAction} ${styles.memberRemoveButton}`} onClick={() => void handleRemoveMember(member.userId, member.name || member.email)} disabled={Boolean(actionBusyKey) || busy}>
 												{props.t('invite.removeMember')}
 											</button>
 										) : null}
@@ -747,6 +773,7 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 							{shareLink.expiresAt ? <span className={styles.meta}>{props.t('share.expiresAt')}: {formatExpiry(shareLink.expiresAt)}</span> : null}
 						</div>
 						{shareLink.shareUrl ? <div className={styles.linkValue}>{shareLink.shareUrl}</div> : <div className={styles.info}>{props.t('share.linkQueued')}</div>}
+						{shareLink.unchecked ? <div className={styles.info}>{props.t('share.linkUnchecked')}</div> : null}
 						{shareQrDataUrl ? (
 							<div className={styles.qrCard}>
 								<img className={styles.qrImage} src={shareQrDataUrl} alt={props.t('share.qrAlt')} />
@@ -756,7 +783,7 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 							<button type="button" onClick={() => void copyLink(shareLink.shareUrl, 'share.copied', 'share.copyFailed')} disabled={busy || Boolean(actionBusyKey) || !shareLink.shareUrl}>
 								{props.t('share.copy')}
 							</button>
-							<button type="button" onClick={() => void generateWorkspaceShare(true)} disabled={busy || Boolean(actionBusyKey) || !canGenerateShareLink}>
+							<button type="button" onClick={() => void generateWorkspaceShare()} disabled={busy || Boolean(actionBusyKey) || !canGenerateShareLink}>
 								{busy ? props.t('common.loading') : props.t('share.refresh')}
 							</button>
 							<button type="button" className={styles.secondaryAction} onClick={() => setShareQrModalOpen(false)}>

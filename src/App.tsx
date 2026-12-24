@@ -201,6 +201,7 @@ import {
 import { addNotePreviewLinkToDoc, extractNoteLinksFromDoc, getNotePreviewLinksFromDoc, removeNotePreviewLinkFromDoc } from './core/noteLinks';
 import { debugLog } from './core/debugLog';
 import { acceptShareToken, flushPendingShareLinkRequests, getShareTokenMetadata } from './core/shareLinks';
+import { explainShareLinkFailure } from './core/shareLinkFailure';
 import { listFailedNoteLinks, type FailedNoteLinkRecord } from './core/noteLinkApi';
 import type { NoteSearchDocumentMatch, NoteSearchImageMatch, NoteSearchResult } from './core/noteMediaApi';
 import { emptyTrashNow, moveNoteToWorkspace } from './core/noteManagementApi';
@@ -7497,10 +7498,9 @@ export function App(): React.JSX.Element {
 			} catch (err) {
 				if (cancelled) return;
 				setShareRouteState({
+					...explainShareLinkFailure(err),
 					status: 'error',
-					message: err instanceof Error ? err.message : 'Unable to open share link.',
 					label: null,
-					entityType: null,
 					openWorkspaceId: null,
 					openNoteId: null,
 				});
@@ -8927,11 +8927,7 @@ export function App(): React.JSX.Element {
 			void refreshNoteShareStateRef.current();
 			setCollaborationRefreshToken((value) => value + 1);
 		} catch (err) {
-			setShareRouteState((current) => ({
-				...current,
-				status: 'error',
-				message: err instanceof Error ? err.message : t('share.unableToOpen'),
-			}));
+			setShareRouteState((current) => ({ ...current, ...explainShareLinkFailure(err), status: 'error', entityType: current.entityType }));
 		}
 	}, [t]);
 

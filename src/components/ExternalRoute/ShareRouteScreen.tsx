@@ -25,6 +25,10 @@ export type ShareRouteState = {
 	// invitation accept always did.
 	status: 'idle' | 'loading' | 'choose' | 'accepting' | 'ready' | 'error';
 	message: string | null;
+	/** Our own copy instead of `message`, translated here (core/shareLinkFailure.ts). */
+	messageKey?: string | null;
+	/** False when the link is gone for good, so there's no point offering to try it again. */
+	canRetry?: boolean;
 	label: string | null;
 	entityType: 'note' | 'workspace' | null;
 	openWorkspaceId: string | null;
@@ -48,6 +52,7 @@ type ShareRouteScreenProps = {
 export function ShareRouteScreen(props: ShareRouteScreenProps) {
 	const { t } = useI18n();
 	const { state } = props;
+	const message = state.messageKey ? t(state.messageKey) : state.message;
 
 	return (
 		<div className="auth-shell">
@@ -64,9 +69,9 @@ export function ShareRouteScreen(props: ShareRouteScreenProps) {
 							? 'Workspace sharing'
 							: 'Note sharing'}
 				</div>
-				{state.message ? <div className={state.status === 'error' ? 'auth-error' : 'auth-hint'}>{state.message}</div> : null}
+				{message ? <div className={state.status === 'error' ? 'auth-error' : 'auth-hint'}>{message}</div> : null}
 				<div className="auth-mode-row">
-					{state.status === 'error' ? (
+					{state.status === 'error' && state.canRetry !== false ? (
 						<button type="button" onClick={props.onRetry}>
 							{t('share.refresh')}
 						</button>
