@@ -53,6 +53,7 @@ Built with:
 * Reminders, by push or email
 * Search across *everything*
 * Bring your notes in from Google Keep, Obsidian, Notion, Joplin or a folder of Markdown, and take them all back out whenever you like
+* Access keys, so your own scripts can read and write one workspace's notes (and nothing else)
 * Fully self-hosted
 
 ---

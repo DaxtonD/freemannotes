@@ -2,6 +2,28 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.56.0 - 2026-12-25
+
+Merry Christmas. We spent ours teaching the app to let other programs in, very carefully, after spending Christmas Eve finding out how many ways it was letting people in without asking.
+
+### Added
+
+- **Access keys, so a program can work with your notes.** Preferences → Access keys makes a key for one workspace you can edit. A script on your computer (or, later, another app) can then read that workspace's notes and photos, make notes and checklists there, and change the notes it made itself. That's all it can do. It can't trash, share, label or move anything, touch anybody else's notes, or see your other workspaces, and the server checks every single change against that instead of trusting the program to behave.
+  - **Making one asks for your password**, so somebody who picks up your unlocked phone can't quietly make themselves a key.
+  - **The key is shown once.** We keep only a fingerprint of it, so not even a copy of the database gets anyone in. Lose it, switch it off, make another.
+  - **Every key in the list says, in words, whether it works and why not**, like "You can't edit Family any more, so this key can't be used." No little grey icons to decode.
+  - **Switching one off works on the very next request.** So does a password reset or "Sign out other devices", which now switches your keys off too and says so.
+  - **A ready-made program comes with the source**: `scripts/notes/notes-cli.cjs` lists, reads, makes and changes notes in Markdown. Checklists you tick on your phone stay ticked when it rewrites them.
+
+### For people running a server
+
+- **Nothing to set up.** One new table, made on start, and no new settings.
+- **If your proxy or Cloudflare blocks things that aren't browsers** (Bot Fight Mode, some firewall rules), programs using a key will be turned away before they reach the app. DEPLOYMENT.md, "Access Keys", says what to let through.
+
+### Behind the scenes
+
+- **The security review before release earned its keep.** It found that a cleverly built change could slip past the check on what a key may touch, and flip things like "trashed" on a note the key had made. It never left this computer, it's fixed, and there are tests that try it every time now. We said yesterday that new code is where new holes come from. Turns out we meant it.
+
 ## 1.55.0 - 2026-12-24
 
 The last of the Christmas Eve audit. Every finding is fixed, and one of the "fixes" turned up a problem of its own, which is about how this whole day has gone.
