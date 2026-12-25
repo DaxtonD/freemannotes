@@ -453,6 +453,8 @@ let activityRouter = null;
 
 /** @type {ReturnType<import('./server/importRouter').createImportRouter> | null} */
 let importRouter = null;
+/** @type {ReturnType<import('./server/accessKeyRouter').createAccessKeyRouter> | null} */
+let accessKeyRouter = null;
 /** @type {ReturnType<import('./server/noteStates').createNoteStatesRouter> | null} */
 let noteStatesRouter = null;
 
@@ -872,6 +874,15 @@ if (DATABASE_URL.length > 0) {
 		}
 
 		try {
+			const { createAccessKeyRouter } = require('./server/accessKeyRouter');
+			accessKeyRouter = createAccessKeyRouter({ prisma, persistence: persistAdapter, uploadDir: UPLOAD_DIR });
+			console.info('[server] Access key API router initialized');
+		} catch (err) {
+			console.error('[server] Failed to initialize Access key router:', err.message);
+			accessKeyRouter = null;
+		}
+
+		try {
 			const { createNoteStatesRouter } = require('./server/noteStates');
 			noteStatesRouter = createNoteStatesRouter(prisma, persistAdapter);
 			console.info('[server] Note states API router initialized');
@@ -1183,6 +1194,14 @@ const server = http.createServer(async (req, res) => {
 				res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
 				res.end('{"ok":true}');
 			})();
+			return;
+		}
+
+		// ── Access keys: Preferences (signed in) and programs (with a key) ──
+		// Ahead of the auth router, whose same-origin check would turn every program away: a key
+		// request has no Origin, and needs none, because the key routes never read the cookie that
+		// check protects. The router runs that check itself for its signed-in routes.
+		if (accessKeyRouter && accessKeyRouter(req, res)) {
 			return;
 		}
 

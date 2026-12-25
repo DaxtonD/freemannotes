@@ -75,6 +75,7 @@ model Workspace {
   noteLinks NoteLink[]
   noteDocuments NoteDocument[]
   noteImports NoteImport[]
+  accessKeys AccessKey[]
 
   // Enforce unique workspace names to prevent accidental duplicates.
   @@unique([name])
@@ -218,8 +219,33 @@ model User {
   activityTargets ActivityTarget[]
   activityReads   ActivityRead[]
   noteImports NoteImport[]
+  accessKeys AccessKey[]
 
   @@map("user")
+}
+
+/// A key that lets a program read and write one workspace's notes as this person (server/accessKeys.js).
+/// Made by the person themselves in Preferences, shown once, and kept here only as a SHA-256 hash.
+model AccessKey {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  workspaceId   String    @map("workspace_id") @db.Uuid
+  name          String
+  /// The first characters after "fnk_", so a key can be recognised in the list without storing it.
+  prefix        String
+  keyHash       String    @unique @map("key_hash")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  lastUsedAt    DateTime? @map("last_used_at")
+  revokedAt     DateTime? @map("revoked_at")
+  /// Why it stopped working: REVOKED (switched off by hand), or the reason every sign-in ended.
+  revokedReason String?   @map("revoked_reason")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([workspaceId])
+  @@map("access_key")
 }
 
 model UserRegistrationInviteToken {
