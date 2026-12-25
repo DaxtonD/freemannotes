@@ -2,6 +2,40 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.55.0 - 2026-12-24
+
+The last of the Christmas Eve audit. Every finding is fixed, and one of the "fixes" turned up a problem of its own, which is about how this whole day has gone.
+
+### Security
+
+- **An @mention only invites someone if you could have shared the note anyway.** Mentioning somebody who can't see a note sends them an invitation to it: that's the feature. But anyone who could type in the note could do it, including somebody you'd shared just that one note with, whom the Share box would have turned away. Worse, the server didn't know who had typed a mention. It guessed from whoever changed the note last, so with two people in a note it could credit yours to them, or theirs to you. Now it knows exactly who placed each mention, and only someone who can share the note gets an invitation out of it. Anyone else's mention of a person who can't see the note does nothing and tells them nothing, because telling them would show them the title of a note they can't open.
+
+- **Typing a name to invite someone only finds people you know.** It used to look the name up across every account on the server, and then helpfully show you that person's email address. Now a name only matches people you share a workspace with or have shared notes with. Anyone else needs their email address, which you'd already have. Two people you know with the same name? It asks you to pick, instead of picking for you.
+
+- **Suggestions only come from people you've dealt with.** The list behind the @ list and the Share box held everyone that anyone in your workspaces had ever shared a note with, names and emails, and view-only members saw it too. Now it's the people you share a workspace with and the people you've shared with yourself.
+
+- **The Docker image's code is read-only to the app.** It runs as an ordinary user, but that user owned all of `/app`, so anything that ever got to run code in the container could have rewritten the server for next time. Now it can only write to its uploads, logs and text recognition models. Testing that turned up something nobody had noticed: every freshly created container was quietly downloading a piece of Prisma (the database toolkit) from the internet at start-up, because the image was built with the wrong one. It's built in properly now, so start-up no longer depends on someone else's download server.
+
+- **A file path check now means what it says.** The check that keeps requests inside the app's own files would also have let one wander into a sibling folder whose name merely started the same way. Nothing lived there worth having, but still.
+
+- **Checked, and fine:** we tried to make the office-file converter (Gotenberg) fetch web addresses hidden inside Word, OpenDocument and Excel files, five different ways. It fetched none of them.
+
+### Added
+
+- **The @ list knows which note it's in.** People who can already see the note come first. Below them, only if you can share the note, come people you know who would be invited by the mention. If you type a name nobody on the note has, it says so and what to do about it.
+
+- **Mentions say what's going on, in words.** "Sam · invited" or "Elena · no access", in the editor, in checklist rows and on note cards, and they update the moment somebody accepts, declines or is removed. Tap one for the whole story, and (if you can share the note) a button to invite them.
+
+- **The Share box says how you know each person** ("In your Family workspace", "You shared a note with them"), and leaves out anybody who can already see the note.
+
+### Changed
+
+- **"Viewer or Editor?" is only asked when it means something:** when the person you're mentioning is about to be invited, and it now says that's why it's asking.
+
+### Behind the scenes
+
+- **The debug log** (`DEBUG_LOGGING=1`) is written to `/app/logs/freeman-debug.log` in the container, set by the new `DEBUG_LOG_DIR`. You don't need to set it.
+
 ## 1.54.0 - 2026-12-24
 
 Round four, and the end of the Christmas Eve pile. These are the smaller ones. None of them would let a stranger into your notes alone, but each was a door left on the latch, and a public repo is a bad place to leave a list of those lying around.
