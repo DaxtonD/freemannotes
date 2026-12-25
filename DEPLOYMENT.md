@@ -176,6 +176,17 @@ docker restart freemannotes
 
 Either way, everybody is signed out and signs in again.
 
+## Security Headers
+
+The app tells browsers what it will and won't do, so a mistake somewhere can't be turned against the people using it:
+
+- **No other site may show it in a frame.** Otherwise a page could show the app invisibly over its own and steer a click onto something like "Delete workspace". If you show the app in a dashboard, list the dashboard's address in `ALLOW_FRAMING_FROM`.
+- **Files are never second-guessed** (`nosniff`): a picture stays a picture, even one that's secretly a web page.
+- **Links to other sites say which server they came from, never the page,** so an address with a share link in it stays here.
+- **A content security policy, in report-only mode for now.** Browsers report what it would block without blocking anything, and the log shows each kind once, like `[csp] would block img-src: https://example.com on /`. If you see lines like that in normal use, please open an issue with them: once the log stays quiet, the policy gets switched on for real.
+
+**HSTS** (telling browsers to always use HTTPS) belongs at your HTTPS proxy or Cloudflare, not here: only the proxy knows HTTPS is really there, and an app that sends it and later loses its proxy locks people out.
+
 ## Office Documents (Gotenberg)
 
 Without Gotenberg, office files still upload, sync, download and work offline, and opening one shows its text. With it, each one gets a PDF copy made in the background, which opens in the same viewer as any PDF. Downloads always give back the original.
@@ -237,6 +248,7 @@ Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults a
 | `AUTH_ALLOW_REGISTER` | `true` | `false` stops new sign-ups. Admins can still invite people |
 | `ALLOW_PRIVATE_NETWORK_FETCH` | `false` | Link previews and "add image from URL" skip addresses on your own network (192.168.x.x, 10.x.x.x, Tailscale, other containers), so nobody with an account can make the server read pages off your router or NAS. `true` lets them through: only if you trust every account. The server itself and cloud metadata addresses stay blocked either way |
 | `TRUSTED_PROXY_COUNT` | *(automatic)* | How many proxies a visitor passes through before reaching the app. Most setups, Cloudflare included, don't need it. See [Who a Request Is From](#who-a-request-is-from) |
+| `ALLOW_FRAMING_FROM` | *(none)* | Dashboards allowed to show the app in a frame (Homarr, Home Assistant, Organizr), separated by spaces: `https://dash.example.com http://192.168.1.20:7575`. Anything that isn't an address like that is ignored and logged. See [Security Headers](#security-headers) |
 | `AUTH_SESSION_DAYS` | `14` | Days before you have to sign in again, counted from your last visit. `never` keeps you signed in |
 | `AUTH_COOKIE_SECURE` | *(automatic)* | `true` or `false` overrides what the proxy's headers say. Don't set `true` on a plain `http://` address, or nobody can stay signed in |
 | `AUTH_COOKIE_NAME` | `freemannotes_session` | Change it if you run two instances on one domain |

@@ -57,6 +57,8 @@ services:
       AUTH_ALLOW_REGISTER: ${AUTH_ALLOW_REGISTER:-true}
       # Empty works it out, Cloudflare included. See DEPLOYMENT.md, "Who a Request Is From".
       TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-}
+      # Dashboards allowed to show the app in a frame (Homarr, Home Assistant...). Empty: none.
+      ALLOW_FRAMING_FROM: ${ALLOW_FRAMING_FROM:-}
       # Link previews and "add image from URL" skip addresses on your own network
       # unless this is true. See .env.docker.example before turning it on.
       ALLOW_PRIVATE_NETWORK_FETCH: ${ALLOW_PRIVATE_NETWORK_FETCH:-false}

@@ -296,6 +296,17 @@
     Required="false"
     Mask="false"></Config>
 
+  <!-- Dashboards allowed to show the app in a frame. Empty: no other site may. -->
+  <Config
+    Name="Allow Framing From"
+    Target="ALLOW_FRAMING_FROM"
+    Default=""
+    Description="Other sites may not show the app inside a frame, so nobody can hide it under their own page and steer your clicks. If you show it in a dashboard (Homarr, Home Assistant, Organizr), put the dashboard's address here, several separated by spaces, e.g. https://dash.example.com http://192.168.1.20:7575. Leave empty otherwise."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false"></Config>
+
   <!-- Link previews and add-image-from-URL refuse local network addresses unless this is true,
        so an account holder can't use the server to read pages off the LAN. -->
   <Config

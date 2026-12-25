@@ -93,6 +93,18 @@ const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./server/wo
 // ── Phase 11 auth helpers (JWT cookie sessions) ───────────────────────
 const { getSessionFromRequest, setSigningSecret } = require('./server/auth');
 const { settleSigningSecret } = require('./server/signingSecret');
+const { baseSecurityHeaders, createPagePolicy, readFramingOrigins, summarizeReport } = require('./server/securityHeaders');
+const { createRateLimiter } = require('./server/rateLimit');
+const { readJsonBody } = require('./server/jsonBody');
+
+// Security headers (server/securityHeaders.js). The page policy is report-only for now; reports are
+// logged once per kind, from at most 50 reports per network every 10 minutes, so a stranger posting
+// junk can't fill the log.
+const FRAMING_ORIGINS = readFramingOrigins();
+const BASE_SECURITY_HEADERS = baseSecurityHeaders(FRAMING_ORIGINS);
+const pagePolicyFor = createPagePolicy(FRAMING_ORIGINS);
+const cspReportLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 50 });
+const loggedCspReports = new Set();
 const { onSessionsEnded, readLiveSession, whySessionEnded } = require('./server/sessionState');
 const { trackConnection, closeConnectionsOf } = require('./server/liveConnections');
 
@@ -1107,8 +1119,28 @@ const server = http.createServer(async (req, res) => {
 	try {
 		// Attach auth context (if session cookie is present).
 		req.auth = await readRequestSession(req);
+		for (const [name, value] of Object.entries(BASE_SECURITY_HEADERS)) res.setHeader(name, value);
 
 		const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+		// What the report-only page policy would have blocked. Logged once per kind; never answers
+		// anything but 204, and never logs a full address (they can hold share tokens).
+		if (req.method === 'POST' && url.pathname === '/api/csp-report') {
+			void (async () => {
+				const body = cspReportLimiter.allowRequest(req) ? await readJsonBody(req, { maxBytes: 16 * 1024 }) : null;
+				for (const report of body ? summarizeReport(body) : []) {
+					const kind = `${report.directive} ${report.what} ${report.page}`;
+					if (loggedCspReports.has(kind) || loggedCspReports.size >= 500) continue;
+					loggedCspReports.add(kind);
+					console.warn(`[csp] would block ${report.directive}: ${report.what || '(unknown)'} on ${report.page || '(unknown page)'}`);
+				}
+				if (!res.headersSent) {
+					res.writeHead(204);
+					res.end();
+				}
+			})();
+			return;
+		}
 
 		if (req.method === 'POST' && url.pathname === '/api/debug-log') {
 			const chunks = [];
@@ -1388,6 +1420,9 @@ const server = http.createServer(async (req, res) => {
 			res.setHeader('Cache-Control', 'no-store');
 		} else {
 			res.setHeader('Cache-Control', 'no-cache');
+		}
+		if (path.extname(filePath).toLowerCase() === '.html') {
+			res.setHeader('Content-Security-Policy-Report-Only', pagePolicyFor(filePath));
 		}
 
 		if (req.method === 'HEAD') {
