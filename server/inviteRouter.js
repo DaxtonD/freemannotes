@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const { sendInviteEmail } = require('./mailer');
 const { enforceSameOrigin } = require('./auth');
-const { isValidEmail } = require('./emailAddress');
+const { resolveInviteeForInviter, PERSON_NOT_FOUND, PERSON_AMBIGUOUS } = require('./knownPeople');
 const { createRateLimiter } = require('./rateLimit');
 const { findLiveWorkspace, findLiveWorkspaceMembership, invalidateMembershipCache } = require('./workspaceAccess');
 const { normalizeWorkspaceRole: normalizeStoredWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
@@ -46,43 +46,6 @@ function getWorkspaceDisplayName(name) {
 	if (LEGACY_PERSONAL_NAME_RE.test(rawName)) return 'Personal';
 	if (LEGACY_SHARED_WITH_ME_NAME_RE.test(rawName)) return 'Shared With Me';
 	return rawName;
-}
-
-async function resolveInvitee(prisma, identifier) {
-	const normalized = normalizeIdentifier(identifier);
-	if (!normalized) return null;
-	// Workspace invites accept either an email address or an in-app username.
-	// Existing accounts are resolved up front so the invite can target the
-	// canonical account email and optionally skip SMTP delivery.
-	const email = normalizeEmail(normalized);
-	if (isValidEmail(email)) {
-		const user = await prisma.user.findFirst({
-			where: { email: { equals: email, mode: 'insensitive' } },
-			select: { id: true, email: true, name: true, disabled: true, profileImage: true },
-		});
-		return {
-			identifier: normalized,
-			email,
-			user: user && !user.disabled ? user : null,
-		};
-	}
-
-	const user = await prisma.user.findFirst({
-		where: {
-			name: {
-				equals: normalized,
-				mode: 'insensitive',
-			},
-			disabled: false,
-		},
-		select: { id: true, email: true, name: true, disabled: true, profileImage: true },
-	});
-	if (!user || !user.email) return null;
-	return {
-		identifier: normalized,
-		email: normalizeEmail(user.email),
-		user,
-	};
 }
 
 function appBaseUrlFromRequest(req) {
@@ -299,9 +262,14 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 					}
 					const workspaceLabel = getWorkspaceDisplayName(workspace.name);
 
-					const resolvedInvitee = await resolveInvitee(prisma, identifier);
+					// A name only finds someone this admin already knows (server/knownPeople.js).
+					const resolvedInvitee = await resolveInviteeForInviter(prisma, identifier, session.userId);
+					if (resolvedInvitee && resolvedInvitee.ambiguous) {
+						jsonResponse(res, 409, PERSON_AMBIGUOUS);
+						return;
+					}
 					if (!resolvedInvitee) {
-						jsonResponse(res, 404, { error: 'No matching user or email address found' });
+						jsonResponse(res, 404, PERSON_NOT_FOUND);
 						return;
 					}
 					const email = resolvedInvitee.email;

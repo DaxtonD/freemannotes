@@ -28,6 +28,7 @@
 
 const fs = require('fs');
 const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
+const { listKnownPeople } = require('./knownPeople');
 const path = require('path');
 const Y = require('yjs');
 const { randomUUID } = require('crypto');
@@ -1030,127 +1031,10 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 				try {
 					const userId = requireAuthUserId();
 					if (!userId) return;
-					const currentUser = await prisma.user.findUnique({
-						where: { id: userId },
-						select: { email: true },
-					});
-
-					const [workspaceMembers, noteCollaborators, acceptedInvitations, sentAcceptedWorkspaceInvites, receivedAcceptedWorkspaceInvites] = await Promise.all([
-						prisma.workspaceMember.findMany({
-							where: {
-								userId: { not: userId },
-								workspace: {
-									is: {
-										deletedAt: null,
-										members: { some: { userId } },
-									},
-								},
-								user: { disabled: false },
-							},
-							include: {
-								user: { select: { id: true, email: true, name: true, profileImage: true, disabled: true } },
-							},
-						}),
-						prisma.noteCollaborator.findMany({
-							where: {
-								userId: { not: userId },
-								sourceWorkspace: {
-									is: {
-										deletedAt: null,
-										members: { some: { userId } },
-									},
-								},
-								user: { disabled: false },
-							},
-							include: {
-								user: { select: { id: true, email: true, name: true, profileImage: true, disabled: true } },
-							},
-						}),
-						prisma.noteShareInvitation.findMany({
-							where: {
-								status: 'ACCEPTED',
-								OR: [
-									{ inviterUserId: userId },
-									{ inviteeUserId: userId },
-								],
-							},
-							include: {
-								inviter: { select: { id: true, email: true, name: true, profileImage: true, disabled: true } },
-								invitee: { select: { id: true, email: true, name: true, profileImage: true, disabled: true } },
-							},
-						}),
-						prisma.inviteToken.findMany({
-							where: {
-								createdByUserId: userId,
-								used: true,
-							},
-							select: { email: true },
-						}),
-						currentUser?.email
-							? prisma.inviteToken.findMany({
-								where: {
-									email: currentUser.email,
-									used: true,
-									creator: { isNot: null },
-								},
-								include: {
-									creator: { select: { id: true, email: true, name: true, profileImage: true, disabled: true } },
-								},
-							})
-							: Promise.resolve([]),
-					]);
-
-					const sentAcceptedInviteEmails = Array.from(new Set(
-						sentAcceptedWorkspaceInvites
-							.map((invite) => normalizeOptionalId(invite.email)?.toLowerCase() ?? null)
-							.filter(Boolean)
-					));
-					const sentAcceptedWorkspaceUsers = sentAcceptedInviteEmails.length > 0
-						? await prisma.user.findMany({
-							where: {
-								email: { in: sentAcceptedInviteEmails },
-								disabled: false,
-							},
-							select: { id: true, email: true, name: true, profileImage: true, disabled: true },
-						})
-						: [];
-
-					const usersByKey = new Map();
-					const pushUser = (user) => {
-						if (!user || user.disabled) return;
-						const id = normalizeOptionalId(user.id);
-						const email = normalizeOptionalId(user.email)?.toLowerCase() ?? null;
-						const name = normalizeOptionalId(user.name);
-						const profileImage = normalizeOptionalId(user.profileImage);
-						if (id === userId) return;
-						const key = id || email;
-						if (!key) return;
-						const previous = usersByKey.get(key);
-						usersByKey.set(key, {
-							id: id ?? previous?.id ?? null,
-							email: email ?? previous?.email ?? null,
-							name: name ?? previous?.name ?? null,
-							profileImage: profileImage ?? previous?.profileImage ?? null,
-						});
-					};
-
-					for (const row of workspaceMembers) pushUser(row.user);
-					for (const row of noteCollaborators) pushUser(row.user);
-					for (const invitation of acceptedInvitations) {
-						pushUser(String(invitation.inviterUserId || '') === userId ? invitation.invitee : invitation.inviter);
-					}
-					for (const user of sentAcceptedWorkspaceUsers) pushUser(user);
-					for (const invite of receivedAcceptedWorkspaceInvites) pushUser(invite.creator);
-
-					const users = Array.from(usersByKey.values())
-						.filter((user) => Boolean(user.id || user.email || user.name))
-						.sort((left, right) => {
-							const leftLabel = normalizeComparableName(left.name || left.email || left.id || '');
-							const rightLabel = normalizeComparableName(right.name || right.email || right.id || '');
-							if (leftLabel !== rightLabel) return leftLabel.localeCompare(rightLabel);
-							return normalizeComparableName(left.email || '').localeCompare(normalizeComparableName(right.email || ''));
-						});
-
+					// Only people this person dealt with themselves, each with how they know them
+					// (server/knownPeople.js). The client leaves out whoever is already on the note or
+					// in the workspace it is suggesting for.
+					const users = await listKnownPeople(prisma, userId);
 					jsonResponse(res, 200, { users });
 				} catch (err) {
 					console.error('[api] collaborator history error:', err.message);

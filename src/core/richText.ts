@@ -1685,6 +1685,8 @@ export function createRichTextExtensions(args: {
 	authUserId?: string | null;
 	onSelfMentionInserted?: ((nodeId: string) => void) | null;
 	mentionRoleCache?: Map<string, 'VIEWER' | 'EDITOR'> | null;
+	/** Which note the @ list is in. See ReferenceExtension's option of the same name. */
+	mentionContext?: { docId: string | null } | null;
 	/** How many search matches this editor is marking (noteFindMarks.ts). Must be a stable function. */
 	onFindMatchCount?: ((count: number) => void) | null;
 }): Extensions {
@@ -1730,6 +1732,7 @@ export function createRichTextExtensions(args: {
 		authUserId: args.authUserId ?? null,
 		onSelfMentionInserted: args.onSelfMentionInserted ?? null,
 		mentionRoleCache: args.mentionRoleCache ?? null,
+		mentionContext: args.mentionContext ?? null,
 	}));
 
 	if (args.placeholder) {

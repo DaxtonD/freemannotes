@@ -108,6 +108,7 @@ type RichTextEditorProps = {
 	authUserId?: string | null;
 	onSelfMentionInserted?: (nodeId: string) => void;
 	mentionRoleCache?: Map<string, 'VIEWER' | 'EDITOR'> | null;
+	mentionContext?: { docId: string | null } | null;
 	/** What a global search found, to mark in this editor (noteFindMarks.ts). Empty or null: no marks. */
 	findQuery?: string | null;
 	/** Which of this editor's own matches is the current one, or null if it's elsewhere in the note. */
@@ -2512,6 +2513,7 @@ export function RichTextEditor(props: RichTextEditorProps): React.JSX.Element {
 				authUserId: props.authUserId ?? null,
 				onSelfMentionInserted: stableSelfMentionCb,
 				mentionRoleCache: props.mentionRoleCache ?? null,
+				mentionContext: props.mentionContext ?? null,
 				onFindMatchCount: stableFindMatchCountCb,
 			}),
 			editable: props.editable !== false,

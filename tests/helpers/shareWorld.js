@@ -22,10 +22,19 @@ function matches(row, where = {}) {
 		if (want === undefined) return true;
 		if (want === null || typeof want !== 'object' || want instanceof Date) return have === want;
 		if ('is' in want) return have !== null && matches(have, want.is);
+		if ('isNot' in want) return want.isNot === null ? have !== null : !(have && matches(have, want.isNot));
+		if ('some' in want) return Array.isArray(have) && have.some((item) => matches(item, want.some));
+		if ('equals' in want) {
+			return want.mode === 'insensitive'
+				? String(have ?? '').toLowerCase() === String(want.equals).toLowerCase()
+				: have === want.equals;
+		}
 		if ('in' in want) return want.in.includes(have);
 		if ('not' in want) return have !== want.not;
 		if ('gt' in want) return have !== null && have > want.gt;
 		if ('lt' in want) return have !== null && have < want.lt;
+		// A filter on a related row, written without `is` (Prisma allows both).
+		if (have && typeof have === 'object' && !Array.isArray(have)) return matches(have, want);
 		throw new Error(`fake database: no support for ${key}: ${JSON.stringify(want)}`);
 	});
 }
@@ -137,22 +146,32 @@ function makeWorld() {
 		workspace: table(workspaces),
 		workspaceMember: table(members, {
 			unique: [['userId', 'workspaceId']],
-			join: (row) => ({ ...row, user: person(row.userId) }),
-			relate: (row) => ({ ...row, workspace: workspaces.find((item) => item.id === row.workspaceId) || null }),
+			join: (row) => ({ ...row, user: person(row.userId), workspace: workspaces.find((item) => item.id === row.workspaceId) || null }),
+			relate: (row) => {
+				const workspace = workspaces.find((item) => item.id === row.workspaceId) || null;
+				return {
+					...row,
+					user: person(row.userId),
+					workspace: workspace && { ...workspace, members: members.filter((member) => member.workspaceId === workspace.id) },
+				};
+			},
 		}),
 		document: table(documents),
 		noteSharePlacement: table(placements, { defaults: () => ({ deletedAt: null }), unique: [['collaboratorId'], ['invitationId']] }),
 		noteShareInvitation: table(invitations, {
 			defaults: () => ({ status: 'PENDING', revokedAt: null, respondedAt: null, source: 'direct' }),
-			join: (row) => ({ ...row, inviter: person(row.inviterUserId), placement: placements.find((item) => item.invitationId === row.id) || null }),
+			join: (row) => ({ ...row, inviter: person(row.inviterUserId), invitee: person(row.inviteeUserId), placement: placements.find((item) => item.invitationId === row.id) || null }),
 		}),
 		noteCollaborator: table([], {
 			defaults: () => ({ revokedAt: null, invitationId: null }),
 			unique: [['docId', 'userId'], ['invitationId']],
+			join: (row) => ({ ...row, user: person(row.userId) }),
+			relate: (row) => ({ ...row, user: person(row.userId) }),
 		}),
 		inviteToken: table([], {
 			defaults: () => ({ used: false }),
 			join: (row) => ({ ...row, creator: person(row.createdByUserId), workspace: workspaces.find((item) => item.id === row.workspaceId) || null }),
+			relate: (row) => ({ ...row, creator: person(row.createdByUserId) }),
 		}),
 		shareAccessToken: table([], {
 			defaults: () => ({ revokedAt: null }),
@@ -164,10 +183,11 @@ function makeWorld() {
 	const plain = prisma.noteCollaborator.findUnique;
 	prisma.noteCollaborator.findUnique = async (args) => {
 		const row = await plain(args);
+		const invitation = invitations.find((item) => item.id === row?.invitationId) || null;
 		return row && {
 			...row,
 			user: person(row.userId),
-			invitation: invitations.find((item) => item.id === row.invitationId) || null,
+			invitation: invitation && { ...invitation, inviter: person(invitation.inviterUserId) },
 			placement: placements.find((item) => item.collaboratorId === row.id) || null,
 		};
 	};

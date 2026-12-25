@@ -13,9 +13,9 @@
  * field, and workspace shape tells you nothing - a Personal workspace can hold accepted shares and
  * have collaborators, shared notes move between workspaces, and whole workspaces get shared. So
  * the only reliable question is "who made this change", and the only place that is known is the
- * socket the change arrived on. `server.js` already records it for mention attribution via
- * `persistAdapter.recordDocUpdate(docName, userId)`; this turns the same fact into something
- * clients can see.
+ * socket the change arrived on. The persistence layer uses the same fact to credit each @mention
+ * to whoever placed it (`YjsPersistenceAdapter._recordUpdateAuthor`); this turns it into
+ * something clients can see.
  *
  * ## Debouncing is mandatory, not an optimisation
  *

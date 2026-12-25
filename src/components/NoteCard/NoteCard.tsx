@@ -94,6 +94,7 @@ import {
 	unregisterNoteCardDiag,
 } from '../../core/noteCardDiagnostics';
 import styles from './NoteCard.module.css';
+import { CardMentionChip, MentionDocContext } from '../References/CardMentionChip';
 
 export type NoteCardProps = {
 	noteId: string;
@@ -531,6 +532,14 @@ function cardNoteTypeIcon(noteType?: string | null): IconDefinition {
 	}
 }
 
+const CARD_MENTION_CLASSES = {
+	chip: styles.richReferenceChip,
+	avatar: styles.richReferenceChipAvatar,
+	status: styles.richReferenceChipStatus,
+	invited: styles.richReferenceChipInvited,
+	noAccess: styles.richReferenceChipNoAccess,
+};
+
 function renderInlineNodes(nodes: readonly JSONContent[], keyPrefix: string, allowLinkInteraction: boolean, deniedNoteIds?: Set<string>, liveAvatarLookup?: ReadonlyMap<string, string | null>): React.ReactNode[] {
 	return nodes.flatMap((node, index) => {
 		const key = `${keyPrefix}:${index}`;
@@ -547,6 +556,9 @@ function renderInlineNodes(nodes: readonly JSONContent[], keyPrefix: string, all
 			const isUser    = refType === 'user';
 			const noteId    = node.attrs?.id ?? null;
 			const isDenied  = isNote && !!noteId && !!deniedNoteIds?.has(noteId);
+			if (isUser && userId) {
+				return [<CardMentionChip key={key} userId={userId} label={label} avatarUrl={avatarUrl} classNames={CARD_MENTION_CLASSES} />];
+			}
 			return [(
 				<span
 					key={key}
@@ -2424,6 +2436,7 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 	const isRemovedTombstone = props.changeChipKind === 'removed' && !props.isTrashView;
 
 	return (
+		<MentionDocContext.Provider value={props.docId ?? null}>
 		<article
 			ref={cardRef}
 			className={`${styles.card}${showLinkedDrawingPreview || showImageGridPreview ? ` ${styles.mediaPreviewCard}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview ? ` ${styles.checklistCard}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview && (!showCompleted || completedChecklistItems.length === 0) ? ` ${styles.checklistCardCollapsed}` : ''}${type === 'checklist' && !showLinkedDrawingPreview && !showImageGridPreview && showCompleted && completedChecklistItems.length > 0 ? ` ${styles.checklistCardCompletedExpanded}` : ''}${props.isMoreMenuOpen ? ` ${styles.moreMenuOpen}` : ''}${props.isTrashView ? ` ${styles.trashCard}` : ''}${headerBannerUrl && bannerColorsCard ? ` ${styles.cardWithBannerHighlight}` : ''}${hasChangeTreatment ? ` ${styles.cardChanged}` : ''}`}
@@ -2935,5 +2948,6 @@ export function NoteCard(props: NoteCardProps): React.JSX.Element {
 				/>
 			) : null}
 		</article>
+		</MentionDocContext.Provider>
 	);
 }

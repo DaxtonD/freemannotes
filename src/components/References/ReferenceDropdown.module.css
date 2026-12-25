@@ -172,6 +172,14 @@
 	white-space: nowrap;
 }
 
+.rolePickExplain {
+	margin: 0;
+	padding: 8px 12px 0;
+	font-size: 0.84rem;
+	line-height: 1.45;
+	color: var(--note-editor-muted, var(--color-text-muted));
+}
+
 .rolePickButtons {
 	display: flex;
 	gap: 6px;

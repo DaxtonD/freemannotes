@@ -2610,6 +2610,37 @@
 	text-overflow: ellipsis;
 }
 
+/* A mention of someone invited to the note who hasn't answered yet. Only people who can share the
+   note see this; to everyone else the person simply can't see it yet (--no-access). The dashed
+   outline replaces the padding it takes, so the chip is the same size in every state. */
+:global(.fn-reference-chip--invited) {
+	background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+	border: 1px dashed color-mix(in srgb, var(--color-accent) 55%, transparent);
+	padding: calc(0.08em - 1px) calc(0.42em - 1px);
+}
+
+/* A mention of someone who can't see the note. Grey but readable, because the words on it say why. */
+:global(.fn-reference-chip--no-access) {
+	background: color-mix(in srgb, var(--color-text) 8%, transparent);
+	color: var(--color-text-muted);
+}
+
+:global(.fn-reference-chip--no-access):hover {
+	background: color-mix(in srgb, var(--color-text) 12%, transparent);
+}
+
+:global(.fn-reference-chip--no-access) :global(.fn-reference-chip__avatar),
+:global(.fn-reference-chip--no-access) :global(.fn-reference-chip__avatar-img) {
+	filter: grayscale(1);
+	opacity: 0.7;
+}
+
+/* "· invited", "· no access": part of the chip, lighter than the name. */
+:global(.fn-reference-chip__status) {
+	font-weight: 400;
+	opacity: 0.85;
+}
+
 /* Locked state: note the current user cannot access */
 :global(.fn-reference-chip--denied) {
 	opacity: 0.45;

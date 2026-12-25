@@ -97,6 +97,7 @@ import styles from './Editors.module.css';
 import { useNoteEditorMorph } from '../Motion/noteEditorMorph';
 import { writeNoteBannerWarmCacheFile } from '../../core/noteBannerWarmCache';
 import { closeReferenceSuggestion } from '../../core/extensions/ReferenceExtension';
+import { CardMentionChip, MentionDocContext } from '../References/CardMentionChip';
 import { syncNoteShareCollaborators } from '../../core/noteShareApi';
 import { removeCompletedDuplicates } from '../../core/checklistDuplicates';
 import { takeNoteScrollToEnd } from '../../core/noteScrollRequest';
@@ -231,6 +232,15 @@ function previewNoteTypeIcon(noteType?: string | null): IconDefinition {
 	}
 }
 
+// The editor's own mention looks (Editors.module.css), on the preview chip's shape.
+const PREVIEW_MENTION_CLASSES = {
+	chip: styles.referenceChipPreview,
+	avatar: styles.referenceChipPreviewAvatar,
+	status: 'fn-reference-chip__status',
+	invited: 'fn-reference-chip--invited',
+	noAccess: 'fn-reference-chip--no-access',
+};
+
 /**
  * Lightweight renderer for ProseMirror JSON content in non-active rows.
  * Handles bold, italic, underline, and hard breaks — no TipTap instance needed.
@@ -298,6 +308,10 @@ function renderRichPreview(
 							: storedAvatarUrl;
 						const isNote    = refType === 'note';
 						const isUser    = refType === 'user';
+						// A person says the same words here as everywhere else ("· no access").
+						if (isUser && id) {
+							return <CardMentionChip key={ni} userId={id} label={label} avatarUrl={avatarUrl} classNames={PREVIEW_MENTION_CLASSES} />;
+						}
 						const icon      = isNote ? previewNoteTypeIcon(noteType) : null;
 						const chipContent = (
 							<>
@@ -620,6 +634,7 @@ type ChecklistRowContentProps = {
 	scrollToMentionNodeId?: string | null;
 	onScrollToMentionComplete?: (nodeId: string) => void;
 	mentionRoleCache?: Map<string, 'VIEWER' | 'EDITOR'> | null;
+	mentionContext?: { docId: string | null } | null;
 	/** Checklist rows carry @mentions exactly like body text does, but this callback was
 	 *  only ever wired into the note-body editor — so tagging yourself in a checklist item
 	 *  produced no immediate inbox card, and nothing appeared until the server flushed the
@@ -793,7 +808,9 @@ const ChecklistRowContent = React.memo(function ChecklistRowContent(props: Check
 					onTouchStart={handleRowTouchStart}
 					onTouchEnd={handleRowTouchEnd}
 				>
-					{renderChecklistPreviewContent(item, markFindMatches(richPreview || item.text || '\u00A0', props.findQuery ?? '', props.findCurrentLocal ?? null))}
+					<MentionDocContext.Provider value={props.mentionContext?.docId ?? null}>
+						{renderChecklistPreviewContent(item, markFindMatches(richPreview || item.text || '\u00A0', props.findQuery ?? '', props.findCurrentLocal ?? null))}
+					</MentionDocContext.Provider>
 				</div>
 				<div className={styles.rowActions}>
 				{!item.completed ? (
@@ -903,6 +920,7 @@ const ChecklistRowContent = React.memo(function ChecklistRowContent(props: Check
 							scrollToMentionNodeId={props.scrollToMentionNodeId}
 							onScrollToMentionComplete={props.onScrollToMentionComplete}
 							mentionRoleCache={props.mentionRoleCache}
+							mentionContext={props.mentionContext}
 							onSelfMentionInserted={props.onSelfMentionInserted}
 							findQuery={props.findQuery || null}
 							findCurrentIndex={props.findCurrentLocal ?? null}
@@ -1092,6 +1110,12 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 	const quickDeleteVisible = Boolean(props.allowQuickDelete) && isCoarsePointer;
 
 	const [mentionRoleCache] = React.useState(() => new Map<string, 'VIEWER' | 'EDITOR'>());
+	// Which note the @ list belongs to. One object for the editor's life, kept pointing at the
+	// current docId, because the TipTap extensions are built once and read it when @ is typed.
+	const [mentionContext] = React.useState(() => ({ docId: (props.docId ?? null) as string | null }));
+	React.useLayoutEffect(() => {
+		mentionContext.docId = props.docId ?? null;
+	}, [mentionContext, props.docId]);
 	React.useEffect(() => {
 		const { authUserId, docId } = props;
 		if (!authUserId) return;
@@ -4486,6 +4510,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 							props.onSelfMentionInserted?.(props.noteId, workspaceId, nodeId, noteTitle);
 						}}
 						mentionRoleCache={mentionRoleCache}
+						mentionContext={mentionContext}
 						findQuery={findQuery || null}
 						findCurrentIndex={noteFind.localFor('body')}
 						onFindMatchCount={setBodyFindCount}
@@ -4631,6 +4656,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 																scrollToMentionNodeId={activeChecklistRowId === item.id && shouldForwardMentionScroll ? props.scrollToMentionNodeId : null}
 																onScrollToMentionComplete={handleMentionScrollComplete}
 																mentionRoleCache={mentionRoleCache}
+																mentionContext={mentionContext}
 																onSelfMentionInserted={handleChecklistSelfMentionInserted}
 																findQuery={findQuery}
 																findCurrentLocal={noteFind.localFor(`item:${item.id}`)}
@@ -4735,6 +4761,7 @@ export function NoteEditor(props: NoteEditorProps): React.JSX.Element {
 															scrollToMentionNodeId={activeChecklistRowId === item.id && shouldForwardMentionScroll ? props.scrollToMentionNodeId : null}
 															onScrollToMentionComplete={handleMentionScrollComplete}
 															mentionRoleCache={mentionRoleCache}
+															mentionContext={mentionContext}
 															onSelfMentionInserted={handleChecklistSelfMentionInserted}
 															findQuery={findQuery}
 															findCurrentLocal={noteFind.localFor(`item:${item.id}`)}

@@ -3,7 +3,6 @@
 const Y = require('yjs');
 const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const { enforceSameOrigin } = require('./auth');
-const { isValidEmail } = require('./emailAddress');
 const { findLiveWorkspaceMembership, resolveLiveWorkspaceId } = require('./workspaceAccess');
 const {
 	ensureSharedWithMeWorkspace,
@@ -14,6 +13,7 @@ const { CANNOT_MANAGE_SHARING, normalizeWorkspaceRole, canEditWorkspaceContent, 
 const { normalizeMoveDebugTraceId, recordMoveDebugTrace } = require('./moveDebugTrace');
 const { checkAttachedDrawingTarget, findViewOnlyDrawings } = require('./attachedDrawingAccess');
 const { acceptInvitation, changeCollaboratorRole, claimInvitation, declineInvitation, revokeCollaborator } = require('./noteShareLifecycle');
+const { listKnownPeople, resolveInviteeForInviter, PERSON_NOT_FOUND, PERSON_AMBIGUOUS } = require('./knownPeople');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -31,10 +31,6 @@ function readJsonBody(req) {
 
 function normalizeEmail(input) {
 	return String(input || '').trim().toLowerCase();
-}
-
-function normalizeIdentifier(input) {
-	return String(input || '').trim();
 }
 
 function normalizeRole(input) {
@@ -97,38 +93,6 @@ function readDocumentTitle(state) {
 /** Thin wrapper so call sites keep their existing shape; the rule itself lives in systemWorkspaces. */
 async function resolveTargetWorkspaceId(prisma, userId, targetKind) {
 	return resolvePlacementTargetWorkspaceId(prisma, userId, targetKind, resolveLiveWorkspaceId);
-}
-
-async function resolveInvitee(prisma, identifier) {
-	const normalized = normalizeIdentifier(identifier);
-	if (!normalized) return null;
-	const email = normalizeEmail(normalized);
-	if (isValidEmail(email)) {
-		const user = await prisma.user.findUnique({
-			where: { email },
-			select: { id: true, email: true, name: true, disabled: true },
-		});
-		return {
-			email,
-			user: user && !user.disabled ? user : null,
-		};
-	}
-
-	const user = await prisma.user.findFirst({
-		where: {
-			name: {
-				equals: normalized,
-				mode: 'insensitive',
-			},
-			disabled: false,
-		},
-		select: { id: true, email: true, name: true, disabled: true },
-	});
-	if (!user || !user.email) return null;
-	return {
-		email: normalizeEmail(user.email),
-		user,
-	};
 }
 
 async function getSessionUser(prisma, session) {
@@ -246,6 +210,109 @@ async function resolveDocAccess(prisma, session, rawDocId, opts = {}) {
 		via: 'collaborator',
 		collaboratorId: collaborator.id,
 	};
+}
+
+const MENTION_STATUS_MAX_NOTES = 25;
+const MENTION_STATUS_MAX_PEOPLE = 50;
+const PERSON_FIELDS = { id: true, name: true, email: true, profileImage: true, disabled: true };
+
+function toPerson(user) {
+	return { id: user.id, name: user.name || null, email: user.email || null, profileImage: user.profileImage || null };
+}
+
+/**
+ * Everyone who can see a note, as far as this viewer is allowed to know (see mention-people).
+ *
+ * @param {import('@prisma/client').PrismaClient} prisma
+ * @param {{ docId: string, sourceWorkspaceId: string, via?: string, collaboratorId?: string }} access
+ */
+async function listPeopleWhoCanSee(prisma, access) {
+	const [collaborators, members, self] = await Promise.all([
+		prisma.noteCollaborator.findMany({
+			where: { docId: access.docId, revokedAt: null, user: { disabled: false } },
+			select: { user: { select: PERSON_FIELDS } },
+			orderBy: { createdAt: 'asc' },
+		}),
+		access.via === 'workspace-member'
+			? prisma.workspaceMember.findMany({
+				where: { workspaceId: access.sourceWorkspaceId, workspace: { is: { deletedAt: null } }, user: { disabled: false } },
+				select: { user: { select: PERSON_FIELDS } },
+			})
+			: Promise.resolve([]),
+		access.via === 'collaborator' && access.collaboratorId
+			? prisma.noteCollaborator.findUnique({
+				where: { id: access.collaboratorId },
+				select: { invitation: { select: { inviter: { select: PERSON_FIELDS } } } },
+			})
+			: Promise.resolve(null),
+	]);
+	const people = new Map();
+	for (const row of members) if (row.user) people.set(row.user.id, toPerson(row.user));
+	const sharedBy = self && self.invitation ? self.invitation.inviter : null;
+	if (sharedBy && !sharedBy.disabled) people.set(sharedBy.id, toPerson(sharedBy));
+	for (const row of collaborators) if (row.user) people.set(row.user.id, toPerson(row.user));
+	return Array.from(people.values()).sort((left, right) => String(left.name || left.email || '')
+		.localeCompare(String(right.name || right.email || ''), undefined, { sensitivity: 'base' }));
+}
+
+/**
+ * @param {import('@prisma/client').PrismaClient} prisma
+ * @param {{ docId: string, sourceWorkspaceId: string, canManage: boolean }} access
+ * @param {string[]} userIds
+ * @returns {Promise<Record<string, { status: 'access' | 'invited' | 'none', role?: string }>>}
+ */
+async function readMentionStatuses(prisma, access, userIds) {
+	const [members, collaborators, invitations] = await Promise.all([
+		prisma.workspaceMember.findMany({
+			where: { workspaceId: access.sourceWorkspaceId, userId: { in: userIds }, workspace: { is: { deletedAt: null } }, user: { disabled: false } },
+			select: { userId: true },
+		}),
+		prisma.noteCollaborator.findMany({
+			where: { docId: access.docId, userId: { in: userIds }, revokedAt: null, user: { disabled: false } },
+			select: { userId: true },
+		}),
+		access.canManage
+			? prisma.noteShareInvitation.findMany({
+				where: { docId: access.docId, inviteeUserId: { in: userIds }, status: 'PENDING', revokedAt: null },
+				select: { inviteeUserId: true, role: true },
+			})
+			: Promise.resolve([]),
+	]);
+	const canSee = new Set([...members, ...collaborators].map((row) => row.userId));
+	const invitedRole = new Map(invitations.map((row) => [row.inviteeUserId, row.role]));
+	const statuses = {};
+	for (const userId of userIds) {
+		if (canSee.has(userId)) statuses[userId] = { status: 'access' };
+		else if (invitedRole.has(userId)) statuses[userId] = { status: 'invited', role: invitedRole.get(userId) };
+		else statuses[userId] = { status: 'none' };
+	}
+	return statuses;
+}
+
+/**
+ * Tell everyone who can see a note that somebody's access to it changed, so their open copies
+ * redraw its @mentions ("Elena Ruiz · no access" becomes "Elena Ruiz" the moment she accepts).
+ * The other sharing events go only to the two people involved. Older app versions read this as
+ * one more sharing change and refresh their share state, which is harmless.
+ *
+ * @param {import('@prisma/client').PrismaClient} prisma
+ * @param {((event: object) => unknown) | null | undefined} notify
+ * @param {string} docId
+ */
+async function announceNoteAccessChanged(prisma, notify, docId) {
+	if (typeof notify !== 'function' || !docId) return;
+	const room = splitDocRoomId(docId);
+	if (!room) return;
+	const [members, collaborators] = await Promise.all([
+		prisma.workspaceMember.findMany({
+			where: { workspaceId: room.sourceWorkspaceId, workspace: { is: { deletedAt: null } } },
+			select: { userId: true },
+		}),
+		prisma.noteCollaborator.findMany({ where: { docId, revokedAt: null }, select: { userId: true } }),
+	]);
+	const userIds = Array.from(new Set([...members, ...collaborators].map((row) => row.userId)));
+	if (userIds.length === 0) return;
+	await notify({ reason: 'note-share-access-changed', workspaceId: null, docId, userIds });
 }
 
 function mapInvitation(invitation) {
@@ -420,7 +487,30 @@ function sendInvitationClosed(res) {
  *   `persistence` lets checks read a room somebody has open, which runs a few seconds ahead of
  *   PostgreSQL. Optional: without it they read the saved copy only.
  */
-function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, persistence = null }) {
+// Sharing events that change who can see a note. These also go to everyone who can see it.
+const ACCESS_CHANGING_REASONS = new Set([
+	'note-share-invited',
+	'note-share-invite-revoked',
+	'note-share-declined',
+	'note-share-accepted',
+	'note-share-revoked',
+]);
+
+function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged: publishMetadata = null, persistence = null }) {
+	// Every sharing event below goes to the people involved, as before. The ones that change who can
+	// see the note are then announced to everyone who can see it, so the @mentions in their open
+	// copies update (announceNoteAccessChanged).
+	const onWorkspaceMetadataChanged = typeof publishMetadata === 'function'
+		? async (event) => {
+			await publishMetadata(event);
+			if (event && event.docId && ACCESS_CHANGING_REASONS.has(event.reason)) {
+				announceNoteAccessChanged(prisma, publishMetadata, event.docId).catch((err) => {
+					console.warn('[note-share] access-changed publish failed:', err.message);
+				});
+			}
+		}
+		: null;
+
 	function requireAuth(req, res) {
 		if (!req.auth || !req.auth.userId) {
 			jsonResponse(res, 401, { error: 'Not authenticated' });
@@ -659,9 +749,14 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 						return;
 					}
 
-					const invitee = await resolveInvitee(prisma, body.identifier);
+					// A name only finds someone this person already knows (server/knownPeople.js).
+					const invitee = await resolveInviteeForInviter(prisma, body.identifier, session.userId);
+					if (invitee && invitee.ambiguous) {
+						jsonResponse(res, 409, PERSON_AMBIGUOUS);
+						return;
+					}
 					if (!invitee || !invitee.email) {
-						jsonResponse(res, 404, { error: 'User not found', code: 'PERSON_NOT_FOUND' });
+						jsonResponse(res, 404, PERSON_NOT_FOUND);
 						return;
 					}
 
@@ -982,6 +1077,81 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 					}
 				} catch (err) {
 					console.error('[note-share] attached drawing collaborator sync error:', err.message);
+					jsonResponse(res, 500, { error: 'Internal server error' });
+				}
+			})();
+			return true;
+		}
+
+		// ── People for the @ list in one note ──────────────────────────────
+		// GET /api/note-shares/mention-people?docId=
+		//
+		// Who can already see the note (mentioning them just tells them) and, only for someone who
+		// may share it, the people they know who can't yet (mentioning one of them invites them).
+		// The list used to be the same for every note: every member of your current workspace plus
+		// everyone you had ever worked with anywhere, so the @ list offered people who couldn't see
+		// the note, and someone it was shared with saw their own workspace's members, not the note's.
+		//
+		// An outside collaborator gets what the Share box already shows them: the note's other
+		// collaborators and whoever shared it with them. Never the owner's whole workspace.
+		if (pathname === '/api/note-shares/mention-people' && method === 'GET') {
+			(async () => {
+				try {
+					const session = requireAuth(req, res);
+					if (!session) return;
+					const access = await resolveDocAccess(prisma, session, url.searchParams.get('docId'), { context: 'mention-people' });
+					if (!access) {
+						jsonResponse(res, 403, { error: 'Forbidden' });
+						return;
+					}
+					const canSee = await listPeopleWhoCanSee(prisma, access);
+					const canSeeIds = new Set(canSee.map((person) => person.id));
+					const invite = access.canManage
+						? (await listKnownPeople(prisma, session.userId)).filter((person) => !canSeeIds.has(person.id))
+						: [];
+					jsonResponse(res, 200, { docId: access.docId, canManage: access.canManage === true, canSee, invite });
+				} catch (err) {
+					console.error('[note-share] mention people error:', err.message);
+					jsonResponse(res, 500, { error: 'Internal server error' });
+				}
+			})();
+			return true;
+		}
+
+		// ── What each @mention in a note should say ───────────────────────
+		// POST /api/note-shares/mention-status  { notes: [{ docId, userIds }] }
+		//
+		// For each person mentioned: 'access' (can see the note), 'invited' (an invitation is waiting
+		// for an answer) or 'none'. 'invited' is only ever told to someone who may share the note,
+		// the same people who see waiting invitations in the Share box; everyone else sees 'none',
+		// which is true for them too: the person can't open it yet. Several notes per request,
+		// because the grid shows mentions on many cards at once.
+		if (pathname === '/api/note-shares/mention-status' && method === 'POST') {
+			(async () => {
+				try {
+					const session = requireAuth(req, res);
+					if (!session) return;
+					const body = await readJsonBody(req);
+					const requested = body && Array.isArray(body.notes) ? body.notes.slice(0, MENTION_STATUS_MAX_NOTES) : null;
+					if (!requested) {
+						jsonResponse(res, 400, { error: 'notes must be an array' });
+						return;
+					}
+					const notes = {};
+					for (const entry of requested) {
+						const rawDocId = entry && typeof entry.docId === 'string' ? entry.docId : '';
+						const userIds = entry && Array.isArray(entry.userIds)
+							? Array.from(new Set(entry.userIds.filter((id) => typeof id === 'string' && id))).slice(0, MENTION_STATUS_MAX_PEOPLE)
+							: [];
+						if (!rawDocId || userIds.length === 0) continue;
+						const access = await resolveDocAccess(prisma, session, rawDocId, { context: 'mention-status' });
+						// A note this person can't open gets no answer at all, not "nobody can see it".
+						if (!access) continue;
+						notes[rawDocId] = await readMentionStatuses(prisma, access, userIds);
+					}
+					jsonResponse(res, 200, { notes });
+				} catch (err) {
+					console.error('[note-share] mention status error:', err.message);
 					jsonResponse(res, 500, { error: 'Internal server error' });
 				}
 			})();
@@ -1574,6 +1744,7 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged = null, pers
 }
 
 module.exports = {
+	announceNoteAccessChanged,
 	createNoteShareRouter,
 	resolveDocAccess,
 	resolveDocRoomId,

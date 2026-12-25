@@ -1,4 +1,5 @@
 import React from 'react';
+import { setTranslateMessages } from './translate';
 
 export type LocaleCode = string;
 
@@ -1589,6 +1590,36 @@ const FALLBACK_MESSAGES: Dictionary = {
 		contributorsTitle: 'Contributors',
 		contributorsEmpty: 'Be the first to support Freeman Notes!',
 	},
+	references: {
+		people: 'People',
+		canSeeNote: 'Can see this note',
+		willBeInvited: 'Will be invited',
+		nobodyYouKnow: 'No one you know is called “{query}”.',
+		nobodyCanSee: 'Nobody called “{query}” can see this note. Ask someone who can share it to invite them.',
+		inviteExplain: '{name} can\'t see this note yet. Mentioning them sends an invitation to it as:',
+		roleViewer: 'Viewer',
+		roleEditor: 'Editor',
+		noResults: 'No results',
+		chipInvited: 'invited',
+		chipNoAccess: 'no access',
+		cardCanSee: 'Can see this note',
+		cardInvited: 'Invited',
+		cardInvitedAs: 'Invited as {role}. They haven\'t answered yet.',
+		cardInvitedSoon: 'They\'ll get the invitation when you close the note.',
+		cardNoAccess: 'Can\'t see this note',
+		cardNobodyInvited: 'Nobody has invited them, so they weren\'t told about it.',
+		cardOnlySharers: 'Only someone who can share this note can invite them.',
+		cardUseShareBox: 'To share it with them, use the Share box with their email address.',
+		cardInviteButton: 'Invite {name} to this note',
+		cardInviteFailed: 'The invitation couldn\'t be sent. Try again.',
+	},
+	people: {
+		howWorkspace: 'In your {workspace} workspace',
+		howSharedWithThem: 'You shared a note with them',
+		howSharedWithYou: 'Shared a note with you',
+		howInvitedThem: 'You invited them to a workspace',
+		howInvitedYou: 'Invited you to a workspace',
+	},
 	share: {
 		trashSharedTitle: 'Trashing this note ends the collaboration',
 		trashSharedWho: '{names} will lose access to this note immediately.',
@@ -1694,9 +1725,12 @@ const FALLBACK_MESSAGES: Dictionary = {
 		linkTargetGone: 'What this link opened has been deleted.',
 		linkAccessEnded: 'You\'re no longer on this note, so this link can\'t open it. If you need it again, ask the person who shared it for a new link or an invitation.',
 		cannotManage: 'Only the owner or an admin of the workspace can change who has access. Ask one of them to do it for you.',
-		personNotFound: 'We couldn\'t find anyone with that username. Check the spelling, or use their email address instead.',
+		personNotFound: 'Nobody you\'ve shared with has that name. To invite someone new, type their email address instead.',
 		queuedNotAllowed: 'A sharing change you made offline wasn\'t applied. Only the owner or an admin of that workspace can change who has access, so ask one of them to do it.',
-		queuedPersonNotFound: 'The invitation you made offline for {name} wasn\'t sent, because we couldn\'t find anyone with that username. Check the spelling, or invite them by email address.',
+		queuedPersonNotFound: 'The invitation you made offline for {name} wasn\'t sent, because nobody you\'ve shared with has that name. Invite them by email address instead.',
+		personAmbiguous: 'More than one person you know has that name. Pick them from the list, or type their email address.',
+		nobodyKnownByName: 'Nobody you\'ve shared with is called “{name}”. To invite someone new, type their email address instead.',
+		queuedPersonAmbiguous: 'The invitation you made offline for {name} wasn\'t sent, because more than one person you know has that name. Invite them by email address instead.',
 		invitationClosed: 'This invitation was withdrawn or already answered, so it can\'t be used. If you still need the note, ask for a new one.',
 		linksOnThisNote: 'Share links',
 		revokeLink: 'Revoke',
@@ -2025,6 +2059,8 @@ export function I18nProvider(props: { children: React.ReactNode }): React.JSX.El
 		},
 		[messages]
 	);
+	// For the screens drawn outside this tree (src/core/translate.ts).
+	setTranslateMessages(messages, FALLBACK_MESSAGES);
 
 	const contextValue = React.useMemo<I18nContextValue>(() => {
 		return {

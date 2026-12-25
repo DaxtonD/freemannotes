@@ -36,7 +36,9 @@ import {
 } from '../../core/shareLinks';
 import { isSharingRefusal, onDroppedSharingChange, sharingRefusalMessageKey } from '../../core/sharingRefusal';
 import { useI18n } from '../../core/i18n';
-import { listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
+import { describeKnownPersonHow, listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
+import { getMentionPeople } from '../../core/mentionPeople';
+import { unknownNameLabel } from './PriorCollaboratorSuggestions';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { getWorkspaceMetadataChangedEventName } from '../../core/workspaceMetadataStore';
 import { getCachedAvatarUrl } from '../../core/userAvatarCache';
@@ -179,6 +181,8 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 	const networkUnavailable = connectionStatus.state !== 'connected';
 	const [snapshot, setSnapshot] = React.useState<NoteShareCollaboratorSnapshot>(EMPTY_SNAPSHOT);
 	const [priorCollaborators, setPriorCollaborators] = React.useState<PriorCollaboratorUser[]>([]);
+	// Everyone who can already see this note. Suggesting them would only offer what they have.
+	const [canSeeIds, setCanSeeIds] = React.useState<ReadonlySet<string>>(() => new Set());
 	const [loadingPriorCollaborators, setLoadingPriorCollaborators] = React.useState(false);
 	const [identifierFocused, setIdentifierFocused] = React.useState(false);
 	const [dismissSuggestions, setDismissSuggestions] = React.useState(false);
@@ -374,6 +378,17 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 	}, [props.authUserId, props.docId, props.isOpen]);
 
 	React.useEffect(() => {
+		if (!props.isOpen || !props.docId) return;
+		let cancelled = false;
+		void getMentionPeople(props.docId).then((people) => {
+			if (!cancelled && people) setCanSeeIds(new Set(people.canSee.map((person) => person.id)));
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [props.docId, props.isOpen]);
+
+	React.useEffect(() => {
 		if (!props.isOpen || !props.authUserId) return;
 		let cancelled = false;
 		setLoadingPriorCollaborators(true);
@@ -459,13 +474,14 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 		const query = identifier.trim().toLowerCase();
 		return priorCollaborators.filter((user) => {
 			if (!user.email) return false;
+			if (user.id && canSeeIds.has(user.id)) return false;
 			if (isDuplicateCollaboratorIdentifier(snapshot, user.email)) return false;
 			if (!query) return true;
 			const name = (user.name || '').toLowerCase();
 			const email = user.email.toLowerCase();
 			return name.includes(query) || email.includes(query);
 		});
-	}, [identifier, priorCollaborators, snapshot]);
+	}, [canSeeIds, identifier, priorCollaborators, snapshot]);
 
 	const showPriorCollaboratorSuggestions = identifierFocused && !dismissSuggestions && !busy;
 
@@ -771,7 +787,8 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 															<PriorCollaboratorSuggestions
 																items={filteredPriorCollaborators}
 																loading={loadingPriorCollaborators}
-																emptyLabel={t('share.collaboratorSuggestionsEmpty')}
+																emptyLabel={unknownNameLabel(identifier, t) ?? t('share.collaboratorSuggestionsEmpty')}
+																describeHow={(user) => describeKnownPersonHow(user.how, t)}
 																loadingLabel={t('share.collaboratorSuggestionsLoading')}
 																onSelect={handleSelectPriorCollaborator}
 															/>

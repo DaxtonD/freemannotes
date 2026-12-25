@@ -9,7 +9,8 @@
  */
 export type DroppedSharingChange =
 	| { reason: 'not-allowed' }
-	| { reason: 'person-not-found'; name: string };
+	| { reason: 'person-not-found'; name: string }
+	| { reason: 'person-ambiguous'; name: string };
 
 const DROPPED_EVENT = 'freemannotes:sharing-change-dropped';
 
@@ -23,15 +24,21 @@ export function isSharingRefusal(error: unknown): boolean {
 	return codeOf(error) === 'CANNOT_MANAGE_SHARING';
 }
 
-/** Nobody has that username or email, so an invitation to them can never go out. */
+/** Nobody you know has that name (server/knownPeople.js), so an invitation to them can't go out. */
 export function isPersonNotFound(error: unknown): boolean {
 	return codeOf(error) === 'PERSON_NOT_FOUND';
+}
+
+/** More than one person you know has that name: it needs their email address instead. */
+export function isPersonAmbiguous(error: unknown): boolean {
+	return codeOf(error) === 'PERSON_AMBIGUOUS';
 }
 
 /** The copy for a refusal we have our own words for, or null. */
 export function sharingRefusalMessageKey(error: unknown): string | null {
 	if (isSharingRefusal(error)) return 'share.cannotManage';
 	if (isPersonNotFound(error)) return 'share.personNotFound';
+	if (isPersonAmbiguous(error)) return 'share.personAmbiguous';
 	return null;
 }
 
@@ -51,5 +58,6 @@ export function onDroppedSharingChange(listener: (change: DroppedSharingChange) 
 export function describeDroppedSharingChange(change: DroppedSharingChange, t: (key: string) => string): string {
 	if (change.reason === 'not-allowed') return t('share.queuedNotAllowed');
 	// A function, so a `$&` in what they typed isn't read as an instruction.
+	if (change.reason === 'person-ambiguous') return t('share.queuedPersonAmbiguous').replace('{name}', () => change.name);
 	return t('share.queuedPersonNotFound').replace('{name}', () => change.name);
 }

@@ -13,7 +13,7 @@ import {
 import { isCollaboratorInvitesHeldForDoc } from './pendingCollaboratorInviteHold';
 import { appendMoveDebugQuery, getMoveDebugTraceIdForDocId } from './moveDebugTrace';
 import { requestPwaBackgroundSync } from './pwa';
-import { announceDroppedSharingChange, isPersonNotFound, isSharingRefusal } from './sharingRefusal';
+import { announceDroppedSharingChange, isPersonAmbiguous, isPersonNotFound, isSharingRefusal } from './sharingRefusal';
 import { updateKnownUserCache } from './userIdentityCache';
 import { updateAvatarCache } from './userAvatarCache';
 
@@ -821,6 +821,11 @@ function isSharingChangeSettled(action: PendingCollaboratorAction, error: unknow
 	if (action.kind !== 'invite') return status === 403 || status === 404;
 	if (isPersonNotFound(error)) {
 		announceDroppedSharingChange({ reason: 'person-not-found', name: action.identifier ?? '' });
+		return true;
+	}
+	// Also a 409, but nothing like "already on the note": whoever typed the name has to say who.
+	if (isPersonAmbiguous(error)) {
+		announceDroppedSharingChange({ reason: 'person-ambiguous', name: action.identifier ?? '' });
 		return true;
 	}
 	// 409: they're on the note already. 400: it's your own name. Nothing left to do either way.

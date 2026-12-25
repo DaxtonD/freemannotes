@@ -318,6 +318,7 @@ import { setLiveUserAvatar } from './core/liveUserAvatarCache';
 import { refreshUserAvatarsCache, invalidateWorkspaceMembersCache, initWorkspaceMembersCacheForUser } from './core/references/providers/UserReferenceProvider';
 import { isNoteDenied, markNoteDenied } from './core/references/noteAccessCache';
 import { initPriorCollaboratorsForUser, clearPriorCollaboratorsCache, refreshPriorCollaboratorsCache } from './core/priorCollaboratorsApi';
+import { clearMentionPeopleCache, initMentionPeopleForUser, refreshMentionStatuses } from './core/mentionPeople';
 import { addPendingSelfMention, clearMatchedPendingSelfMentions, clearPendingSelfMentionsStore, dismissPendingSelfMention, getPendingSelfMentions, initPendingSelfMentionsForUser, type PendingSelfMention } from './core/pendingSelfMentions';
 import { clearUserIdentityCache, resolveKnownUserById, updateKnownUserCache } from './core/userIdentityCache';
 import { clearUserAvatarCache } from './core/userAvatarCache';
@@ -4015,6 +4016,7 @@ export function App(): React.JSX.Element {
 	React.useEffect(() => {
 		if (!authUserId) return;
 		initPriorCollaboratorsForUser(authUserId);
+		initMentionPeopleForUser(authUserId);
 		initPendingSelfMentionsForUser(authUserId);
 		setPendingSelfMentions(getPendingSelfMentions());
 		initWorkspaceMembersCacheForUser(authUserId);
@@ -5025,6 +5027,7 @@ export function App(): React.JSX.Element {
 		clearActiveWorkspaceSharedPlacementsCache(authUserId, authWorkspaceId);
 		clearCachedReminderStates(authUserId ?? '');
 		clearPriorCollaboratorsCache();
+		clearMentionPeopleCache();
 		clearPendingSelfMentionsStore();
 		setPendingSelfMentions([]);
 		invalidateWorkspaceMembersCache();
@@ -8083,6 +8086,11 @@ export function App(): React.JSX.Element {
 							void syncNoteShareCollaborators(authUserId, payload.docId, { suppressError: true });
 						}
 						if (isNoteShareMetadataEvent) {
+							// Somebody's access to a note changed: its @mentions redraw now
+							// ("Elena · no access" becomes "Elena" the moment she accepts).
+							if (payload.reason === 'note-share-access-changed' && typeof payload.docId === 'string') {
+								refreshMentionStatuses(payload.docId);
+							}
 							// Debounce BOTH the share-state refresh and the full-grid token
 							// bump together so that a burst of N note-share events (e.g.
 							// bulk invitation sends or workspace-acceptance echoes) produces

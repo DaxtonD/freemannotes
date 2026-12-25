@@ -1,5 +1,6 @@
-import type { ReferenceProvider, ReferenceResult } from '../ReferenceProvider';
-import { listPriorCollaborators } from '../../priorCollaboratorsApi';
+import type { ReferenceGroup, ReferenceProvider, ReferenceResult, ReferenceSearchContext } from '../ReferenceProvider';
+import { getMentionPeople, type MentionPerson } from '../../mentionPeople';
+import { translate } from '../../translate';
 import { setLiveUserAvatar } from '../../liveUserAvatarCache';
 import { updateKnownUserCache } from '../../userIdentityCache';
 import { updateAvatarCache } from '../../userAvatarCache';
@@ -167,40 +168,62 @@ export async function refreshUserAvatarsCache(): Promise<void> {
 	}
 }
 
+function toResult(person: MentionPerson, willInvite: boolean): ReferenceResult {
+	return {
+		id: person.id,
+		type: 'user',
+		label: person.name ?? person.email ?? person.id,
+		sublabel: person.email ?? undefined,
+		avatarUrl: person.profileImage ?? null,
+		willInvite,
+	};
+}
+
+function matchesQuery(result: ReferenceResult, q: string): boolean {
+	return !q || result.label.toLowerCase().includes(q) || (result.sublabel ?? '').toLowerCase().includes(q);
+}
+
 export const UserReferenceProvider: ReferenceProvider = {
 	type: 'user',
 	groupLabel: 'People',
 
-	async search(query: string): Promise<ReferenceResult[]> {
-		const [wsMembers, collaborators] = await Promise.all([
-			fetchWorkspaceMembers(),
-			listPriorCollaborators().catch(() => []),
-		]);
+	async search(query: string, context: ReferenceSearchContext): Promise<ReferenceResult[]> {
+		const groups = await UserReferenceProvider.searchGroups!(query, context);
+		return groups.flatMap((group) => group.results);
+	},
 
-		const byId = new Map<string, ReferenceResult>();
-		for (const m of wsMembers) {
-			if (m.id) byId.set(m.id, m);
-		}
-		for (const c of collaborators) {
-			if (c.id && !byId.has(c.id)) {
-				byId.set(c.id, {
-					id: c.id,
-					type: 'user',
-					label: c.name ?? c.email ?? c.id,
-					sublabel: c.email ?? undefined,
-					avatarUrl: c.profileImage ?? null,
-				});
-			}
-		}
-
-		const all = Array.from(byId.values());
+	/**
+	 * People who can already see the note come first; mentioning them just tells them. Only someone
+	 * who may share the note also gets the people they know who can't see it yet, in a second group
+	 * underneath: mentioning one of them invites them. The groups are always in that order, so
+	 * nothing moves when the list fills in.
+	 */
+	async searchGroups(query: string, context: ReferenceSearchContext): Promise<ReferenceGroup[]> {
 		const q = query.toLowerCase().trim();
-		if (!q) return all.slice(0, 8);
+		const people = await getMentionPeople(context.docId);
 
-		return all
-			.filter((r) =>
-				r.label.toLowerCase().includes(q) || (r.sublabel ?? '').toLowerCase().includes(q)
-			)
-			.slice(0, 8);
+		if (!people) {
+			// Offline, and this device has never seen who's on this note. The workspace's members are
+			// the best guess there is, so they're offered, under the plain "People" label: claiming
+			// they can see this note would be a guess dressed up as a fact.
+			const members = (await fetchWorkspaceMembers()).filter((result) => matchesQuery(result, q)).slice(0, 8);
+			return members.length > 0 ? [{ key: 'user-fallback', type: 'user', groupLabel: translate('references.people'), results: members }] : [];
+		}
+
+		const canSee = people.canSee.map((person) => toResult(person, false)).filter((result) => matchesQuery(result, q)).slice(0, 8);
+		const invite = people.canManage
+			? people.invite.map((person) => toResult(person, true)).filter((result) => matchesQuery(result, q)).slice(0, 6)
+			: [];
+		const groups: ReferenceGroup[] = [];
+		if (canSee.length > 0) groups.push({ key: 'user-can-see', type: 'user', groupLabel: translate('references.canSeeNote'), results: canSee });
+		if (invite.length > 0) groups.push({ key: 'user-invite', type: 'user', groupLabel: translate('references.willBeInvited'), results: invite });
+		if (groups.length === 0 && q) {
+			// Say why there's nobody, and what to do, instead of a bare "No results".
+			const message = people.canManage
+				? translate('references.nobodyYouKnow').replace('{query}', () => query.trim())
+				: translate('references.nobodyCanSee').replace('{query}', () => query.trim());
+			groups.push({ key: 'user-empty', type: 'user', groupLabel: translate('references.people'), results: [], message });
+		}
+		return groups;
 	},
 };

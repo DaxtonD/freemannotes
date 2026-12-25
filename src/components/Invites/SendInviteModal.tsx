@@ -34,11 +34,11 @@ import {
 	type WorkspaceMemberRoleChange,
 } from '../../core/syncOutbox';
 import { sharingRefusalMessageKey } from '../../core/sharingRefusal';
-import { listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
+import { describeKnownPersonHow, listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { getWorkspaceMetadataChangedEventName } from '../../core/workspaceMetadataStore';
 import { canManageWorkspace, getWorkspaceRoleLabelKey } from '../../core/workspaceRoles';
-import { PriorCollaboratorSuggestions } from '../Share/PriorCollaboratorSuggestions';
+import { PriorCollaboratorSuggestions, unknownNameLabel } from '../Share/PriorCollaboratorSuggestions';
 
 type Props = {
 	isOpen: boolean;
@@ -423,7 +423,8 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 					return;
 				}
 			}
-			setError(err instanceof Error ? err.message : props.t('invite.sendFailed'));
+			const refusal = sharingRefusalMessageKey(err);
+			setError(refusal ? props.t(refusal) : err instanceof Error ? err.message : props.t('invite.sendFailed'));
 		} finally {
 			setBusy(false);
 		}
@@ -555,9 +556,10 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 												<PriorCollaboratorSuggestions
 													items={filteredPriorCollaborators}
 													loading={loadingPriorCollaborators}
-													emptyLabel={props.t('share.collaboratorSuggestionsEmpty')}
+													emptyLabel={unknownNameLabel(identifier, props.t) ?? props.t('share.collaboratorSuggestionsEmpty')}
 													loadingLabel={props.t('share.collaboratorSuggestionsLoading')}
 													onSelect={handleSelectPriorCollaborator}
+													describeHow={(user) => describeKnownPersonHow(user.how, props.t)}
 												/>
 											) : null}
 										</div>

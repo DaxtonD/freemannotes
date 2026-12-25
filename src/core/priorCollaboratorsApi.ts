@@ -6,12 +6,51 @@ const CACHE_KEY_PREFIX = 'freemannotes.priorCollaborators.v1:';
 // Legacy unscoped key written by older versions — removed on first login to stop cross-user leakage.
 const LEGACY_CACHE_KEY = 'freemannotes.priorCollaborators.v1';
 
+/** How the signed-in person knows somebody (server/knownPeople.js). */
+export type KnownPersonHow =
+	| { kind: 'workspace'; workspaceName: string }
+	| { kind: 'sharedWithThem' }
+	| { kind: 'sharedWithYou' }
+	| { kind: 'invitedThem' }
+	| { kind: 'invitedYou' };
+
 export type PriorCollaboratorUser = {
 	id: string | null;
 	email: string | null;
 	name: string | null;
 	profileImage: string | null;
+	/** Missing from caches written before the server said; those rows just show no line. */
+	how?: KnownPersonHow | null;
 };
+
+const HOW_KINDS = new Set(['workspace', 'sharedWithThem', 'sharedWithYou', 'invitedThem', 'invitedYou']);
+
+function normalizeHow(value: unknown): KnownPersonHow | null {
+	if (!value || typeof value !== 'object') return null;
+	const kind = (value as { kind?: unknown }).kind;
+	if (typeof kind !== 'string' || !HOW_KINDS.has(kind)) return null;
+	if (kind === 'workspace') {
+		const workspaceName = (value as { workspaceName?: unknown }).workspaceName;
+		return { kind, workspaceName: typeof workspaceName === 'string' ? workspaceName : '' };
+	}
+	return { kind } as KnownPersonHow;
+}
+
+/**
+ * "In your Work workspace", "You shared a note with them"... One line under a suggested person,
+ * so two people with the same name can be told apart and nobody wonders where a name came from.
+ */
+export function describeKnownPersonHow(how: KnownPersonHow | null | undefined, t: (key: string) => string): string | null {
+	if (!how) return null;
+	switch (how.kind) {
+		case 'workspace': return how.workspaceName ? t('people.howWorkspace').replace('{workspace}', () => how.workspaceName) : null;
+		case 'sharedWithThem': return t('people.howSharedWithThem');
+		case 'sharedWithYou': return t('people.howSharedWithYou');
+		case 'invitedThem': return t('people.howInvitedThem');
+		case 'invitedYou': return t('people.howInvitedYou');
+		default: return null;
+	}
+}
 
 type ListResponse = {
 	users?: PriorCollaboratorUser[];
@@ -72,6 +111,7 @@ function normalizeUsers(users: readonly PriorCollaboratorUser[]): PriorCollabora
 			email: typeof user?.email === 'string' && user.email.trim() ? user.email.trim().toLowerCase() : null,
 			name: typeof user?.name === 'string' && user.name.trim() ? user.name.trim() : null,
 			profileImage: typeof user?.profileImage === 'string' && user.profileImage.trim() ? user.profileImage : null,
+			how: normalizeHow(user?.how),
 		}))
 		.filter((user) => Boolean(user.id || user.email || user.name));
 }

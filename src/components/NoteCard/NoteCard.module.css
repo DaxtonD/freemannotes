@@ -743,6 +743,28 @@
 	flex-shrink: 0;
 }
 
+/* The same two looks as in the editor (Editors.module.css, fn-reference-chip--invited/--no-access). */
+.richReferenceChipInvited {
+	background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+	border: 1px dashed color-mix(in srgb, var(--color-accent) 55%, transparent);
+	padding: calc(0.06em - 1px) calc(0.4em - 1px);
+}
+
+.richReferenceChipNoAccess {
+	background: color-mix(in srgb, var(--color-text) 8%, transparent);
+	color: var(--color-text-muted);
+}
+
+.richReferenceChipNoAccess .richReferenceChipAvatar {
+	filter: grayscale(1);
+	opacity: 0.7;
+}
+
+.richReferenceChipStatus {
+	font-weight: 400;
+	opacity: 0.85;
+}
+
 .richReferenceChipDenied {
 	opacity: 0.45;
 	filter: grayscale(60%);

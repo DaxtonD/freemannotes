@@ -1,4 +1,5 @@
 import React from 'react';
+import { translate } from '../../core/translate';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faUser, faNoteSticky, faListCheck, faPencil, faBell, faEye, faPenToSquare, faXmark } from '@fortawesome/free-solid-svg-icons';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
@@ -29,6 +30,12 @@ interface Props {
 	onDismiss?: () => void;
 }
 
+/** "Sam can't see this note yet": the first word of a full name reads naturally; a lone word stays. */
+function firstName(label: string): string {
+	const first = label.trim().split(/\s+/)[0];
+	return first || label;
+}
+
 export default function ReferenceDropdown({ groups, selectedIndex, onSelect, maxHeight, rolePick, onRoleConfirm, onDismiss }: Props) {
 	const dropdownStyle = maxHeight ? { maxHeight: `${maxHeight}px` } : undefined;
 
@@ -53,6 +60,10 @@ export default function ReferenceDropdown({ groups, selectedIndex, onSelect, max
 					)}
 					<span className={styles.rolePickName}>{result.label}</span>
 				</div>
+				{/* Only asked about someone who's about to be invited, so say that's what this is. */}
+				<p className={styles.rolePickExplain}>
+					{translate('references.inviteExplain').replace('{name}', () => firstName(result.label))}
+				</p>
 				<div className={styles.rolePickButtons}>
 					<button
 						type="button"
@@ -60,7 +71,7 @@ export default function ReferenceDropdown({ groups, selectedIndex, onSelect, max
 						onMouseDown={(e) => { e.preventDefault(); onRoleConfirm?.(0); }}
 					>
 						<FontAwesomeIcon icon={faEye} />
-						View
+						{translate('references.roleViewer')}
 					</button>
 					<button
 						type="button"
@@ -68,7 +79,7 @@ export default function ReferenceDropdown({ groups, selectedIndex, onSelect, max
 						onMouseDown={(e) => { e.preventDefault(); onRoleConfirm?.(1); }}
 					>
 						<FontAwesomeIcon icon={faPenToSquare} />
-						Edit
+						{translate('references.roleEditor')}
 					</button>
 				</div>
 			</div>
@@ -89,7 +100,7 @@ export default function ReferenceDropdown({ groups, selectedIndex, onSelect, max
 		return (
 			<div className={styles.dropdown} style={dropdownStyle}>
 				{mobileBar}
-				<div className={styles.empty}>No results</div>
+				<div className={styles.empty}>{translate('references.noResults')}</div>
 			</div>
 		);
 	}
@@ -98,8 +109,9 @@ export default function ReferenceDropdown({ groups, selectedIndex, onSelect, max
 		<div className={styles.dropdown} style={dropdownStyle}>
 			{mobileBar}
 			{groups.map((group) => (
-				<div key={group.type} className={styles.group}>
+				<div key={group.key ?? group.type} className={styles.group}>
 					<div className={styles.groupLabel}>{group.groupLabel}</div>
+					{group.message ? <div className={styles.empty}>{group.message}</div> : null}
 					{group.results.map((result) => {
 						const idx = absoluteIndex++;
 						return (

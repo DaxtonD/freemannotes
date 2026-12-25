@@ -87,7 +87,7 @@ const {
 	subscribeToWorkspaceMetadataEvents,
 } = require('./server/workspaceMetadataEvents');
 const { findLiveWorkspaceMembership } = require('./server/workspaceAccess');
-const { splitDocRoomId } = require('./server/noteShareRouter');
+const { announceNoteAccessChanged, splitDocRoomId, resolveDocAccess } = require('./server/noteShareRouter');
 const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./server/workspaceRoles');
 
 // ── Phase 11 auth helpers (JWT cookie sessions) ───────────────────────
@@ -109,6 +109,11 @@ const debugLogLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 3000 
 const loggedCspReports = new Set();
 const { onSessionsEnded, readLiveSession, whySessionEnded } = require('./server/sessionState');
 const { trackConnection, closeConnectionsOf } = require('./server/liveConnections');
+
+// Who each note socket signed in as. Every change a client sends is applied with its socket as the
+// transaction origin, so this is how the persistence layer learns who wrote which part of a note
+// (YjsPersistenceAdapter._recordUpdateAuthor), and so who placed each @mention.
+const yjsConnectionUsers = new WeakMap();
 const { isOwnOrigin } = require('./server/socketOrigin');
 
 // Signed out (a password reset, "sign out other devices"): close everything that person has open, so
@@ -208,7 +213,10 @@ function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice
 	watchNoteDocForMeaningfulChanges(isNoteRoomName(docName) ? doc : null);
 	doc.conns.set(conn, new Set());
 	// So it can be closed the moment this person's access changes (server/liveConnections.js).
-	if (userId) trackConnection(conn, { userId, kind: 'yjs', room: docName });
+	if (userId) {
+		trackConnection(conn, { userId, kind: 'yjs', room: docName });
+		yjsConnectionUsers.set(conn, userId);
+	}
 
 	conn.on('message', (message) => {
 		try {
@@ -241,13 +249,10 @@ function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice
 							// push their local state to the server document.
 							decoding.readVarUint8Array(decoder);
 						} else {
+							// Applied with this socket as the origin, so whatever it brings back from
+							// offline is credited to whoever it signed in as (yjsConnectionUsers).
 							syncProtocol.readSyncStep2(decoder, doc, conn);
-							// Record actor for offline sync-back: SyncStep2 carries the accumulated
-							// IDB state from the reconnecting client, so the connection's userId IS
-							// the author of those changes. Without this, actorId stays null and
-							// activities created during _syncEntityReferences have no actor.
 							if (userId) {
-								persistAdapter?.recordDocUpdate(docName, userId);
 								// SyncStep2 is also what a plain PAGE REFRESH sends, so announcing it
 								// unconditionally told the other side "they edited it" every time
 								// somebody reloaded. Only announce if the merge actually moved
@@ -261,7 +266,6 @@ function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice
 						watchNoteDocForMeaningfulChanges(isNoteRoomName(docName) ? doc : null);
 						syncProtocol.readUpdate(decoder, doc, conn);
 						if (userId) {
-							persistAdapter?.recordDocUpdate(docName, userId);
 							// Fires per keystroke. recordChange coalesces per room - see
 							// server/noteChangeEvents.js, where the debouncing is the whole point.
 							if (announceNoteChangeIfMeaningful(docName, doc, userId)) {
@@ -557,6 +561,14 @@ if (DATABASE_URL.length > 0) {
 				redis: redis || null,
 				workspaceName: 'default',
 				debounceMs: 2000,
+				connectionUserId: (origin) => (origin && typeof origin === 'object' ? yjsConnectionUsers.get(origin) || null : null),
+				// The Share box's own test: a mention invites someone only if its author passes it.
+				canShareNote: async (userId, docId) => {
+					const actor = await prisma.user.findUnique({ where: { id: userId }, select: { disabled: true } });
+					if (!actor || actor.disabled) return false;
+					const access = await resolveDocAccess(prisma, { userId }, docId, { context: 'mention-invitation' });
+					return Boolean(access && access.canManage);
+				},
 				onActivityEmitted: ({ targetUserIds: userIds }) => {
 					broadcastWorkspaceMetadataChanged({
 						reason: 'inbox_updated',
@@ -586,6 +598,8 @@ if (DATABASE_URL.length > 0) {
 						docId,
 						userIds: [targetUserId],
 					});
+					// And to everyone in the note, so the mention reads "invited" for its sharers.
+					announceNoteAccessChanged(prisma, broadcastWorkspaceMetadataChanged, docId).catch(() => {});
 				},
 				onMentionRevoked: ({ revokedUserIds }) => {
 					broadcastWorkspaceMetadataChanged({

@@ -8,6 +8,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { Reference } from './Reference';
 import type { ReferenceGroup, ReferenceResult } from '../references/ReferenceProvider';
 import { searchReferenceProviders } from '../references/ReferenceProvider';
+import { markMentionInvitedLocally } from '../mentionPeople';
 import ReferenceDropdown, { type RolePickState } from '../../components/References/ReferenceDropdown';
 import { ReferenceChip } from '../../components/References/ReferenceChip';
 
@@ -96,13 +97,21 @@ export const ReferenceExtension = Reference.extend({
 			// on note open; updated when a role is picked so subsequent mentions of the
 			// same user in any editor for this note skip the picker automatically.
 			mentionRoleCache: null as Map<string, 'VIEWER' | 'EDITOR'> | null,
+			// Which note this editor is for, read when the @ list opens (the editor can outlive a
+			// change of docId, so this is a shared object the note editor keeps current, not a value).
+			mentionContext: null as { docId: string | null } | null,
 		};
 	},
 
 	addProseMirrorPlugins() {
 		const editor = (this as unknown as { editor: Editor }).editor;
-		type ExtOpts = { authUserId: string | null; onSelfMentionInserted: ((nodeId: string) => void) | null; mentionRoleCache: Map<string, 'VIEWER' | 'EDITOR'> | null };
-		const { authUserId, onSelfMentionInserted, mentionRoleCache } = (this as unknown as { options: ExtOpts }).options;
+		type ExtOpts = {
+			authUserId: string | null;
+			onSelfMentionInserted: ((nodeId: string) => void) | null;
+			mentionRoleCache: Map<string, 'VIEWER' | 'EDITOR'> | null;
+			mentionContext: { docId: string | null } | null;
+		};
+		const { authUserId, onSelfMentionInserted, mentionRoleCache, mentionContext } = (this as unknown as { options: ExtOpts }).options;
 
 		// ── Container created at editor mount, NOT at first suggestion activation ──
 		// iOS Safari and Android Chrome collapse the soft keyboard when a
@@ -202,6 +211,13 @@ export const ReferenceExtension = Reference.extend({
 				latestCommand?.({ ...result, editRole: 'EDITOR' });
 				return;
 			}
+			// Somebody who can already see the note is only being told about it: there's no role to
+			// choose, and asking would suggest the mention changes what they can do. It used to ask
+			// about everyone.
+			if (!result.willInvite) {
+				latestCommand?.({ ...result, editRole: mentionRoleCache?.get(result.id) ?? 'EDITOR' });
+				return;
+			}
 			const cached = mentionRoleCache?.get(result.id);
 			if (cached) {
 				latestCommand?.({ ...result, editRole: cached });
@@ -265,7 +281,7 @@ export const ReferenceExtension = Reference.extend({
 				startOfLine: false,
 
 				items: async ({ query }: { query: string; editor: Editor; signal: AbortSignal }): Promise<SuggestionItem[]> => {
-					return searchReferenceProviders(query);
+					return searchReferenceProviders(query, { docId: mentionContext?.docId ?? null });
 				},
 
 				command: ({
@@ -300,6 +316,11 @@ export const ReferenceExtension = Reference.extend({
 
 					if (result.type === 'user' && authUserId && result.id === authUserId) {
 						onSelfMentionInserted?.(insertedNodeId);
+					}
+					// The invitation itself waits until everyone has left the note; meanwhile this
+					// device's chip says "invited" rather than "no access" (mentionPeople.ts).
+					if (result.type === 'user' && result.willInvite) {
+						markMentionInvitedLocally(mentionContext?.docId ?? null, result.id);
 					}
 
 					// When @mentioning a user inside a bullet or numbered list item,

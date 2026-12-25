@@ -1,0 +1,97 @@
+/* The card a tap on an @mention of a person opens (MentionCard.tsx). Fixed over the page, never in
+   the text flow, so opening it moves nothing. Above the editor and the @ list's own layer. */
+.card {
+	position: fixed;
+	z-index: 10001;
+	width: min(290px, calc(100vw - 16px));
+	box-sizing: border-box;
+	padding: 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16), 0 2px 4px rgba(0, 0, 0, 0.08);
+	font-size: 0.9rem;
+	overscroll-behavior: contain;
+}
+
+.person {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.names {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.name {
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.email {
+	font-size: 0.8rem;
+	color: var(--color-text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.status {
+	font-weight: 600;
+	font-size: 0.86rem;
+}
+
+.detail,
+.error {
+	margin: 0;
+	font-size: 0.82rem;
+	line-height: 1.45;
+	color: var(--color-text-muted);
+}
+
+.error {
+	color: var(--color-danger);
+}
+
+.inviteButton,
+.roleButton {
+	min-height: 36px;
+	padding: 6px 10px;
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--color-accent);
+	background: transparent;
+	color: var(--color-accent);
+	font: inherit;
+	font-size: 0.86rem;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.inviteButton:hover,
+.roleButton:hover {
+	background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+.roles {
+	display: flex;
+	gap: 6px;
+}
+
+.roleButton {
+	flex: 1;
+}
+
+.roleButton:disabled {
+	opacity: 0.6;
+	cursor: default;
+}

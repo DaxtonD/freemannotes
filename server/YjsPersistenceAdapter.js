@@ -113,6 +113,29 @@ function _getPlainText(node) {
 }
 
 /**
+ * The Yjs clients that wrote a reference: the one that created the element, and the ones that set
+ * what it points at. y-prosemirror writes all of them in one transaction, so a chip somebody placed
+ * normally has a single client here. One whose target was later rewritten by someone else has two,
+ * and isn't credited to anybody (YjsPersistenceAdapter._authorOfReference).
+ *
+ * `_item` and `_map` are Yjs internals, but they are how Yjs itself records authorship: every
+ * struct's id is (client, clock), and the client is fixed by whoever made it.
+ *
+ * @param {import('yjs').XmlElement} element
+ * @returns {number[] | null}
+ */
+function _referenceAuthorClients(element) {
+	const created = element && element._item && element._item.id ? element._item.id.client : null;
+	if (created == null) return null;
+	const clients = new Set([created]);
+	for (const key of ['id', 'type', 'nodeId', 'nodeid']) {
+		const attr = element._map ? element._map.get(key) : null;
+		if (attr && attr.id) clients.add(attr.id.client);
+	}
+	return Array.from(clients);
+}
+
+/**
  * Walk a Y.XmlFragment and return all reference nodes found.
  * Each result includes nodeId, targetType, targetId, label, listContext, editRole, and excerpt.
  * The excerpt uses the text immediately BEFORE the reference within the same block,
@@ -143,7 +166,7 @@ function _walkXmlFragmentForReferences(fragment) {
 					const trimmed = textBefore.trim();
 					const excerpt = trimmed.length > 0 ? trimmed.slice(-200) : null;
 					if (nodeId && targetId && (targetType === 'note' || targetType === 'user')) {
-						refs.push({ nodeId, targetType, targetId, label, listContext: childContext, editRole, excerpt });
+						refs.push({ nodeId, targetType, targetId, label, listContext: childContext, editRole, excerpt, authorClients: _referenceAuthorClients(child) });
 					}
 					textBefore += `@${label}`;
 				} else if (child instanceof Y.XmlElement && _BLOCK_NODE_NAMES.has(child.nodeName)) {
@@ -284,12 +307,30 @@ class YjsPersistenceAdapter {
 		this._emptyRefusalCounts = new Map();
 
 		/**
-		 * Last known actor (userId) per room. Set by recordDocUpdate() when a WS
-		 * client sends an update. Used to attribute mention activities to the correct
-		 * user. Best-effort: in multi-user sessions this will be the last writer.
-		 * @type {Map<string, string>}
+		 * Who each Yjs client in a room belongs to, learned from the signed-in connection that
+		 * delivered that client's changes (_recordUpdateAuthor). null means two different people's
+		 * connections sent changes under the same client id, so it can't be credited to either.
+		 *
+		 * This replaced "the last person to send any change before the save", which credited one
+		 * person with another's @mention whenever two people were in a note. That mattered once a
+		 * mention could only invite someone if its author was allowed to share the note.
+		 * @type {Map<string, Map<number, string | null>>}
 		 */
-		this._docActors = new Map();
+		this._docClientOwners = new Map();
+
+		/**
+		 * The userId behind a transaction origin, which for changes from a client is its WebSocket.
+		 * Supplied by server.js, which knows who each socket signed in as.
+		 * @type {((origin: unknown) => string | null) | null}
+		 */
+		this._connectionUserId = typeof options.connectionUserId === 'function' ? options.connectionUserId : null;
+
+		/**
+		 * Whether a user may share a note (the same check as the Share box). Supplied by server.js.
+		 * Without it, no mention ever invites anybody.
+		 * @type {((userId: string, docName: string) => Promise<boolean>) | null}
+		 */
+		this._canShareNote = typeof options.canShareNote === 'function' ? options.canShareNote : null;
 
 		/**
 		 * Mention notifications deferred until the last client disconnects from the
@@ -334,14 +375,56 @@ class YjsPersistenceAdapter {
 	}
 
 	/**
-	 * Record the userId of the most recent update sender for a room.
-	 * Called from the WebSocket message handler before scheduling a debounced write.
+	 * Note which person each Yjs client in this update belongs to, from the connection it came in
+	 * on. A client id claimed by two different people is marked null and credited to nobody, so a
+	 * crafted update can't borrow somebody else's id to pass a mention off as theirs.
 	 *
 	 * @param {string} docName
-	 * @param {string} userId
+	 * @param {Uint8Array} update
+	 * @param {unknown} origin
 	 */
-	recordDocUpdate(docName, userId) {
-		if (docName && userId) this._docActors.set(docName, userId);
+	_recordUpdateAuthor(docName, update, origin) {
+		if (!this._connectionUserId || origin == null) return;
+		const userId = this._connectionUserId(origin);
+		if (!userId) return;
+		let meta;
+		try {
+			meta = Y.parseUpdateMeta(update);
+		} catch {
+			return;
+		}
+		let owners = this._docClientOwners.get(docName);
+		if (!owners) {
+			owners = new Map();
+			this._docClientOwners.set(docName, owners);
+		}
+		for (const client of meta.to.keys()) {
+			const known = owners.get(client);
+			if (known === undefined) owners.set(client, userId);
+			else if (known !== null && known !== userId) owners.set(client, null);
+		}
+	}
+
+	/**
+	 * The person who placed a reference, or null when nobody can be credited with it: its clients
+	 * were never seen on a signed-in connection (an import, or changes from before a restart), or
+	 * they belong to different people (a chip whose target someone else rewrote).
+	 *
+	 * @param {string} docName
+	 * @param {{ authorClients?: number[] | null }} ref
+	 * @returns {string | null}
+	 */
+	_authorOfReference(docName, ref) {
+		const owners = this._docClientOwners.get(docName);
+		if (!owners || !Array.isArray(ref.authorClients) || ref.authorClients.length === 0) return null;
+		let author = null;
+		for (const client of ref.authorClients) {
+			const userId = owners.get(client);
+			if (!userId) return null;
+			if (author && author !== userId) return null;
+			author = userId;
+		}
+		return author;
 	}
 
 	// ─── Public API (y-websocket persistence interface) ───────────────────────
@@ -519,6 +602,7 @@ class YjsPersistenceAdapter {
 				updateBytes: _update ? _update.length ?? _update.byteLength ?? 0 : 0,
 				origin: _origin != null ? String(_origin) : null,
 			});
+			this._recordUpdateAuthor(docName, _update, _origin);
 			this._scheduleDebouncedWrite(docName);
 		};
 		yDoc.on('update', onUpdate);
@@ -556,7 +640,7 @@ class YjsPersistenceAdapter {
 			this._activeDocs.delete(docName);
 			this._lastPersistedStateVector.delete(docName);
 			this._bindOutcome.delete(docName);
-			this._docActors.delete(docName);
+			this._docClientOwners.delete(docName);
 			if (this._markupLoadFailed) this._markupLoadFailed.delete(docName);
 			return;
 		}
@@ -579,11 +663,13 @@ class YjsPersistenceAdapter {
 			console.warn('[references] flush pending notifications failed:', err.message);
 		});
 
-		// Remove from active tracking.
+		// Remove from active tracking. Authorship goes too: the next copy of this room starts from
+		// the saved state, and every reference in it was synced (and flushed) just above.
 		this._activeDocs.delete(docName);
 		this._docWorkspaceId.delete(docName);
 		this._lastPersistedStateVector.delete(docName);
 		this._bindOutcome.delete(docName);
+		this._docClientOwners.delete(docName);
 	}
 
 	/**
@@ -1039,8 +1125,6 @@ class YjsPersistenceAdapter {
 			const newUserRefs = added.filter((r) => r.targetType === 'user');
 			if (newUserRefs.length === 0) return;
 
-			const actorId = this._docActors.get(docName) ?? null;
-
 			// Determine which new mentions belong to users who already have access
 			// to THIS note (workspace members or direct note collaborators).
 			const targetUserIds = newUserRefs.map((r) => r.targetId);
@@ -1067,7 +1151,11 @@ class YjsPersistenceAdapter {
 			for (const ref of newUserRefs) {
 				// Don't overwrite a pending entry — the first actor attribution wins.
 				if (pendingForDoc.has(ref.nodeId)) continue;
-				pendingForDoc.set(ref.nodeId, { ref, actorId, hasAccess: hasAccessSet.has(ref.targetId) });
+				pendingForDoc.set(ref.nodeId, {
+					ref,
+					actorId: this._authorOfReference(docName, ref),
+					hasAccess: hasAccessSet.has(ref.targetId),
+				});
 			}
 		} catch (err) {
 			console.warn(`[references] _syncEntityReferences failed for ${docName}:`, err.message);
@@ -1098,56 +1186,67 @@ class YjsPersistenceAdapter {
 		const noteTitle = yDoc.getText('title').toString().trim() || null;
 
 		for (const [, { ref, actorId, hasAccess }] of pendingForDoc) {
+			// A mention nobody can be credited with tells nobody anything (_authorOfReference).
+			if (!actorId) continue;
 			const isAssignment = ref.listContext === 'taskItem' || ref.listContext === 'listItem';
 			let invitationId = null;
 
 			if (!hasAccess) {
+				// Mentioning someone who can't see the note invites them, but only when the person
+				// mentioning could have shared it from the Share box anyway. Before, anyone who could
+				// type in the note could, including someone it had been shared with, which the Share
+				// box would have refused. Anyone else's mention grants nothing and notifies nobody:
+				// telling them would show them the title of a note they can't open.
+				const mayShare = this._canShareNote
+					? await this._canShareNote(actorId, docName).catch(() => false)
+					: false;
+				if (!mayShare) continue;
 				try {
+					// Any invitation still waiting, however it was made, so a mention of someone
+					// already invited from the Share box doesn't send them a second one.
 					const existingPending = await this._prisma.noteShareInvitation.findFirst({
 						where: {
 							docId: docName,
 							inviteeUserId: ref.targetId,
-							source: 'mention',
 							status: 'PENDING',
+							revokedAt: null,
 						},
 						select: { id: true },
 					});
 
 					if (!existingPending) {
-						if (actorId) {
-							const invitee = await this._prisma.user.findUnique({
-								where: { id: ref.targetId },
-								select: { email: true, name: true },
-							});
-							if (invitee) {
-								const invitation = await this._prisma.noteShareInvitation.create({
-									data: {
-										docId: docName,
-										sourceWorkspaceId: workspaceId,
-										sourceNoteId: noteId,
-										inviterUserId: actorId,
-										inviteeUserId: ref.targetId,
-										inviteeEmail: invitee.email,
-										inviteeName: invitee.name,
-										role: ref.editRole === 'VIEWER' ? 'VIEWER' : 'EDITOR',
-										source: 'mention',
-										mentionExcerpt: ref.excerpt,
-										status: 'PENDING',
-									},
-								});
-								invitationId = invitation.id;
-
-								this._onMentionInvitationCreated?.({
-									targetUserId: ref.targetId,
-									actorId,
+						const invitee = await this._prisma.user.findUnique({
+							where: { id: ref.targetId },
+							select: { email: true, name: true, disabled: true },
+						});
+						if (invitee && !invitee.disabled) {
+							const invitation = await this._prisma.noteShareInvitation.create({
+								data: {
 									docId: docName,
-									noteTitle,
+									sourceWorkspaceId: workspaceId,
+									sourceNoteId: noteId,
+									inviterUserId: actorId,
+									inviteeUserId: ref.targetId,
+									inviteeEmail: invitee.email,
+									inviteeName: invitee.name,
+									role: ref.editRole === 'VIEWER' ? 'VIEWER' : 'EDITOR',
+									source: 'mention',
 									mentionExcerpt: ref.excerpt,
-									editRole: ref.editRole || 'EDITOR',
-								}).catch((err) => {
-									console.warn(`[references] mention push failed for ${docName}:`, err?.message);
-								});
-							}
+									status: 'PENDING',
+								},
+							});
+							invitationId = invitation.id;
+
+							this._onMentionInvitationCreated?.({
+								targetUserId: ref.targetId,
+								actorId,
+								docId: docName,
+								noteTitle,
+								mentionExcerpt: ref.excerpt,
+								editRole: ref.editRole || 'EDITOR',
+							}).catch((err) => {
+								console.warn(`[references] mention push failed for ${docName}:`, err?.message);
+							});
 						}
 					} else {
 						invitationId = existingPending.id;
@@ -1155,6 +1254,8 @@ class YjsPersistenceAdapter {
 				} catch (err) {
 					console.warn(`[references] mention invitation create failed for ${docName}:`, err.message);
 				}
+				// No invitation, no card: an unanswerable mention of a note they can't open.
+				if (!invitationId) continue;
 			}
 
 			await emitActivity(this._prisma, {

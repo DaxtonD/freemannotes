@@ -1603,9 +1603,9 @@
     "linkTargetGone": "Lo que abría este enlace se ha eliminado.",
     "linkAccessEnded": "Ya no estás en esta nota, así que este enlace no puede abrirla. Si la necesitas de nuevo, pide un enlace nuevo o una invitación a quien la compartió.",
     "cannotManage": "Solo el propietario o un administrador del espacio de trabajo puede cambiar quién tiene acceso. Pídeselo a uno de ellos.",
-    "personNotFound": "No encontramos a nadie con ese nombre de usuario. Revisa cómo está escrito o usa su correo electrónico.",
+    "personNotFound": "Nadie con quien hayas compartido tiene ese nombre. Para invitar a alguien nuevo, escribe su correo electrónico.",
     "queuedNotAllowed": "No se aplicó un cambio de acceso que hiciste sin conexión. Solo el propietario o un administrador de ese espacio de trabajo puede cambiar quién tiene acceso, así que pídeselo a uno de ellos.",
-    "queuedPersonNotFound": "No se envió la invitación para {name} que hiciste sin conexión, porque no encontramos a nadie con ese nombre de usuario. Revisa cómo está escrito o invita por correo electrónico.",
+    "queuedPersonNotFound": "No se envió la invitación para {name} que hiciste sin conexión, porque nadie con quien hayas compartido tiene ese nombre. Invítalo por correo electrónico.",
     "invitationClosed": "Esta invitación se retiró o ya se respondió, así que no se puede usar. Si aún necesitas la nota, pide una nueva.",
     "accessGranted": "Acceso concedido a {label}.",
     "alreadyHaveAccess": "Ya tienes acceso a {label}.",
@@ -1614,7 +1614,10 @@
     "viewAllActivity": "Ver toda la actividad",
     "acceptQueuedOffline": "Aceptada. No pudimos conectar con el servidor, así que la nota aparecerá en cuanto vuelvas a estar en línea.",
     "declineQueuedOffline": "Rechazada. No pudimos conectar con el servidor, así que se enviará en cuanto vuelvas a estar en línea.",
-    "notificationsDisabledOffline": "Estás sin conexión. Esta lista puede estar desactualizada, pero aceptar y rechazar sigue funcionando: lo sincronizaremos en cuanto te reconectes."
+    "notificationsDisabledOffline": "Estás sin conexión. Esta lista puede estar desactualizada, pero aceptar y rechazar sigue funcionando: lo sincronizaremos en cuanto te reconectes.",
+    "personAmbiguous": "Conoces a más de una persona con ese nombre. Elígela de la lista o escribe su correo electrónico.",
+    "nobodyKnownByName": "Nadie con quien hayas compartido se llama «{name}». Para invitar a alguien nuevo, escribe su correo electrónico.",
+    "queuedPersonAmbiguous": "No se envió la invitación para {name} que hiciste sin conexión, porque conoces a más de una persona con ese nombre. Invítalo por correo electrónico."
   },
   "theme": {
     "light": "Claro",
@@ -2200,5 +2203,35 @@
     "restored": "{count} nota(s) restauradas.",
     "deleteForeverConfirm": "¿Eliminar {count} nota(s) para siempre? No se puede deshacer.",
     "deletedForever": "{count} nota(s) eliminadas para siempre."
+  },
+  "references": {
+    "people": "Personas",
+    "canSeeNote": "Pueden ver esta nota",
+    "willBeInvited": "Recibirán una invitación",
+    "nobodyYouKnow": "No conoces a nadie llamado «{query}».",
+    "nobodyCanSee": "Nadie llamado «{query}» puede ver esta nota. Pide a alguien que pueda compartirla que lo invite.",
+    "inviteExplain": "{name} todavía no puede ver esta nota. Al mencionarlo le llegará una invitación como:",
+    "roleViewer": "Lector",
+    "roleEditor": "Editor",
+    "noResults": "Sin resultados",
+    "chipInvited": "invitado",
+    "chipNoAccess": "sin acceso",
+    "cardCanSee": "Puede ver esta nota",
+    "cardInvited": "Invitado",
+    "cardInvitedAs": "Invitado como {role}. Todavía no ha respondido.",
+    "cardInvitedSoon": "Recibirá la invitación cuando cierres la nota.",
+    "cardNoAccess": "No puede ver esta nota",
+    "cardNobodyInvited": "Nadie lo ha invitado, así que no se le avisó.",
+    "cardOnlySharers": "Solo alguien que pueda compartir esta nota puede invitarlo.",
+    "cardUseShareBox": "Para compartirla, usa el cuadro Compartir con su correo electrónico.",
+    "cardInviteButton": "Invitar a {name} a esta nota",
+    "cardInviteFailed": "No se pudo enviar la invitación. Inténtalo de nuevo."
+  },
+  "people": {
+    "howWorkspace": "En tu espacio de trabajo {workspace}",
+    "howSharedWithThem": "Compartiste una nota con esta persona",
+    "howSharedWithYou": "Compartió una nota contigo",
+    "howInvitedThem": "Lo invitaste a un espacio de trabajo",
+    "howInvitedYou": "Te invitó a un espacio de trabajo"
   }
 }
