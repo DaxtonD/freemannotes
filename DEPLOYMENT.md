@@ -76,6 +76,8 @@ Redis is only a cache and doesn't need backing up. **Export workspace** in the a
 
 The container runs as user 1000. If you map the uploads folder to a folder on the host and the log says `UPLOAD_DIR is not writable`, give it to that user: `chown -R 1000:1000 /path/to/uploads`.
 
+That user can read the app's own code but not change it: if anything ever managed to run code inside the container, it couldn't rewrite the server for next time. The only folders in `/app` it writes to are `uploads`, `logs` and `.paddleocr` (the text recognition models). Map your own folders onto those, never onto the rest of `/app`.
+
 ## Reverse Proxy
 
 Send everything to the one port. Five things matter:
@@ -228,7 +230,8 @@ Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults a
 | `DNS_SERVER_1` / `DNS_SERVER_2` | `8.8.8.8` / `8.8.4.4` | Who the app asks when it looks up an address, such as a push service or your mail server. The defaults are Google's. Use your own (a router, a Pi-hole) if you'd rather not, or if the app has to find names that only exist on your network. Only one? Put it in both. Docker Compose only |
 | `UPLOAD_DIR` | `/app/uploads` | Uploads folder inside the container |
 | `PGTIMEZONE` | *(unset, UTC)* | Timezone for times shown in emails and by the server, such as `America/Regina` |
-| `DEBUG_LOGGING` | `0` | `1` writes detailed logs. Leave it off unless you're chasing something |
+| `DEBUG_LOGGING` | `0` | `1` writes detailed logs, to `/app/logs/freeman-debug.log` in the container. Leave it off unless you're chasing something |
+| `DEBUG_LOG_DIR` | `/app/logs` | Where those logs go. Set by the image; only change it to a folder the container's user can write |
 
 ### Database and cache
 

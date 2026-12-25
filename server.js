@@ -115,6 +115,7 @@ const { trackConnection, closeConnectionsOf } = require('./server/liveConnection
 // (YjsPersistenceAdapter._recordUpdateAuthor), and so who placed each @mention.
 const yjsConnectionUsers = new WeakMap();
 const { isOwnOrigin } = require('./server/socketOrigin');
+const { resolveStaticPath } = require('./server/staticPath');
 
 // Signed out (a password reset, "sign out other devices"): close everything that person has open, so
 // it all reconnects and is checked again. We can't tell here which sockets belong to the device that
@@ -1084,11 +1085,8 @@ function wsUrlFromAppUrl(baseUrl) {
 }
 
 function safePathFromUrl(urlPathname) {
-	const pathname = decodeURIComponent(urlPathname.split('?')[0]);
-	// Prevent path traversal.
-	const resolved = path.resolve(DIST_DIR, '.' + pathname);
-	if (!resolved.startsWith(DIST_DIR)) return null;
-	return resolved;
+	// Never outside dist/ (server/staticPath.js).
+	return resolveStaticPath(DIST_DIR, urlPathname);
 }
 
 function contentTypeFor(filePath) {

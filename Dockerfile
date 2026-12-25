@@ -1,6 +1,12 @@
 FROM node:20-bookworm-slim AS build
 WORKDIR /app
 
+# OpenSSL, so Prisma fetches its engines for OpenSSL 3 while installing, which is what the runtime
+# image has. Without it Prisma prepared its migration engine for OpenSSL 1.1 here, and every fresh
+# container downloaded the right one at start-up: start-up depended on Prisma's download site, and
+# it fails outright now that the app can't write to its own files (see the runtime stage).
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+
 COPY package*.json ./
 COPY prisma ./prisma/
 # `npm ci` runs postinstall, which now calls scripts/prisma-generate-if-needed.cjs.
@@ -29,25 +35,36 @@ ENV PADDLE_HOME=/app/.paddleocr
 ENV PADDLE_PDX_MODEL_SOURCE=BOS
 ENV PATH=/opt/ocr-venv/bin:${PATH}
 
+# openssl is listed rather than left to arrive with the Python packages: Prisma's engines in this image
+# are built for OpenSSL 3 (see the build stage), and with read-only code it can't fetch others.
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends python3 python3-pip python3-venv libglib2.0-0 libgl1 libgomp1 libsm6 libxext6 libxrender1 \
+	&& apt-get install -y --no-install-recommends openssl python3 python3-pip python3-venv libglib2.0-0 libgl1 libgomp1 libsm6 libxext6 libxrender1 \
 	&& python3 -m venv /opt/ocr-venv \
 	&& /opt/ocr-venv/bin/pip install --no-cache-dir --upgrade pip setuptools wheel \
 	&& /opt/ocr-venv/bin/pip install --no-cache-dir paddlepaddle==3.2.0 -i https://www.paddlepaddle.org.cn/packages/stable/cpu/ \
 	&& /opt/ocr-venv/bin/pip install --no-cache-dir paddleocr==3.2.0 \
 	&& rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /app/uploads /app/.paddleocr /home/node/.paddlex && chown -R node:node /app /home/node
+# Where DEBUG_LOGGING writes (server/debugLogger.js). Set after the OCR install so changing it
+# doesn't throw away that slow layer's cache.
+ENV DEBUG_LOG_DIR=/app/logs
 
-COPY --from=build --chown=node:node /app/package*.json ./
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/dist ./dist
-COPY --from=build --chown=node:node /app/server.js ./server.js
-COPY --from=build --chown=node:node /app/server ./server
-COPY --from=build --chown=node:node /app/prisma ./prisma
-COPY --chown=node:node docker-entrypoint.sh ./docker-entrypoint.sh
+# The app runs as `node` and can READ its own code but not change it: the code stays owned by root.
+# If anything ever got to run code inside the container, it couldn't quietly rewrite the server
+# for next time. The only places in /app it may write are the uploads, the OCR model cache and
+# the debug logs (DEBUG_LOG_DIR); everything else it writes goes to /tmp or its home folder.
+RUN mkdir -p /app/uploads /app/.paddleocr /app/logs /home/node/.paddlex \
+	&& chown -R node:node /app/uploads /app/.paddleocr /app/logs /home/node
 
-RUN chmod +x /app/docker-entrypoint.sh
+COPY --from=build /app/package*.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/server.js ./server.js
+COPY --from=build /app/server ./server
+COPY --from=build /app/prisma ./prisma
+COPY docker-entrypoint.sh ./docker-entrypoint.sh
+
+RUN chmod 755 /app/docker-entrypoint.sh
 
 USER node
 

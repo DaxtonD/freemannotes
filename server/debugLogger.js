@@ -3,8 +3,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const logFile = path.join(process.cwd(), 'freeman-debug.log');
-const masonryLogFile = path.join(process.cwd(), 'masonry-debug.log');
+// The project folder by default. The Docker image points DEBUG_LOG_DIR at /app/logs, the one place
+// in /app besides uploads that the app may write to (the code itself is read-only there).
+const logDir = process.env.DEBUG_LOG_DIR ? path.resolve(process.env.DEBUG_LOG_DIR) : process.cwd();
+const logFile = path.join(logDir, 'freeman-debug.log');
+const masonryLogFile = path.join(logDir, 'masonry-debug.log');
 const roomSessions = new Map();
 const DEBUG_LOGGING_ENABLED = (() => {
 	const value = String(process.env.VITE_DEBUG_LOGGING || process.env.DEBUG_LOGGING || '').trim().toLowerCase();
