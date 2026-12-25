@@ -1,0 +1,228 @@
+/* Preferences → Access keys. Colours come from the theme, so it reads in light and dark. */
+
+.view {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.viewTitle {
+	margin: 0;
+	font-size: 17px;
+	font-weight: 700;
+	color: var(--color-text);
+}
+
+.text {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.5;
+	color: var(--color-text);
+}
+
+.note {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--color-text-muted);
+}
+
+.warning {
+	margin: 0;
+	font-size: 15px;
+	line-height: 1.45;
+	font-weight: 700;
+	color: color-mix(in srgb, #d18a12 70%, var(--color-text));
+}
+
+.primaryButton,
+.secondaryButton {
+	min-height: 44px;
+	padding: 0 18px;
+	border-radius: 10px;
+	font-size: 15px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.primaryButton {
+	border: 0;
+	background: var(--color-accent);
+	color: var(--color-on-accent, #fff);
+}
+
+.secondaryButton {
+	border: 1px solid var(--color-border);
+	background: var(--color-surface-2);
+	color: var(--color-text);
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+	filter: saturate(0.72);
+}
+
+.makeButton {
+	align-self: flex-start;
+}
+
+/* Wide enough for "Copied ✓" as well as "Copy", so it doesn't change size when it changes word. */
+.copyButton {
+	align-self: flex-start;
+	min-width: 150px;
+}
+
+.keyList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.keyRow {
+	border: 1px solid var(--color-border);
+	background: var(--color-surface-2);
+	border-radius: 12px;
+	padding: 12px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	align-items: flex-start;
+}
+
+.keyRowStopped {
+	background: transparent;
+}
+
+.keyHeading {
+	align-self: stretch;
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 10px;
+}
+
+.keyName {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 700;
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+
+.status {
+	flex-shrink: 0;
+	font-size: 13px;
+	font-weight: 700;
+}
+
+/* Mixed with the text colour: darker on a light theme, lighter on a dark one, readable on both. */
+.statusActive {
+	color: color-mix(in srgb, #2a9d5c 65%, var(--color-text));
+}
+
+.statusNoAccess {
+	color: color-mix(in srgb, #d0711c 65%, var(--color-text));
+}
+
+.statusRevoked {
+	color: var(--color-text-muted);
+}
+
+.keyDetail {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.fieldLabel {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.input {
+	min-height: 44px;
+	box-sizing: border-box;
+	padding: 0 12px;
+	border-radius: 10px;
+	border: 1px solid var(--color-border);
+	background: var(--color-input-bg, var(--color-surface-2));
+	color: var(--color-input-text, var(--color-text));
+	font-size: 16px;
+}
+
+.inputInvalid {
+	border-color: #d65b74;
+}
+
+.fieldHint,
+.fieldError {
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.fieldHint {
+	color: var(--color-text-muted);
+}
+
+.fieldError {
+	color: #d65b74;
+}
+
+.scope {
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	padding: 12px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--color-text);
+}
+
+.scopeTitle {
+	margin: 0;
+	font-weight: 700;
+}
+
+.scopeList {
+	list-style: none;
+	margin: 0 0 4px;
+	padding: 0;
+	color: var(--color-text-muted);
+}
+
+.actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 10px;
+}
+
+.secret {
+	margin: 0;
+	padding: 12px 14px;
+	border-radius: 12px;
+	border: 1px solid var(--color-border);
+	background: var(--color-app-bg);
+	color: var(--color-text);
+	font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+	font-size: 13px;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	word-break: break-all;
+	user-select: all;
+}

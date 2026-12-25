@@ -32,6 +32,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [12. Note-Card Height Diagnostics](#12-note-card-height-diagnostics)
   - [13. Grid Scroll Recorder](#13-grid-scroll-recorder)
   - [14. Sync Timing Probe](#14-sync-timing-probe)
+- [Access Keys](#access-keys)
 - [Documents and Uploaded Files](#documents-and-uploaded-files)
 - [PDF Markup: Selection and the Clipboard](#pdf-markup-selection-and-the-clipboard)
 - [PDF Markup: Layers](#pdf-markup-layers)
@@ -1018,6 +1019,34 @@ What the guard does, and why each part matters:
 `article-extractor` is used through `extractFromHtml` on the page we already have. Its `extract(url)` fetches the page itself, without the guard; that was a second, quieter way in.
 
 `tests/outbound-fetch.test.js` holds the address table, the reporter's list of URLs, redirect, rebinding and deadline tests, and a **tripwire**: it fails if any file in `server/` calls `fetch(`, `http(s).get/request(` or `extract(` without being on its short list of fixed destinations (Google push, Gotenberg, the startup health check). If you add an outbound call, either route it through `fetchUserUrl` or add it to that list with the reason.
+
+---
+
+## Access Keys
+
+A program can read and write one workspace's notes with a key its owner makes in Preferences → Access keys (DEPLOYMENT.md, "Access Keys", says what one can do). The pieces:
+
+| File | What it does |
+|---|---|
+| `server/accessKeys.js` | Making, checking and switching off keys. Only a SHA-256 hash is stored; making one needs the password; every request checks again that the key is on, the account isn't turned off or signed out everywhere since the key was made, and it can still edit the workspace |
+| `server/accessKeyNotes.js` | What a key may do to notes, and the check on every change |
+| `server/accessKeyRouter.js` | `/api/access-keys` (signed in, from Preferences) and `/api/key/*` (with a key, from programs) |
+| `src/components/Preferences/AccessKeysSection.tsx` | The Preferences screen |
+| `scripts/notes/notes-cli.cjs` + `noteCodec.ts` | A program that uses a key: list, read, create and update notes in Markdown |
+
+**The program builds the note, the server checks it.** Like the importer, the server never turns Markdown into a note itself (that would be a second, slightly different idea of what a note is). The script bundles the app's own converter and note makers (`noteCodec.ts`, through `scripts/testing/bundleClient.cjs`) and sends Yjs. The server then looks up everything the update adds or removes and finds where in the note it sits: under `title`, `content`, `contentRich` or `checklist` is allowed, and so is `metadata.updatedAt`. Anything else, and the whole change is refused. Three Yjs details that check depends on:
+
+- **Everything an update adds must be written as a client the note has never seen.** The script always is (a fresh copy gets a fresh client id). A review before release found two ways in through clients the note already had: a struct starting on clocks the note already has is only partly new, and Yjs files the new tail next to that client's last item, which can be a metadata field, while the struct's first clock points at a harmless title letter. And writing as an owner's client credits a @mention to the owner, whose mentions send invitations. A struct wholly inside what the note has changes nothing and is let through: that's the room writer applying the same update again on a newer copy.
+- **An update carries every removal its sender has ever seen**, not just new ones. Only a removal of something that's still in the note counts. Checking them all refuses every edit to a note whose settings were ever changed.
+- **An update that builds on edits the server never had** stays pending in Yjs instead of applying. That's answered with `409 NOTE_CHANGED`, and the script reads the note again.
+
+**New notes get their settings from the server.** The script's note is checked the same way (title, text, checklist, and the metadata fields the app's own note makers write), then the server overwrites every setting but the type: not trashed, no labels or collection, no preview links to fetch, and `createdByUserId` is the key's account. That field is what "notes it made itself" means for changes later.
+
+**The key routes run ahead of the auth router.** The auth router's same-origin check refuses any change without an `Origin`, which every program would fail. The key routes never read the cookie that check protects, so they don't need it, and the signed-in key routes run it themselves.
+
+**Using it:** put the server's address and the key in `~/.freemannotes/access-key` (or point `FREEMAN_NOTES_KEY_FILE` at another file), one per line, then `node scripts/notes/notes-cli.cjs list`. `read <noteId> --images <folder>` saves the note's photos too; `create --checklist --file list.md` and `update <noteId> --append|--replace --file note.md` write. A checklist replace keeps the rows whose words didn't change, and never unticks one somebody ticked.
+
+`tests/access-keys.test.js` covers making keys, every way one stops, what changes are refused, and the routes.
 
 ---
 

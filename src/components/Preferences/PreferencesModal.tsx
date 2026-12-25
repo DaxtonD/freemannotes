@@ -13,6 +13,7 @@ import { NOTE_GRID_LAYOUT_CACHE_KEY_PREFIX } from '../../core/noteGridLayoutCach
 import { flushOrphanedNoteLinkPreviews } from '../../core/noteLinkApi';
 import { clearAllPendingSelfMentions } from '../../core/pendingSelfMentions';
 import { useBubbleMenuEnabled, setBubbleMenuEnabled } from '../../core/useBubbleMenuPreference';
+import { AccessKeysSection } from './AccessKeysSection';
 import { NotificationsSection } from './NotificationsSection';
 import { StorageSection } from './StorageSection';
 import { SupportSection } from './SupportSection';
@@ -31,6 +32,7 @@ type PreferencesSection =
 	| 'note-management'
 	| 'storage'
 	| 'import'
+	| 'access-keys'
 	| 'support';
 
 type SectionConfig = {
@@ -48,6 +50,7 @@ const sections: readonly SectionConfig[] = [
 	{ id: 'note-management', labelKey: 'prefs.noteManagement' },
 	{ id: 'storage', labelKey: 'prefs.storage' },
 	{ id: 'import', labelKey: 'importExport.prefsTitle' },
+	{ id: 'access-keys', labelKey: 'prefs.accessKeys' },
 	{ id: 'support', labelKey: 'prefs.support' },
 ];
 
@@ -991,6 +994,8 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 							t={props.t}
 							onImportRequested={props.onImportRequested}
 						/>
+					) : props.section === 'access-keys' ? (
+						<AccessKeysSection t={props.t} connectionState={props.connectionState} />
 					) : props.section === 'support' ? (
 						<SupportSection
 							t={props.t}

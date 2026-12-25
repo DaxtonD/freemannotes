@@ -21,7 +21,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { AccessKeyError, authenticateKey, createKey, listKeys, readKeyFromRequest, revokeAllKeys, revokeKey } = require('./accessKeys');
+const { AccessKeyError, authenticateKey, createKey, listKeyWorkspaces, listKeys, readKeyFromRequest, revokeAllKeys, revokeKey } = require('./accessKeys');
 const { enforceSameOrigin } = require('./auth');
 const { createNote, findImage, listNotes, readNote, updateNote } = require('./accessKeyNotes');
 const { readJsonBody } = require('./jsonBody');
@@ -87,7 +87,8 @@ function createAccessKeyRouter({ prisma, persistence, uploadDir, subscribeSessio
 			return;
 		}
 		if (req.method === 'GET' && match.kind === 'list') {
-			sendJson(res, 200, { keys: await listKeys(prisma, userId) });
+			const [keys, workspaces] = await Promise.all([listKeys(prisma, userId), listKeyWorkspaces(prisma, userId)]);
+			sendJson(res, 200, { keys, workspaces });
 			return;
 		}
 		if (req.method === 'POST' && match.kind === 'list') {

@@ -97,11 +97,31 @@ function placesTouchedBy(doc, update) {
 	}
 	const { structs, ds } = decoded;
 	const places = new Set();
+	const known = Y.decodeStateVector(Y.encodeStateVector(scratch));
+
+	// Everything an update adds must be written as a Yjs client the note has never seen, which is
+	// what the script always does (a fresh copy of the note gets a fresh client id). Two attacks
+	// came in through clients the note already had, both found in review before release:
+	//   - A struct that starts on clocks the note already has is only partly new. Yjs keeps the new
+	//     tail and files it next to that client's LAST item, which can be a metadata field, while
+	//     looking the struct up by its first clock finds an old title letter. The check below said
+	//     "title" and the change landed in `trashed`.
+	//   - Writing as somebody else's client (an owner who had the note open) credits a @mention to
+	//     them, and a mention by somebody who can share sends an invitation in their name
+	//     (YjsPersistenceAdapter's _authorOfReference). A client nobody has claimed is credited to
+	//     nobody, and nobody's mentions invite no one.
+	// A struct wholly inside what the note already has changes nothing: that's this same update
+	// being applied again when the room writer starts over on a newer copy.
+	for (const struct of structs) {
+		if (struct instanceof Y.Skip) continue;
+		const have = known.get(struct.id.client) ?? 0;
+		if (have === 0 || struct.id.clock + struct.length <= have) continue;
+		throw fail(400, 'BAD_UPDATE', 'That update writes as somebody who is already in the note. Make the change on a fresh copy of the note.');
+	}
 
 	// Removals first, on the note as it is now. An update carries every removal its sender has ever
 	// seen, not just new ones, so only something that's still there counts. A removal of something
 	// the update itself adds is covered by looking at what it adds, below.
-	const known = Y.decodeStateVector(Y.encodeStateVector(scratch));
 	for (const [client, deletions] of ds.clients) {
 		const structsOf = scratch.store.clients.get(client) || [];
 		const end = known.get(client) ?? 0;

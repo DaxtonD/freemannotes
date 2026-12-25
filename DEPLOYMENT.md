@@ -189,6 +189,22 @@ The app tells browsers what it will and won't do, so a mistake somewhere can't b
 
 **HSTS** (telling browsers to always use HTTPS) belongs at your HTTPS proxy or Cloudflare, not here: only the proxy knows HTTPS is really there, and an app that sends it and later loses its proxy locks people out.
 
+## Access Keys
+
+People can let a program, a script on their own computer for example, read and write the notes in one of their workspaces. They make a key in **Preferences → Access keys**, for a workspace they can edit, with their password. There's nothing to set up: no settings, and the table it needs is made on start.
+
+What a key can do is deliberately small. It can read every note and photo in its one workspace, make notes and checklists there, and change notes it made itself. It can't trash, share, label or move anything, change anybody else's notes, or reach another workspace. The server checks every change against that, not just the address it was sent to.
+
+What you might want to know as the person running the server:
+
+- **Only a fingerprint of each key is kept** (SHA-256), so a copy of the database or a backup can't be used to get in.
+- **A key stops working at once** when it's switched off, when its account is turned off or signed out everywhere (a password reset, or "Sign out other devices"), or when its account can no longer edit the workspace.
+- **Programs send the key as `Authorization: Bearer fnk_...`** to addresses under `/api/key/`. If your proxy or Cloudflare blocks requests that don't come from a browser (Bot Fight Mode, some firewall rules), those programs will be refused before they reach the app. Allow `/api/key/*` through if people need it.
+- **The log notes each key being made or switched off, and each note a key makes or changes**, with the key's first few characters, never the key itself and never the note's words: `[access-key] note made {"keyId":"…","prefix":"kS2qsE","noteId":"…"}`.
+- **There are limits**: 30 wrong keys per network per 15 minutes, 300 requests and 60 changes a minute per key, 10 tries at making a key per person per 15 minutes (it checks a password), and 10 working keys per person.
+
+A ready-made program comes with the source: `scripts/notes/notes-cli.cjs` lists, reads, makes and changes notes in Markdown (CONTRIBUTING.md, "Access Keys").
+
 ## Office Documents (Gotenberg)
 
 Without Gotenberg, office files still upload, sync, download and work offline, and opening one shows its text. With it, each one gets a PDF copy made in the background, which opens in the same viewer as any PDF. Downloads always give back the original.

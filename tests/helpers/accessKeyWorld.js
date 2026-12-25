@@ -46,6 +46,10 @@ function makeAccessKeyWorld() {
 				if (where.workspace?.is?.deletedAt === null && workspaces.get(member.workspaceId)?.deletedAt) return null;
 				return pick(member, select);
 			},
+			findMany: async ({ where, select }) => members
+				.filter((row) => row.userId === where.userId && (!where.role?.in || where.role.in.includes(row.role)))
+				.filter((row) => !(where.workspace?.is?.deletedAt === null && workspaces.get(row.workspaceId)?.deletedAt))
+				.map((row) => ({ ...pick(row, { workspaceId: true }), workspace: pick(workspaces.get(row.workspaceId), select.workspace.select) })),
 		},
 		document: {
 			findUnique: async ({ where }) => documents.get(where.docId) ?? null,
@@ -121,7 +125,7 @@ function makeAccessKeyWorld() {
 		return user;
 	}
 	function addWorkspace(fields = {}) {
-		const workspace = { id: randomUUID(), name: `Workspace ${workspaces.size + 1}`, deletedAt: null, ...fields };
+		const workspace = { id: randomUUID(), name: `Workspace ${workspaces.size + 1}`, ownerUserId: null, systemKind: null, deletedAt: null, ...fields };
 		workspaces.set(workspace.id, workspace);
 		return workspace;
 	}

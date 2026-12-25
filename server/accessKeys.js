@@ -112,13 +112,19 @@ async function canEdit(prisma, userId, workspaceId) {
 	return Boolean(member) && canEditWorkspaceContent(normalizeWorkspaceRole(member.role, 'VIEWER'));
 }
 
+/** What the app needs to name a workspace the way it does everywhere else (src/core/workspaceDisplay.ts). */
+const describeWorkspace = (workspace) => (workspace && !workspace.deletedAt
+	? { name: workspace.name, ownerUserId: workspace.ownerUserId ?? null, systemKind: workspace.systemKind ?? null }
+	: null);
+
 function describeKey(row, status) {
 	return {
 		id: row.id,
 		name: row.name,
 		prefix: row.prefix,
 		workspaceId: row.workspaceId,
-		workspaceName: row.workspace?.deletedAt ? null : row.workspace?.name ?? null,
+		// Null once the workspace is deleted.
+		workspace: describeWorkspace(row.workspace),
 		createdAt: row.createdAt.toISOString(),
 		lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
 		revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
@@ -129,7 +135,23 @@ function describeKey(row, status) {
 	};
 }
 
-const WITH_WORKSPACE = { workspace: { select: { name: true, deletedAt: true } } };
+const WORKSPACE_FIELDS = { name: true, ownerUserId: true, systemKind: true, deletedAt: true };
+const WITH_WORKSPACE = { workspace: { select: WORKSPACE_FIELDS } };
+const EDITOR_ROLES = ['OWNER', 'ADMIN', 'EDITOR'];
+
+/**
+ * The workspaces this person could make a key for: ones they can edit, and not "Shared with me",
+ * which holds other people's notes rather than notes of its own.
+ */
+async function listKeyWorkspaces(prisma, userId) {
+	const memberships = await prisma.workspaceMember.findMany({
+		where: { userId, role: { in: EDITOR_ROLES }, workspace: { is: { deletedAt: null } } },
+		select: { workspaceId: true, workspace: { select: WORKSPACE_FIELDS } },
+	});
+	return memberships
+		.filter((membership) => membership.workspace && membership.workspace.systemKind !== 'SHARED_WITH_ME')
+		.map((membership) => ({ id: membership.workspaceId, ...describeWorkspace(membership.workspace) }));
+}
 
 /** This person's keys, newest first: the working ones, and the ones that stopped, with why. */
 async function listKeys(prisma, userId) {
@@ -159,7 +181,7 @@ async function createKey(prisma, { userId, workspaceId, name, password }) {
 	if (typeof password !== 'string' || !password || !(await bcrypt.compare(password, user.passwordHash))) {
 		throw new AccessKeyError(403, 'PASSWORD_WRONG', 'That password is not right. A key can only be made with the account password.');
 	}
-	if (!(await canEdit(prisma, userId, workspaceId))) {
+	if (!(await listKeyWorkspaces(prisma, userId)).some((workspace) => workspace.id === workspaceId)) {
 		throw new AccessKeyError(403, 'CANNOT_EDIT_WORKSPACE', 'You can only make a key for a workspace you can edit.');
 	}
 	const active = await prisma.accessKey.count({ where: { userId, revokedAt: null } });
@@ -201,6 +223,7 @@ module.exports = {
 	authenticateKey,
 	createKey,
 	hashKey,
+	listKeyWorkspaces,
 	listKeys,
 	makeKey,
 	readKeyFromRequest,

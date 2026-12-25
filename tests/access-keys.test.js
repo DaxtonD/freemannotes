@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Y = require('yjs');
+const encoding = require('lib0/encoding');
 const { bundleClient } = require('../scripts/testing/bundleClient.cjs');
 const { PASSWORD, makeAccessKeyWorld } = require('./helpers/accessKeyWorld.js');
 const keys = require('../server/accessKeys.js');
@@ -69,14 +70,24 @@ describe('making a key', () => {
 		assert.equal(world.accessKeys.size, 0);
 	});
 
-	it('only for a workspace you can edit', async () => {
+	it('only for a workspace you can edit, and offers just those', async () => {
 		const world = makeAccessKeyWorld();
 		const user = world.addUser();
 		const viewing = world.addWorkspace();
 		const strangers = world.addWorkspace();
+		const sharedWithMe = world.addWorkspace({ systemKind: 'SHARED_WITH_ME' });
+		const personal = world.addWorkspace({ systemKind: 'PERSONAL', ownerUserId: user.id });
+		const gone = world.addWorkspace({ deletedAt: new Date() });
 		world.addMember(user.id, viewing.id, 'VIEWER');
-		await refused(keys.createKey(world.prisma, { userId: user.id, workspaceId: viewing.id, name: 'x', password: PASSWORD }), 'CANNOT_EDIT_WORKSPACE');
-		await refused(keys.createKey(world.prisma, { userId: user.id, workspaceId: strangers.id, name: 'x', password: PASSWORD }), 'CANNOT_EDIT_WORKSPACE');
+		world.addMember(user.id, sharedWithMe.id, 'OWNER');
+		world.addMember(user.id, personal.id, 'OWNER');
+		world.addMember(user.id, gone.id, 'OWNER');
+		for (const workspace of [viewing, strangers, sharedWithMe, gone]) {
+			await refused(keys.createKey(world.prisma, { userId: user.id, workspaceId: workspace.id, name: 'x', password: PASSWORD }), 'CANNOT_EDIT_WORKSPACE');
+		}
+		assert.deepEqual(await keys.listKeyWorkspaces(world.prisma, user.id), [{ id: personal.id, name: personal.name, ownerUserId: user.id, systemKind: 'PERSONAL' }]);
+		const made = await keys.createKey(world.prisma, { userId: user.id, workspaceId: personal.id, name: 'x', password: PASSWORD });
+		assert.equal(made.accessKey.workspace.systemKind, 'PERSONAL', 'enough to name it the way the app does');
 	});
 
 	it('needs a name, and stops at ten working keys', async () => {
@@ -286,6 +297,68 @@ describe('notes with a key', () => {
 		assert.equal(meta.get('trashed'), false);
 		assert.equal(meta.get('archived'), false);
 		assert.equal(world.readDoc(docId).getText('title').toString(), 'Mine', 'nothing of a refused change lands');
+	});
+
+	it('refuses an update that starts on clocks the note already has', async () => {
+		// Found in review: Yjs keeps only the new tail of such a struct and files it next to that
+		// client's last item, here `trashed`, while the struct's first clock points at a title letter.
+		const { context, world, workspace } = await setUp();
+		const BIG = 4000000000;
+		const made = new Y.Doc({ gc: false });
+		made.clientID = BIG;
+		made.getMap('metadata').set('type', 'text');
+		made.getText('title').insert(0, 'x');
+		made.getMap('metadata').set('trashed', false);
+		const note = await notes.createNote({ ...context, body: { state: b64(Y.encodeStateAsUpdate(made)) } });
+		const encoder = encoding.createEncoder();
+		encoding.writeVarUint(encoder, 1);
+		encoding.writeVarUint(encoder, 1);
+		encoding.writeVarUint(encoder, BIG);
+		encoding.writeVarUint(encoder, 1);
+		encoding.writeUint8(encoder, 8);
+		encoding.writeVarUint(encoder, 1);
+		encoding.writeVarString(encoder, 'title');
+		encoding.writeVarUint(encoder, 3);
+		encoding.writeAny(encoder, 'a');
+		encoding.writeAny(encoder, 'b');
+		encoding.writeAny(encoder, true);
+		encoding.writeVarUint(encoder, 0);
+		await refused(notes.updateNote({ ...context, noteId: note.noteId, body: { update: b64(encoding.toUint8Array(encoder)) } }), 'BAD_UPDATE');
+		assert.equal(world.readDoc(`${workspace.id}:${note.noteId}`).getMap('metadata').get('trashed'), false);
+	});
+
+	it('refuses an update written as somebody else who has the note open', async () => {
+		// Found in review: a @mention written under the owner's client would be credited to the owner,
+		// and an owner's mention sends an invitation.
+		const { context, world, workspace } = await setUp();
+		const made = await notes.createNote({ ...context, body: { state: codec.newNoteState('checklist', 'Tests', '- [ ] one') } });
+		const docId = `${workspace.id}:${made.noteId}`;
+		const owner = world.readDoc(docId);
+		owner.getArray('checklist').get(0).set('completed', true);
+		world.saveDoc(docId, owner);
+		const read = await notes.readNote({ ...context, noteId: made.noteId });
+		const asOwner = new Y.Doc({ gc: false });
+		Y.applyUpdate(asOwner, Buffer.from(read.state, 'base64'));
+		asOwner.clientID = owner.clientID;
+		const before = Y.encodeStateVector(asOwner);
+		asOwner.getText('title').insert(0, 'Owner says: ');
+		await refused(notes.updateNote({ ...context, noteId: made.noteId, body: { update: b64(Y.encodeStateAsUpdate(asOwner, before)) } }), 'BAD_UPDATE');
+		// The same change as a client of its own goes through.
+		await notes.updateNote({ ...context, noteId: made.noteId, body: { update: codec.changeNote(read.state, { title: 'Owner says: Tests', mode: 'replace' }) } });
+		assert.equal(world.readDoc(docId).getText('title').toString(), 'Owner says: Tests');
+	});
+
+	it('takes the same update again when the room already has it (the room writer starting over)', async () => {
+		const { context, world, workspace } = await setUp();
+		const made = await notes.createNote({ ...context, body: { state: codec.newNoteState('text', 'Mine', 'words') } });
+		const docId = `${workspace.id}:${made.noteId}`;
+		const read = await notes.readNote({ ...context, noteId: made.noteId });
+		const update = codec.changeNote(read.state, { markdown: 'new words', mode: 'replace' });
+		const live = world.readDoc(docId);
+		Y.applyUpdate(live, Buffer.from(update, 'base64'));
+		world.live.set(docId, live);
+		await notes.updateNote({ ...context, noteId: made.noteId, body: { update } });
+		assert.match(world.readDoc(docId).getText('content').toString(), /new words/);
 	});
 
 	it('reads anybody\'s notes but changes only its own', async () => {
