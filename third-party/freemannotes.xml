@@ -272,17 +272,16 @@
     Required="false"
     Mask="true"></Config>
 
-  <!-- Allow new users to self-register on the login page.
-       Set to 'false' once you have registered your accounts to lock the instance. -->
+  <!-- Whether strangers may sign up. The first account can always be made (and becomes the admin). -->
   <Config
     Name="Allow Registration"
     Target="AUTH_ALLOW_REGISTER"
-    Default="true"
-    Description="Set to 'true' to allow anyone with the URL to create an account. Set to 'false' to disable self-registration (admins can still invite users via invite tokens)."
+    Default="false"
+    Description="The first account can always sign up, and becomes the admin. After that, 'true' lets anyone with the address create an account; 'false' means only people an admin invites (Preferences, Send invite)."
     Type="Variable"
     Display="always"
     Required="false"
-    Mask="false">true</Config>
+    Mask="false">false</Config>
 
   <!-- Only for the limit on wrong passwords. Empty works it out from each request, Cloudflare
        included. DEPLOYMENT.md, "Who a Request Is From", has the table. -->

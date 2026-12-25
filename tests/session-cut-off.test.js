@@ -23,6 +23,9 @@ require.cache[mailer] = { id: mailer, filename: mailer, loaded: true, exports: {
 	sendNotificationEmail: async (message) => { mail.sent.push(message); },
 } };
 
+/** The reset email goes out after the answer (so a real account answers no slower), so wait for it. */
+const emailsSent = async () => { for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve)); return mail.sent; };
+
 const sessionState = require('../server/sessionState');
 const { CHECK_AGAIN_CODE, accessChanged, closeConnectionsOf, trackConnection } = require('../server/liveConnections');
 
@@ -113,7 +116,7 @@ describe('ending sessions', () => {
 		await laptop.signIn();
 		later();
 		await laptop.send('POST', 'forgot-password', { email: app.alice.email });
-		const token = decodeURIComponent(mail.sent[0].text.match(/resetPassword=(\S+)/)[1]);
+		const token = decodeURIComponent((await emailsSent())[0].text.match(/resetPassword=(\S+)/)[1]);
 		assert.equal((await laptop.send('POST', 'reset-password', { token, password: 'tractor-lamp-42-river' })).status, 200);
 
 		const answer = await phone.me();
@@ -225,5 +228,18 @@ describe('open sockets', () => {
 		assert.equal(elsewhere.closedWith, null);
 		assert.equal(metadata.closedWith, null);
 		assert.equal(accessChanged('u3', 'w1:'), 0, 'a workspace id that merely starts the same matches nothing');
+	});
+});
+
+describe('the role a request carries', () => {
+	it('is the account\'s, not whatever the cookie said when it was made', async () => {
+		const { COOKIE_NAME, signSession } = require('../server/auth');
+		app.alice.role = 'USER';
+		sessionState.forgetSessionState(app.alice.id);
+		const req = { headers: { cookie: `${COOKIE_NAME}=${signSession({ userId: app.alice.id, role: 'ADMIN' })}` } };
+		assert.equal((await sessionState.readLiveSession(app.prisma, req)).session.role, 'USER', 'a demoted admin is not an admin');
+		app.alice.role = 'ADMIN';
+		sessionState.forgetSessionState(app.alice.id);
+		assert.equal((await sessionState.readLiveSession(app.prisma, req)).session.role, 'ADMIN');
 	});
 });

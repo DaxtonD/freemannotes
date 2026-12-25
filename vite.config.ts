@@ -415,6 +415,9 @@ export default defineConfig(({ mode, command }) => {
 					target: apiProxyTarget,
 					ws: true,
 					changeOrigin: true,
+					// The server only takes sockets opened by its own pages (server/socketOrigin.js).
+					// changeOrigin rewrites Host to the server's, so rewrite Origin to match.
+					headers: { origin: apiProxyTarget },
 					xfwd: true,
 					configure(proxy) {
 						attachProxyErrorHandlers(proxy, 'ws');
@@ -432,6 +435,8 @@ export default defineConfig(({ mode, command }) => {
 							target: apiProxyTarget,
 							ws: true,
 							changeOrigin: true,
+							// See '/ws': the server checks Origin against the Host it sees.
+							headers: { origin: apiProxyTarget },
 							xfwd: true,
 							configure(proxy) {
 								attachProxyErrorHandlers(proxy, 'yjs');

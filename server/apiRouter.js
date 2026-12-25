@@ -27,6 +27,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const fs = require('fs');
+const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const path = require('path');
 const Y = require('yjs');
 const { randomUUID } = require('crypto');
@@ -115,19 +116,9 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 		res.end(json);
 	}
 
+	// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
 	function readJsonBody(req) {
-		return new Promise((resolve) => {
-			const chunks = [];
-			req.on('data', (chunk) => chunks.push(chunk));
-			req.on('end', () => {
-				try {
-					resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')));
-				} catch {
-					resolve(null);
-				}
-			});
-			req.on('error', () => resolve(null));
-		});
+		return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 	}
 
 	function nowIso() {
@@ -1000,7 +991,10 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 				return true;
 			}
 			const trace = getMoveDebugTrace(traceId);
-			if (!trace) {
+			// Only the person whose move it was, or an admin. Anyone else gets the same answer as for a
+			// trace that doesn't exist.
+			const theirs = Boolean(trace) && trace.events.some((event) => event && event.userId === String(req.auth.userId));
+			if (!trace || (!theirs && req.auth.role !== 'ADMIN')) {
 				jsonResponse(res, 404, { error: 'Trace not found', traceId });
 				return true;
 			}
@@ -1023,7 +1017,8 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 		if (pathname === '/readyz' && method === 'GET') {
 			const workspaceId = adapter.getWorkspaceId();
 			if (workspaceId) {
-				jsonResponse(res, 200, { status: 'ready', workspaceId });
+				// Just the status: a health check has no use for an id, and anyone can ask.
+				jsonResponse(res, 200, { status: 'ready' });
 			} else {
 				jsonResponse(res, 503, { status: 'not-ready' });
 			}

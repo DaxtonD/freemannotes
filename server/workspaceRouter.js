@@ -26,6 +26,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const crypto = require('crypto');
+const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const {
 	appendSetCookie,
 	makeSessionCookie,
@@ -51,20 +52,9 @@ function jsonResponse(res, status, body) {
 	res.end(json);
 }
 
+// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
 function readJsonBody(req) {
-	return new Promise((resolve) => {
-		const chunks = [];
-		req.on('data', (chunk) => chunks.push(chunk));
-		req.on('end', () => {
-			try {
-				const raw = Buffer.concat(chunks).toString('utf-8');
-				resolve(JSON.parse(raw));
-			} catch {
-				resolve(null);
-			}
-		});
-		req.on('error', () => resolve(null));
-	});
+	return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 }
 
 function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {

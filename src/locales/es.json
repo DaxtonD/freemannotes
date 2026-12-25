@@ -268,7 +268,8 @@
     "signedOutAdminReset": "Se ha cerrado tu sesión porque un administrador puso una contraseña nueva a esta cuenta. Pídesela o restablécela tú.",
     "signedOutElsewhere": "Se ha cerrado tu sesión desde otro dispositivo. Si no fuiste tú, restablece tu contraseña.",
     "accountDisabled": "Esta cuenta está desactivada. Pregunta a quien administra este servidor.",
-    "accountGone": "Esta cuenta ya no existe en este servidor."
+    "accountGone": "Esta cuenta ya no existe en este servidor.",
+    "registrationClosed": "Este servidor no acepta registros nuevos. Pide una invitación a quien lo administra."
   },
   "pwa": {
     "installTitle": "Instalar Freeman Notes",

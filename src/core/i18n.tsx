@@ -321,6 +321,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		signedOutElsewhere: "You were signed out from another device. If that wasn't you, reset your password.",
 		accountDisabled: "This account has been turned off. Ask the person who runs this server.",
 		accountGone: "This account no longer exists on this server.",
+		registrationClosed: "This server isn't taking new sign-ups. Ask the person who runs it for an invitation.",
 	},
 	pwa: {
 		installTitle: 'Install Freeman Notes',

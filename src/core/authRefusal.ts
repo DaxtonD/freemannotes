@@ -21,6 +21,8 @@ const MESSAGE_KEYS = new Map([
 	['SIGNED_OUT_ELSEWHERE', 'auth.signedOutElsewhere'],
 	['ACCOUNT_DISABLED', 'auth.accountDisabled'],
 	['ACCOUNT_GONE', 'auth.accountGone'],
+	// Signing up on a server that doesn't take strangers (AUTH_ALLOW_REGISTER).
+	['REGISTRATION_CLOSED', 'auth.registrationClosed'],
 ]);
 
 /** "in 12 minutes", "in 3 hours". Rounded up, so waiting that long is always long enough. */

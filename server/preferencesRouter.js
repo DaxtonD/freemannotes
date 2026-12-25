@@ -3,6 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { resolveLiveWorkspaceId } = require('./workspaceAccess');
+const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 // User Preferences REST API router for FreemanNotes.
 //
 // Provides endpoints for reading and updating per-user preference values.
@@ -107,20 +108,9 @@ function createPreferencesRouter({ prisma, timezone = null, onUserPreferencesCha
 	 * @param {import('http').IncomingMessage} req
 	 * @returns {Promise<any | null>}
 	 */
+	// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
 	function readJsonBody(req) {
-		return new Promise((resolve) => {
-			const chunks = [];
-			req.on('data', (chunk) => chunks.push(chunk));
-			req.on('end', () => {
-				try {
-					const raw = Buffer.concat(chunks).toString('utf-8');
-					resolve(JSON.parse(raw));
-				} catch {
-					resolve(null);
-				}
-			});
-			req.on('error', () => resolve(null));
-		});
+		return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 	}
 
 	/**

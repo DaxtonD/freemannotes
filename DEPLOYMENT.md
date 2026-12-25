@@ -32,7 +32,7 @@ There's no manual database step. On every start the server creates the database 
    ```bash
    docker compose --env-file .env.docker up -d --build
    ```
-4. Open `http://<server>:27015` and register. **The first account becomes the admin.** Once everyone's in, set `AUTH_ALLOW_REGISTER=false` and restart if you don't want strangers signing up. Admins can still send invitations.
+4. Open `http://<server>:27015` and register. **The first account becomes the admin.** After that, nobody else can sign up on their own: invite people from Preferences → Send invite, or set `AUTH_ALLOW_REGISTER=true` if you want anyone with the address to be able to.
 
 To check the settings before starting, run `docker compose --env-file .env.docker config`. To check it's healthy, open `/healthz` (the server is up) and `/readyz` (its database is ready too).
 
@@ -245,7 +245,7 @@ Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults a
 | Variable | Default | What it does |
 |---|---|---|
 | `AUTH_JWT_SECRET` | *(made for you)* | Signs everyone's session. Leave it empty and the app makes a long random one on first start and keeps it in the database. Set your own only if you need to (two servers sharing sign-ins, say): `openssl rand -hex 32`. Placeholders from the examples and anything under 32 characters are ignored, and the log says so. Anyone who knows it can sign in as anybody, and changing it signs everyone out. See [The Signing Secret](#the-signing-secret) |
-| `AUTH_ALLOW_REGISTER` | `true` | `false` stops new sign-ups. Admins can still invite people |
+| `AUTH_ALLOW_REGISTER` | `false` | `true` lets anyone with the address sign up. Either way the first account can always be made (it becomes the admin), and admins can invite people |
 | `ALLOW_PRIVATE_NETWORK_FETCH` | `false` | Link previews and "add image from URL" skip addresses on your own network (192.168.x.x, 10.x.x.x, Tailscale, other containers), so nobody with an account can make the server read pages off your router or NAS. `true` lets them through: only if you trust every account. The server itself and cloud metadata addresses stay blocked either way |
 | `TRUSTED_PROXY_COUNT` | *(automatic)* | How many proxies a visitor passes through before reaching the app. Most setups, Cloudflare included, don't need it. See [Who a Request Is From](#who-a-request-is-from) |
 | `ALLOW_FRAMING_FROM` | *(none)* | Dashboards allowed to show the app in a frame (Homarr, Home Assistant, Organizr), separated by spaces: `https://dash.example.com http://192.168.1.20:7575`. Anything that isn't an address like that is ignored and logged. See [Security Headers](#security-headers) |

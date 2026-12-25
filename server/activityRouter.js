@@ -1,5 +1,7 @@
 'use strict';
 
+const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
+
 // ─────────────────────────────────────────────────────────────────────────────
 // activityRouter – Inbox / activity stream REST endpoints.
 //
@@ -27,19 +29,9 @@ function jsonResponse(res, status, body) {
 	res.end(json);
 }
 
+// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
 function readJsonBody(req) {
-	return new Promise((resolve) => {
-		const chunks = [];
-		req.on('data', (chunk) => chunks.push(chunk));
-		req.on('end', () => {
-			try {
-				resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')));
-			} catch {
-				resolve(null);
-			}
-		});
-		req.on('error', () => resolve(null));
-	});
+	return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 }
 
 function normalizeId(value) {

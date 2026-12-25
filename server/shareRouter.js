@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const Y = require('yjs');
 const { enforceSameOrigin } = require('./auth');
 const {
@@ -22,20 +23,9 @@ function jsonResponse(res, status, body) {
 	res.end(json);
 }
 
+// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
 function readJsonBody(req) {
-	return new Promise((resolve) => {
-		const chunks = [];
-		req.on('data', (chunk) => chunks.push(chunk));
-		req.on('end', () => {
-			try {
-				const raw = Buffer.concat(chunks).toString('utf-8');
-				resolve(JSON.parse(raw));
-			} catch {
-				resolve(null);
-			}
-		});
-		req.on('error', () => resolve(null));
-	});
+	return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 }
 
 function appBaseUrlFromRequest(req) {
@@ -642,11 +632,12 @@ function createShareRouter({ prisma, persistence = null }) {
 						permission: metadata.share.permission,
 						expiresAt: metadata.share.expiresAt.toISOString(),
 						label: metadata.label,
+						// Name only: anyone holding the link sees this before signing in, and an email
+						// address is more than they need to know who sent it.
 						creator: metadata.share.creator
 							? {
 								id: metadata.share.creator.id,
 								name: metadata.share.creator.name,
-								email: metadata.share.creator.email,
 							}
 							: null,
 					});

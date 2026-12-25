@@ -1,6 +1,7 @@
 'use strict';
 
 const Y = require('yjs');
+const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -114,19 +115,9 @@ function jsonResponse(res, status, body) {
 }
 
 
+// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
 function readJsonBody(req) {
-	return new Promise((resolve) => {
-		const chunks = [];
-		req.on('data', (chunk) => chunks.push(chunk));
-		req.on('end', () => {
-			try {
-				resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')));
-			} catch {
-				resolve(null);
-			}
-		});
-		req.on('error', () => resolve(null));
-	});
+	return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 }
 
 function toPublicUploadPath(relativePath) {
@@ -559,7 +550,7 @@ async function deleteDocumentVersions(prisma, uploadDir, versions) {
  * The caller moves the files it wants — createDocumentVersion renames them into place — and calls
  * cleanup() when it's done, which removes whatever is left behind.
  */
-function receiveDocumentUpload(req, { uploadDir, maxFiles = MAX_FILES_PER_UPLOAD }) {
+function receiveDocumentUpload(req, { uploadDir, maxFiles = MAX_FILES_PER_UPLOAD, admit = null }) {
 	const incomingDir = path.join(uploadDir, INCOMING_DIR_NAME);
 	fs.mkdirSync(incomingDir, { recursive: true });
 	const fields = new Map();
@@ -567,6 +558,19 @@ function receiveDocumentUpload(req, { uploadDir, maxFiles = MAX_FILES_PER_UPLOAD
 	const writes = [];
 	let fileError = null;
 	const cleanup = () => Promise.all(files.map((entry) => fs.promises.rm(entry.tempPath, { force: true }).catch(() => undefined)));
+	// `admit(fields)` is the access check, as a promise of { error } or { access }, or null while it
+	// can't be asked yet (the note's id hasn't arrived). Each file waits for it, paused, and is only
+	// written to disk once it says yes. A refused upload is still read to the end, and kept nowhere:
+	// answering before the body is in breaks the connection, and the device retries all of it.
+	let admission = null;
+	const admitted = () => {
+		if (!admit) return Promise.resolve({});
+		if (!admission) {
+			const asked = admit(fields);
+			if (asked) admission = Promise.resolve(asked).catch(() => ({ error: { status: 500, body: { error: 'Internal server error' } } }));
+		}
+		return admission;
+	};
 
 	return new Promise((resolve) => {
 		const bb = Busboy({
@@ -585,9 +589,21 @@ function receiveDocumentUpload(req, { uploadDir, maxFiles = MAX_FILES_PER_UPLOAD
 				file.resume();
 				return;
 			}
-			const entry = { fileName, mimeType, tempPath: path.join(incomingDir, `${crypto.randomUUID()}.part`), byteSize: 0 };
-			files.push(entry);
-			writes.push(new Promise((done) => {
+			const check = admitted();
+			if (!check) {
+				fileError = fileError || 'docId must come before the files';
+				file.resume();
+				return;
+			}
+			file.pause();
+			writes.push(check.then((verdict) => new Promise((done) => {
+				if (verdict && verdict.error) {
+					file.on('end', done);
+					file.resume();
+					return;
+				}
+				const entry = { fileName, mimeType, tempPath: path.join(incomingDir, `${crypto.randomUUID()}.part`), byteSize: 0 };
+				files.push(entry);
 				const out = fs.createWriteStream(entry.tempPath);
 				file.on('data', (chunk) => {
 					entry.byteSize += chunk.length;
@@ -603,7 +619,7 @@ function receiveDocumentUpload(req, { uploadDir, maxFiles = MAX_FILES_PER_UPLOAD
 					done();
 				});
 				file.pipe(out);
-			}));
+			})));
 		});
 
 		// Signal lost or the tab closed mid-upload: the form never finishes, so tidy up after it.
@@ -1544,9 +1560,15 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 			let docId = '';
 			let fileError = null;
 			const files = [];
+			// Asked as soon as the note's id arrives (the app sends it first). Each picture waits for
+			// the answer, paused, and is only kept in memory once it's yes. A refused one is read to
+			// the end and dropped, so the answer still comes after the body, as the app expects.
+			let accessCheck = null;
 
 			bb.on('field', (name, value) => {
-				if (name === 'docId') docId = String(value || '').trim();
+				if (name !== 'docId' || accessCheck) return;
+				docId = String(value || '').trim();
+				if (docId) accessCheck = ensureMediaAccess(prisma, session, docId, { requireEdit: true });
 			});
 
 			bb.on('file', (_fieldname, file, info) => {
@@ -1556,20 +1578,33 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 					file.resume();
 					return;
 				}
-				const chunks = [];
-				file.on('data', (chunk) => chunks.push(chunk));
-				file.on('limit', () => {
-					fileError = 'File too large';
-				});
-				file.on('end', () => {
-					if (!fileError) {
-						files.push({
-							mimeType,
-							fileName: String(info.filename || ''),
-							buffer: Buffer.concat(chunks),
-						});
+				if (!accessCheck) {
+					fileError = fileError || 'docId must come before the files';
+					file.resume();
+					return;
+				}
+				file.pause();
+				void accessCheck.then((verdict) => {
+					if (verdict.error) {
+						file.resume();
+						return;
 					}
-				});
+					const chunks = [];
+					file.on('data', (chunk) => chunks.push(chunk));
+					file.on('limit', () => {
+						fileError = 'File too large';
+					});
+					file.on('end', () => {
+						if (!fileError) {
+							files.push({
+								mimeType,
+								fileName: String(info.filename || ''),
+								buffer: Buffer.concat(chunks),
+							});
+						}
+					});
+					file.resume();
+				}, () => file.resume());
 			});
 
 			bb.on('error', (err) => {
@@ -1582,17 +1617,19 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 						jsonResponse(res, 400, { error: 'docId is required' });
 						return;
 					}
+					// Before the file checks: a refused upload kept no files, and "No files uploaded"
+					// would be the wrong reason.
+					const accessResult = await accessCheck;
+					if (accessResult.error) {
+						jsonResponse(res, accessResult.error.status, accessResult.error.body);
+						return;
+					}
 					if (fileError) {
 						jsonResponse(res, fileError === 'File too large' ? 413 : 400, { error: fileError });
 						return;
 					}
 					if (files.length === 0) {
 						jsonResponse(res, 400, { error: 'No files uploaded' });
-						return;
-					}
-					const accessResult = await ensureMediaAccess(prisma, session, docId, { requireEdit: true });
-					if (accessResult.error) {
-						jsonResponse(res, accessResult.error.status, accessResult.error.body);
 						return;
 					}
 					const images = [];
@@ -1627,10 +1664,26 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 			(async () => {
 				let upload = null;
 				try {
-					upload = await receiveDocumentUpload(req, { uploadDir });
+					let accessCheck = null;
+					upload = await receiveDocumentUpload(req, {
+						uploadDir,
+						admit: (fields) => {
+							const id = fields.get('docId');
+							if (!id) return null;
+							accessCheck = accessCheck || ensureMediaAccess(prisma, session, id, { requireEdit: true });
+							return accessCheck;
+						},
+					});
 					const docId = upload.fields.get('docId') || '';
 					if (!docId) {
 						jsonResponse(res, 400, { error: 'docId is required' });
+						return;
+					}
+					// Before the file checks: a refused upload kept no files, and "No files uploaded"
+					// would be the wrong reason.
+					const accessResult = await (accessCheck || ensureMediaAccess(prisma, session, docId, { requireEdit: true }));
+					if (accessResult.error) {
+						jsonResponse(res, accessResult.error.status, accessResult.error.body);
 						return;
 					}
 					if (upload.error) {
@@ -1639,11 +1692,6 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 					}
 					if (upload.files.length === 0) {
 						jsonResponse(res, 400, { error: 'No files uploaded' });
-						return;
-					}
-					const accessResult = await ensureMediaAccess(prisma, session, docId, { requireEdit: true });
-					if (accessResult.error) {
-						jsonResponse(res, accessResult.error.status, accessResult.error.body);
 						return;
 					}
 					const documents = [];
@@ -1798,13 +1846,15 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 				try {
 					// Read the body first, whatever happens next: answering a half-sent upload just
 					// breaks the connection and the device retries the whole thing.
-					upload = await receiveDocumentUpload(req, { uploadDir, maxFiles: 1 });
-					const noteDocument = await loadNoteDocumentWithVersions(prisma, decodeURIComponent(versionsMatch[1]));
-					if (!noteDocument || noteDocument.deletedAt) {
-						jsonResponse(res, 404, { error: 'Document not found' });
-						return;
-					}
-					const accessResult = await ensureMediaAccess(prisma, session, noteDocument.docId, { requireEdit: true });
+					// The checks start now, but the answer still waits for the whole body; until they
+					// say yes, nothing of it is written anywhere.
+					const lookup = loadNoteDocumentWithVersions(prisma, decodeURIComponent(versionsMatch[1]));
+					const accessCheck = lookup.then((found) => (!found || found.deletedAt
+						? { error: { status: 404, body: { error: 'Document not found' } } }
+						: ensureMediaAccess(prisma, session, found.docId, { requireEdit: true })));
+					upload = await receiveDocumentUpload(req, { uploadDir, maxFiles: 1, admit: () => accessCheck });
+					const noteDocument = await lookup;
+					const accessResult = await accessCheck;
 					if (accessResult.error) {
 						jsonResponse(res, accessResult.error.status, accessResult.error.body);
 						return;
@@ -2343,4 +2393,6 @@ module.exports = {
 	publishNoteMediaMetadataChange,
 	// Exported for tests: who may write to which note, as search reports it (canEdit).
 	buildAccessibleDocContext,
+	// Exported for tests: an upload nobody may make is never written to disk.
+	receiveDocumentUpload,
 };

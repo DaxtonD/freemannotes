@@ -15,6 +15,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { createImportRecords } = require('./importRecords');
+const { readJsonBody: readCappedJsonBody, IMPORT_BATCH_MAX_BYTES } = require('./jsonBody');
 const { createRoomWriter } = require('./roomWriter');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 const { MAX_NOTES_PER_REQUEST, buildExportManifest, buildExportNotes } = require('./workspaceExport');
@@ -27,10 +28,9 @@ function jsonResponse(res, statusCode, body) {
 	res.end(JSON.stringify(body));
 }
 
-async function readJsonBody(req) {
-	const chunks = [];
-	for await (const chunk of req) chunks.push(chunk);
-	try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return null; }
+// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
+function readJsonBody(req) {
+	return readCappedJsonBody(req, { maxBytes: IMPORT_BATCH_MAX_BYTES });
 }
 
 // ── Router factory (synchronous — returns true/false so the caller chain works) ──

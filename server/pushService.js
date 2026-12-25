@@ -28,7 +28,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const webpush = require('web-push');
-const { canPushTo, getPushChannel, isPushConfigured } = require('./pushChannel');
+const { canPushTo, getPushChannel, isKnownPushService, isPushConfigured } = require('./pushChannel');
 const { isSmtpConfigured, sendNotificationEmail } = require('./mailer');
 const { decodeDocumentState, normalizeText } = require('./noteSnapshot');
 
@@ -632,7 +632,8 @@ async function sendOneSubscription(sub, payload, prisma) {
 			});
 		} else {
 			// ── VAPID Web Push (browsers + PWAs) ───────────────────────
-			if (!sub.endpoint || !vapidReady) {
+			// A subscription saved before addresses were checked could point anywhere; skip it.
+			if (!sub.endpoint || !vapidReady || !isKnownPushService(sub.endpoint)) {
 				return;
 			}
 			const webPushSub = {

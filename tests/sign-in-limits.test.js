@@ -20,8 +20,11 @@ const mail = { sent: [], works: true };
 const mailer = require.resolve('../server/mailer');
 require.cache[mailer] = { id: mailer, filename: mailer, loaded: true, exports: {
 	isSmtpConfigured: () => mail.works,
-	sendNotificationEmail: async (message) => { mail.sent.push(message); },
+	sendNotificationEmail: async (message) => { mail.sent.push(message); if (mail.hang) await new Promise(() => {}); },
 } };
+
+/** The reset email goes out after the answer (so a real account answers no slower), so wait for it. */
+const emailsSent = async () => { for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve)); return mail.sent; };
 
 const { COOKIE_NAME, deriveKey } = require('../server/auth');
 const { isValidEmail } = require('../server/emailAddress');
@@ -176,7 +179,7 @@ describe('the person whose account it is', () => {
 		await guess(app.browser('8.8.1.1'), app.alice.email, 12);
 		const phone = app.browser('8.8.3.1');
 		assert.equal((await phone.send('POST', 'forgot-password', { email: app.alice.email })).status, 200);
-		const token = decodeURIComponent(mail.sent[0].text.match(/resetPassword=(\S+)/)[1]);
+		const token = decodeURIComponent((await emailsSent())[0].text.match(/resetPassword=(\S+)/)[1]);
 		assert.equal((await phone.send('POST', 'reset-password', { token, password: 'a brand new one 1' })).status, 200);
 		await guess(app.browser('8.8.4.1'), app.alice.email, 12);
 		assert.equal((await phone.signIn(app.alice.email, 'a brand new one 1')).status, 200);
@@ -220,18 +223,32 @@ describe('the cookie that says a device has been used', () => {
 });
 
 describe('reset emails', () => {
+	it('answers before the email goes out, so a real account is no slower than a made-up one', async () => {
+		mail.hang = true;
+		try {
+			const answer = await Promise.race([
+				app.browser().send('POST', 'forgot-password', { email: app.alice.email }),
+				new Promise((resolve) => setTimeout(() => resolve('still waiting on the email'), 2000)),
+			]);
+			assert.equal(answer.status, 200);
+			assert.equal((await emailsSent()).length, 1, 'and the email still goes');
+		} finally {
+			mail.hang = false;
+		}
+	});
+
 	it('stop after five to one address, the same for one that has no account', async () => {
 		for (const email of [app.alice.email, 'nobody@example.com']) {
 			const answers = [];
 			for (let i = 0; i < 6; i += 1) answers.push(await app.browser(`8.8.${i}.1`).send('POST', 'forgot-password', { email }));
 			assert.deepEqual(codes(answers), [...times(5, 200), 'RESET_EMAILS_SENT']);
 		}
-		assert.equal(mail.sent.length, 5);
+		assert.equal((await emailsSent()).length, 5);
 	});
 
 	it('the newest link still works once they\'ve stopped', async () => {
 		for (let i = 0; i < 6; i += 1) await app.browser().send('POST', 'forgot-password', { email: app.alice.email });
-		const token = decodeURIComponent(mail.sent.at(-1).text.match(/resetPassword=(\S+)/)[1]);
+		const token = decodeURIComponent((await emailsSent()).at(-1).text.match(/resetPassword=(\S+)/)[1]);
 		assert.equal((await app.browser().send('POST', 'reset-password', { token, password: 'a brand new one 1' })).status, 200);
 	});
 

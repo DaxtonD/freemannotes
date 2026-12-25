@@ -19,6 +19,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { enforceSameOrigin } = require('./auth');
+const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const { createRateLimiter } = require('./rateLimit');
 const { normalizeWorkspaceMetadataEvent, publishWorkspaceMetadataEvent } = require('./workspaceMetadataEvents');
 const {
@@ -30,7 +31,7 @@ const {
 	isVapidConfigured,
 	isFcmConfigured,
 } = require('./pushService');
-const { readPushAddress } = require('./pushChannel');
+const { isKnownPushService, readPushAddress } = require('./pushChannel');
 
 const subscribeLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
 const testLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
@@ -46,19 +47,9 @@ function jsonResponse(res, status, body) {
 	res.end(json);
 }
 
+// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
 function readJsonBody(req) {
-	return new Promise((resolve) => {
-		const chunks = [];
-		req.on('data', (chunk) => chunks.push(chunk));
-		req.on('end', () => {
-			try {
-				resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')));
-			} catch {
-				resolve(null);
-			}
-		});
-		req.on('error', () => resolve(null));
-	});
+	return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 }
 
 /** Extract authenticated userId from req.auth, or return null. */
@@ -80,25 +71,9 @@ function normalizePlatform(p) {
 	return 'WEB';
 }
 
-/**
- * Validate that an endpoint URL is an HTTPS (or localhost HTTP) URL to
- * prevent SSRF attacks where an attacker could make the server call an
- * arbitrary internal service.
- */
-function isValidEndpoint(endpoint) {
-	let url;
-	try {
-		url = new URL(endpoint);
-	} catch {
-		return false;
-	}
-	// Web Push endpoints must be HTTPS (or http for localhost in dev)
-	if (url.protocol === 'https:') return true;
-	if (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')) {
-		return true;
-	}
-	return false;
-}
+// A push address is somewhere the server will send requests: only browsers' own push services
+// (pushChannel.js isKnownPushService), never an arbitrary https host.
+const isValidEndpoint = isKnownPushService;
 
 // ── Router factory ────────────────────────────────────────────────────────────
 
@@ -195,7 +170,7 @@ function createPushRouter({ prisma, redis = null }) {
 				const platform = normalizePlatform(body.platform);
 				// isValidEndpoint is the SSRF check.
 				const address = readPushAddress(platform, body, isValidEndpoint);
-				if (address.error) { jsonResponse(res, 400, { error: address.error }); return true; }
+				if (address.error) { jsonResponse(res, 400, { error: address.error, ...(address.code ? { code: address.code } : {}) }); return true; }
 				const data = { platform, ...address.data, enabled: true, lastSeenAt: new Date() };
 
 				const sub = await prisma.pushSubscription.upsert({

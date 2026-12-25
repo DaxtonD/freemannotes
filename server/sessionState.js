@@ -34,11 +34,12 @@ async function readState(prisma, userId) {
 	if (hit && Date.now() - hit.checkedAt < CHECK_AGAIN_MS) return hit.state;
 	const user = await prisma.user.findUnique({
 		where: { id: userId },
-		select: { disabled: true, sessionsValidAfter: true, sessionsEndedReason: true },
+		select: { disabled: true, sessionsValidAfter: true, sessionsEndedReason: true, role: true },
 	});
 	const state = user
 		? {
 			disabled: Boolean(user.disabled),
+			role: String(user.role || 'USER'),
 			validAfterSec: user.sessionsValidAfter ? Math.floor(user.sessionsValidAfter.getTime() / 1000) : 0,
 			reason: REASONS.has(user.sessionsEndedReason) ? user.sessionsEndedReason : 'SIGNED_OUT_ELSEWHERE',
 		}
@@ -106,7 +107,12 @@ async function readLiveSession(prisma, req) {
 	const session = getSessionFromRequest(req);
 	if (!session) return { session: null, endedBecause: null };
 	const endedBecause = await whySessionEnded(prisma, session);
-	return endedBecause ? { session: null, endedBecause } : { session, endedBecause: null };
+	if (endedBecause) return { session: null, endedBecause };
+	// The role in the cookie is whatever it was when the cookie was made, and re-signing it (switching
+	// workspace) carries it along. The account's own role is the one that counts, so an admin who's
+	// been made a user stops being one at once.
+	const state = await readState(prisma, session.userId);
+	return { session: { ...session, role: state?.role || session.role }, endedBecause: null };
 }
 
 /** Told (userId, reason) whenever an account's sessions end. server.js closes its sockets. */

@@ -32,6 +32,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const bcrypt = require('bcryptjs');
+const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const crypto = require('crypto');
 const Y = require('yjs');
 const { baseUrlFromRequest, enforceSameOrigin } = require('./auth');
@@ -40,7 +41,7 @@ const { loginGuard } = require('./loginGuard');
 const { sendRegistrationInviteEmail } = require('./mailer');
 const { decodeDocumentState } = require('./noteSnapshot');
 const { validatePassword } = require('./passwordPolicy');
-const { endSessionsData, sessionsEnded } = require('./sessionState');
+const { endSessionsData, forgetSessionState, sessionsEnded } = require('./sessionState');
 
 const BCRYPT_ROUNDS = Number(process.env.AUTH_BCRYPT_ROUNDS || 12);
 const USER_REGISTRATION_INVITE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -62,20 +63,9 @@ function jsonResponse(res, status, body) {
 	}
 }
 
+// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
 function readJsonBody(req) {
-	return new Promise((resolve) => {
-		const chunks = [];
-		req.on('data', (chunk) => chunks.push(chunk));
-		req.on('end', () => {
-			try {
-				const raw = Buffer.concat(chunks).toString('utf-8');
-				resolve(JSON.parse(raw));
-			} catch {
-				resolve(null);
-			}
-		});
-		req.on('error', () => resolve(null));
-	});
+	return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 }
 
 function normalizeEmail(input) {
@@ -388,6 +378,8 @@ function createAdminRouter({ prisma }) {
 						where: { id: userId },
 						data: { role: nextRole },
 					});
+					// Every request reads the role from the account through this cache (sessionState.js).
+					forgetSessionState(userId);
 
 					jsonResponse(res, 200, { ok: true });
 				} catch (err) {

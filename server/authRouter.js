@@ -62,7 +62,11 @@ const { endSessionsData, sessionsEnded } = require('./sessionState');
 const { seedWelcomeNote } = require('./seedWelcomeNote');
 
 const BCRYPT_ROUNDS = Number(process.env.AUTH_BCRYPT_ROUNDS || 12);
-const ALLOW_REGISTER = String(process.env.AUTH_ALLOW_REGISTER || 'true').trim().toLowerCase() !== 'false';
+// Anyone may sign up only when this says so. The first account can always be made, so a new install
+// works with nothing set; after that it takes AUTH_ALLOW_REGISTER=true or an invitation from an admin.
+// It used to default to open, and the first account becomes the admin, so a new server on the
+// internet was a race to register first.
+const ALLOW_REGISTER = ['true', '1', 'yes'].includes(String(process.env.AUTH_ALLOW_REGISTER || '').trim().toLowerCase());
 const PASSWORD_RESET_WINDOW_MS = 60 * 60 * 1000;
 
 /**
@@ -252,8 +256,11 @@ function createApiAuthRouter({ prisma }) {
 					// A valid admin-issued invite is the only runtime bypass for disabled public
 					// registration. That keeps signup closed by default without requiring restarts
 					// whenever an admin needs to onboard one specific email address.
-					if (!ALLOW_REGISTER && !registrationInvite) {
-						jsonResponse(res, 403, { error: 'Registration is disabled' });
+					if (!ALLOW_REGISTER && !registrationInvite && (await prisma.user.count()) > 0) {
+						jsonResponse(res, 403, {
+							error: "This server isn't taking new sign-ups. Ask the person who runs it for an invitation.",
+							code: 'REGISTRATION_CLOSED',
+						});
 						return;
 					}
 					if (inviteToken) {
@@ -496,6 +503,10 @@ function createApiAuthRouter({ prisma }) {
 						select: { id: true, name: true, email: true, disabled: true },
 					});
 
+					// The same answer at the same moment whether or not the address has an account.
+					// Sending the email first made a real account's answer seconds slower, which gave it away.
+					jsonResponse(res, 200, { ok: true, message: 'If the email exists, a reset link has been sent.' });
+
 					if (user && !user.disabled) {
 						const rawToken = crypto.randomBytes(32).toString('base64url');
 						const tokenHash = sha256(rawToken);
@@ -530,11 +541,9 @@ function createApiAuthRouter({ prisma }) {
 							html: buildPasswordResetEmailHtml({ name: user.name, resetUrl }),
 						});
 					}
-
-					jsonResponse(res, 200, { ok: true, message: 'If the email exists, a reset link has been sent.' });
 				} catch (err) {
 					console.error('[auth] forgot-password error:', err);
-					jsonResponse(res, 500, { error: 'Internal server error' });
+					if (!res.headersSent) jsonResponse(res, 500, { error: 'Internal server error' });
 				}
 			})();
 			return true;

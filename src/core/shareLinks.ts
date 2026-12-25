@@ -46,7 +46,7 @@ export type ShareTokenMetadata = {
 	permission: string;
 	expiresAt: string;
 	label: string;
-	creator: { id: string; name: string; email: string } | null;
+	creator: { id: string; name: string } | null;
 };
 
 export type ShareAcceptResult = {

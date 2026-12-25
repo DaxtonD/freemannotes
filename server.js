@@ -104,9 +104,12 @@ const FRAMING_ORIGINS = readFramingOrigins();
 const BASE_SECURITY_HEADERS = baseSecurityHeaders(FRAMING_ORIGINS);
 const pagePolicyFor = createPagePolicy(FRAMING_ORIGINS);
 const cspReportLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 50 });
+// The grid's diagnostics flush every quarter second while they're on; this is well above that.
+const debugLogLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 3000 });
 const loggedCspReports = new Set();
 const { onSessionsEnded, readLiveSession, whySessionEnded } = require('./server/sessionState');
 const { trackConnection, closeConnectionsOf } = require('./server/liveConnections');
+const { isOwnOrigin } = require('./server/socketOrigin');
 
 // Signed out (a password reset, "sign out other devices"): close everything that person has open, so
 // it all reconnects and is checked again. We can't tell here which sockets belong to the device that
@@ -1142,42 +1145,32 @@ const server = http.createServer(async (req, res) => {
 			return;
 		}
 
+		// The app's own diagnostics. Signed-in people only, a megabyte a batch, and a generous limit
+		// per person: it used to take any amount from anyone, and a client-sent `channel: "masonry"`
+		// wrote to disk even with DEBUG_LOGGING off. The app drops a refused batch without retrying.
 		if (req.method === 'POST' && url.pathname === '/api/debug-log') {
-			const chunks = [];
-			req.on('data', (chunk) => chunks.push(chunk));
-			req.on('end', () => {
-				try {
-					const body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}');
-					const events = Array.isArray(body)
-						? body
-						: Array.isArray(body?.events)
-							? body.events
-							: [body];
-					for (const entry of events) {
-						if (!entry || typeof entry !== 'object') continue;
-						const eventType = typeof entry.type === 'string' && entry.type.trim() ? entry.type.trim() : 'CLIENT_EVENT';
-						logEvent(eventType, {
-							source: 'client',
-							ip: req.socket.remoteAddress || null,
-							...entry,
-						});
-					}
-					res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-					res.end('{"ok":true}');
-				} catch (err) {
-					logEvent('CLIENT_EVENT_ERROR', {
-						source: 'client',
-						ip: req.socket.remoteAddress || null,
-						error: err && err.message ? err.message : String(err),
-					});
+			if (!req.auth || !debugLogLimiter.allow(req.auth.userId)) {
+				res.writeHead(req.auth ? 429 : 401, { 'Cache-Control': 'no-store' });
+				res.end();
+				return;
+			}
+			void (async () => {
+				const body = await readJsonBody(req, { maxBytes: 1024 * 1024 });
+				if (!body || typeof body !== 'object') {
 					res.writeHead(400);
 					res.end('Bad Request');
+					return;
 				}
-			});
-			req.on('error', () => {
-				res.writeHead(400);
-				res.end('Bad Request');
-			});
+				const events = Array.isArray(body) ? body : Array.isArray(body.events) ? body.events : [body];
+				for (const entry of events.slice(0, 1000)) {
+					if (!entry || typeof entry !== 'object') continue;
+					const eventType = typeof entry.type === 'string' && entry.type.trim() ? entry.type.trim().slice(0, 80) : 'CLIENT_EVENT';
+					// Ours after theirs, so a client can't pass itself off as someone or somewhere else.
+					logEvent(eventType, { ...entry, source: 'client', ip: req.socket.remoteAddress || null, userId: req.auth.userId });
+				}
+				res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+				res.end('{"ok":true}');
+			})();
 			return;
 		}
 
@@ -1537,6 +1530,22 @@ server.on('upgrade', (req, socket, head) => {
 	});
 
 	const url = req.url || '/';
+	// Only our own pages may open a live connection (server/socketOrigin.js). Said in the log, with
+	// what to do, because the only innocent way to land here is a proxy that rewrites Host.
+	if ((url.startsWith('/yjs') || url.startsWith('/ws/metadata')) && !isOwnOrigin(req)) {
+		console.warn('[ws] refused a connection opened by another site', JSON.stringify({
+			origin: String(req.headers.origin || '').slice(0, 200),
+			host: String(req.headers.host || '').slice(0, 200),
+			hint: 'If this is your own address, set APP_URL to it (your proxy is changing the Host header).',
+		}));
+		try {
+			socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+			socket.destroy();
+		} catch {
+			// ignore
+		}
+		return;
+	}
 	if (url.startsWith('/ws/metadata')) {
 		try {
 			metadataWss.handleUpgrade(req, socket, head, (conn) => {

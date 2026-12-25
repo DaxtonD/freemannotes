@@ -54,7 +54,9 @@ services:
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-}
       AUTH_SESSION_DAYS: ${AUTH_SESSION_DAYS:-14}
       AUTH_BCRYPT_ROUNDS: ${AUTH_BCRYPT_ROUNDS:-12}
-      AUTH_ALLOW_REGISTER: ${AUTH_ALLOW_REGISTER:-true}
+      # The first account can always sign up (and becomes the admin). After that, only with this set to
+      # true, or with an invitation from an admin.
+      AUTH_ALLOW_REGISTER: ${AUTH_ALLOW_REGISTER:-false}
       # Empty works it out, Cloudflare included. See DEPLOYMENT.md, "Who a Request Is From".
       TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-}
       # Dashboards allowed to show the app in a frame (Homarr, Home Assistant...). Empty: none.
