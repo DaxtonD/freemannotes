@@ -2,6 +2,36 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.54.0 - 2026-12-24
+
+Round four, and the end of the Christmas Eve pile. These are the smaller ones. None of them would let a stranger into your notes alone, but each was a door left on the latch, and a public repo is a bad place to leave a list of those lying around.
+
+### Security
+
+- **Other sites can't show the app inside their own page.** Nothing told browsers who was allowed to frame Freeman Notes, so any page could load it invisibly over its own and steer your click onto something like "Delete workspace". Now only the app itself may. **If you show it in a dashboard** like Homarr or Home Assistant, it'll be a blank box there until you add the dashboard's address to the new `ALLOW_FRAMING_FROM` setting. Every response also tells the browser not to second-guess file types, and links you follow to other sites no longer tell them which page you came from, so an address with a share link in it stays here.
+
+- **A page policy is coming, in practice mode first.** The app's pages now carry a full list of what they're allowed to load and run, which is the browser's best defence if a script ever sneaks in somewhere. For now browsers only report what it *would* block, because getting that list wrong breaks the app for everybody. If your log shows lines starting `[csp] would block`, please open an issue with them (they never include full addresses). Once it's quiet, it gets switched on for real.
+
+- **Live connections have to come from the app's own page.** The connections that carry your notes as you type checked your sign-in cookie and nothing else. Browsers send that cookie to a sibling address too, so if you self-host something else on the same domain and it ever got compromised, it could have opened your notes as you, in the background. Now a connection has to come from the app's own address. Behind a proxy the app works that out from what the proxy forwards, with or without Cloudflare; if one is refused, the log says so and to check `APP_URL`.
+
+- **Sign-up is closed once the first account exists.** A fresh server on the internet was a race: sign-up was open by default and the first account becomes the admin. Now anyone can make that first account, and after that people join by an admin's invitation, or anyone can sign up if you set `AUTH_ALLOW_REGISTER=true`. Somebody turned away is told why and what to do instead.
+
+- **Every request has a size limit.** A lot of the server read whatever you sent it, however big, into memory. One of them, the debug log, didn't even need you signed in, so anyone could fill memory and disk for free. Requests are capped now (imports get more room), and the debug log needs a sign-in and has a limit of its own.
+
+- **Uploads are checked before they're kept.** A file was received in full, and only then did the server check you were allowed to add it to that note. Now each file waits at the door until that answer comes back, and a refused one is never stored anywhere.
+
+- **Push notifications only go to real push services.** The address your device registers for notifications could be anything, and the server would happily send to it, which made it a way to get the server to knock on doors it shouldn't. Only the browsers' own push services are accepted now.
+
+- **Taking someone's admin away takes effect at once.** Admin powers were read from the sign-in cookie, so a demoted admin kept them until that cookie was renewed. Now they come from the account on every request.
+
+- **Smaller leaks, plugged.** A share link's preview showed the email address of whoever made the link to anyone holding it; it shows their name now. The "forgot password" page took longer to answer for addresses that have an account than for ones that don't, which was a slow way of asking "is this person here?"; it answers straight away now and sends the email afterwards. The readiness check and a debugging trace said more than they needed to, to people who didn't need to know.
+
+### Changed
+
+- **`AUTH_ALLOW_REGISTER` now defaults to closed.** If you run the Compose file and want strangers to be able to sign up, set it to `true`. Unraid installs keep whatever value they already have. Invitations work either way.
+
+- **New optional setting `ALLOW_FRAMING_FROM`**, for dashboards allowed to show the app, separated by spaces. It's in the Compose file, `.env.docker.example` and the Unraid template (under advanced), and [DEPLOYMENT.md](DEPLOYMENT.md#security-headers) explains it, along with why HSTS belongs at your HTTPS proxy and not here.
+
 ## 1.53.0 - 2026-12-24
 
 Round three. The sun has set on Christmas Eve and we are still in here.
