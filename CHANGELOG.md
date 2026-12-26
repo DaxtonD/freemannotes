@@ -2,6 +2,20 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.56.1 - 2026-12-25
+
+A bug that's been sitting on the list since the first of December, finally dealt with. Three weeks of photos showing up twice and a spinner that just... sat there.
+
+### Fixed
+
+- **A photo you add shows up once.** Not once, then twice, then once again, and not twice for good either. Double-tapping Add, having the app open in two places, or a weak signal that lost the server's answer so the phone tried again: every one of those could save the same photo twice. Now each photo carries the id your phone gave it when you picked it, the server keeps exactly one photo per id, and a late resend gets the one it already has. A photo you've deleted stays deleted even if a stale copy of it turns up afterwards.
+- **The flicker.** The app was supposed to hide its own "waiting to upload" copy once the server had the photo, and it matched them by name and file size. The server shrinks every photo when it saves it. So the size never matched, ever, and for a moment you saw both. Good plan, nobody checked it.
+- **"Reading text" goes away by itself.** When the server finished reading the text in a photo, it told precisely nobody, so every other device kept spinning until you closed and reopened the note. It now says when it's done, the spinner clears everywhere, and the photo's words show up in search straight away.
+
+### For people running a server
+
+- **Nothing to do.** One new column on the photos table, added on start. No new settings.
+
 ## 1.56.0 - 2026-12-25
 
 Merry Christmas. We spent ours teaching the app to let other programs in, very carefully, after spending Christmas Eve finding out how many ways it was letting people in without asking.
