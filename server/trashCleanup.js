@@ -33,6 +33,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const Y = require('yjs');
+const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 
 // ── Configuration constants ─────────────────────────────────────────────────
 
@@ -107,6 +108,9 @@ function createTrashCleanup({ prisma, adapter, redis = null, intervalMs = DEFAUL
 			console.warn('[trash-cleanup] Skipping cycle — workspace not initialized yet');
 			return 0;
 		}
+		// This finds expired notes by reading them and then rewrites the registry, neither of which
+		// can work on an encrypted workspace; its trash runs on server-stamped dates (plan decision 15).
+		if (await isWorkspaceEncrypted(prisma, workspaceId)) return 0;
 
 		const cycleStart = Date.now();
 

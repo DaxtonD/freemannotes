@@ -35,6 +35,12 @@ const { randomUUID } = require('crypto');
 const { docs: liveDocs } = require('y-websocket/bin/utils');
 const { createTimestampFormatter } = require('./timezone');
 const { findLiveWorkspace, findLiveWorkspaceMembership } = require('./workspaceAccess');
+const {
+	EncryptedWorkspaceError,
+	assertWorkspaceNotEncrypted,
+	encryptedWorkspaceResponse,
+	isWorkspaceEncrypted,
+} = require('./encryptedWorkspaces');
 const { normalizeWorkspaceRole, canEditWorkspaceContent, canViewWorkspace } = require('./workspaceRoles');
 const { loadDigestCounts } = require('./noteDigestCounts');
 const { ensureSharedWithMeWorkspace } = require('./systemWorkspaces');
@@ -115,6 +121,13 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 			'Cache-Control': 'no-store',
 		});
 		res.end(json);
+	}
+
+	/** Answers 409 with the reason if `error` is "that workspace is encrypted"; true if it did. */
+	function answerIfEncrypted(res, error) {
+		if (!(error instanceof EncryptedWorkspaceError)) return false;
+		if (!res.headersSent) jsonResponse(res, error.status, encryptedWorkspaceResponse(error));
+		return true;
 	}
 
 	// Capped (server/jsonBody.js): a body over the limit reads as nothing, like one that isn't JSON.
@@ -364,6 +377,9 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 	 * human to sanity-check the list before anything is deleted.
 	 */
 	async function auditWorkspaceOrphans(workspaceId) {
+		// The registry of an encrypted workspace can't be read here, and "can't read it" would make
+		// every note look like an orphan nobody needs, with a delete button. Refused before anything.
+		await assertWorkspaceNotEncrypted(prisma, workspaceId, 'check it for stray documents');
 		const registry = await readWorkspaceRegistryNoteIds(workspaceId);
 		const referencedDrawings = await collectWorkspaceDrawingReferences(workspaceId);
 		const rows = await prisma.document.findMany({
@@ -1079,6 +1095,7 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 					const audit = await auditWorkspaceOrphans(requestedWorkspaceId);
 					jsonResponse(res, 200, audit);
 				} catch (error) {
+					if (answerIfEncrypted(res, error)) return;
 					console.error('[api] Orphan audit failed:', error.message);
 					jsonResponse(res, 500, { error: 'Failed to audit documents' });
 				}
@@ -1180,6 +1197,7 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 
 					jsonResponse(res, 200, { deleted, refused });
 				} catch (error) {
+					if (answerIfEncrypted(res, error)) return;
 					console.error('[api] Orphan purge failed:', error.message);
 					jsonResponse(res, 500, { error: 'Failed to delete documents' });
 				}
@@ -1222,6 +1240,12 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 					const member = await findLiveWorkspaceMembership(prisma, userId, requestedWorkspaceId, { role: true });
 					if (!member) {
 						jsonResponse(res, 403, { error: 'Forbidden' });
+						return;
+					}
+					// The digest describes notes by reading them; for an encrypted workspace it would
+					// describe empty ones. The device draws those cards from its own copies.
+					if (await isWorkspaceEncrypted(prisma, requestedWorkspaceId)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(requestedWorkspaceId, 'describe its notes')));
 						return;
 					}
 					const workspaceId = requestedWorkspaceId;
@@ -1640,6 +1664,10 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 						jsonResponse(res, 403, { error: 'Forbidden' });
 						return;
 					}
+					if (await isWorkspaceEncrypted(prisma, workspaceId)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(workspaceId, 'show a note as JSON')));
+						return;
+					}
 
 					const storedDocId = namespacedDocId(workspaceId, docId);
 					let row = await prisma.document.findFirst({
@@ -1897,6 +1925,15 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 						recordMoveDebugTrace(debugTraceId, 'move-rejected', { reason: 'missing-target-edit-access', noteId });
 						jsonResponse(res, 403, { error: 'Forbidden' });
 						return;
+					}
+					// This move reads the note on one side and writes it on the other as plaintext. A move
+					// into or out of an encrypted workspace is done by the device instead (plan section 5).
+					for (const workspaceId of [sourceWorkspaceId, targetWorkspaceId]) {
+						if (await isWorkspaceEncrypted(prisma, workspaceId)) {
+							recordMoveDebugTrace(debugTraceId, 'move-rejected', { reason: 'encrypted-workspace', noteId });
+							jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(workspaceId, 'move notes into or out of it')));
+							return;
+						}
 					}
 					if (!sourceRow) {
 						recordMoveDebugTrace(debugTraceId, 'move-rejected', { reason: 'source-note-missing', noteId });
@@ -2480,6 +2517,12 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 					const member = await findLiveWorkspaceMembership(prisma, req.auth.userId, workspaceId, { role: true });
 					if (!member || !canEditWorkspaceContent(member.role)) {
 						jsonResponse(res, 403, { error: 'Forbidden' });
+						return;
+					}
+					// It finds trashed notes by reading them, and rewrites the registry; neither works on
+					// an encrypted workspace, whose trash runs on server-stamped dates (plan decision 15).
+					if (await isWorkspaceEncrypted(prisma, workspaceId)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(workspaceId, 'empty its trash this way')));
 						return;
 					}
 

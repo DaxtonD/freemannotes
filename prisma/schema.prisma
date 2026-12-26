@@ -52,6 +52,12 @@ model Workspace {
   ownerUserId String? @map("owner_user_id")
   systemKind  WorkspaceSystemKind? @map("system_kind")
 
+  /// End-to-end encrypted: the server stores this workspace's notes but can't read them
+  /// (encrypted-workspaces-plan.md). Set when the workspace is made and never changed after (a
+  /// trigger refuses), and never on Personal or Shared With Me (a check constraint refuses). Its
+  /// rooms live in encrypted_room; their document rows stay empty (a trigger refuses content).
+  encrypted Boolean @default(false)
+
   /// Timestamps for auditing.
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -552,10 +558,59 @@ model Document {
   noteLinks NoteLink[]
   noteDocuments NoteDocument[]
   importItems NoteImportItem[]
+  encryptedRoom EncryptedRoom?
 
   // Index for fast workspace-scoped queries (list all docs in a workspace).
   @@index([workspaceId])
   @@map("document")
+}
+
+/// One room of an encrypted workspace (server/encryptedRelay.js). The server stores and relays its
+/// frames without being able to read them. Its document row stays as the anchor the sharing and
+/// attachment tables point at, with an empty state.
+model EncryptedRoom {
+  /// Its workspace is its document row's: deliberately not copied here, so the two can't disagree.
+  docId String @id @map("doc_id")
+
+  /// The last sequence number handed out; each stored frame gets the next one.
+  lastSeq BigInt @default(0) @map("last_seq")
+
+  /// The latest whole-document snapshot a device posted (an encrypted CHECKPOINT frame), which
+  /// covers every update up to checkpointCoversSeq. The log keeps only what came after it.
+  checkpoint Bytes?
+  checkpointGeneration Int @default(0) @map("checkpoint_generation")
+  checkpointCoversSeq BigInt @default(0) @map("checkpoint_covers_seq")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  document Document @relation(fields: [docId], references: [docId], onDelete: Cascade)
+  updates EncryptedRoomUpdate[]
+
+  @@map("encrypted_room")
+}
+
+/// The encrypted updates since an encrypted room's last checkpoint, in order.
+model EncryptedRoomUpdate {
+  docId String @map("doc_id")
+  seq BigInt
+
+  /// Copied from the frame's cleartext header (src/core/crypto/frames.ts), which is all the server
+  /// can read of it.
+  epoch Int
+  writerKeyId Bytes @map("writer_key_id")
+  content Boolean
+
+  /// Who sent it. The server learns who edited what and when (plan section 3 says so out loud).
+  authorUserId String? @map("author_user_id") @db.Uuid
+
+  frame Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  room EncryptedRoom @relation(fields: [docId], references: [docId], onDelete: Cascade)
+
+  @@id([docId, seq])
+  @@map("encrypted_room_update")
 }
 
 model NoteImage {

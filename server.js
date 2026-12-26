@@ -86,9 +86,10 @@ const {
 	publishWorkspaceMetadataEvent,
 	subscribeToWorkspaceMetadataEvents,
 } = require('./server/workspaceMetadataEvents');
-const { findLiveWorkspaceMembership } = require('./server/workspaceAccess');
-const { announceNoteAccessChanged, splitDocRoomId, resolveDocAccess } = require('./server/noteShareRouter');
-const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./server/workspaceRoles');
+const { announceNoteAccessChanged, resolveDocAccess } = require('./server/noteShareRouter');
+const { resolveNoteRoomAccess } = require('./server/roomAccess');
+const { isWorkspaceEncrypted } = require('./server/encryptedWorkspaces');
+const { createEncryptedRelay, createPrismaEncryptedRoomStore } = require('./server/encryptedRelay');
 
 // ── Phase 11 auth helpers (JWT cookie sessions) ───────────────────────
 const { getSessionFromRequest, setSigningSecret } = require('./server/auth');
@@ -1555,6 +1556,22 @@ metadataWss.on('close', () => {
 	clearInterval(wsPingInterval);
 });
 
+// End-to-end encrypted workspaces: their rooms come through /e2ee and never become a Yjs document on
+// this server (server/encryptedRelay.js, plan decision 14). Who may open a room is the same check as
+// /yjs (server/roomAccess.js). Needs the database; without one there are no encrypted workspaces.
+const encryptedRelay = prisma
+	? createEncryptedRelay({
+		store: createPrismaEncryptedRoomStore(prisma),
+		getSession: getSessionFromRequest,
+		checkSessionEnded: (session) => whySessionEnded(prisma, session),
+		resolveAccess: (session, raw) => resolveNoteRoomAccess({ prisma, session, raw }),
+		isEncryptedWorkspace: (workspaceId) => isWorkspaceEncrypted(prisma, workspaceId),
+		trackConnection,
+		sessionEndedCode: SESSION_ENDED_CODE,
+		log: (level, message, details) => console[level](`[e2ee] ${message}`, details ? JSON.stringify(details) : ''),
+	})
+	: null;
+
 server.on('upgrade', (req, socket, head) => {
 	socket.on('error', () => {
 		// ignore (ECONNRESET etc)
@@ -1563,7 +1580,7 @@ server.on('upgrade', (req, socket, head) => {
 	const url = req.url || '/';
 	// Only our own pages may open a live connection (server/socketOrigin.js). Said in the log, with
 	// what to do, because the only innocent way to land here is a proxy that rewrites Host.
-	if ((url.startsWith('/yjs') || url.startsWith('/ws/metadata')) && !isOwnOrigin(req)) {
+	if ((url.startsWith('/yjs') || url.startsWith('/ws/metadata') || url.startsWith('/e2ee')) && !isOwnOrigin(req)) {
 		console.warn('[ws] refused a connection opened by another site', JSON.stringify({
 			origin: String(req.headers.origin || '').slice(0, 200),
 			host: String(req.headers.host || '').slice(0, 200),
@@ -1584,6 +1601,20 @@ server.on('upgrade', (req, socket, head) => {
 			});
 		} catch {
 			try {
+				socket.destroy();
+			} catch {
+				// ignore
+			}
+		}
+		return;
+	}
+	if (url.startsWith('/e2ee/')) {
+		try {
+			if (!encryptedRelay) throw new Error('no database, so no encrypted workspaces');
+			encryptedRelay.handleUpgrade(req, socket, head);
+		} catch {
+			try {
+				socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
 				socket.destroy();
 			} catch {
 				// ignore
@@ -1857,109 +1888,44 @@ wss.on('connection', (conn, req) => {
 				return;
 			}
 
-			// Verify workspace membership against a non-deleted workspace so stale
-			// offline/session state cannot reattach to tombstoned workspaces.
-			const member = await findLiveWorkspaceMembership(prisma, session.userId, session.workspaceId, { role: true });
-			if (!member) {
+			// Who may open this room, and whether read-only: one check, shared with the encrypted relay
+			// (server/roomAccess.js), so the two doors can't disagree.
+			const access = await resolveNoteRoomAccess({ prisma, session, raw });
+			if (!access.ok) {
 				console.warn(
-					'[ws] close forbidden',
+					access.reason === 'forbidden namespace' ? '[ws] close forbidden namespace' : '[ws] close forbidden',
 					JSON.stringify({
 						userId: session.userId,
 						workspaceId: session.workspaceId,
 						rawRoom: raw,
+						...(access.debug || {}),
 					})
 				);
 				logEvent('WS_EVENT', {
 					...getRoomDebugContext(raw, { userId: session.userId, workspaceId: session.workspaceId }),
 					event: 'connection-close',
-					reason: 'forbidden',
+					reason: access.reason,
 					code: 1008,
 				});
 				conn.close(1008, 'forbidden');
 				return;
 			}
-			let readOnly = !canEditWorkspaceContent(normalizeWorkspaceRole(member.role, 'VIEWER'));
-
-			// Namespace the room so shared IDs like "__notes_registry__" don't collide
-			// across workspaces.
-			//
-			// The client may already namespace the room ("<workspaceId>:<docId>") so
-			// we must avoid double-prefixing ("<ws>:<ws>:<docId>").
-			let docName = raw;
-			const expectedPrefix = `${session.workspaceId}:`;
-			const hasNamespace = raw.includes(':');
-			if (hasNamespace) {
-				if (!raw.startsWith(expectedPrefix)) {
-					const foreignRoom = splitDocRoomId(raw);
-
-					// A user legitimately has multiple browser tabs open on different
-					// workspaces.  When they switch workspaces in one tab the JWT cookie
-					// is updated to the newly-active workspace; the other tab's Yjs
-					// providers reconnect carrying the new JWT but with the old workspace's
-					// room prefix.  Allow the connection if the user is a member of the
-					// room's workspace — membership is the correct security boundary, not
-					// which workspace happens to be "active" in the session cookie.
-					const foreignWorkspaceMember = foreignRoom
-						? await findLiveWorkspaceMembership(prisma, session.userId, foreignRoom.sourceWorkspaceId, { role: true })
-						: null;
-
-					if (foreignWorkspaceMember) {
-						// User is a member of the room's workspace — grant access with the
-						// role they hold in that workspace.
-						readOnly = !canEditWorkspaceContent(normalizeWorkspaceRole(foreignWorkspaceMember.role, 'VIEWER'));
-					} else {
-						// Not a member of the room's workspace — check whether this is a
-						// note that was explicitly shared with this user (cross-workspace
-						// collaboration).
-						const foreignCollaborator = foreignRoom
-							? await prisma.noteCollaborator.findFirst({
-								where: {
-									docId: raw,
-									userId: session.userId,
-									revokedAt: null,
-								},
-								select: { id: true, role: true },
-							})
-							: null;
-						if (!foreignCollaborator) {
-							// DEBUG: find any NoteCollaborator for this user+note to diagnose docId mismatch
-							const noteIdPart = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : raw;
-							const anyCollaborator = await prisma.noteCollaborator.findFirst({
-								where: {
-									userId: session.userId,
-									docId: { contains: noteIdPart },
-								},
-								select: { docId: true, revokedAt: true },
-							});
-							console.warn(
-								'[ws] close forbidden namespace',
-								JSON.stringify({
-									userId: session.userId,
-									workspaceId: session.workspaceId,
-									rawRoom: raw,
-									debugExactDocIdFound: false,
-									debugCollaboratorWithSameNoteId: anyCollaborator
-										? { docId: anyCollaborator.docId, revokedAt: anyCollaborator.revokedAt }
-										: null,
-								})
-							);
-							logEvent('WS_EVENT', {
-								...getRoomDebugContext(raw, { userId: session.userId, workspaceId: session.workspaceId }),
-								event: 'connection-close',
-								reason: 'forbidden namespace',
-								code: 1008,
-							});
-							conn.close(1008, 'forbidden');
-							return;
-						}
-						readOnly = foreignCollaborator.role === 'VIEWER';
-					}
-				}
-			} else {
-				docName = `${session.workspaceId}:${raw}`;
+			const { docName, readOnly } = access;
+			// An encrypted room is never opened here (plan decision 14): it goes through /e2ee, and the
+			// server must never build a Yjs document from one. An app that doesn't know about encryption
+			// lands here; 1008 tells it the room isn't available to it.
+			if (await isWorkspaceEncrypted(prisma, access.workspaceId)) {
+				console.warn('[ws] close encrypted room', JSON.stringify({ userId: session.userId, room: docName }));
+				logEvent('WS_EVENT', {
+					...getRoomDebugContext(docName, { userId: session.userId, workspaceId: session.workspaceId }),
+					event: 'connection-close',
+					reason: 'encrypted room',
+					code: 1008,
+				});
+				conn.close(1008, 'encrypted-room');
+				return;
 			}
-			const room = splitDocRoomId(docName);
-			persistAdapter?.registerDocWorkspace(docName, room ? room.sourceWorkspaceId : session.workspaceId);
+			persistAdapter?.registerDocWorkspace(docName, access.workspaceId);
 			if (clientSessionId) {
 				registerRoomSession(docName, clientSessionId, {
 					userId: session.userId,
@@ -2084,6 +2050,7 @@ async function gracefulShutdown(signal) {
 		}
 		wss.close();
 		metadataWss.close();
+		encryptedRelay?.close();
 		// Force-close any remaining HTTP keep-alive connections (Node 18.2+).
 		if (typeof server.closeAllConnections === 'function') {
 			server.closeAllConnections();

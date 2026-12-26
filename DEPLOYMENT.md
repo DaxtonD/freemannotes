@@ -82,7 +82,7 @@ That user can read the app's own code but not change it: if anything ever manage
 
 Send everything to the one port. Five things matter:
 
-1. **WebSockets.** Two paths need upgrades: `/yjs` (notes syncing) and `/ws/metadata` (everything else that updates live, such as the bell, sharing and workspace lists). Without them the app loads but stays stuck reconnecting.
+1. **WebSockets.** Three paths need upgrades: `/yjs` (notes syncing), `/e2ee` (notes in encrypted workspaces) and `/ws/metadata` (everything else that updates live, such as the bell, sharing and workspace lists). Without them the app loads but stays stuck reconnecting. A proxy that upgrades every path (Nginx Proxy Manager's "Websockets Support" switch) covers all three.
 2. **The `Host` header.** Pass the original through, or set `X-Forwarded-Host`. If the app sees a different host from the browser, it refuses to sign anyone in with `Cross-site request blocked`.
 3. **`X-Forwarded-Proto`.** This is how the app knows it's behind HTTPS and marks its cookies Secure. If your proxy can't send it, set `AUTH_COOKIE_SECURE=true`.
 4. **`X-Forwarded-For`.** The proxy has to add the visitor's address to it. Nearly all of them do. nginx doesn't unless you tell it to, and passes on whatever the visitor wrote there instead, so keep that line from the example below. See [Who a Request Is From](#who-a-request-is-from).
@@ -364,7 +364,7 @@ Keep the uploads path on persistent storage. Behind a reverse proxy, see [Revers
 | Signing in does nothing, or you're signed out straight away | `AUTH_COOKIE_SECURE=true` on a plain `http://` address |
 | `Cross-site request blocked` | The proxy isn't passing the original `Host` header on |
 | "Too many attempts from your network" for people who haven't tried | The app is counting visitors together. See [Who a Request Is From](#who-a-request-is-from) |
-| The app loads but keeps reconnecting | WebSockets aren't getting through on `/yjs` and `/ws/metadata` |
+| The app loads but keeps reconnecting | WebSockets aren't getting through on `/yjs`, `/e2ee` and `/ws/metadata` |
 | `ENOTFOUND` or `EAI_AGAIN` in the log | The container can't look up an address. Set `DNS_SERVER_1` and `DNS_SERVER_2`, or `--dns` on Unraid |
 | A large upload fails at the same size every time | The proxy's upload limit, or Cloudflare's 100 MB |
 | `UPLOAD_DIR is not writable` in the log | The folder on the host belongs to somebody else. See [What Persists](#what-persists) |

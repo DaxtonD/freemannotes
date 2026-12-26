@@ -214,7 +214,7 @@ http://localhost:27015/healthz
 http://localhost:27015/readyz
 ```
 
-Behind a reverse proxy, both `/yjs` and `/ws/metadata` need WebSocket upgrades, and the original `Host` header has to come through.
+Behind a reverse proxy, `/yjs`, `/e2ee` and `/ws/metadata` need WebSocket upgrades, and the original `Host` header has to come through.
 
 **[DEPLOYMENT.md](DEPLOYMENT.md) has the rest:** every setting, reverse proxy examples, updating, backups and troubleshooting.
 
@@ -269,7 +269,7 @@ The included Unraid template lives at `third-party/freemannotes.xml`.
 
 If you use a reverse proxy:
 
-* Make sure `/yjs` and `/ws/metadata` both support WebSocket upgrades. In Nginx Proxy Manager that's one switch, "Websockets Support"
+* Make sure `/yjs`, `/e2ee` and `/ws/metadata` all support WebSocket upgrades. In Nginx Proxy Manager that's one switch, "Websockets Support"
 
 ---
 

@@ -32,6 +32,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [12. Note-Card Height Diagnostics](#12-note-card-height-diagnostics)
   - [13. Grid Scroll Recorder](#13-grid-scroll-recorder)
   - [14. Sync Timing Probe](#14-sync-timing-probe)
+- [Encrypted Workspaces: What the Server Must Never Do](#encrypted-workspaces-what-the-server-must-never-do)
 - [Access Keys](#access-keys)
 - [Documents and Uploaded Files](#documents-and-uploaded-files)
 - [PDF Markup: Selection and the Clipboard](#pdf-markup-selection-and-the-clipboard)
@@ -236,7 +237,7 @@ The two contain near-identical twins of the same functions (`removeItemAndFocus`
 
 **A see-through overlay can still hold the focus.** The mobile search row is hidden with `opacity: 0` and `pointer-events: none`, which hides it from eyes and taps and from nothing else: closed by the back button, its input kept the focus and the keyboard kept coming back for it. Anything hidden that way and containing an input needs `inert` while hidden, and its close path needs to blur, whichever way it was closed.
 
-One more wrinkle: `npm run dev`'s backend binds to `PORT` from `.env`, which is 27015 if you copied `.env.example`, and only falls back to 27016 when `PORT` isn't set at all. Check your own `.env` before assuming which port the dev backend is listening on, especially if you've pointed a proxy at a specific port from memory. And if your proxy points at the dev server, it needs WebSocket upgrades on `/yjs` and `/ws/metadata`, the same as production.
+One more wrinkle: `npm run dev`'s backend binds to `PORT` from `.env`, which is 27015 if you copied `.env.example`, and only falls back to 27016 when `PORT` isn't set at all. Check your own `.env` before assuming which port the dev backend is listening on, especially if you've pointed a proxy at a specific port from memory. And if your proxy points at the dev server, it needs WebSocket upgrades on `/yjs`, `/e2ee` and `/ws/metadata`, the same as production.
 
 ### Banner Artwork
 
@@ -1021,6 +1022,37 @@ What the guard does, and why each part matters:
 `tests/outbound-fetch.test.js` holds the address table, the reporter's list of URLs, redirect, rebinding and deadline tests, and a **tripwire**: it fails if any file in `server/` calls `fetch(`, `http(s).get/request(` or `extract(` without being on its short list of fixed destinations (Google push, Gotenberg, the startup health check). If you add an outbound call, either route it through `fetchUserUrl` or add it to that list with the reason.
 
 ---
+
+## Encrypted Workspaces: What the Server Must Never Do
+
+An encrypted workspace's notes are stored on the server but can't be read by it (the design is in the
+maintainers' plan; the parts a contributor needs are here). Four rules follow, and each has a check
+that fails if it's broken:
+
+- **Server code that reads or writes what's inside a note asks first.** `server/encryptedWorkspaces.js`
+  answers "is this workspace encrypted?" (cached; the answer never changes), and anything that would
+  decode or build a note's Yjs state refuses an encrypted workspace with `EncryptedWorkspaceError`,
+  which routes answer as 409 with a sentence the app shows as it is. `tests/encrypted-content-readers.test.js`
+  lists every server file that touches note content and fails when a new one appears, until it's
+  added with what it must do for an encrypted workspace. `tests/encrypted-workspace-guards.test.js`
+  checks the refusals happen before anything is read.
+- **An encrypted room never becomes a Yjs document on the server.** Its notes travel over `/e2ee`
+  (`server/encryptedRelay.js`) as encrypted frames the server stores and relays; `/yjs` refuses them,
+  and `YjsPersistenceAdapter` refuses to bind or save them.
+- **Its `document` row stays empty.** The sharing and attachment tables point at `document.doc_id`, so
+  each encrypted room keeps a row, with an empty `state`; its content lives in `encrypted_room` and
+  `encrypted_room_update`. A database trigger refuses anything else, and others refuse encrypting
+  Personal or Shared With Me, or changing whether a workspace is encrypted after it's made. Prisma
+  doesn't know about triggers: `DB_SCHEMA_SYNC=push` won't create them (deploy, the default, does).
+  `tests/encrypted-relay-postgres.test.js` checks them against a real database when
+  `E2EE_TEST_DATABASE_URL` names a throwaway one (the file says how to get one in Docker).
+- **Who may open a room is decided once.** `/yjs` and `/e2ee` both call `server/roomAccess.js`; don't
+  copy the check.
+
+The relay's wire format exists twice, `server/encryptedRelayProtocol.js` and
+`src/core/encryptedRelay/protocol.ts`; `tests/encrypted-relay-protocol.test.js` encodes with each and
+decodes with the other. The relay keeps each room's writes in order with an in-process queue, so it
+assumes one server process per database, which is how Freeman runs.
 
 ## Access Keys
 

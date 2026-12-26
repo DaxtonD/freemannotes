@@ -3,6 +3,7 @@
 const Y = require('yjs');
 const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const { enforceSameOrigin } = require('./auth');
+const { EncryptedWorkspaceError, encryptedWorkspaceResponse, isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { findLiveWorkspaceMembership, resolveLiveWorkspaceId } = require('./workspaceAccess');
 const {
 	ensureSharedWithMeWorkspace,
@@ -952,6 +953,13 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged: publishMeta
 					});
 					if (drawingDocument && String(drawingDocument.workspaceId) !== drawingRoom.sourceWorkspaceId) {
 						jsonResponse(res, 404, { error: 'Attached drawing not found' });
+						return;
+					}
+					// Below creates the drawing as an empty PLAINTEXT room, and the check above it read the
+					// parent note; an encrypted workspace gets a parent-to-drawing link table instead
+					// (plan decision 16).
+					if (await isWorkspaceEncrypted(prisma, drawingRoom.sourceWorkspaceId)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(drawingRoom.sourceWorkspaceId, 'share an attached drawing this way')));
 						return;
 					}
 
