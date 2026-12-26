@@ -605,6 +605,11 @@ export function NoteImageUploadModal(props: NoteImageUploadModalProps): React.JS
 	const photoCounterRef = React.useRef(0);
 	const justFocusedRef = React.useRef<number>(-1);
 	const selectedFilesRef = React.useRef(new Map<string, File>());
+	// Photos already handed to the upload queue, by their selection id. A second tap on Add (or a
+	// touch plus the click it makes) lands while the first is still reading the note's photo names,
+	// with the same photos still on screen, and used to queue every one of them twice. A photo you
+	// pick later gets a new id, so this never stops anything but the repeat.
+	const submittedSelectionIdsRef = React.useRef(new Set<string>());
 	const selectionSessionRef = React.useRef(0);
 	const cameraStreamRef = React.useRef<MediaStream | null>(null);
 	const cameraRequestIdRef = React.useRef(0);
@@ -1106,6 +1111,13 @@ export function NoteImageUploadModal(props: NoteImageUploadModalProps): React.JS
 			setError(t('media.offlineRequiresAuth'));
 			return;
 		}
+		if (selected.some((item) => submittedSelectionIdsRef.current.has(item.id))) return;
+		const claimedIds = selected.map((item) => item.id);
+		for (const id of claimedIds) submittedSelectionIdsRef.current.add(id);
+		// Only when the photos stay on screen to be fixed (a clashing name, say), so Add works again.
+		const releaseClaim = (): void => {
+			for (const id of claimedIds) submittedSelectionIdsRef.current.delete(id);
+		};
 		const normalize = (value: string): string => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 		void (async () => {
 			const remote = await readStoredRemoteNoteImages(props.docId!);
@@ -1123,6 +1135,7 @@ export function NoteImageUploadModal(props: NoteImageUploadModalProps): React.JS
 			const toSubmit = selected.slice();
 			const files = toSubmit.map((item) => selectedFilesRef.current.get(item.id)).filter((file): file is File => file instanceof File);
 			if (files.length !== toSubmit.length) {
+				releaseClaim();
 				setError('A processed photo is no longer available. Please add it again.');
 				return;
 			}
@@ -1131,6 +1144,7 @@ export function NoteImageUploadModal(props: NoteImageUploadModalProps): React.JS
 				const normalized = normalize(base);
 				if (!normalized) continue;
 				if (usedNames.has(normalized)) {
+					releaseClaim();
 					setError('Each photo name must be unique in this note.');
 					return;
 				}
@@ -1180,7 +1194,11 @@ export function NoteImageUploadModal(props: NoteImageUploadModalProps): React.JS
 					confirmationTimeoutRef.current = null;
 				}
 			}
-		})();
+		})().catch(() => {
+			// Reading the note's photo names failed before anything was queued; the photos are still
+			// on screen, so let Add try again.
+			releaseClaim();
+		});
 	};
 
 	const handleUrlSubmit = (): void => {

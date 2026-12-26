@@ -157,27 +157,8 @@ function computeUploadTimeoutMs(byteSize: number): number {
 	return Math.max(90_000, Math.min(600_000, budgetMs + 30_000));
 }
 
-// Exclude queued uploads that already exist on the server (matched by remoteImageId
-// or by fileName+byteSize fingerprint). This prevents double-counting when the upload
-// succeeded but the queue entry hasn't been cleaned up yet (partial reconnect).
-export function filterQueuedUploadsNotYetRemote(
-	queuedRows: readonly QueuedNoteImageRow[],
-	remoteImages: readonly NoteImageRecord[],
-): QueuedNoteImageRow[] {
-	if (queuedRows.length === 0) return [];
-	if (remoteImages.length === 0) return [...queuedRows];
-	const remoteIds = new Set(remoteImages.map((img) => img.id));
-	const remoteKeys = new Set(
-		remoteImages
-			.filter((img) => img.fileName && img.byteSize > 0)
-			.map((img) => `${img.fileName}:${img.byteSize}`)
-	);
-	return queuedRows.filter((row) => {
-		if (row.remoteImageId && remoteIds.has(row.remoteImageId)) return false;
-		const key = row.fileName && row.byteSize > 0 ? `${row.fileName}:${row.byteSize}` : null;
-		return !(key && remoteKeys.has(key));
-	});
-}
+// Queued uploads the server doesn't have yet, matched by the id each was queued under.
+export { filterQueuedUploadsNotYetRemote } from './queuedImageUploads';
 
 export async function hasQueuedNoteImageUploads(userId: string): Promise<boolean> {
 	if (!userId) return false;
@@ -1262,7 +1243,7 @@ export async function flushQueuedNoteImages(userId: string): Promise<void> {
 						type: row.mimeType || row.blob.type || 'application/octet-stream',
 					});
 					const timeoutMs = computeUploadTimeoutMs(row.byteSize);
-					const response = await uploadNoteImages(row.docId, [file], { timeoutMs });
+					const response = await uploadNoteImages(row.docId, [file], { timeoutMs, clientUploadId: row.id });
 					const uploadedImages = applyRemoteFileNameOverrides(response.images);
 					if (uploadedImages.length > 0) {
 						remoteCache.set(

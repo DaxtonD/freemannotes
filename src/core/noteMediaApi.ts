@@ -27,6 +27,8 @@ export type NoteImageRecord = {
 	thumbnailHeight: number | null;
 	sourceUrl: string | null;
 	fileName: string | null;
+	/** The id this photo had in the upload queue of the device that sent it (see uploadNoteImages). */
+	clientUploadId?: string | null;
 	assetStatus: string;
 	ocrStatus: string;
 	ocrText: string;
@@ -164,10 +166,19 @@ const NOTE_IMAGE_LIST_MANY_TIMEOUT_MS = 20_000;
 export async function uploadNoteImages(
 	docId: string,
 	files: readonly File[],
-	options: { timeoutMs?: number } = {},
+	options: {
+		timeoutMs?: number;
+		/**
+		 * The photo's id in this device's upload queue. Sending the same photo again with the same
+		 * id (the answer got lost, two copies of the app, a double tap) gets back the photo already
+		 * saved instead of a second copy. One photo per request when it's given.
+		 */
+		clientUploadId?: string;
+	} = {},
 ): Promise<NoteImageListResponse> {
 	const formData = new FormData();
 	formData.append('docId', docId);
+	if (options.clientUploadId) formData.append('clientUploadId', options.clientUploadId);
 	for (const file of files) {
 		formData.append('file', file);
 	}

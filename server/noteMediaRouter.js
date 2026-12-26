@@ -30,7 +30,7 @@ const { listVersionsWithMarkup } = require('./markupRooms');
 const { MAX_AUTOMATIC_VERSIONS, describeVersionDeletion, isSameStoredFile, liveVersionsNewestFirst, planVersionRetention } = require('./noteDocumentVersions');
 const { buildSearchSnippet, decodeDocumentState, normalizeText } = require('./noteSnapshot');
 const { buildSearchAttachmentMatches } = require('./searchAttachmentMatches');
-const { queueNoteImageOcr } = require('./ocr');
+const { queueNoteImageOcr, onNoteImageOcrFinished } = require('./ocr');
 const { normalizeMoveDebugTraceId, recordMoveDebugTrace } = require('./moveDebugTrace');
 const { attachmentNameExtension, cleanAttachmentBaseName, imageNameExtension, looksLikeUuid } = require('./attachmentNames');
 
@@ -312,7 +312,7 @@ async function normalizeSourceImageBuffer(sourceBuffer, mimeType, fileName = '')
 	}
 }
 
-async function persistImageRecord({ prisma, uploadDir, access, userId, sourceBuffer, mimeType, fileName = '', sourceUrl = null }) {
+async function persistImageRecord({ prisma, uploadDir, access, userId, sourceBuffer, mimeType, fileName = '', sourceUrl = null, clientUploadId = null }) {
 	const normalizedSourceBuffer = await normalizeSourceImageBuffer(sourceBuffer, mimeType, fileName);
 	const compressed = await compressImage(normalizedSourceBuffer);
 	const noteImage = await prisma.noteImage.create({
@@ -332,6 +332,7 @@ async function persistImageRecord({ prisma, uploadDir, access, userId, sourceBuf
 			thumbnailHeight: compressed.thumbnailHeight,
 			sourceUrl,
 			fileName: path.basename(String(fileName || '')) || null,
+			clientUploadId,
 		},
 	});
 
@@ -359,6 +360,52 @@ async function persistImageRecord({ prisma, uploadDir, access, userId, sourceBuf
 	return updated;
 }
 
+// The id the app gives a photo when it's queued on the device (noteMediaStore's createId, shaped
+// `note-image:<ms>:<random>`). Anything else is treated as no id at all, and the photo is saved
+// the old way.
+const CLIENT_UPLOAD_ID_PATTERN = /^[A-Za-z0-9:_-]{8,120}$/;
+
+function readClientUploadId(value) {
+	const id = String(value ?? '').trim();
+	return CLIENT_UPLOAD_ID_PATTERN.test(id) ? id : null;
+}
+
+function findUploadAlreadySaved(prisma, { docId, userId, clientUploadId }) {
+	return prisma.noteImage.findFirst({ where: { docId, uploadedByUserId: userId, clientUploadId } });
+}
+
+/**
+ * Saves one uploaded photo, once.
+ *
+ * A photo arrives twice more often than you'd think: a double tap on Add, the PWA and a browser tab
+ * both draining the same queue on the device, or (the one a phone on two bars actually hits) the
+ * upload lands, the answer gets lost on the way back, and the app sends it again. Matching on name
+ * and size can't catch any of that, because the server re-encodes every photo, so the device sends
+ * the id it gave the photo when it queued it, and the server keeps one photo per id per person per
+ * note. Two copies racing each other both get past the lookup; the unique index stops the second,
+ * and it answers with the first.
+ *
+ * Gives back `{ image, created }`. `image` is null when that upload was saved before and has since
+ * been deleted: sending it again must not bring it back.
+ */
+async function saveUploadedImage({ prisma, uploadDir, access, userId, sourceBuffer, mimeType, fileName = '', clientUploadId = null }) {
+	const key = { docId: access.docId, userId, clientUploadId };
+	if (clientUploadId) {
+		const earlier = await findUploadAlreadySaved(prisma, key);
+		if (earlier) return { image: earlier.deletedAt ? null : earlier, created: false };
+	}
+	try {
+		const image = await persistImageRecord({ prisma, uploadDir, access, userId, sourceBuffer, mimeType, fileName, clientUploadId });
+		return { image, created: true };
+	} catch (error) {
+		if (clientUploadId && error && error.code === 'P2002') {
+			const winner = await findUploadAlreadySaved(prisma, key);
+			if (winner) return { image: winner.deletedAt ? null : winner, created: false };
+		}
+		throw error;
+	}
+}
+
 function mapNoteImage(image) {
 	return {
 		id: image.id,
@@ -373,6 +420,9 @@ function mapNoteImage(image) {
 		thumbnailHeight: image.thumbnailHeight,
 		sourceUrl: image.sourceUrl || null,
 		fileName: image.fileName || null,
+		// So the device that sent it can tell its own queued copy from this one (and stop showing
+		// both). A random id from that device; it means nothing to anyone else.
+		clientUploadId: image.clientUploadId || null,
 		assetStatus: image.assetStatus,
 		ocrStatus: image.ocrStatus,
 		ocrText: image.ocrText || '',
@@ -1002,6 +1052,14 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 	const publishNoteMediaMetadataChangeWithRecipients = (emit, access, reason, actorUserId = null) =>
 		publishNoteMediaMetadataChange(emit, access, reason, mediaRecipients, actorUserId);
 	void sweepStaleIncomingUploads(path.join(uploadDir, INCOMING_DIR_NAME));
+	// A photo's text has been read: every device showing it refreshes that note's photos, which is
+	// what clears the "Reading text…" spinner and puts the words into search. Nobody did this, so
+	// no actor: it doesn't mark the card as changed by anyone.
+	onNoteImageOcrFinished((image) => publishNoteMediaMetadataChangeWithRecipients(
+		onWorkspaceMetadataChanged,
+		{ docId: image.docId, sourceWorkspaceId: image.sourceWorkspaceId },
+		'note-media-ocr'
+	));
 
 	// Office → PDF only when a Gotenberg container is configured (GOTENBERG_URL). Optional like Redis.
 	const converter = documentConverter || createGotenbergConverter({
@@ -1558,6 +1616,7 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 			});
 
 			let docId = '';
+			let clientUploadId = null;
 			let fileError = null;
 			const files = [];
 			// Asked as soon as the note's id arrives (the app sends it first). Each picture waits for
@@ -1566,6 +1625,10 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 			let accessCheck = null;
 
 			bb.on('field', (name, value) => {
+				if (name === 'clientUploadId') {
+					clientUploadId = readClientUploadId(value);
+					return;
+				}
 				if (name !== 'docId' || accessCheck) return;
 				docId = String(value || '').trim();
 				if (docId) accessCheck = ensureMediaAccess(prisma, session, docId, { requireEdit: true });
@@ -1633,8 +1696,13 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 						return;
 					}
 					const images = [];
+					let anyCreated = false;
+					// The app sends one photo per request, and the id belongs to that one photo. A
+					// request with several (an older or other client) has no single photo to pin
+					// it to, so it's saved without one.
+					const uploadId = files.length === 1 ? clientUploadId : null;
 					for (const entry of files) {
-						const image = await persistImageRecord({
+						const { image, created } = await saveUploadedImage({
 							prisma,
 							uploadDir,
 							access: accessResult.access,
@@ -1642,11 +1710,16 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							sourceBuffer: entry.buffer,
 							mimeType: entry.mimeType,
 							fileName: entry.fileName,
+							clientUploadId: uploadId,
 						});
-						images.push(mapNoteImage(image));
+						if (created) anyCreated = true;
+						if (image) images.push(mapNoteImage(image));
 					}
-					await publishNoteMediaMetadataChangeWithRecipients(onWorkspaceMetadataChanged, accessResult.access, 'note-media-created', session.userId);
-					jsonResponse(res, 201, { images, count: images.length });
+					// A repeat of an upload already saved changes nothing, so nobody needs telling.
+					if (anyCreated) {
+						await publishNoteMediaMetadataChangeWithRecipients(onWorkspaceMetadataChanged, accessResult.access, 'note-media-created', session.userId);
+					}
+					jsonResponse(res, anyCreated ? 201 : 200, { images, count: images.length });
 				} catch (err) {
 					console.error('[note-media] upload error:', err.message);
 					jsonResponse(res, 400, { error: err.message || 'Upload failed' });
@@ -2395,4 +2468,7 @@ module.exports = {
 	buildAccessibleDocContext,
 	// Exported for tests: an upload nobody may make is never written to disk.
 	receiveDocumentUpload,
+	// Exported for tests: the same photo sent twice is saved once.
+	saveUploadedImage,
+	readClientUploadId,
 };

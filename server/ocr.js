@@ -16,6 +16,22 @@ const OCR_TIMEOUT_MS = 120000;
 const pendingImageIds = [];
 const queuedImageIds = new Set();
 let activeJobs = 0;
+// Told when a photo's text has been read, or couldn't be. Without it the server saved the result
+// and said nothing, so the "Reading text…" spinner stayed on every device until somebody reloaded
+// (his report, 2026-12-01). The media router sets it, to tell the people on that note.
+let imageOcrFinishedListener = null;
+
+function onNoteImageOcrFinished(listener) {
+	imageOcrFinishedListener = typeof listener === 'function' ? listener : null;
+}
+
+/** After the result is saved, so whoever hears about it and asks again gets the new status. */
+function announceImageOcrFinished(image) {
+	if (!imageOcrFinishedListener || !image) return;
+	Promise.resolve()
+		.then(() => imageOcrFinishedListener({ id: image.id, docId: image.docId, sourceWorkspaceId: image.sourceWorkspaceId }))
+		.catch((error) => console.warn('[ocr] could not announce a finished image:', error && error.message ? error.message : error));
+}
 
 function isOcrLoggingEnabled() {
 	return String(process.env.OCR_LOG_OUTPUT || '').trim() === '1';
@@ -231,23 +247,25 @@ async function processNext(prisma) {
 			if (isOcrLoggingEnabled()) {
 				console.info('[ocr] image OCR complete:', imageId, `${(result.text || '').length} chars`);
 			}
-			await prisma.noteImage.update({
+			// The saved row, not the one read before OCR: its docId is current even if the note
+			// moved to another workspace while the photo was being read.
+			announceImageOcrFinished(await prisma.noteImage.update({
 				where: { id: imageId },
 				data: {
 					ocrStatus: 'COMPLETE',
 					ocrText: result.text || '',
 					ocrError: null,
 				},
-			});
+			}));
 		} else {
 			console.warn('[ocr] image OCR failed:', imageId, result.error || 'ocr-failed');
-			await prisma.noteImage.update({
+			announceImageOcrFinished(await prisma.noteImage.update({
 				where: { id: imageId },
 				data: {
 					ocrStatus: 'FAILED',
 					ocrError: String(result.error || 'ocr-failed').slice(0, 2000),
 				},
-			});
+			}));
 		}
 	} catch (err) {
 		console.error('[ocr] image processing error:', err && err.message ? err.message : err);
@@ -266,6 +284,7 @@ function queueNoteImageOcr(prisma, imageId) {
 
 module.exports = {
 	queueNoteImageOcr,
+	onNoteImageOcrFinished,
 	// Shared with server/documentOcrQueue.js so scanned PDFs and uploaded images go through the
 	// same process spawning, temp-file handling and output parsing.
 	runPythonOcrBatch,

@@ -577,6 +577,10 @@ model NoteImage {
   thumbnailHeight Int? @map("thumbnail_height")
   sourceUrl String? @map("source_url")
   fileName  String? @map("file_name")
+  // The upload's own id, made on the device when the photo was queued. Sending the same photo again
+  // (a double tap, two copies of the app, an answer lost on a weak signal) finds this row instead of
+  // making a second one. Null for photos uploaded before it existed, and for URL imports.
+  clientUploadId String? @map("client_upload_id")
 
   assetStatus NoteImageAssetStatus @default(READY) @map("asset_status")
   ocrStatus NoteImageOcrStatus @default(PENDING) @map("ocr_status")
@@ -594,6 +598,7 @@ model NoteImage {
   @@index([docId, deletedAt])
   @@index([sourceWorkspaceId, sourceNoteId])
   @@index([uploadedByUserId])
+  @@unique([docId, uploadedByUserId, clientUploadId])
   @@map("note_image")
 }
 
