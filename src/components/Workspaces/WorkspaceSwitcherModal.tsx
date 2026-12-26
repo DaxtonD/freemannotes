@@ -14,8 +14,14 @@ import {
 } from '../../core/workspaceMetadataStore';
 import { getWorkspaceDisplayName, isPersonalWorkspace } from '../../core/workspaceDisplay';
 import { fetchWithTimeout } from '../../core/network';
-import { WorkspaceExportButton } from './WorkspaceExportButton';
+import { WorkspaceRow } from './WorkspaceRow';
 import styles from './WorkspaceSwitcherModal.module.css';
+
+// The Workspaces window. One card per workspace: tap it to open it, and everything else (rename,
+// export, delete) is under its own More. One "New workspace" button at the bottom opens a screen of
+// its own, where encrypted workspaces will add their switch. Full-screen on a phone, so nothing
+// resizes under the keyboard; a centred dialog on a computer. (Refreshed 2026-12-26 from a row of
+// four buttons on every workspace, which "doesn't read well".)
 
 export type WorkspaceListItem = {
 	id: string;
@@ -96,13 +102,27 @@ function getWorkspaceRoleLabel(role: WorkspaceListItem['role'], t: Props['t']): 
 	return t(getWorkspaceRoleLabelKey(role));
 }
 
-function getWorkspaceOwnerDisplayName(workspace: WorkspaceListItem, authUserId: string | null, t: Props['t']): string | null {
-	if (!workspace.ownerUserId || workspace.ownerUserId === authUserId || workspace.systemKind === 'SHARED_WITH_ME') return null;
-	const ownerName = typeof workspace.ownerName === 'string' ? workspace.ownerName.trim() : '';
-	if (ownerName) return ownerName;
-	const ownerEmail = typeof workspace.ownerEmail === 'string' ? workspace.ownerEmail.trim() : '';
-	if (ownerEmail) return ownerEmail;
-	return t('workspace.ownedByUnknown');
+/** The line under a workspace's name: "Open now · Owner", "Editor, owned by Kathy", and so on. */
+function describeWorkspace(workspace: WorkspaceListItem, isActive: boolean, authUserId: string | null, t: Props['t']): string {
+	const parts: string[] = [];
+	if (isActive) parts.push(t('workspace.openNow'));
+	if (workspace.systemKind === 'SHARED_WITH_ME') {
+		parts.push(t('workspace.sharedWithMeHint'));
+	} else if (!isPersonalWorkspace(workspace)) {
+		// Personal is always yours, so its role says nothing.
+		const role = getWorkspaceRoleLabel(workspace.role, t);
+		const someoneElses = Boolean(workspace.ownerUserId) && workspace.ownerUserId !== authUserId;
+		const owner = (workspace.ownerName || '').trim() || (workspace.ownerEmail || '').trim();
+		parts.push(
+			!someoneElses
+				? role
+				: owner
+					? t('workspace.roleOwnedBy').replace('{role}', role).replace('{name}', owner)
+					: t('workspace.roleOwnedByUnknown').replace('{role}', role),
+		);
+	}
+	if (workspace.pendingSync) parts.push(t('workspace.pendingSync'));
+	return parts.join(' · ');
 }
 
 function isProtectedWorkspace(workspace: WorkspaceListItem, t: Props['t']): boolean {
@@ -180,16 +200,25 @@ function isGatewayError(error: unknown): boolean {
 export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	useBodyScrollLock(props.isOpen, { disableTouchAction: false });
 	const deviceId = React.useMemo(() => getDeviceId(), []);
+	// A change being sent (create, rename, delete).
 	const [busy, setBusy] = React.useState(false);
+	// The list being refreshed from the server. Changes wait for it (a late answer could land on top
+	// of them), but opening a workspace doesn't: on a slow connection that wait was up to 8 seconds
+	// of a list you could see and not use.
+	const [refreshing, setRefreshing] = React.useState(false);
 	const [error, setError] = React.useState<string | null>(null);
 	const [activeWorkspaceId, setActiveWorkspaceId] = React.useState<string | null>(null);
 	const [workspaces, setWorkspaces] = React.useState<readonly WorkspaceListItem[]>([]);
 	const [createName, setCreateName] = React.useState('');
 	const [renameId, setRenameId] = React.useState<string | null>(null);
 	const [renameValue, setRenameValue] = React.useState('');
+	// Whose More strip is open; one at a time.
+	const [menuOpenId, setMenuOpenId] = React.useState<string | null>(null);
+	// The New workspace screen, in place of the list.
+	const [creating, setCreating] = React.useState(false);
 
 	const load = React.useCallback(async () => {
-		setBusy(true);
+		setRefreshing(true);
 		setError(null);
 		let hasCachedWorkspaces = false;
 		if (props.authUserId) {
@@ -203,7 +232,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 			}
 		}
 		if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-			setBusy(false);
+			setRefreshing(false);
 			return;
 		}
 		try {
@@ -242,7 +271,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				setError(err instanceof Error ? err.message : props.t('workspace.loadFailed'));
 			}
 		} finally {
-			setBusy(false);
+			setRefreshing(false);
 		}
 	}, [deviceId, props.authUserId, props.t]);
 
@@ -257,11 +286,18 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 		setCreateName('');
 		setRenameId(null);
 		setRenameValue('');
+		setMenuOpenId(null);
+		setCreating(false);
 	}, [props.isOpen]);
 
 	const activateWorkspace = React.useCallback(
 		async (workspaceId: string) => {
 			if (busy) return;
+			// Tapping the one that's already open: there's nothing to switch, so just go back to it.
+			if (activeWorkspaceId && workspaceId === activeWorkspaceId) {
+				props.onClose();
+				return;
+			}
 
 			// ── Offline-first: switch immediately, confirm with server in background ──
 			//
@@ -319,11 +355,11 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				// is reloaded or the user re-switches to this workspace.
 			})();
 		},
-		[busy, deviceId, props]
+		[activeWorkspaceId, busy, deviceId, props]
 	);
 
 	const createWorkspace = React.useCallback(async () => {
-		if (busy) return;
+		if (busy || refreshing) return;
 		const nextName = createName.trim();
 		if (hasDuplicateWorkspaceName(workspaces, nextName, props.t)) {
 			setError(props.t('workspace.duplicateName'));
@@ -354,6 +390,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				role: 'OWNER',
 			});
 			setCreateName('');
+			setCreating(false);
 			const merged = await readCachedWorkspaceSnapshot(props.authUserId, deviceId);
 			setActiveWorkspaceId(merged.activeWorkspaceId);
 			setWorkspaces(merged.workspaces);
@@ -371,6 +408,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				await cacheWorkspaceDetails({ workspace: data.workspace, userId: props.authUserId, role: 'OWNER' });
 			}
 			setCreateName('');
+			setCreating(false);
 			await load();
 		} catch (err) {
 			if (isGatewayError(err) && props.authUserId) {
@@ -393,6 +431,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					role: 'OWNER',
 				});
 				setCreateName('');
+				setCreating(false);
 				const merged = await readCachedWorkspaceSnapshot(props.authUserId, deviceId);
 				setActiveWorkspaceId(merged.activeWorkspaceId);
 				setWorkspaces(merged.workspaces);
@@ -402,11 +441,11 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 		} finally {
 			setBusy(false);
 		}
-	}, [busy, createName, load, props, workspaces]);
+	}, [busy, createName, load, props, refreshing, workspaces]);
 
 	const renameWorkspace = React.useCallback(
 		async (workspaceId: string) => {
-			if (busy) return;
+			if (busy || refreshing) return;
 			const nextName = renameValue.trim();
 			if (!nextName) {
 				setError(props.t('workspace.renameInvalid'));
@@ -469,12 +508,12 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				setBusy(false);
 			}
 		},
-		[activeWorkspaceId, busy, load, props, renameValue, workspaces]
+		[activeWorkspaceId, busy, load, props, refreshing, renameValue, workspaces]
 	);
 
 	const deleteWorkspace = React.useCallback(
 		async (workspace: WorkspaceListItem) => {
-			if (busy) return;
+			if (busy || refreshing) return;
 			if (isProtectedWorkspace(workspace, props.t)) return;
 			if (typeof navigator !== 'undefined' && navigator.onLine === false) {
 				if (!props.authUserId) {
@@ -562,7 +601,9 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				setBusy(false);
 			}
 		},
-		[busy, deviceId, props]
+		// activeWorkspaceId and workspaces were missing here, so the offline branch could pick the next
+		// workspace from a stale list.
+		[activeWorkspaceId, busy, deviceId, props, refreshing, workspaces]
 	);
 
 	// Sort order: Personal workspace first, then Shared-With-Me, then user-created
@@ -595,131 +636,141 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 
 	if (!props.isOpen) return null;
 
+	const nameTyped = createName.trim().length > 0;
+
 	return (
 		<div className={styles.overlay} role="presentation" onClick={props.onClose}>
-			<section className={styles.modal} role="dialog" aria-modal="true" aria-label={props.t('workspace.title')} onClick={(e) => e.stopPropagation()}>
+			<section
+				className={styles.modal}
+				role="dialog"
+				aria-modal="true"
+				aria-label={creating ? props.t('workspace.newWorkspace') : props.t('workspace.title')}
+				onClick={(e) => e.stopPropagation()}
+			>
+				{/* The header's button stays where it is on both screens: Close on the list, Cancel on New
+				    workspace (back to the list). */}
 				<header className={styles.header}>
-					<h2 className={styles.title}>{props.t('workspace.title')}</h2>
-					<button type="button" className={styles.iconButton} onClick={props.onClose} aria-label={props.t('common.close')}>
-						✕
-					</button>
+					<h2 className={styles.title}>{creating ? props.t('workspace.newWorkspace') : props.t('workspace.title')}</h2>
+					{creating ? (
+						<button
+							type="button"
+							className={styles.headerButton}
+							onClick={() => {
+								setCreating(false);
+								setCreateName('');
+								setError(null);
+							}}
+							disabled={busy}
+						>
+							{props.t('common.cancel')}
+						</button>
+					) : (
+						<button type="button" className={styles.headerButton} onClick={props.onClose}>
+							{props.t('common.close')}
+						</button>
+					)}
 				</header>
 
 				{error ? <div className={styles.error}>{error}</div> : null}
 
-				<div className={styles.list} aria-label={props.t('workspace.listAria')}>
-					{workspaces.length === 0 ? (
-						<div className={styles.row}>
-							<div className={styles.meta}>
-								<div className={styles.name}>{props.t('workspace.none')}</div>
-							</div>
+				{creating ? (
+					<div className={styles.body}>
+						<form
+							className={styles.createForm}
+							onSubmit={(event) => {
+								event.preventDefault();
+								if (nameTyped) void createWorkspace();
+							}}
+						>
+							<label htmlFor="new-workspace-name" className={styles.fieldLabel}>
+								{props.t('workspace.nameLabel')}
+							</label>
+							<input
+								id="new-workspace-name"
+								className={styles.nameInput}
+								value={createName}
+								onChange={(e) => setCreateName(e.target.value)}
+								placeholder={props.t('workspace.namePlaceholder')}
+								disabled={busy}
+								autoFocus
+							/>
+							{/* Right under the name, not at the bottom of the screen: on a phone the keyboard
+							    covers the bottom. */}
+							<button type="submit" className={styles.primaryButton} disabled={busy || refreshing || !nameTyped}>
+								{busy ? props.t('common.loading') : props.t('workspace.create')}
+							</button>
+						</form>
+					</div>
+				) : (
+					<>
+						<div className={styles.body}>
+							{workspaces.length === 0 ? (
+								<p className={styles.empty}>{props.t('workspace.none')}</p>
+							) : (
+								<ul className={styles.list} aria-label={props.t('workspace.listAria')}>
+									{sortedWorkspaces.map((ws) => {
+										const isActive = Boolean(activeWorkspaceId && ws.id === activeWorkspaceId);
+										const displayName = getWorkspaceDisplayName(ws, props.t);
+										return (
+											<WorkspaceRow
+												key={ws.id}
+												workspaceId={ws.id}
+												displayName={displayName}
+												subText={describeWorkspace(ws, isActive, props.authUserId, props.t)}
+												isActive={isActive}
+												menuOpen={menuOpenId === ws.id}
+												canRename={canManageWorkspace(ws.role)}
+												canDelete={ws.role === 'OWNER' && !isProtectedWorkspace(ws, props.t)}
+												busy={busy}
+												refreshing={refreshing}
+												isRenaming={renameId === ws.id}
+												renameValue={renameValue}
+												t={props.t}
+												onOpen={() => void activateWorkspace(ws.id)}
+												onToggleMenu={() => {
+													setMenuOpenId((current) => (current === ws.id ? null : ws.id));
+													setRenameId(null);
+													setRenameValue('');
+												}}
+												onStartRename={() => {
+													// The strip closes: after saving or cancelling, the card is back as it was.
+													setMenuOpenId(null);
+													setRenameId(ws.id);
+													setRenameValue(displayName);
+												}}
+												onRenameChange={setRenameValue}
+												onRenameSave={() => void renameWorkspace(ws.id)}
+												onRenameCancel={() => {
+													setRenameId(null);
+													setRenameValue('');
+												}}
+												onDelete={() => void deleteWorkspace(ws)}
+											/>
+										);
+									})}
+								</ul>
+							)}
+							<p className={styles.hint}>{props.t('workspace.listHint')}</p>
 						</div>
-					) : (
-						sortedWorkspaces.map((ws) => {
-							const isActive = Boolean(activeWorkspaceId && ws.id === activeWorkspaceId);
-							const canRename = canManageWorkspace(ws.role);
-							const canDelete = ws.role === 'OWNER' && !isProtectedWorkspace(ws, props.t);
-							const isRenaming = renameId === ws.id;
-								const ownerDisplayName = getWorkspaceOwnerDisplayName(ws, props.authUserId, props.t);
-							return (
-								<div key={ws.id} className={styles.row}>
-									<div className={styles.meta}>
-											<div className={styles.nameRow}>
-												<div className={`${styles.name}${isActive ? ` ${styles.activeName}` : ''}`} title={getWorkspaceDisplayName(ws, props.t)}>
-													{getWorkspaceDisplayName(ws, props.t)}
-												</div>
-												{ownerDisplayName ? (
-													<span className={styles.ownerName} title={`${props.t('workspace.ownedBy')} ${ownerDisplayName}`}>
-														{ownerDisplayName}
-													</span>
-												) : null}
-										</div>
-										<div className={styles.sub}>
-											{props.t('workspace.role')}: {getWorkspaceRoleLabel(ws.role, props.t)}{ws.pendingSync ? ` • ${props.t('workspace.pendingSync')}` : ''}
-										</div>
-									</div>
-									<div className={styles.actions}>
-										{isRenaming ? (
-											<>
-												<input
-													className={styles.renameInput}
-													value={renameValue}
-													onChange={(e) => setRenameValue(e.target.value)}
-													disabled={busy}
-													aria-label={props.t('workspace.rename')}
-													placeholder={props.t('workspace.renamePlaceholder')}
-												/>
-												<button type="button" disabled={busy} onClick={() => void renameWorkspace(ws.id)}>
-													{props.t('workspace.saveName')}
-												</button>
-												<button
-													type="button"
-													disabled={busy}
-													onClick={() => {
-														setRenameId(null);
-														setRenameValue('');
-													}}
-												>
-													{props.t('common.cancel')}
-												</button>
-											</>
-										) : (
-											<>
-												{!isActive ? (
-													<button type="button" disabled={busy} onClick={() => void activateWorkspace(ws.id)}>
-														{props.t('workspace.activate')}
-													</button>
-												) : null}
-												{canRename ? (
-													<button
-														type="button"
-														disabled={busy}
-														onClick={() => {
-														setRenameId(ws.id);
-														setRenameValue(getWorkspaceDisplayName(ws, props.t));
-													}}
-													>
-														{props.t('workspace.rename')}
-													</button>
-												) : null}
-												<WorkspaceExportButton workspaceId={ws.id} workspaceName={getWorkspaceDisplayName(ws, props.t)} disabled={busy} t={props.t} />
-												{canDelete ? (
-														<button
-															type="button"
-															className={styles.dangerButton}
-															disabled={busy}
-															onClick={() => void deleteWorkspace(ws)}
-														>
-															{props.t('workspace.delete')}
-														</button>
-													) : null}
-											</>
-										)}
-									</div>
-								</div>
-							);
-						})
-					)}
-				</div>
 
-				<div className={styles.form}>
-					<input
-						className={styles.input}
-						value={createName}
-						onChange={(e) => setCreateName(e.target.value)}
-						placeholder={props.t('workspace.namePlaceholder')}
-						disabled={busy}
-					/>
-					<button type="button" onClick={() => void createWorkspace()} disabled={busy}>
-						{busy ? props.t('common.loading') : props.t('workspace.create')}
-					</button>
-				</div>
-
-				<footer className={styles.footer}>
-					<button type="button" onClick={props.onClose} disabled={busy}>
-						{props.t('common.close')}
-					</button>
-				</footer>
+						<footer className={styles.footer}>
+							<button
+								type="button"
+								className={styles.primaryButton}
+								onClick={() => {
+									setCreating(true);
+									setMenuOpenId(null);
+									setRenameId(null);
+									setRenameValue('');
+									setError(null);
+								}}
+								disabled={busy}
+							>
+								{props.t('workspace.newWorkspace')}
+							</button>
+						</footer>
+					</>
+				)}
 			</section>
 		</div>
 	);

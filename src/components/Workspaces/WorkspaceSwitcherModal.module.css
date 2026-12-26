@@ -1,3 +1,6 @@
+/* The Workspaces window (WorkspaceSwitcherModal.tsx, WorkspaceRow.tsx). A centred dialog on a
+   computer, the whole screen on a phone. */
+
 .overlay {
 	position: fixed;
 	inset: 0;
@@ -8,47 +11,61 @@
 	padding: calc(env(safe-area-inset-top, 0px) + 20px) calc(env(safe-area-inset-right, 0px) + 20px) calc(env(safe-area-inset-bottom, 0px) + 20px) calc(env(safe-area-inset-left, 0px) + 20px);
 	z-index: 130;
 	touch-action: none;
+	overscroll-behavior: none;
 }
 
+/* overflow: hidden makes it a scroll container too, so it needs the overscroll rule as well (see
+   CLAUDE.md, Scroll Lock): otherwise a drag that starts here chains to the notes behind. */
 .modal {
-	width: min(720px, 100%);
-	background: linear-gradient(180deg, var(--color-surface), var(--color-surface-2));
-	border: 1px solid var(--color-border);
-	border-radius: 14px;
-	padding: 18px;
+	width: min(560px, 100%);
+	max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 40px);
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	overflow: hidden;
+	overscroll-behavior: contain;
+	background: var(--color-surface-2);
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
 	box-shadow: 0 24px 50px rgba(0, 0, 0, 0.35);
-	max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 40px);
 }
 
 .header {
+	flex: 0 0 auto;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
+	padding: 12px 16px 12px 20px;
+	background: var(--color-surface);
+	border-bottom: 1px solid var(--color-border);
 }
 
 .title {
 	margin: 0;
 	font-size: 20px;
+	font-weight: 650;
 }
 
-.iconButton {
-	border: 0;
-	font-size: 22px;
-	line-height: 1;
-	padding: 0;
-	width: 32px;
-	height: 32px;
-	border-radius: 50%;
-	cursor: pointer;
-	background: transparent;
+.headerButton {
+	min-height: 44px;
+	padding: 0 14px;
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-surface);
 	color: var(--color-text);
+	font: inherit;
+	font-size: 15px;
+	cursor: pointer;
+}
+
+.headerButton:disabled {
+	opacity: 0.6;
+	cursor: default;
 }
 
 .error {
+	flex: 0 0 auto;
+	margin: 12px 16px 0;
 	border: 1px solid color-mix(in srgb, var(--color-danger) 55%, var(--color-border));
 	background: color-mix(in srgb, var(--color-danger) 12%, transparent);
 	border-radius: 10px;
@@ -56,161 +73,242 @@
 	color: var(--color-text);
 }
 
-.list {
+.body {
+	flex: 1 1 auto;
+	min-height: 0;
 	overflow-y: auto;
-	overflow-x: hidden;
-	border: 1px solid var(--color-border);
-	border-radius: 12px;
-	background: var(--color-surface);
+	overscroll-behavior: contain;
+	padding: 14px 16px;
 }
 
-.row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 10px 12px;
-	border-bottom: 1px solid var(--color-border);
-}
-
-.row:last-child {
-	border-bottom: 0;
-}
-
-.meta {
+.list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
-	flex: 1 1 auto;
-	min-width: 0;
-}
-
-.nameRow {
-	display: flex;
-	align-items: flex-start;
-	flex-wrap: wrap;
 	gap: 8px;
-	row-gap: 2px;
-	min-width: 0;
 }
 
-.name {
-	flex: 1 1 auto;
-	min-width: 0;
-	font-weight: 600;
-	white-space: normal;
-	overflow-wrap: anywhere;
-}
-
-.ownerName {
-	flex: 0 1 auto;
-	min-width: 0;
-	font-size: var(--font-size-xs);
-	font-weight: 500;
+.empty {
+	margin: 0;
+	padding: 14px 4px;
 	color: var(--color-text-muted);
-	white-space: normal;
+}
+
+/* ── One workspace ─────────────────────────────────────────────────────────── */
+
+.card {
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+}
+
+/* The one that's open: a second ring drawn as a shadow, so the card doesn't grow by a pixel. */
+.cardActive {
+	border-color: var(--color-accent);
+	box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+.cardMain {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-right: 8px;
+}
+
+.openButton {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 64px;
+	padding: 10px 14px;
+	border: 0;
+	border-radius: 12px;
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	text-align: left;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 2px;
+	cursor: pointer;
+}
+
+.openButton:disabled {
+	cursor: default;
+}
+
+.cardName {
+	font-size: 16px;
+	font-weight: 650;
 	overflow-wrap: anywhere;
 }
 
-.ownerName::before {
-	content: '\00B7';
-	margin-right: 8px;
-	color: color-mix(in srgb, var(--color-text-muted) 78%, transparent);
+.cardSub {
+	font-size: 13px;
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
 }
 
-.activeName {
+.cardSubActive {
 	color: var(--color-accent);
+	font-weight: 600;
 }
 
-.sub {
-	font-size: var(--font-size-xs);
-	opacity: 0.8;
+.moreButton {
+	flex: 0 0 auto;
+	min-height: 44px;
+	padding: 0 12px;
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: inherit;
+	font-size: 14px;
+	cursor: pointer;
 }
 
-.actions {
+.moreButtonOpen {
+	border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+	background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface));
+}
+
+.exportStatus {
+	margin: 0 14px 10px;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--color-text-muted);
+}
+
+/* What More opens: inside the card, right under the finger that tapped it. */
+.actionStrip {
 	display: flex;
-	gap: 8px;
-	align-items: center;
 	flex-wrap: wrap;
-	justify-content: flex-end;
+	gap: 8px;
+	padding: 0 14px 12px;
+}
+
+.actionButton {
+	min-height: 40px;
+	padding: 0 14px;
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: inherit;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.actionButton:disabled {
+	opacity: 0.6;
+	cursor: default;
 }
 
 .dangerButton {
-	/* Destructive action affordance for workspace deletion. */
 	border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border));
 	background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+}
+
+.renameForm {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 6px 10px 14px;
+}
+
+/* 16px text: anything smaller and iOS zooms the page when the field is tapped. */
+.renameInput,
+.nameInput {
+	min-height: 44px;
+	box-sizing: border-box;
+	padding: 0 12px;
+	border: 1px solid var(--color-outline);
+	border-radius: 10px;
+	background: var(--color-input-bg);
+	color: var(--color-input-text);
+	font: inherit;
+	font-size: 16px;
+}
+
+.nameInput {
+	min-height: 48px;
+}
+
+.renameButtons {
+	display: flex;
+	gap: 8px;
+}
+
+.hint {
+	margin: 12px 4px 0;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--color-text-muted);
+}
+
+/* ── New workspace ─────────────────────────────────────────────────────────── */
+
+.createForm {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.fieldLabel {
+	font-size: 14px;
+	font-weight: 600;
 	color: var(--color-text);
 }
 
-.renameInput {
-	width: min(260px, 38vw);
-	min-width: 140px;
-	height: 32px;
-	border: 1px solid var(--color-border);
-	border-radius: 10px;
-	background: var(--color-surface);
-	color: var(--color-input-text);
-	padding: 0 10px;
-}
-
-.form {
-	display: flex;
-	gap: 10px;
-	align-items: center;
-}
-
-.input {
-	flex: 1;
-	min-width: 0;
-	height: 36px;
-	border: 1px solid var(--color-border);
-	border-radius: 10px;
-	background: var(--color-surface);
-	color: var(--color-input-text);
-	padding: 0 10px;
-}
-
 .footer {
-	display: flex;
-	justify-content: flex-end;
-	gap: 10px;
+	flex: 0 0 auto;
+	padding: 14px 16px 16px;
+	background: var(--color-surface);
+	border-top: 1px solid var(--color-border);
 }
 
+.primaryButton {
+	width: 100%;
+	min-height: 48px;
+	border: 0;
+	border-radius: 10px;
+	background: var(--color-accent);
+	color: #fff;
+	font: inherit;
+	font-size: 16px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.primaryButton:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+/* A phone: the whole screen, so nothing resizes under the keyboard or a thumb. */
 @media (max-width: 640px) {
+	.overlay {
+		padding: 0;
+	}
+
 	.modal {
-		padding: 14px;
-		gap: 12px;
-	}
-
-	.row {
-		align-items: flex-start;
-		flex-direction: column;
-	}
-
-	.nameRow {
-		flex-wrap: wrap;
-		row-gap: 2px;
-	}
-
-	.actions {
 		width: 100%;
+		height: 100dvh;
+		max-height: none;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
 	}
 
-	.actions :global(button) {
-		font-size: 13px;
-		padding-inline: 10px;
+	.header {
+		padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
 	}
 
-	.renameInput {
-		width: 100%;
-		min-width: 0;
-	}
-
-	.form {
-		flex-wrap: wrap;
-	}
-
-	.form :global(button) {
-		width: 100%;
+	.footer {
+		padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
 	}
 }
