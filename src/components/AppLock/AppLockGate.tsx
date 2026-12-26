@@ -11,26 +11,25 @@
 //     the setting allows, or the server says the lock is on and nobody has unlocked yet. On a device
 //     that has unlocked with the fingerprint before, it asks for it straight away, once each time it
 //     appears; cancel it and the Unlock button is there;
-//   - a plain cover, so the phone's Recent apps picture doesn't show notes. Phones take that picture
-//     as the app leaves the screen, before the page hears it's hidden, so on a touch screen the
-//     cover goes up the moment the page loses focus (the app switcher opening, but also the
-//     notification shade or a permission prompt). Best effort: when the picture is taken is up to
-//     the phone. Also for a few seconds while there's no copy of the setting here and the server
-//     hasn't answered yet.
-//
+//   - a plain cover the moment the page is hidden, and for a few seconds while there's no copy of the
+//     setting here and the server hasn't answered yet. It does NOT keep notes out of the phone's
+//     Recent apps picture: phones take that as the app leaves the screen, before the page hears
+//     anything. Putting the cover up on losing focus was tried (December 2026) and still lost the
+//     race on an Android phone, while blanking the app behind every notification shade, so it came
+//     out. Only a native app can forbid the picture;
 //   - a card along the bottom, once, after a password sign-in on a device that has never unlocked
 //     with the fingerprint, while the lock is on: the lock didn't show (the password just proved who
 //     this is), so without it nobody would know the lock was on here. Its Try it now finds out
 //     whether this device has the passkey, synced or its own.
 //
 // The cover alone doesn't make the notes inert: whatever you were typing in still has the cursor
-// when you come back from the notification shade. The lock screen does.
+// when you come back. The lock screen does.
 //
 // Only a fingerprint or the password takes the lock screen away. An answer saying the lock is off
 // applies from the next start: a stale or forged "off" must never open a lock that's showing.
 
 import React from 'react';
-import { createPortal, flushSync } from 'react-dom';
+import { createPortal } from 'react-dom';
 import {
 	AppLockRequestError,
 	checkAppLockPassword,
@@ -38,7 +37,6 @@ import {
 	fetchAppLock,
 	fingerprintAvailability,
 	hasCachedAppLock,
-	isFingerprintPromptOpen,
 	isFreshSignIn,
 	onAppLockChanged,
 	onFingerprintVerified,
@@ -77,11 +75,6 @@ type CardPhase = 'offer' | 'checking' | 'works' | 'missing' | 'closed';
  * that has never seen the lock on, and the answer still locks the app whenever it does arrive.
  */
 const COVER_PATIENCE_MS = 8_000;
-
-/** A phone or tablet, where losing focus usually means the app switcher. Not a computer: there it means clicking another window. */
-function coversOnFocusLoss(): boolean {
-	return typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-}
 
 export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element | null {
 	const [freshAtMount] = React.useState(() => isFreshSignIn());
@@ -212,12 +205,9 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 
 	React.useEffect(() => {
 		const lockIsOn = () => settingsRef.current.enabled && settingsRef.current.passkeys.length > 0;
-		// flushSync: the cover has to be in the very next frame, which may be the last one the phone
-		// draws before it takes the Recent apps picture.
-		const cover = () => flushSync(() => setCovered(true));
 		const onHidden = () => {
 			if (hiddenAtRef.current === null) hiddenAtRef.current = Date.now();
-			if (lockIsOn()) cover();
+			if (lockIsOn()) setCovered(true);
 		};
 		const onVisibilityChange = () => {
 			if (document.visibilityState === 'hidden') {
@@ -228,29 +218,17 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 			hiddenAtRef.current = null;
 			setCovered(false);
 		};
-		const onBlur = (event: FocusEvent) => {
-			// The device's own fingerprint prompt takes the focus too, and that isn't leaving.
-			if (event.target !== window || !coversOnFocusLoss() || !lockIsOn() || isFingerprintPromptOpen()) return;
-			cover();
-		};
-		const onFocus = (event: FocusEvent) => {
-			if (event.target === window && document.visibilityState === 'visible') setCovered(false);
-		};
 		document.addEventListener('visibilitychange', onVisibilityChange);
 		window.addEventListener('pagehide', onHidden);
-		window.addEventListener('blur', onBlur);
-		window.addEventListener('focus', onFocus);
 		return () => {
 			document.removeEventListener('visibilitychange', onVisibilityChange);
 			window.removeEventListener('pagehide', onHidden);
-			window.removeEventListener('blur', onBlur);
-			window.removeEventListener('focus', onFocus);
 		};
 	}, [showLock]);
 
 	const hidden = locked || covered || awaitingAnswer;
 	// The cover on its own is a picture over the notes, not a lock: nothing goes inert, so focus and
-	// the cursor survive a trip to the notification shade.
+	// the cursor survive a trip to another app.
 	const notesShut = locked || awaitingAnswer;
 
 	// Everything in <body> but the lock goes inert, including anything added while it shows (a viewer

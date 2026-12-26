@@ -292,29 +292,14 @@ function randomChallenge(): Uint8Array<ArrayBuffer> {
 // guess. The browser's prompt has its own limit as well.
 const PROMPT_TIMEOUT_MS = 120_000;
 
-// The device's own prompt takes the focus from the page, and on some phones hides it. Neither is
-// somebody leaving Freeman, so the lock doesn't throw its cover up for it (isFingerprintPromptOpen),
-// and a fingerprint that worked restarts the clock on time away (onFingerprintVerified): otherwise a
+// The device's own prompt can hide the page on some phones, and that isn't somebody leaving Freeman.
+// A fingerprint that worked restarts the clock on time away (onFingerprintVerified): otherwise a
 // slow finger could unlock and then be locked straight back out.
-let promptsOpen = 0;
 const VERIFIED_EVENT = 'freemannotes:app-lock-verified';
-
-export function isFingerprintPromptOpen(): boolean {
-	return promptsOpen > 0;
-}
 
 export function onFingerprintVerified(listener: () => void): () => void {
 	window.addEventListener(VERIFIED_EVENT, listener);
 	return () => window.removeEventListener(VERIFIED_EVENT, listener);
-}
-
-async function withPrompt<T>(work: () => Promise<T>): Promise<T> {
-	promptsOpen += 1;
-	try {
-		return await work();
-	} finally {
-		promptsOpen -= 1;
-	}
 }
 
 /**
@@ -327,7 +312,7 @@ export async function createFingerprintPasskey(
 	user: { id: string; name: string; displayName: string },
 	existing: AppLockPasskey[] = [],
 ): Promise<{ credentialId: string; transports: string[]; prfEnabled: boolean }> {
-	const credential = (await withPrompt(() => navigator.credentials.create({
+	const credential = (await navigator.credentials.create({
 		publicKey: {
 			rp: { id: window.location.hostname, name: 'Freeman Notes' },
 			// The user id, not a random handle: setting up again on the same phone replaces the old
@@ -356,7 +341,7 @@ export async function createFingerprintPasskey(
 			// Asked for now so the same passkey can unlock encrypted workspaces' keys later.
 			extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
 		},
-	}))) as PublicKeyCredential | null;
+	})) as PublicKeyCredential | null;
 	if (!credential) throw new DOMException('No passkey was made', 'NotAllowedError');
 	const response = credential.response as AuthenticatorAttestationResponse;
 	const transports = typeof response.getTransports === 'function' ? response.getTransports() : [];
@@ -373,7 +358,7 @@ export async function createFingerprintPasskey(
 export async function verifyFingerprint(passkeys: AppLockPasskey[]): Promise<string | null> {
 	if (passkeys.length === 0) return null;
 	try {
-		const credential = (await withPrompt(() => navigator.credentials.get({
+		const credential = (await navigator.credentials.get({
 			publicKey: {
 				challenge: randomChallenge(),
 				rpId: window.location.hostname,
@@ -385,7 +370,7 @@ export async function verifyFingerprint(passkeys: AppLockPasskey[]): Promise<str
 				userVerification: 'required',
 				timeout: PROMPT_TIMEOUT_MS,
 			},
-		}))) as PublicKeyCredential | null;
+		})) as PublicKeyCredential | null;
 		if (!credential) return null;
 		const authenticatorData = new Uint8Array((credential.response as AuthenticatorAssertionResponse).authenticatorData);
 		// Byte 32 holds the flags; 0x04 means the device verified the person, not just their presence.

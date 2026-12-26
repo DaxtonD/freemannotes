@@ -1050,7 +1050,7 @@ verifies nothing and keeps no public keys. Don't describe it anywhere as encrypt
 | File | What it does |
 |---|---|
 | `src/core/appLock.ts` | The rules (lock on a cold start unless you just signed in with your password; lock on return after longer away than the setting), the per-user cache that makes it work offline, the server calls, and the WebAuthn calls |
-| `src/components/AppLock/AppLockGate.tsx` | The lock screen, the cover drawn while the page is hidden or loses focus on a phone, and the card after a password sign-in. A child of App, so its hooks are its own (App.tsx's hook order is untouched); drawn into a container of its own at the end of `<body>`, with every other child of `<body>` made `inert` while it shows, including ones added meanwhile (viewers and pop-ups portal outside `#root`) |
+| `src/components/AppLock/AppLockGate.tsx` | The lock screen, the cover drawn while the page is hidden, and the card after a password sign-in. A child of App, so its hooks are its own (App.tsx's hook order is untouched); drawn into a container of its own at the end of `<body>`, with every other child of `<body>` made `inert` while it shows, including ones added meanwhile (viewers and pop-ups portal outside `#root`) |
 | `src/components/Preferences/LockSection.tsx` | Switching it on (makes a passkey on this device) and off, when to ask again, and the passkeys. Switching off and removing a passkey ask for the fingerprint or the password first |
 | `server/appLockRouter.js` | `/api/app-lock`: the setting, the passkey ids, and "use your password instead" (rate limited like sign-in) |
 
@@ -1100,14 +1100,14 @@ Things that would be easy to get wrong:
   device's own prompt can hide the page and a slow finger mustn't unlock only to be locked again.
 - **The gate is the first child of a fragment in every signed-in view** (the app, a share link, an
   invitation), so moving between them keeps the same gate and doesn't ask twice.
-- **The cover is best effort.** Phones take the Recent apps picture as the app leaves the screen,
-  before the page hears it's hidden, so on a touch screen the cover goes up the moment the window
-  loses focus (`flushSync`, so it's in the next frame). That also covers the notification shade and
-  permission prompts, but not the device's own fingerprint prompt (`isFingerprintPromptOpen`), and
-  not on a computer, where losing focus means clicking another window. The cover alone makes nothing
-  inert, so the cursor survives a trip to the notification shade; only the lock screen does. Whether
-  the picture catches the cover is still the phone's timing, not ours: a native app can forbid the
-  picture outright, a web page can't.
+- **The cover doesn't keep notes out of the Recent apps picture, and can't.** Phones take that
+  picture as the app leaves the screen, before the page hears it's hidden. Raising the cover the
+  moment the window lost focus was tried in December 2026 (`flushSync`, so it was in the very next
+  frame) and still lost the race on an Android phone, while blanking the app behind every
+  notification shade, so it came out. Don't try it again from a web page: a native app can forbid
+  the picture outright (Android's secure-window flag), a browser gives pages no such switch. The
+  cover that remains, on hide, makes nothing inert, so the cursor survives a trip to another app;
+  only the lock screen does.
 - **No lock without a passkey**: the server refuses to switch it on with none, and removing the
   last one switches it off, so nobody is locked out with only their password.
 

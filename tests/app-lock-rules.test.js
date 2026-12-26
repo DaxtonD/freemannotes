@@ -90,8 +90,4 @@ describe('fingerprint lock rules', () => {
 		assert.equal(lock.shouldAskStraightAway(on(), 'gone'), false);
 		assert.equal(lock.shouldAskStraightAway({ ...on(), enabled: false }, passkey.credentialId), false);
 	});
-
-	it('says no fingerprint prompt is open unless one is', () => {
-		assert.equal(lock.isFingerprintPromptOpen(), false);
-	});
 });
