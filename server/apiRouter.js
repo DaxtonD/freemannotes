@@ -35,6 +35,7 @@ const { randomUUID } = require('crypto');
 const { docs: liveDocs } = require('y-websocket/bin/utils');
 const { createTimestampFormatter } = require('./timezone');
 const { findLiveWorkspace, findLiveWorkspaceMembership } = require('./workspaceAccess');
+const { flushMentionsYouCanReach } = require('./mentionFlush');
 const { normalizeWorkspaceRole, canEditWorkspaceContent, canViewWorkspace } = require('./workspaceRoles');
 const { loadDigestCounts } = require('./noteDigestCounts');
 const { ensureSharedWithMeWorkspace } = require('./systemWorkspaces');
@@ -2715,20 +2716,24 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 
 		// ── Flush deferred mention notifications for a note ────────────
 		// Called by the client when the note editor closes. Fires any pending
-		// mention notifications for that room without waiting for WS disconnect.
+		// mention notifications without waiting for WS disconnect, in the rooms
+		// this person could open and write in (server/mentionFlush.js).
 		if (pathname.startsWith('/api/notes/') && pathname.endsWith('/flush-mentions') && method === 'POST') {
-			if (!req.auth || !req.auth.userId) {
-				jsonResponse(res, 401, { error: 'Not authenticated' });
-				return true;
-			}
+			const userId = requireAuthUserId();
+			if (!userId) return true;
 			const noteId = pathname.slice('/api/notes/'.length, -'/flush-mentions'.length);
-			if (!noteId || noteId.includes('/') || noteId.includes(':')) {
+			if (!noteId || noteId.length > 200 || noteId.includes('/') || noteId.includes(':')) {
 				jsonResponse(res, 400, { error: 'Invalid noteId' });
 				return true;
 			}
 			(async () => {
 				try {
-					await adapter?.flushMentionsForNote(noteId);
+					await flushMentionsYouCanReach({
+						prisma,
+						adapter,
+						session: { userId, workspaceId: getSessionWorkspaceId() },
+						noteId,
+					});
 				} catch (err) {
 					console.warn('[api] flush-mentions error:', err.message);
 				}
