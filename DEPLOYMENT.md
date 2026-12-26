@@ -205,6 +205,17 @@ What you might want to know as the person running the server:
 
 A ready-made program comes with the source: `scripts/notes/notes-cli.cjs` lists, reads, makes and changes notes in Markdown (CONTRIBUTING.md, "Access Keys").
 
+## Fingerprint Lock
+
+People can ask for their fingerprint (or face, or their device's screen lock or PIN) before the app shows anything, in **Preferences → Lock**. There's nothing to set up: no settings, and what it needs in the database is made on start.
+
+What you might want to know as the person running the server:
+
+- **It needs the app on `https`** (or `localhost`). Browsers only allow passkeys on a secure address, so on a plain `http://` LAN address the switch is greyed out and says why.
+- **A passkey belongs to the address it was made on.** Someone who sets it up at `https://notes.example.com` can't use that passkey at `https://192.168.1.10`. If people reach your server by more than one name, they need to set up the lock on the one they use.
+- **The check happens on the device.** The server only remembers that the lock is on, when to ask again, and which passkeys exist (their ids, not their keys), so nothing it stores can sign anyone in. It keeps someone who picks up an unlocked phone out of the notes; it doesn't encrypt what's stored on the device.
+- **"Use your password instead"** checks the account password, limited to 10 tries per person per 15 minutes, like sign-in.
+
 ## Office Documents (Gotenberg)
 
 Without Gotenberg, office files still upload, sync, download and work offline, and opening one shows its text. With it, each one gets a PDF copy made in the background, which opens in the same viewer as any PDF. Downloads always give back the original.

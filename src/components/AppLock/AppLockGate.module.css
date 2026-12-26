@@ -1,0 +1,197 @@
+/* The fingerprint lock's screen and cover (AppLockGate.tsx). Opaque on purpose: nothing behind it may
+   show through, and above everything else the app draws (its highest is 99999). */
+
+.screen {
+	position: fixed;
+	inset: 0;
+	z-index: 2147483000;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: space-between;
+	gap: 24px;
+	padding: max(72px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+	background: var(--color-app-bg, #f5f7fb);
+	color: var(--color-text, #111827);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.panel {
+	width: 100%;
+	max-width: 360px;
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 12px;
+	text-align: center;
+}
+
+.appName {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	color: var(--color-text-muted, rgba(0, 0, 0, 0.6));
+}
+
+.title {
+	margin: 0;
+	font-size: 30px;
+	font-weight: 700;
+}
+
+.hint {
+	margin: 0 0 8px;
+	font-size: 16px;
+	line-height: 1.45;
+	color: var(--color-text-muted, rgba(0, 0, 0, 0.6));
+}
+
+.form {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	text-align: left;
+}
+
+.label {
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.input {
+	min-height: 48px;
+	box-sizing: border-box;
+	padding: 0 12px;
+	border: 1px solid var(--color-outline, rgba(0, 0, 0, 0.35));
+	border-radius: 10px;
+	background: var(--color-input-bg, #fff);
+	color: var(--color-input-text, #111827);
+	font: inherit;
+	font-size: 17px;
+}
+
+.primary,
+.secondary,
+.signOut {
+	min-height: 48px;
+	border-radius: 12px;
+	font: inherit;
+	font-size: 16px;
+	cursor: pointer;
+}
+
+.primary {
+	border: 0;
+	background: var(--color-accent, #2f5af4);
+	color: #fff;
+	font-weight: 600;
+}
+
+.secondary,
+.signOut {
+	border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+	background: var(--color-surface, #fff);
+	color: var(--color-text, #111827);
+}
+
+.signOut {
+	min-height: 44px;
+	padding: 0 18px;
+	font-size: 15px;
+}
+
+.primary:disabled,
+.secondary:disabled,
+.signOut:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+/* A line reserved from the start, so a message appearing doesn't move the buttons. */
+.message {
+	margin: 0;
+	min-height: 20px;
+	font-size: 14px;
+	line-height: 1.4;
+	color: var(--color-danger, #d32f2f);
+}
+
+.note {
+	margin: 8px 0 0;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--color-text-muted, rgba(0, 0, 0, 0.6));
+}
+
+/* The card after a password sign-in. Drawn over the notes along the bottom, so it pushes nothing;
+   centred and no wider than a phone on a computer. */
+.card {
+	position: fixed;
+	left: 50%;
+	bottom: max(16px, env(safe-area-inset-bottom));
+	z-index: 2147483000;
+	box-sizing: border-box;
+	width: min(420px, calc(100% - 24px));
+	transform: translateX(-50%);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 16px;
+	border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+	border-radius: 16px;
+	background: var(--color-surface-raised, var(--color-surface, #fff));
+	color: var(--color-text, #111827);
+	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+
+.cardTitle {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 650;
+}
+
+/* Four lines reserved: the longest thing it says, so it never changes height. */
+.cardText {
+	margin: 0;
+	min-height: calc(4 * 1.45em);
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.cardButtons {
+	display: flex;
+	justify-content: flex-end;
+	gap: 10px;
+}
+
+.cardPrimary,
+.cardSecondary {
+	min-height: 44px;
+	padding: 0 18px;
+	border-radius: 10px;
+	font: inherit;
+	font-size: 15px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.cardPrimary {
+	border: 0;
+	background: var(--color-accent, #2f5af4);
+	color: #fff;
+}
+
+.cardSecondary {
+	border: 1px solid var(--color-accent, #2f5af4);
+	background: var(--color-surface, #fff);
+	color: var(--color-text, #111827);
+}
+
+.cardPrimary:disabled,
+.cardSecondary:disabled {
+	opacity: 0.6;
+	cursor: default;
+}

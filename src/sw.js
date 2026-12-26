@@ -52,11 +52,14 @@ function isNoteBannerAssetRequest(url) {
 
 function isApiGetRequest(request, url) {
 	// Auth/session probes must always hit the network so cookie truth wins over
-	// any stale service-worker cache entry.
+	// any stale service-worker cache entry. The fingerprint lock's setting too: an old
+	// cached "lock off", served while offline, would open a locked app (the app keeps its
+	// own copy for offline, and a failed fetch leaves that copy standing).
 	return request.method === 'GET'
 		&& url.origin === self.location.origin
 		&& url.pathname.startsWith('/api/')
-		&& !url.pathname.startsWith('/api/auth/');
+		&& !url.pathname.startsWith('/api/auth/')
+		&& !url.pathname.startsWith('/api/app-lock');
 }
 
 function isImageRequest(request, url) {

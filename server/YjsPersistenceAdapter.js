@@ -1316,30 +1316,32 @@ class YjsPersistenceAdapter {
 	}
 
 	/**
-	 * Called from the REST endpoint when the client closes a note editor.
-	 * Ensures any recent mention edits are synced and all pending notifications
-	 * for that room are fired immediately, without waiting for WS disconnect.
-	 *
-	 * @param {string} noteId — Just the noteId portion (no workspace prefix).
+	 * For the REST endpoint called when the client closes a note editor
+	 * (server/mentionFlush.js). The live rooms holding this note (room names are `<workspaceId>:<noteId>`). Who may flush
+	 * which of them is server/mentionFlush.js's business, not this adapter's.
 	 */
-	async flushMentionsForNote(noteId) {
-		// Find the active room for this noteId. Room names are workspaceId:noteId.
-		for (const [docName, yDoc] of this._activeDocs) {
+	activeRoomsForNote(noteId) {
+		const rooms = [];
+		for (const docName of this._activeDocs.keys()) {
 			const colonIdx = docName.indexOf(':');
-			if (colonIdx < 0 || docName.slice(colonIdx + 1) !== noteId) continue;
-
-			const workspaceId = this._docWorkspaceId.get(docName);
-			if (!workspaceId) break;
-
-			// Ensure refs from any recent edits are in the pending map before flush.
-			await this._syncEntityReferences(docName, yDoc, workspaceId).catch((err) => {
-				console.warn('[refs] flush-on-close sync failed:', err.message);
-			});
-			await this._flushPendingMentionNotifications(docName, yDoc).catch((err) => {
-				console.warn('[refs] flush-on-close notifications failed:', err.message);
-			});
-			break;
+			if (colonIdx >= 0 && docName.slice(colonIdx + 1) === noteId) rooms.push(docName);
 		}
+		return rooms;
+	}
+
+	/** Sends a live room's pending @mention notifications now, instead of on the last disconnect. */
+	async flushMentionsForRoom(docName) {
+		const yDoc = this._activeDocs.get(docName);
+		const workspaceId = this._docWorkspaceId.get(docName);
+		if (!yDoc || !workspaceId) return;
+
+		// Ensure refs from any recent edits are in the pending map before flush.
+		await this._syncEntityReferences(docName, yDoc, workspaceId).catch((err) => {
+			console.warn('[refs] flush-on-close sync failed:', err.message);
+		});
+		await this._flushPendingMentionNotifications(docName, yDoc).catch((err) => {
+			console.warn('[refs] flush-on-close notifications failed:', err.message);
+		});
 	}
 
 	// ─── Debounced auto-save ──────────────────────────────────────────────────
