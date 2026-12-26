@@ -1003,6 +1003,23 @@ The tests try each kind of network with a visitor who lies: `tests/client-addres
 
 ---
 
+## One Id, One Spelling
+
+Prisma takes a UUID column's value in any spelling (capitals, no hyphens, braces, `urn:uuid:`) and
+finds the same row. Code that compares ids as text doesn't: a room name, a cache key, the
+`<workspaceId>:` prefix that closing a removed member's sockets looks for. So an id spelled
+differently can pass the database check and then slip past the text one.
+
+- **Before comparing ids as text or keying anything on them, bring them to the standard spelling**
+  with `canonicalUuid` (`server/canonicalUuid.js`). The membership cache does
+  (`server/workspaceAccess.js`).
+- **A live room must spell its workspace the standard way**, or it isn't opened
+  (`server/roomAccess.js`, which is also the one place that decides who may open a room).
+
+`tests/workspace-access-cache.test.js` and `tests/room-access.test.js` try the other spellings.
+
+---
+
 ## Fetching an Address a User Gave You
 
 **Every request the server makes to a URL that came from a user goes through `fetchUserUrl` in `server/outboundFetch.js`.** Today that's link previews (`noteLinkPreview.js`) and "add image from URL" (`fetchImportUrlBuffer` in `noteMediaRouter.js`). Both used to call `fetch()` directly. The server lives inside somebody's home network, so anybody with an account could have it read the router's admin page, the NAS, other containers, or anything that trusts local traffic, and then read the result out of their own note. The image path also told you which internal hosts and ports answered. Reported 2026-12-22 by Ugur Celik (ucsurf).

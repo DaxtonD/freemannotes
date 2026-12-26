@@ -86,9 +86,8 @@ const {
 	publishWorkspaceMetadataEvent,
 	subscribeToWorkspaceMetadataEvents,
 } = require('./server/workspaceMetadataEvents');
-const { findLiveWorkspaceMembership } = require('./server/workspaceAccess');
-const { announceNoteAccessChanged, splitDocRoomId, resolveDocAccess } = require('./server/noteShareRouter');
-const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./server/workspaceRoles');
+const { announceNoteAccessChanged, resolveDocAccess } = require('./server/noteShareRouter');
+const { resolveNoteRoomAccess } = require('./server/roomAccess');
 
 // ── Phase 11 auth helpers (JWT cookie sessions) ───────────────────────
 const { getSessionFromRequest, setSigningSecret } = require('./server/auth');
@@ -1857,109 +1856,29 @@ wss.on('connection', (conn, req) => {
 				return;
 			}
 
-			// Verify workspace membership against a non-deleted workspace so stale
-			// offline/session state cannot reattach to tombstoned workspaces.
-			const member = await findLiveWorkspaceMembership(prisma, session.userId, session.workspaceId, { role: true });
-			if (!member) {
+			// Who may open this room, and whether read-only (server/roomAccess.js).
+			const access = await resolveNoteRoomAccess({ prisma, session, raw });
+			if (!access.ok) {
 				console.warn(
-					'[ws] close forbidden',
+					access.reason === 'forbidden namespace' ? '[ws] close forbidden namespace' : '[ws] close forbidden',
 					JSON.stringify({
 						userId: session.userId,
 						workspaceId: session.workspaceId,
 						rawRoom: raw,
+						...(access.debug || {}),
 					})
 				);
 				logEvent('WS_EVENT', {
 					...getRoomDebugContext(raw, { userId: session.userId, workspaceId: session.workspaceId }),
 					event: 'connection-close',
-					reason: 'forbidden',
+					reason: access.reason,
 					code: 1008,
 				});
 				conn.close(1008, 'forbidden');
 				return;
 			}
-			let readOnly = !canEditWorkspaceContent(normalizeWorkspaceRole(member.role, 'VIEWER'));
-
-			// Namespace the room so shared IDs like "__notes_registry__" don't collide
-			// across workspaces.
-			//
-			// The client may already namespace the room ("<workspaceId>:<docId>") so
-			// we must avoid double-prefixing ("<ws>:<ws>:<docId>").
-			let docName = raw;
-			const expectedPrefix = `${session.workspaceId}:`;
-			const hasNamespace = raw.includes(':');
-			if (hasNamespace) {
-				if (!raw.startsWith(expectedPrefix)) {
-					const foreignRoom = splitDocRoomId(raw);
-
-					// A user legitimately has multiple browser tabs open on different
-					// workspaces.  When they switch workspaces in one tab the JWT cookie
-					// is updated to the newly-active workspace; the other tab's Yjs
-					// providers reconnect carrying the new JWT but with the old workspace's
-					// room prefix.  Allow the connection if the user is a member of the
-					// room's workspace — membership is the correct security boundary, not
-					// which workspace happens to be "active" in the session cookie.
-					const foreignWorkspaceMember = foreignRoom
-						? await findLiveWorkspaceMembership(prisma, session.userId, foreignRoom.sourceWorkspaceId, { role: true })
-						: null;
-
-					if (foreignWorkspaceMember) {
-						// User is a member of the room's workspace — grant access with the
-						// role they hold in that workspace.
-						readOnly = !canEditWorkspaceContent(normalizeWorkspaceRole(foreignWorkspaceMember.role, 'VIEWER'));
-					} else {
-						// Not a member of the room's workspace — check whether this is a
-						// note that was explicitly shared with this user (cross-workspace
-						// collaboration).
-						const foreignCollaborator = foreignRoom
-							? await prisma.noteCollaborator.findFirst({
-								where: {
-									docId: raw,
-									userId: session.userId,
-									revokedAt: null,
-								},
-								select: { id: true, role: true },
-							})
-							: null;
-						if (!foreignCollaborator) {
-							// DEBUG: find any NoteCollaborator for this user+note to diagnose docId mismatch
-							const noteIdPart = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : raw;
-							const anyCollaborator = await prisma.noteCollaborator.findFirst({
-								where: {
-									userId: session.userId,
-									docId: { contains: noteIdPart },
-								},
-								select: { docId: true, revokedAt: true },
-							});
-							console.warn(
-								'[ws] close forbidden namespace',
-								JSON.stringify({
-									userId: session.userId,
-									workspaceId: session.workspaceId,
-									rawRoom: raw,
-									debugExactDocIdFound: false,
-									debugCollaboratorWithSameNoteId: anyCollaborator
-										? { docId: anyCollaborator.docId, revokedAt: anyCollaborator.revokedAt }
-										: null,
-								})
-							);
-							logEvent('WS_EVENT', {
-								...getRoomDebugContext(raw, { userId: session.userId, workspaceId: session.workspaceId }),
-								event: 'connection-close',
-								reason: 'forbidden namespace',
-								code: 1008,
-							});
-							conn.close(1008, 'forbidden');
-							return;
-						}
-						readOnly = foreignCollaborator.role === 'VIEWER';
-					}
-				}
-			} else {
-				docName = `${session.workspaceId}:${raw}`;
-			}
-			const room = splitDocRoomId(docName);
-			persistAdapter?.registerDocWorkspace(docName, room ? room.sourceWorkspaceId : session.workspaceId);
+			const { docName, readOnly } = access;
+			persistAdapter?.registerDocWorkspace(docName, access.workspaceId);
 			if (clientSessionId) {
 				registerRoomSession(docName, clientSessionId, {
 					userId: session.userId,

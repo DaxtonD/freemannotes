@@ -1,5 +1,6 @@
 'use strict';
 
+const { canonicalUuid } = require('./canonicalUuid');
 const { findPreferredWorkspaceMembership } = require('./systemWorkspaces');
 
 // "Live workspace" helpers centralize the rule that deleted/tombstoned workspaces
@@ -17,8 +18,12 @@ const { findPreferredWorkspaceMembership } = require('./systemWorkspaces');
 const MEMBERSHIP_CACHE_TTL_MS = 30_000;
 const _membershipCache = new Map();
 
+// Keyed on the standard spelling of each id (server/canonicalUuid.js). The database finds the same
+// row for a capitalised or unhyphenated id, so keying on the text as given let one membership sit in
+// the cache under several spellings, and invalidating the usual one after a removal left the others
+// saying "member" for up to 30 seconds.
 function _membershipCacheKey(userId, workspaceId) {
-	return `${userId}\0${workspaceId}`;
+	return `${canonicalUuid(userId) ?? userId}\0${canonicalUuid(workspaceId) ?? workspaceId}`;
 }
 
 function _getCachedMembership(userId, workspaceId) {
