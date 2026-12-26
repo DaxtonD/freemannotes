@@ -2,6 +2,23 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.56.2 - 2026-12-25
+
+Christmas, and a security fix, because of course. This one turned up while the encryption work was being reviewed, which is exactly why you review things.
+
+### Fixed
+
+- **Removing someone from a workspace now closes everything they had open, however their app spelled the workspace's address.** A workspace id is a long string of letters, numbers and hyphens, and the database will happily take it in capitals, without the hyphens or in curly braces and find the same workspace. The bit that closes a removed person's connections only looked for the normal spelling. So an app modified to open a note with, say, the id in capitals kept that note open after the person was removed, until they closed it themselves. It took someone who was already a member and an app doctored on purpose, but removed means removed. A note now has to use the standard spelling or it doesn't open at all.
+- **The same trick, smaller: the membership cache.** For up to 30 seconds after a removal, a request with a differently spelled id could still get in, because the server remembered "member" under each spelling separately. One spelling now, so a removal clears it.
+
+### Behind the scenes
+
+- The check that decides who may open a note moved out of `server.js` into its own file, `server/roomAccess.js`, with tests, so it can be checked without starting a server. Same rules as before, plus the spelling one.
+
+### For people running a server
+
+- **Nothing to do.** No new settings, no database changes.
+
 ## 1.56.1 - 2026-12-25
 
 A bug that's been sitting on the list since the first of December, finally dealt with. Three weeks of photos showing up twice and a spinner that just... sat there.
