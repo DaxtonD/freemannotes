@@ -454,6 +454,8 @@ let activityRouter = null;
 let importRouter = null;
 /** @type {ReturnType<import('./server/accessKeyRouter').createAccessKeyRouter> | null} */
 let accessKeyRouter = null;
+/** @type {ReturnType<import('./server/appLockRouter').createAppLockRouter> | null} */
+let appLockRouter = null;
 /** @type {ReturnType<import('./server/noteStates').createNoteStatesRouter> | null} */
 let noteStatesRouter = null;
 
@@ -882,6 +884,15 @@ if (DATABASE_URL.length > 0) {
 		}
 
 		try {
+			const { createAppLockRouter } = require('./server/appLockRouter');
+			appLockRouter = createAppLockRouter({ prisma });
+			console.info('[server] Fingerprint lock API router initialized');
+		} catch (err) {
+			console.error('[server] Failed to initialize Fingerprint lock router:', err.message);
+			appLockRouter = null;
+		}
+
+		try {
 			const { createNoteStatesRouter } = require('./server/noteStates');
 			noteStatesRouter = createNoteStatesRouter(prisma, persistAdapter);
 			console.info('[server] Note states API router initialized');
@@ -1206,6 +1217,11 @@ const server = http.createServer(async (req, res) => {
 
 		// ── Auth API router ──────────────────────────────────────────────
 		if (authRouter && authRouter(req, res)) {
+			return;
+		}
+
+		// ── Fingerprint lock: the setting and this person's passkeys ─────
+		if (appLockRouter && appLockRouter(req, res)) {
 			return;
 		}
 

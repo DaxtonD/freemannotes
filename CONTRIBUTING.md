@@ -32,6 +32,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [12. Note-Card Height Diagnostics](#12-note-card-height-diagnostics)
   - [13. Grid Scroll Recorder](#13-grid-scroll-recorder)
   - [14. Sync Timing Probe](#14-sync-timing-probe)
+- [The Fingerprint Lock](#the-fingerprint-lock)
 - [Access Keys](#access-keys)
 - [Documents and Uploaded Files](#documents-and-uploaded-files)
 - [PDF Markup: Selection and the Clipboard](#pdf-markup-selection-and-the-clipboard)
@@ -1036,6 +1037,54 @@ What the guard does, and why each part matters:
 `article-extractor` is used through `extractFromHtml` on the page we already have. Its `extract(url)` fetches the page itself, without the guard; that was a second, quieter way in.
 
 `tests/outbound-fetch.test.js` holds the address table, the reporter's list of URLs, redirect, rebinding and deadline tests, and a **tripwire**: it fails if any file in `server/` calls `fetch(`, `http(s).get/request(` or `extract(` without being on its short list of fixed destinations (Google push, Gotenberg, the startup health check). If you add an outbound call, either route it through `fetchUserUrl` or add it to that list with the reason.
+
+---
+
+## The Fingerprint Lock
+
+Preferences → Lock asks for a fingerprint (or face, screen lock, PIN) before the app shows anything
+(DEPLOYMENT.md, "Fingerprint Lock", for the server side). It's a privacy lock: the check is WebAuthn
+with user verification, done on the device, and the app opens if the device says yes. The server
+verifies nothing and keeps no public keys. Don't describe it anywhere as encryption.
+
+| File | What it does |
+|---|---|
+| `src/core/appLock.ts` | The rules (lock on a cold start unless you just signed in with your password; lock on return after longer away than the setting), the per-user cache that makes it work offline, the server calls, and the WebAuthn calls |
+| `src/components/AppLock/AppLockGate.tsx` | The lock screen and the cover drawn while the page is hidden. A child of App, so its hooks are its own (App.tsx's hook order is untouched); drawn into a container of its own at the end of `<body>`, with every other child of `<body>` made `inert` while it shows, including ones added meanwhile (viewers and pop-ups portal outside `#root`) |
+| `src/components/Preferences/LockSection.tsx` | Switching it on (makes a passkey on this device) and off, when to ask again, and the devices that have a passkey. Anything that loosens the lock asks for the fingerprint or the password first |
+| `server/appLockRouter.js` | `/api/app-lock`: the setting, the passkey ids, and "use your password instead" (rate limited like sign-in) |
+
+Things that would be easy to get wrong:
+
+- **Every passkey is made with the PRF extension requested**, and as a discoverable credential with
+  the user id as its handle. Encrypted workspaces will use the same passkeys to unlock their keys
+  after a cleared browser, so keep both when touching `createFingerprintPasskey`.
+- **"Every time Freeman opens" allows 30 seconds away** (`OPEN_GRACE_MS`): a glance at a
+  notification, the share sheet, a file picker or the camera app isn't opening the app. It's a
+  human-scale duration, not a network guess.
+- **A password sign-in skips the next lock** (`markFreshSignIn`), because it just proved who you are.
+  Good for one gate only: the gate clears it as it mounts.
+- **Only a fingerprint or the password takes a showing lock away.** An answer saying the lock is
+  off updates the saved copy and applies from the next start. A stale or forged "off" must never open
+  it, which is also why `/api/app-lock` is kept out of the service worker's cache.
+- **An answer saying "on" locks at once** unless this gate was already unlocked, and the gate asks
+  again whenever the connection comes back. A device with no saved copy shows a plain cover while it
+  waits, for up to 8 seconds (`COVER_PATIENCE_MS`, a person's patience, not a network guess; it
+  fails open, and the answer still locks the app whenever it arrives).
+- **Sign-out keeps the saved copy unless the server really signed the device out.** A sign-out that
+  never reached the server leaves the sign-in cookie, and the next start must still find the lock on.
+  For the same reason, "Sign out" on the lock screen needs a connection.
+- **Loosening asks for the fingerprint or the password**: switching off, a longer "ask again",
+  removing a device while it's on. Tightening doesn't. Password fields use
+  `autoComplete="new-password"`, so a saved password can't fill itself in for whoever holds the phone.
+- **The gate is the first child of a fragment in every signed-in view** (the app, a share link, an
+  invitation), so moving between them keeps the same gate and doesn't ask twice.
+- **The cover on hide is best effort.** Whether the phone's Recent apps picture catches it is the
+  phone's timing, not ours.
+- **No lock without a passkey**: the server refuses to switch it on with none, and removing the
+  last one switches it off, so nobody is locked out with only their password.
+
+`tests/app-lock-rules.test.js` pins the rules; `tests/app-lock-router.test.js` the server.
 
 ---
 

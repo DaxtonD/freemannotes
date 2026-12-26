@@ -41,6 +41,8 @@ import { InviteRouteScreen, type InviteRouteState } from './components/ExternalR
 import { ShareRouteScreen, type ShareRouteState } from './components/ExternalRoute/ShareRouteScreen';
 import { useRegisterAvatar } from './components/Auth/RegisterAvatarPicker';
 import { PreferencesModal } from './components/Preferences/PreferencesModal';
+import { AppLockGate } from './components/AppLock/AppLockGate';
+import { clearCachedAppLock, markFreshSignIn } from './core/appLock';
 import { AppearanceModal } from './components/Preferences/AppearanceModal';
 import { UserModal } from './components/Preferences/UserModal';
 import { type CropAreaPixels, getAvatarUploadBlob } from './core/avatarProfileImage';
@@ -4986,11 +4988,17 @@ export function App(): React.JSX.Element {
 	const signOut = React.useCallback(async () => {
 		// Logout is best-effort: even if the request fails (offline), we clear local
 		// auth state and disable websocket sync.
+		let loggedOutOnServer = false;
 		try {
-			await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+			const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+			loggedOutOnServer = response.ok;
 		} catch {
 			// ignore
 		}
+		// The fingerprint lock's copy of the setting goes only when the server really signed this
+		// device out. Otherwise the sign-in cookie survives, and the next start must still find the
+		// lock on rather than open straight into the notes.
+		if (authUserId && loggedOutOnServer) clearCachedAppLock(authUserId);
 		setAuthStatus('unauth');
 		setAuthMode('login');
 		setAuthUserId(null);
@@ -8638,6 +8646,8 @@ export function App(): React.JSX.Element {
 			}
 
 			const authBody = await res.json().catch(() => null);
+			// The password just proved who this is: the fingerprint lock doesn't ask again straight away.
+			markFreshSignIn();
 			const authUserId = authBody?.user?.id ? String(authBody.user.id) : null;
 			const authWorkspaceId = authBody?.workspaceId
 				? String(authBody.workspaceId)
@@ -11356,9 +11366,14 @@ export function App(): React.JSX.Element {
 		return <div className="splash-shell" />;
 	}
 
-	if (externalRoute?.kind === 'share') return shareRouteView;
+	// The fingerprint lock: a child component (its hooks are its own) drawn above everything. First
+	// child of a fragment in all three views below, so going from a share link or invitation into the
+	// app keeps the same gate, and an unlock there isn't asked for again.
+	const appLockGate = authUserId ? <AppLockGate key={authUserId} userId={authUserId} t={t} onSignOut={() => void confirmAndSignOut()} /> : null;
 
-	if (externalRoute?.kind === 'invite') return inviteRouteView;
+	if (externalRoute?.kind === 'share') return <>{appLockGate}{shareRouteView}</>;
+
+	if (externalRoute?.kind === 'invite') return <>{appLockGate}{inviteRouteView}</>;
 
 	const canCreateNotesInActiveWorkspace = Boolean(authWorkspaceId && activeWorkspaceSystemKind !== 'SHARED_WITH_ME' && canEditActiveWorkspace);
 	const canCreateNotesInCurrentContext = viewMode === 'bubble'
@@ -11479,6 +11494,7 @@ export function App(): React.JSX.Element {
 
 	return (
 		<>
+		{appLockGate}
 		{!splashGone && (
 			<div
 				className={`splash-overlay${gridReady ? ' splash-fade-out' : ''}`}

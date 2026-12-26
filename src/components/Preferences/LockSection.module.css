@@ -1,0 +1,158 @@
+/* Preferences > Lock (LockSection.tsx). */
+
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+/* Reserved from the start so a message never pushes the choices down. */
+.status {
+	margin: 0;
+	min-height: 18px;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--color-text-muted);
+}
+
+.passwordForm {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px;
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	background: var(--color-surface-2);
+}
+
+.passwordLabel {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.passwordInput {
+	min-height: 44px;
+	box-sizing: border-box;
+	padding: 0 12px;
+	border: 1px solid var(--color-outline);
+	border-radius: 10px;
+	background: var(--color-input-bg);
+	color: var(--color-input-text);
+	font: inherit;
+	font-size: 16px;
+}
+
+.row {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.button {
+	min-height: 44px;
+	padding: 0 14px;
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: inherit;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.button:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.choices {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+/* Greyed but in place when the lock is off, rather than appearing and disappearing. */
+.choices:disabled {
+	opacity: 0.55;
+}
+
+.legend {
+	padding: 0;
+	margin-bottom: 4px;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.choice {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 40px;
+	font-size: 14px;
+	color: var(--color-text);
+	cursor: pointer;
+}
+
+.choice input {
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--color-accent);
+}
+
+.note {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--color-text-muted);
+}
+
+.devices {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-top: 8px;
+	border-top: 1px solid var(--color-border);
+}
+
+.devicesTitle {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.deviceList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.device {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.deviceName {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	font-size: 14px;
+	color: var(--color-text);
+	min-width: 0;
+}
+
+.deviceDate {
+	font-size: 12px;
+	color: var(--color-text-muted);
+}

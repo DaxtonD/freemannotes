@@ -220,6 +220,7 @@ model User {
   activityReads   ActivityRead[]
   noteImports NoteImport[]
   accessKeys AccessKey[]
+  passkeys UserPasskey[]
 
   @@map("user")
 }
@@ -816,6 +817,13 @@ model UserPreference {
   /// Whether to receive push notifications for @mentions (default: true).
   mentionNotifications Boolean @default(true) @map("mention_notifications")
 
+  /// The fingerprint lock (server/appLockRouter.js): ask for a fingerprint (or the device's screen
+  /// lock) before showing the app, on every device this person signs in on. A privacy lock checked
+  /// on the device; the server only remembers the choice.
+  appLockEnabled Boolean @default(false) @map("app_lock_enabled")
+  /// When to ask again: "open" (each time the app opens), "5m" or "1h" away.
+  appLockAfter String @default("open") @map("app_lock_after")
+
   /// Timestamps for auditing.
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -823,6 +831,29 @@ model UserPreference {
   user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("user_preference")
+}
+
+/// A passkey this person made for the fingerprint lock, one per device that has one (a phone's may
+/// sync to their other devices; a Windows Hello one stays on its computer). The server keeps only its
+/// id, so every device can ask for the right one; the check itself happens on the device.
+model UserPasskey {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// The credential id, base64url, as the browser gave it.
+  credentialId String    @map("credential_id")
+  /// How the browser said it can reach the authenticator ("internal", "hybrid"...).
+  transports   String[]  @default([])
+  /// Whether the passkey said it can derive keys (WebAuthn PRF), for encrypted workspaces later.
+  prfEnabled   Boolean   @default(false) @map("prf_enabled")
+  /// What the person sees in the list ("Pixel 8", "Office PC").
+  label        String    @default("")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  lastUsedAt   DateTime? @map("last_used_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, credentialId])
+  @@map("user_passkey")
 }
 
 // ─────────────────────────────────────────────────────────────────────────
