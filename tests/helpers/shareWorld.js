@@ -177,6 +177,8 @@ function makeWorld() {
 			defaults: () => ({ revokedAt: null }),
 			join: (row) => ({ ...row, creator: person(row.createdByUserId), sourceWorkspace: null }),
 		}),
+		// Encrypted workspaces' wrapped keys: removing a member deletes theirs (server/workspaceMembers.js).
+		e2eeWorkspaceKey: table([]),
 		$transaction: async (work) => (typeof work === 'function' ? work(prisma) : Promise.all(work)),
 	};
 	// The routes read a collaborator with its invitation, placement and user.

@@ -458,6 +458,8 @@ let importRouter = null;
 let accessKeyRouter = null;
 /** @type {ReturnType<import('./server/appLockRouter').createAppLockRouter> | null} */
 let appLockRouter = null;
+/** @type {ReturnType<import('./server/e2eeRouter').createE2eeRouter> | null} */
+let e2eeRouter = null;
 /** @type {ReturnType<import('./server/noteStates').createNoteStatesRouter> | null} */
 let noteStatesRouter = null;
 
@@ -895,6 +897,15 @@ if (DATABASE_URL.length > 0) {
 		}
 
 		try {
+			const { createE2eeRouter } = require('./server/e2eeRouter');
+			e2eeRouter = createE2eeRouter({ prisma });
+			console.info('[server] Encrypted workspaces keys router initialized');
+		} catch (err) {
+			console.error('[server] Failed to initialize encrypted workspaces keys router:', err.message);
+			e2eeRouter = null;
+		}
+
+		try {
 			const { createNoteStatesRouter } = require('./server/noteStates');
 			noteStatesRouter = createNoteStatesRouter(prisma, persistAdapter);
 			console.info('[server] Note states API router initialized');
@@ -1224,6 +1235,11 @@ const server = http.createServer(async (req, res) => {
 
 		// ── Fingerprint lock: the setting and this person's passkeys ─────
 		if (appLockRouter && appLockRouter(req, res)) {
+			return;
+		}
+
+		// ── Encrypted workspaces: your own keys (ahead of the workspaces router, which shares a prefix) ──
+		if (e2eeRouter && e2eeRouter(req, res)) {
 			return;
 		}
 

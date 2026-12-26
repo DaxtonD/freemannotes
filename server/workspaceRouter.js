@@ -42,6 +42,7 @@ const {
 } = require('./workspaceAccess');
 const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
 const { accessChanged } = require('./liveConnections');
+const { E2eeRequestError, parseCreatePayload, writeWorkspaceKeys } = require('./e2eeKeys');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -200,7 +201,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 
 					const memberships = await prisma.workspaceMember.findMany({
 						where: { userId: session.userId, workspace: { is: { deletedAt: null } } },
-						select: { role: true, workspace: { select: { id: true, name: true, ownerUserId: true, systemKind: true, createdAt: true, updatedAt: true } } },
+						select: { role: true, workspace: { select: { id: true, name: true, ownerUserId: true, systemKind: true, encrypted: true, createdAt: true, updatedAt: true } } },
 						orderBy: { workspaceId: 'asc' },
 					});
 
@@ -239,6 +240,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 								ownerEmail: ownerProfile ? ownerProfile.email : null,
 								ownerProfileImage: ownerProfile ? ownerProfile.profileImage : null,
 								systemKind: m.workspace.systemKind,
+								encrypted: m.workspace.encrypted === true,
 								createdAt: m.workspace.createdAt.toISOString(),
 								updatedAt: m.workspace.updatedAt.toISOString(),
 							};
@@ -272,35 +274,60 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						jsonResponse(res, 400, { error: 'Invalid workspace id' });
 						return;
 					}
-					const conflictingWorkspace = await findCaseInsensitiveWorkspaceNameConflict(wsName);
+					// Encrypted is decided now and never changes (a trigger refuses). Its keys come in the same
+					// request and go in the same transaction (server/e2eeKeys.js, plan decision 32).
+					const encrypted = body.encrypted === true;
+					let e2eePayload = null;
+					if (encrypted) {
+						try {
+							e2eePayload = parseCreatePayload(body.e2ee);
+						} catch (err) {
+							if (!(err instanceof E2eeRequestError)) throw err;
+							jsonResponse(res, err.status, { error: err.message, code: err.code });
+							return;
+						}
+					}
+					// The requested id is left out: replaying an offline create whose answer got lost finds its own
+					// workspace by name, and that's not a clash (the transaction checks the id is yours).
+					const conflictingWorkspace = await findCaseInsensitiveWorkspaceNameConflict(wsName, {
+						excludeWorkspaceId: requestedId || undefined,
+					});
 					if (conflictingWorkspace) {
 						jsonResponse(res, 409, { error: 'Workspace name already exists' });
 						return;
 					}
 
+					const workspaceSelect = { id: true, name: true, ownerUserId: true, systemKind: true, encrypted: true, createdAt: true, updatedAt: true };
 					const created = await prisma.$transaction(async (tx) => {
 						if (requestedId) {
 							const existing = await tx.workspace.findUnique({
 								where: { id: requestedId },
-								select: { id: true, name: true, ownerUserId: true, systemKind: true, createdAt: true, updatedAt: true, deletedAt: true },
+								select: { ...workspaceSelect, deletedAt: true },
 							});
 							if (existing && !existing.deletedAt && existing.ownerUserId === session.userId) {
+								// A replay has to ask for the same thing it asked for the first time.
+								if (existing.encrypted !== encrypted) {
+									throw new E2eeRequestError('a workspace with this id already exists', 409, 'WORKSPACE_EXISTS');
+								}
 								await tx.workspaceMember.upsert({
 									where: { userId_workspaceId: { userId: session.userId, workspaceId: existing.id } },
 									update: { role: 'OWNER' },
 									create: { userId: session.userId, workspaceId: existing.id, role: 'OWNER' },
 								});
-								return { workspace: existing, createdNew: false };
+								if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: existing.id, payload: e2eePayload });
+								const { deletedAt: _deletedAt, ...workspace } = existing;
+								return { workspace, createdNew: false };
 							}
 						}
 
 						const workspace = await tx.workspace.create({
-							data: { id: requestedId || undefined, name: wsName, ownerUserId: session.userId },
-							select: { id: true, name: true, ownerUserId: true, systemKind: true, createdAt: true, updatedAt: true },
+							data: { id: requestedId || undefined, name: wsName, ownerUserId: session.userId, encrypted },
+							select: workspaceSelect,
 						});
 						await tx.workspaceMember.create({
 							data: { userId: session.userId, workspaceId: workspace.id, role: 'OWNER' },
 						});
+						if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: workspace.id, payload: e2eePayload });
 						return { workspace, createdNew: true };
 					});
 					// One made offline has its id already, so the app may have asked for it before now.
@@ -309,6 +336,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					jsonResponse(res, 201, {
 						workspace: {
 							...created.workspace,
+							encrypted: created.workspace.encrypted === true,
 							createdAt: created.workspace.createdAt.toISOString(),
 							updatedAt: created.workspace.updatedAt.toISOString(),
 						},
@@ -326,6 +354,11 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						}
 					}
 				} catch (err) {
+					// Nothing was made: the keys and the workspace share one transaction.
+					if (err instanceof E2eeRequestError) {
+						jsonResponse(res, err.status, { error: err.message, code: err.code });
+						return;
+					}
 					if (String(err.code || '') === 'P2002') {
 						jsonResponse(res, 409, { error: 'Workspace name already exists' });
 						return;

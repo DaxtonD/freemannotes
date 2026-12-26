@@ -39,6 +39,7 @@ async function waitFor(check, what, timeoutMs = 10000) {
 describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DATABASE_URL to a throwaway database' }, () => {
 	let prisma;
 	const created = [];
+	const createdUsers = [];
 
 	before(() => {
 		const { PrismaClient } = require('@prisma/client');
@@ -48,8 +49,15 @@ describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DA
 	after(async () => {
 		if (!prisma) return;
 		await prisma.workspace.deleteMany({ where: { id: { in: created } } });
+		await prisma.user.deleteMany({ where: { id: { in: createdUsers } } });
 		await prisma.$disconnect();
 	});
+
+	async function user() {
+		const row = await prisma.user.create({ data: { email: `e2ee-${randomUUID()}@example.test`, name: 'Test', passwordHash: 'x' } });
+		createdUsers.push(row.id);
+		return row;
+	}
 
 	async function workspace({ encrypted, systemKind = null }) {
 		const row = await prisma.workspace.create({
@@ -84,6 +92,71 @@ describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DA
 		await assert.rejects(prisma.workspace.update({ where: { id: locked.id }, data: { encrypted: false } }), /cannot change/);
 		// Everything else about a workspace still changes as normal.
 		await prisma.workspace.update({ where: { id: locked.id }, data: { name: `renamed-${randomUUID()}` } });
+	});
+
+	it('keeps wrapped workspace keys to encrypted workspaces, and their sizes to the formats\'', async () => {
+		const person = await user();
+		const plain = await workspace({ encrypted: false });
+		const wrap = (workspaceId, extra = {}) => ({ workspaceId, userId: person.id, recipient: 'recovery', wrapped: Buffer.alloc(80, 1), senderUserId: person.id, ...extra });
+		await assert.rejects(prisma.e2eeWorkspaceKey.create({ data: wrap(plain.id) }), /not encrypted/);
+		const secret = await workspace({ encrypted: true });
+		await prisma.e2eeWorkspaceKey.create({ data: wrap(secret.id) });
+		await assert.rejects(prisma.e2eeWorkspaceKey.create({ data: wrap(secret.id, { recipient: 'not-a-key-id' }) }), /recipient_format/);
+		await assert.rejects(prisma.e2eeWorkspaceKey.create({ data: wrap(secret.id, { recipient: 'a'.repeat(32), wrapped: Buffer.alloc(8) }) }), /wrapped_length/);
+		await assert.rejects(prisma.e2eeIdentity.create({ data: { userId: person.id, identityPublicKey: Buffer.alloc(31), identityWrapped: Buffer.alloc(80), recoveryKit: Buffer.alloc(96) } }), /public_key_length/);
+		await assert.rejects(prisma.e2eeDevice.create({ data: { userId: person.id, keyId: 'NOT-HEX', encodedPublicKeys: Buffer.alloc(1218), signature: Buffer.alloc(66) } }), /key_id_format/);
+	});
+
+	it('sets a person up with their first encrypted workspace in one transaction, and removal takes their keys', async () => {
+		const identityKeys = require('../src/core/crypto/identityKeys.ts');
+		const deviceKeys = require('../src/core/crypto/deviceKeys.ts');
+		const e2ee = require('../server/e2eeKeys');
+		const { removeWorkspaceMember } = require('../server/workspaceMembers');
+		const b64 = (bytes) => Buffer.from(bytes).toString('base64url');
+
+		const owner = await user();
+		const identity = await identityKeys.generateIdentityKey();
+		const device = await deviceKeys.generateDeviceKeys();
+		const payload = e2ee.parseCreatePayload({
+			setup: {
+				identityPublicKey: b64(identity.publicKey),
+				identityWrapped: b64(Buffer.alloc(80, 2)),
+				recoveryKit: b64(Buffer.alloc(96, 3)),
+				devicePublicKeys: b64(device.encoded),
+				deviceSignature: b64(await identityKeys.signDeviceKeys(identity, owner.id, device.encoded)),
+			},
+			workspaceKey: { forDevice: b64(Buffer.alloc(1248, 4)), forRecovery: b64(Buffer.alloc(80, 5)) },
+		});
+		const ws = await workspace({ encrypted: true });
+		await prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { userId: owner.id, workspaceId: ws.id, payload }));
+		// And again, as a replayed offline request would.
+		await prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { userId: owner.id, workspaceId: ws.id, payload }));
+		assert.equal(await prisma.e2eeWorkspaceKey.count({ where: { workspaceId: ws.id } }), 2);
+		const keyId = e2ee.deviceKeyIdOf(Buffer.from(device.encoded));
+		assert.equal((await e2ee.readOwnWorkspaceKeys(prisma, { userId: owner.id, workspaceId: ws.id, deviceKeyId: keyId })).length, 2);
+
+		// A failure part-way leaves nothing behind: a bad signature after the identity was written.
+		const second = await user();
+		const theirs = await deviceKeys.generateDeviceKeys();
+		const unsigned = e2ee.parseCreatePayload({
+			setup: {
+				identityPublicKey: b64((await identityKeys.generateIdentityKey()).publicKey),
+				identityWrapped: b64(Buffer.alloc(80, 2)),
+				recoveryKit: b64(Buffer.alloc(96, 3)),
+				devicePublicKeys: b64(theirs.encoded),
+				deviceSignature: b64(Buffer.alloc(66)),
+			},
+			workspaceKey: { forDevice: b64(Buffer.alloc(1248, 4)), forRecovery: b64(Buffer.alloc(80, 5)) },
+		});
+		await assert.rejects(prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { userId: second.id, workspaceId: ws.id, payload: unsigned })), { code: 'E2EE_BAD_SIGNATURE' });
+		assert.equal(await prisma.e2eeIdentity.count({ where: { userId: second.id } }), 0);
+
+		// Removed from the workspace: their wrapped keys go too.
+		await prisma.workspaceMember.create({ data: { userId: owner.id, workspaceId: ws.id, role: 'EDITOR' } });
+		await removeWorkspaceMember(prisma, { workspaceId: ws.id, userId: owner.id, actorUserId: randomUUID() });
+		assert.equal(await prisma.e2eeWorkspaceKey.count({ where: { workspaceId: ws.id, userId: owner.id } }), 0);
+		// Their identity and device stay: they're about the person, not this workspace.
+		assert.equal(await prisma.e2eeDevice.count({ where: { userId: owner.id } }), 1);
 	});
 
 	it('keeps encrypted rooms to encrypted workspaces', async () => {

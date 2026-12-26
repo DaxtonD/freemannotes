@@ -82,6 +82,8 @@ model Workspace {
   noteDocuments NoteDocument[]
   noteImports NoteImport[]
   accessKeys AccessKey[]
+  /// An encrypted workspace's key, wrapped for each member's devices and recovery (server/e2eeKeys.js).
+  e2eeKeys E2eeWorkspaceKey[]
 
   // Enforce unique workspace names to prevent accidental duplicates.
   @@unique([name])
@@ -227,8 +229,79 @@ model User {
   noteImports NoteImport[]
   accessKeys AccessKey[]
   passkeys UserPasskey[]
+  /// Encrypted workspaces (server/e2eeKeys.js): this person's identity and recovery kit, their
+  /// devices' public keys, and the workspace keys wrapped for them.
+  e2eeIdentity E2eeIdentity?
+  e2eeDevices E2eeDevice[]
+  e2eeWorkspaceKeys E2eeWorkspaceKey[]
 
   @@map("user")
+}
+
+/// A person's encrypted-workspaces identity (encrypted-workspaces-plan.md, decisions 12, 21, 30).
+/// Everything here is bytes the server can't open: the public half of the identity key, the private
+/// half wrapped under the recovery master key, and the recovery kit (Argon2id settings, salt and the
+/// master key wrapped under the passphrase). Written once, with the person's first encrypted
+/// workspace (decision 34).
+model E2eeIdentity {
+  userId            String   @id @map("user_id") @db.Uuid
+  /// Ed25519 public key, 32 bytes.
+  identityPublicKey Bytes    @map("identity_public_key")
+  /// The identity private key (PKCS#8), wrapped under the recovery master key.
+  identityWrapped   Bytes    @map("identity_wrapped")
+  /// recovery.ts's kit: version, algorithm, Argon2id t/m/p, salt, wrapped recovery master key.
+  recoveryKit       Bytes    @map("recovery_kit")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("e2ee_identity")
+}
+
+/// One device's public keys (X25519 + ML-KEM-768), signed by its person's identity. The server
+/// works out the key id and checks the signature itself (decision 31).
+model E2eeDevice {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  /// First 16 bytes of SHA-256 over the label and the encoded keys, as hex: what wraps point at.
+  keyId             String    @map("key_id")
+  /// The app's own device id, so the person's device list can say which device it is.
+  appDeviceId       String    @default("") @map("app_device_id")
+  /// deviceKeys.ts's encoding: version, algorithm, X25519 public, ML-KEM-768 public (1218 bytes).
+  encodedPublicKeys Bytes     @map("encoded_public_keys")
+  /// The identity's 66-byte signature over the user id and the encoded keys.
+  signature         Bytes
+  createdAt         DateTime  @default(now()) @map("created_at")
+  revokedAt         DateTime? @map("revoked_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, keyId])
+  @@map("e2ee_device")
+}
+
+/// An encrypted workspace's key, wrapped for one of a member's devices or for their recovery
+/// (recipient "recovery"), per epoch (decision 30). Removed when the person leaves or is removed
+/// (decision 36); gone with the workspace.
+model E2eeWorkspaceKey {
+  id           String   @id @default(uuid()) @db.Uuid
+  workspaceId  String   @map("workspace_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  /// A device key id (hex) from e2ee_device, or "recovery".
+  recipient    String
+  epoch        Int      @default(0)
+  /// A sealed key for a device (signed by its sender), or a key wrapped under the recovery master key.
+  wrapped      Bytes
+  senderUserId String   @map("sender_user_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId, recipient, epoch])
+  @@index([userId])
+  @@map("e2ee_workspace_key")
 }
 
 /// A key that lets a program read and write one workspace's notes as this person (server/accessKeys.js).

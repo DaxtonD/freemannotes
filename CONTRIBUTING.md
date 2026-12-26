@@ -1072,6 +1072,16 @@ The relay's wire format exists twice, `server/encryptedRelayProtocol.js` and
 decodes with the other. The relay keeps each room's writes in order with an in-process queue, so it
 assumes one server process per database, which is how Freeman runs.
 
+**Keys.** `server/e2eeKeys.js` keeps three kinds of bytes it can't open: a person's identity (public
+key, private key wrapped under their recovery master key, and the recovery kit), their devices' public
+keys, and each workspace's key wrapped per device and for recovery. They're written in the same
+transaction as the encrypted workspace itself (`POST /api/workspaces` with `encrypted: true`), so
+neither exists without the other, and a replayed offline request changes nothing. The server works
+out a device's key id and checks the identity's signature over its keys itself, mirroring
+`src/core/crypto/deviceKeys.ts` and `identityKeys.ts`: `tests/e2ee-keys.test.js` signs with the app's
+code and verifies with the server's, so change both or neither. Reads (`server/e2eeRouter.js`) only
+ever return the caller's own rows, and removing a member deletes their wraps for that workspace.
+
 ---
 
 ## The Fingerprint Lock
