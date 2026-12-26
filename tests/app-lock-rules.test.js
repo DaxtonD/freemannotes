@@ -73,4 +73,25 @@ describe('fingerprint lock rules', () => {
 		assert.equal(lock.guessDeviceKind('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)'), 'mac');
 		assert.equal(lock.guessDeviceKind('curl/8'), 'other');
 	});
+
+	it("knows this device's passkey only while it is still one of the person's", () => {
+		assert.equal(lock.thisDevicePasskey(on(), passkey.credentialId), passkey);
+		// Removed from the list (here or on another device): this device is back to unknown.
+		assert.equal(lock.thisDevicePasskey({ ...on(), passkeys: [] }, passkey.credentialId), null);
+		assert.equal(lock.thisDevicePasskey(on(), 'somebody-elses'), null);
+		assert.equal(lock.thisDevicePasskey(on(), null), null);
+		assert.equal(lock.thisDevicePasskey(on(), ''), null);
+	});
+
+	it('asks for the fingerprint straight away only on a device that has unlocked with it before', () => {
+		assert.equal(lock.shouldAskStraightAway(on(), passkey.credentialId), true);
+		// Never unlocked here: the browser would open its "no passkeys here" window on every open.
+		assert.equal(lock.shouldAskStraightAway(on(), null), false);
+		assert.equal(lock.shouldAskStraightAway(on(), 'gone'), false);
+		assert.equal(lock.shouldAskStraightAway({ ...on(), enabled: false }, passkey.credentialId), false);
+	});
+
+	it('says no fingerprint prompt is open unless one is', () => {
+		assert.equal(lock.isFingerprintPromptOpen(), false);
+	});
 });

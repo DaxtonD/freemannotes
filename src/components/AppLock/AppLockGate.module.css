@@ -125,3 +125,73 @@
 	line-height: 1.45;
 	color: var(--color-text-muted, rgba(0, 0, 0, 0.6));
 }
+
+/* The card after a password sign-in. Drawn over the notes along the bottom, so it pushes nothing;
+   centred and no wider than a phone on a computer. */
+.card {
+	position: fixed;
+	left: 50%;
+	bottom: max(16px, env(safe-area-inset-bottom));
+	z-index: 2147483000;
+	box-sizing: border-box;
+	width: min(420px, calc(100% - 24px));
+	transform: translateX(-50%);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 16px;
+	border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+	border-radius: 16px;
+	background: var(--color-surface-raised, var(--color-surface, #fff));
+	color: var(--color-text, #111827);
+	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+
+.cardTitle {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 650;
+}
+
+/* Four lines reserved: the longest thing it says, so it never changes height. */
+.cardText {
+	margin: 0;
+	min-height: calc(4 * 1.45em);
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.cardButtons {
+	display: flex;
+	justify-content: flex-end;
+	gap: 10px;
+}
+
+.cardPrimary,
+.cardSecondary {
+	min-height: 44px;
+	padding: 0 18px;
+	border-radius: 10px;
+	font: inherit;
+	font-size: 15px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.cardPrimary {
+	border: 0;
+	background: var(--color-accent, #2f5af4);
+	color: #fff;
+}
+
+.cardSecondary {
+	border: 1px solid var(--color-accent, #2f5af4);
+	background: var(--color-surface, #fff);
+	color: var(--color-text, #111827);
+}
+
+.cardPrimary:disabled,
+.cardSecondary:disabled {
+	opacity: 0.6;
+	cursor: default;
+}

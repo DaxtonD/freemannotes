@@ -141,9 +141,54 @@ export function writeCachedAppLock(userId: string, settings: AppLockSettings): v
 export function clearCachedAppLock(userId: string): void {
 	try {
 		window.localStorage.removeItem(cacheKey(userId));
+		window.localStorage.removeItem(thisDeviceKey(userId));
 	} catch {
 		// Nothing to clear.
 	}
+}
+
+// ── Which passkey this device uses ───────────────────────────────────────────
+//
+// Browsers won't say which device holds which passkey, on purpose. So each device remembers the one
+// that answered here: made here, or synced here by a password manager (Bitwarden, Google, Apple), in
+// which case one passkey made on the phone also opens the computer. A hint for the screen, never a
+// check: losing it (a cleared browser) only means the next unlock waits for a tap.
+
+function thisDeviceKey(userId: string): string {
+	return `freemannotes.appLock.thisDevice.v1:${userId}`;
+}
+
+/** Saves it and tells the lock and Preferences, which both say what's known about this device. */
+export function rememberThisDevicePasskey(userId: string, credentialId: string): void {
+	try {
+		window.localStorage.setItem(thisDeviceKey(userId), credentialId);
+	} catch {
+		// Storage full or blocked: the lock waits for a tap instead of asking straight away.
+	}
+	window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: { userId } }));
+}
+
+export function readThisDeviceCredentialId(userId: string): string | null {
+	try {
+		return window.localStorage.getItem(thisDeviceKey(userId));
+	} catch {
+		return null;
+	}
+}
+
+/** The passkey this device last unlocked with, if it's still one of this person's. */
+export function thisDevicePasskey(settings: AppLockSettings, credentialId: string | null): AppLockPasskey | null {
+	if (!credentialId) return null;
+	return settings.passkeys.find((passkey) => passkey.credentialId === credentialId) ?? null;
+}
+
+/**
+ * Whether the lock screen asks for the fingerprint as it appears, without a tap. Only on a device
+ * known to have one of the passkeys: anywhere else the browser would open its "no passkeys here, use
+ * a phone?" window every single time Freeman opens.
+ */
+export function shouldAskStraightAway(settings: AppLockSettings, thisDeviceCredentialId: string | null): boolean {
+	return isOn(settings) && thisDevicePasskey(settings, thisDeviceCredentialId) !== null;
 }
 
 export function onAppLockChanged(listener: (userId: string) => void): () => void {
@@ -247,12 +292,42 @@ function randomChallenge(): Uint8Array<ArrayBuffer> {
 // guess. The browser's prompt has its own limit as well.
 const PROMPT_TIMEOUT_MS = 120_000;
 
+// The device's own prompt takes the focus from the page, and on some phones hides it. Neither is
+// somebody leaving Freeman, so the lock doesn't throw its cover up for it (isFingerprintPromptOpen),
+// and a fingerprint that worked restarts the clock on time away (onFingerprintVerified): otherwise a
+// slow finger could unlock and then be locked straight back out.
+let promptsOpen = 0;
+const VERIFIED_EVENT = 'freemannotes:app-lock-verified';
+
+export function isFingerprintPromptOpen(): boolean {
+	return promptsOpen > 0;
+}
+
+export function onFingerprintVerified(listener: () => void): () => void {
+	window.addEventListener(VERIFIED_EVENT, listener);
+	return () => window.removeEventListener(VERIFIED_EVENT, listener);
+}
+
+async function withPrompt<T>(work: () => Promise<T>): Promise<T> {
+	promptsOpen += 1;
+	try {
+		return await work();
+	} finally {
+		promptsOpen -= 1;
+	}
+}
+
 /**
  * Makes a passkey for this person on this device; the device asks for the fingerprint to do it.
- * Throws a DOMException named NotAllowedError when the person cancels.
+ * Throws a DOMException named NotAllowedError when the person cancels, and InvalidStateError when
+ * the device (or its password manager) already holds one of `existing`: a passkey synced from the
+ * phone opens this device already, and saving a new one over it would break the phone's.
  */
-export async function createFingerprintPasskey(user: { id: string; name: string; displayName: string }): Promise<{ credentialId: string; transports: string[]; prfEnabled: boolean }> {
-	const credential = (await navigator.credentials.create({
+export async function createFingerprintPasskey(
+	user: { id: string; name: string; displayName: string },
+	existing: AppLockPasskey[] = [],
+): Promise<{ credentialId: string; transports: string[]; prfEnabled: boolean }> {
+	const credential = (await withPrompt(() => navigator.credentials.create({
 		publicKey: {
 			rp: { id: window.location.hostname, name: 'Freeman Notes' },
 			// The user id, not a random handle: setting up again on the same phone replaces the old
@@ -273,10 +348,15 @@ export async function createFingerprintPasskey(user: { id: string; name: string;
 			},
 			attestation: 'none',
 			timeout: PROMPT_TIMEOUT_MS,
+			excludeCredentials: existing.map((p) => ({
+				type: 'public-key' as const,
+				id: fromBase64Url(p.credentialId),
+				transports: p.transports as AuthenticatorTransport[],
+			})),
 			// Asked for now so the same passkey can unlock encrypted workspaces' keys later.
 			extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
 		},
-	})) as PublicKeyCredential | null;
+	}))) as PublicKeyCredential | null;
 	if (!credential) throw new DOMException('No passkey was made', 'NotAllowedError');
 	const response = credential.response as AuthenticatorAttestationResponse;
 	const transports = typeof response.getTransports === 'function' ? response.getTransports() : [];
@@ -285,14 +365,15 @@ export async function createFingerprintPasskey(user: { id: string; name: string;
 }
 
 /**
- * Asks the device for the fingerprint against this person's passkeys. True only if the device
- * checked who it was (the user-verified flag in its answer), false for a cancel, a failure, or a
- * device that has none of these passkeys: the three look the same from here, on purpose.
+ * Asks the device for the fingerprint against this person's passkeys. Gives back the id of the
+ * passkey that answered, only if the device checked who it was (the user-verified flag in its
+ * answer); null for a cancel, a failure, or a device that has none of these passkeys: the three look
+ * the same from here, on purpose.
  */
-export async function verifyFingerprint(passkeys: AppLockPasskey[]): Promise<boolean> {
-	if (passkeys.length === 0) return false;
+export async function verifyFingerprint(passkeys: AppLockPasskey[]): Promise<string | null> {
+	if (passkeys.length === 0) return null;
 	try {
-		const credential = (await navigator.credentials.get({
+		const credential = (await withPrompt(() => navigator.credentials.get({
 			publicKey: {
 				challenge: randomChallenge(),
 				rpId: window.location.hostname,
@@ -304,13 +385,15 @@ export async function verifyFingerprint(passkeys: AppLockPasskey[]): Promise<boo
 				userVerification: 'required',
 				timeout: PROMPT_TIMEOUT_MS,
 			},
-		})) as PublicKeyCredential | null;
-		if (!credential) return false;
+		}))) as PublicKeyCredential | null;
+		if (!credential) return null;
 		const authenticatorData = new Uint8Array((credential.response as AuthenticatorAssertionResponse).authenticatorData);
 		// Byte 32 holds the flags; 0x04 means the device verified the person, not just their presence.
-		return authenticatorData.length > 32 && (authenticatorData[32] & 0x04) !== 0;
+		if (!(authenticatorData.length > 32 && (authenticatorData[32] & 0x04) !== 0)) return null;
+		window.dispatchEvent(new CustomEvent(VERIFIED_EVENT));
+		return toBase64Url(credential.rawId);
 	} catch {
-		return false;
+		return null;
 	}
 }
 

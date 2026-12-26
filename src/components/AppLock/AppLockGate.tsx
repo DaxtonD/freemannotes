@@ -8,29 +8,50 @@
 //
 // What it can draw:
 //   - the lock screen, when the lock is on and the app opened, came back after longer away than
-//     the setting allows, or the server says the lock is on and nobody has unlocked yet;
-//   - a plain cover, the moment the page is hidden, so the phone's Recent apps picture doesn't show
-//     notes (best effort: when that picture is taken is up to the phone), and for a few seconds
-//     while there's no copy of the setting here and the server hasn't answered yet.
+//     the setting allows, or the server says the lock is on and nobody has unlocked yet. On a device
+//     that has unlocked with the fingerprint before, it asks for it straight away, once each time it
+//     appears; cancel it and the Unlock button is there;
+//   - a plain cover, so the phone's Recent apps picture doesn't show notes. Phones take that picture
+//     as the app leaves the screen, before the page hears it's hidden, so on a touch screen the
+//     cover goes up the moment the page loses focus (the app switcher opening, but also the
+//     notification shade or a permission prompt). Best effort: when the picture is taken is up to
+//     the phone. Also for a few seconds while there's no copy of the setting here and the server
+//     hasn't answered yet.
+//
+//   - a card along the bottom, once, after a password sign-in on a device that has never unlocked
+//     with the fingerprint, while the lock is on: the lock didn't show (the password just proved who
+//     this is), so without it nobody would know the lock was on here. Its Try it now finds out
+//     whether this device has the passkey, synced or its own.
+//
+// The cover alone doesn't make the notes inert: whatever you were typing in still has the cursor
+// when you come back from the notification shade. The lock screen does.
 //
 // Only a fingerprint or the password takes the lock screen away. An answer saying the lock is off
 // applies from the next start: a stale or forged "off" must never open a lock that's showing.
 
 import React from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {
 	AppLockRequestError,
 	checkAppLockPassword,
 	clearFreshSignIn,
 	fetchAppLock,
+	fingerprintAvailability,
 	hasCachedAppLock,
+	isFingerprintPromptOpen,
 	isFreshSignIn,
 	onAppLockChanged,
+	onFingerprintVerified,
 	readCachedAppLock,
+	readThisDeviceCredentialId,
+	rememberThisDevicePasskey,
+	shouldAskStraightAway,
 	shouldLockOnReturn,
 	shouldLockOnStart,
+	thisDevicePasskey,
 	verifyFingerprint,
 	writeCachedAppLock,
+	type FingerprintAvailability,
 } from '../../core/appLock';
 import styles from './AppLockGate.module.css';
 
@@ -44,12 +65,23 @@ type Props = {
 type Phase = 'idle' | 'checking' | 'failed';
 
 /**
+ * The card after a password sign-in on a device that has never unlocked with the fingerprint: the
+ * lock didn't show, so this says it's on. Once per sign-in; OK closes it for good.
+ */
+type CardPhase = 'offer' | 'checking' | 'works' | 'missing' | 'closed';
+
+/**
  * How long the plain cover waits for the server when there's no copy of the setting here. Not a
  * network guess: it's how long a person looks at a blank screen before deciding the app is broken,
  * and on two bars the answer can take minutes. It fails open (the notes show), but only on a device
  * that has never seen the lock on, and the answer still locks the app whenever it does arrive.
  */
 const COVER_PATIENCE_MS = 8_000;
+
+/** A phone or tablet, where losing focus usually means the app switcher. Not a computer: there it means clicking another window. */
+function coversOnFocusLoss(): boolean {
+	return typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+}
 
 export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element | null {
 	const [freshAtMount] = React.useState(() => isFreshSignIn());
@@ -63,12 +95,17 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 	const [passwordMode, setPasswordMode] = React.useState(false);
 	const [password, setPassword] = React.useState('');
 	const [message, setMessage] = React.useState<string | null>(null);
+	const [thisDeviceId, setThisDeviceId] = React.useState(() => readThisDeviceCredentialId(userId));
+	const [availability, setAvailability] = React.useState<FingerprintAvailability | 'checking'>('checking');
+	const [cardPhase, setCardPhase] = React.useState<CardPhase>(() => (freshAtMount ? 'offer' : 'closed'));
 	const settingsRef = React.useRef(settings);
 	settingsRef.current = settings;
 	const hiddenAtRef = React.useRef<number | null>(null);
 	// Unlocked by a fingerprint, the password, or a password sign-in, since the lock last showed.
 	const unlockedRef = React.useRef(freshAtMount);
 	const unlockButtonRef = React.useRef<HTMLButtonElement | null>(null);
+	// Whether this showing of the lock has already asked for the fingerprint by itself.
+	const askedStraightAwayRef = React.useRef(false);
 	const hostRef = React.useRef<HTMLDivElement | null>(null);
 	if (typeof document !== 'undefined' && !hostRef.current) {
 		hostRef.current = document.createElement('div');
@@ -139,16 +176,48 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 	React.useEffect(
 		() =>
 			onAppLockChanged((changedUserId) => {
-				if (changedUserId === userId) setSettings(readCachedAppLock(userId));
+				if (changedUserId !== userId) return;
+				setSettings(readCachedAppLock(userId));
+				setThisDeviceId(readThisDeviceCredentialId(userId));
 			}),
 		[userId],
 	);
 
+	// Only the card needs this: whether its Try it now could work here at all.
+	React.useEffect(() => {
+		if (!freshAtMount) return undefined;
+		let cancelled = false;
+		void fingerprintAvailability().then((result) => {
+			if (!cancelled) setAvailability(result);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [freshAtMount]);
+
+	// The lock showing (away too long since signing in) answers the card's question itself.
+	React.useEffect(() => {
+		if (locked) setCardPhase('closed');
+	}, [locked]);
+
+	// A fingerprint that worked restarts the clock on time away: the device's prompt can hide the page
+	// while it's up, and a slow finger mustn't unlock only to be locked straight back out.
+	React.useEffect(
+		() =>
+			onFingerprintVerified(() => {
+				hiddenAtRef.current = document.visibilityState === 'hidden' ? Date.now() : null;
+			}),
+		[],
+	);
+
 	React.useEffect(() => {
 		const lockIsOn = () => settingsRef.current.enabled && settingsRef.current.passkeys.length > 0;
+		// flushSync: the cover has to be in the very next frame, which may be the last one the phone
+		// draws before it takes the Recent apps picture.
+		const cover = () => flushSync(() => setCovered(true));
 		const onHidden = () => {
 			if (hiddenAtRef.current === null) hiddenAtRef.current = Date.now();
-			if (lockIsOn()) setCovered(true);
+			if (lockIsOn()) cover();
 		};
 		const onVisibilityChange = () => {
 			if (document.visibilityState === 'hidden') {
@@ -159,20 +228,35 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 			hiddenAtRef.current = null;
 			setCovered(false);
 		};
+		const onBlur = (event: FocusEvent) => {
+			// The device's own fingerprint prompt takes the focus too, and that isn't leaving.
+			if (event.target !== window || !coversOnFocusLoss() || !lockIsOn() || isFingerprintPromptOpen()) return;
+			cover();
+		};
+		const onFocus = (event: FocusEvent) => {
+			if (event.target === window && document.visibilityState === 'visible') setCovered(false);
+		};
 		document.addEventListener('visibilitychange', onVisibilityChange);
 		window.addEventListener('pagehide', onHidden);
+		window.addEventListener('blur', onBlur);
+		window.addEventListener('focus', onFocus);
 		return () => {
 			document.removeEventListener('visibilitychange', onVisibilityChange);
 			window.removeEventListener('pagehide', onHidden);
+			window.removeEventListener('blur', onBlur);
+			window.removeEventListener('focus', onFocus);
 		};
 	}, [showLock]);
 
 	const hidden = locked || covered || awaitingAnswer;
+	// The cover on its own is a picture over the notes, not a lock: nothing goes inert, so focus and
+	// the cursor survive a trip to the notification shade.
+	const notesShut = locked || awaitingAnswer;
 
 	// Everything in <body> but the lock goes inert, including anything added while it shows (a viewer
 	// that opens a portal, say). Only attributes set here are put back afterwards.
 	React.useEffect(() => {
-		if (!hidden) return undefined;
+		if (!notesShut) return undefined;
 		const host = hostRef.current;
 		const before = new Map<Element, { inert: string | null; ariaHidden: string | null }>();
 		const shut = (element: Element) => {
@@ -199,22 +283,49 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 				else element.setAttribute('aria-hidden', was.ariaHidden);
 			}
 		};
-	}, [hidden]);
+	}, [notesShut]);
 
 	// Keyboard and screen-reader users land on the way out of the lock, not somewhere behind it.
 	React.useEffect(() => {
 		if (locked && !passwordMode) unlockButtonRef.current?.focus();
 	}, [locked, passwordMode]);
 
-	const unlock = async () => {
+	const unlock = React.useCallback(async () => {
 		setPhase('checking');
 		setMessage(null);
-		if (await verifyFingerprint(settingsRef.current.passkeys)) unlocked();
-		else {
+		const credentialId = await verifyFingerprint(settingsRef.current.passkeys);
+		if (credentialId) {
+			rememberThisDevicePasskey(userId, credentialId);
+			unlocked();
+		} else {
 			setPhase('failed');
 			setMessage(t('appLock.failed'));
 		}
-	};
+	}, [t, unlocked, userId]);
+
+	// Asks straight away, once each time the lock appears, as soon as the page has the focus (the
+	// browser refuses a prompt from a page that doesn't). Only where this device has unlocked with the
+	// fingerprint before: shouldAskStraightAway says why.
+	React.useEffect(() => {
+		if (!locked) {
+			askedStraightAwayRef.current = false;
+			return undefined;
+		}
+		const ask = () => {
+			if (askedStraightAwayRef.current) return;
+			if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
+			if (!shouldAskStraightAway(settingsRef.current, readThisDeviceCredentialId(userId))) return;
+			askedStraightAwayRef.current = true;
+			void unlock();
+		};
+		ask();
+		window.addEventListener('focus', ask);
+		document.addEventListener('visibilitychange', ask);
+		return () => {
+			window.removeEventListener('focus', ask);
+			document.removeEventListener('visibilitychange', ask);
+		};
+	}, [locked, unlock, userId]);
 
 	const unlockWithPassword = async (event: React.FormEvent) => {
 		event.preventDefault();
@@ -257,8 +368,55 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 		onSignOut();
 	};
 
+	const tryFromCard = async () => {
+		setCardPhase('checking');
+		const credentialId = await verifyFingerprint(settingsRef.current.passkeys);
+		if (credentialId) rememberThisDevicePasskey(userId, credentialId);
+		setCardPhase(credentialId ? 'works' : 'missing');
+	};
+
 	const host = hostRef.current;
-	if (!hidden || !host) return null;
+	if (!host) return null;
+
+	// The card, offered only while the lock is on and this device has never unlocked with it; once it
+	// has said something (works, or no passkey here), it stays until OK.
+	const cardOffered =
+		cardPhase === 'offer' &&
+		availability !== 'checking' &&
+		shouldLockOnStart(settings, false) &&
+		thisDevicePasskey(settings, thisDeviceId) === null;
+	if (!hidden) {
+		if (!(cardOffered || cardPhase === 'checking' || cardPhase === 'works' || cardPhase === 'missing')) return null;
+		const canTry = availability === 'available';
+		const cardText =
+			cardPhase === 'works'
+				? t('appLock.signedInWorks')
+				: cardPhase === 'missing'
+					? t('appLock.signedInMissing')
+					: canTry
+						? t('appLock.signedInBody')
+						: t('appLock.signedInNoReader');
+		return createPortal(
+			<div className={styles.card} role="status" aria-labelledby="app-lock-card-title">
+				<h2 id="app-lock-card-title" className={styles.cardTitle}>
+					{t('appLock.signedInTitle')}
+				</h2>
+				{/* Same height in every state: the words change, the buttons don't move. */}
+				<p className={styles.cardText}>{cardText}</p>
+				<div className={styles.cardButtons}>
+					{canTry && (cardPhase === 'offer' || cardPhase === 'checking') ? (
+						<button type="button" className={styles.cardSecondary} onClick={() => void tryFromCard()} disabled={cardPhase === 'checking'}>
+							{cardPhase === 'checking' ? t('appLock.checking') : t('appLock.tryItNow')}
+						</button>
+					) : null}
+					<button type="button" className={styles.cardPrimary} onClick={() => setCardPhase('closed')} disabled={cardPhase === 'checking'}>
+						{t('appLock.ok')}
+					</button>
+				</div>
+			</div>,
+			host,
+		);
+	}
 
 	if (!locked) {
 		return createPortal(
