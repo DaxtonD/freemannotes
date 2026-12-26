@@ -57,6 +57,16 @@ function readJsonBody(req) {
 	return readCappedJsonBody(req, { maxBytes: JSON_BODY_MAX_BYTES });
 }
 
+/**
+ * Personal, recognised the only way the server can: it's made as "Personal (<owner's id>)", with no
+ * systemKind (authRouter.js, adminRouter.js). Renaming it would make it look like any other
+ * workspace, Delete included, so neither is allowed, whatever sends the request.
+ */
+function isPersonalWorkspaceRow(workspace) {
+	if (!workspace || workspace.systemKind || !workspace.ownerUserId) return false;
+	return String(workspace.name || '').trim().toLowerCase() === `personal (${String(workspace.ownerUserId).toLowerCase()})`;
+}
+
 function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 	const LEGACY_DEVICE_ID = 'legacy';
 	const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -354,10 +364,10 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 
 					const workspace = await prisma.workspace.findUnique({
 						where: { id: workspaceId },
-						select: { systemKind: true },
+						select: { systemKind: true, name: true, ownerUserId: true },
 					});
-					if (workspace && workspace.systemKind) {
-						jsonResponse(res, 400, { error: 'System workspaces cannot be renamed' });
+					if (workspace && (workspace.systemKind || isPersonalWorkspaceRow(workspace))) {
+						jsonResponse(res, 400, { error: 'Personal and Shared With Me cannot be renamed' });
 						return;
 					}
 
@@ -440,10 +450,10 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 
 					const workspace = await prisma.workspace.findUnique({
 						where: { id: workspaceId },
-						select: { systemKind: true },
+						select: { systemKind: true, name: true, ownerUserId: true },
 					});
-					if (workspace && workspace.systemKind) {
-						jsonResponse(res, 400, { error: 'System workspaces cannot be deleted' });
+					if (workspace && (workspace.systemKind || isPersonalWorkspaceRow(workspace))) {
+						jsonResponse(res, 400, { error: 'Personal and Shared With Me cannot be deleted' });
 						return;
 					}
 
@@ -456,12 +466,12 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					const result = await prisma.$transaction(async (tx) => {
 						const workspace = await tx.workspace.findFirst({
 							where: { id: workspaceId, deletedAt: null },
-							select: { id: true, ownerUserId: true, systemKind: true },
+							select: { id: true, ownerUserId: true, systemKind: true, name: true },
 						});
 						if (!workspace) {
 							return { missing: true, forbidden: false };
 						}
-						if (workspace.systemKind) {
+						if (workspace.systemKind || isPersonalWorkspaceRow(workspace)) {
 							return { missing: false, forbidden: false, systemWorkspace: true };
 						}
 						if (workspace.ownerUserId !== session.userId) {
@@ -524,7 +534,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						return;
 					}
 					if (result.systemWorkspace) {
-						jsonResponse(res, 400, { error: 'System workspaces cannot be deleted' });
+						jsonResponse(res, 400, { error: 'Personal and Shared With Me cannot be deleted' });
 						return;
 					}
 
@@ -632,4 +642,4 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 	return handleRequest;
 }
 
-module.exports = { createWorkspaceRouter };
+module.exports = { createWorkspaceRouter, isPersonalWorkspaceRow };
