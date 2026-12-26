@@ -719,7 +719,9 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 												subText={describeWorkspace(ws, isActive, props.authUserId, props.t)}
 												isActive={isActive}
 												menuOpen={menuOpenId === ws.id}
-												canRename={canManageWorkspace(ws.role)}
+												// Not Personal or Shared with me: the server refuses Shared with me, and Personal is
+												// recognised by its name, so renaming it would quietly make it deletable.
+												canRename={canManageWorkspace(ws.role) && !isProtectedWorkspace(ws, props.t)}
 												canDelete={ws.role === 'OWNER' && !isProtectedWorkspace(ws, props.t)}
 												busy={busy}
 												refreshing={refreshing}
