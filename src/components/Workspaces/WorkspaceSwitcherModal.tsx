@@ -14,6 +14,11 @@ import {
 } from '../../core/workspaceMetadataStore';
 import { getWorkspaceDisplayName, isPersonalWorkspace } from '../../core/workspaceDisplay';
 import { fetchWithTimeout } from '../../core/network';
+import { checkCryptoSupport } from '../../core/crypto/primitives';
+import { deviceKeyStore } from '../../core/e2ee/keyStore';
+import { hasEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
+import { fetchOwnEncryptionStatus, sendEncryptedCreate } from '../../core/e2ee/encryptedWorkspaceApi';
+import { EncryptedWorkspaceSteps, type FirstTimeState } from '../Encryption/EncryptedWorkspaceSteps';
 import { WorkspaceRow } from './WorkspaceRow';
 import styles from './WorkspaceSwitcherModal.module.css';
 
@@ -32,6 +37,7 @@ export type WorkspaceListItem = {
 	ownerEmail?: string | null;
 	ownerProfileImage?: string | null;
 	systemKind?: string | null;
+	encrypted?: boolean;
 	createdAt: string;
 	updatedAt?: string;
 	pendingSync?: boolean;
@@ -86,6 +92,7 @@ function mapWorkspaces(value: unknown): WorkspaceListItem[] {
 				ownerEmail: typeof workspace.ownerEmail === 'string' ? workspace.ownerEmail : null,
 				ownerProfileImage: typeof workspace.ownerProfileImage === 'string' ? workspace.ownerProfileImage : null,
 				systemKind: typeof workspace.systemKind === 'string' ? workspace.systemKind.toUpperCase() : null,
+				encrypted: workspace.encrypted === true,
 				createdAt: typeof workspace.createdAt === 'string' ? workspace.createdAt : new Date(0).toISOString(),
 				updatedAt: typeof workspace.updatedAt === 'string' ? workspace.updatedAt : typeof workspace.createdAt === 'string' ? workspace.createdAt : new Date(0).toISOString(),
 			};
@@ -121,6 +128,7 @@ function describeWorkspace(workspace: WorkspaceListItem, isActive: boolean, auth
 					: t('workspace.roleOwnedByUnknown').replace('{role}', role),
 		);
 	}
+	if (workspace.encrypted) parts.push(t('workspace.encrypted'));
 	if (workspace.pendingSync) parts.push(t('workspace.pendingSync'));
 	return parts.join(' · ');
 }
@@ -216,6 +224,16 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	const [menuOpenId, setMenuOpenId] = React.useState<string | null>(null);
 	// The New workspace screen, in place of the list.
 	const [creating, setCreating] = React.useState(false);
+	// "Encrypt it", off by default (decided 2026-12-26): an ordinary workspace stays one quick step.
+	const [encryptOn, setEncryptOn] = React.useState(false);
+	// Whether this browser can make the keys at all; null until checked.
+	const [cryptoSupported, setCryptoSupported] = React.useState<boolean | null>(null);
+	// Whether this device already holds this person's keys (their phrase covers a new one).
+	const [keysHere, setKeysHere] = React.useState(false);
+	// Past the name: the encrypted workspace's own screens (EncryptedWorkspaceSteps).
+	const [encryptedStep, setEncryptedStep] = React.useState<null | { hasKeysHere: boolean; firstTime: FirstTimeState }>(null);
+	const [checkingEncryption, setCheckingEncryption] = React.useState(false);
+	const [making, setMaking] = React.useState<null | 'keys' | 'workspace'>(null);
 
 	const load = React.useCallback(async () => {
 		setRefreshing(true);
@@ -255,6 +273,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 						ownerEmail: workspace.ownerEmail ?? null,
 						ownerProfileImage: workspace.ownerProfileImage ?? null,
 						systemKind: workspace.systemKind ?? null,
+						encrypted: workspace.encrypted === true,
 						createdAt: workspace.createdAt,
 						updatedAt: workspace.updatedAt ?? workspace.createdAt,
 					})),
@@ -288,7 +307,164 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 		setRenameValue('');
 		setMenuOpenId(null);
 		setCreating(false);
+		setEncryptOn(false);
+		setEncryptedStep(null);
+		setMaking(null);
 	}, [props.isOpen]);
+
+	// Asked once, when New workspace first opens: older browsers lack X25519 or Ed25519 in WebCrypto,
+	// and the switch then stays in place, greyed, saying so.
+	React.useEffect(() => {
+		if (!creating || cryptoSupported !== null) return;
+		let cancelled = false;
+		void checkCryptoSupport()
+			.then((result) => {
+				if (!cancelled) setCryptoSupported(result.ok);
+			})
+			.catch(() => {
+				if (!cancelled) setCryptoSupported(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [creating, cryptoSupported]);
+
+	// Read each time New workspace opens: it decides the line under the switch.
+	React.useEffect(() => {
+		if (!creating || !props.authUserId) return;
+		let cancelled = false;
+		void hasEncryptionKeysHere(deviceKeyStore(), props.authUserId)
+			.then((yes) => {
+				if (!cancelled) setKeysHere(yes);
+			})
+			.catch(() => undefined);
+		return () => {
+			cancelled = true;
+		};
+	}, [creating, props.authUserId]);
+
+	const leaveCreate = React.useCallback(() => {
+		setCreating(false);
+		setCreateName('');
+		setError(null);
+		setEncryptOn(false);
+		setEncryptedStep(null);
+		setMaking(null);
+	}, []);
+
+	// Before anyone's first encrypted workspace, ask the server whether they already have keys made
+	// elsewhere (decision 41). The answer decides screen 2's state; nothing is made yet.
+	const checkFirstTime = React.useCallback(async (): Promise<FirstTimeState> => {
+		if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+		try {
+			const status = await fetchOwnEncryptionStatus();
+			return status.hasIdentity ? 'elsewhere' : 'ready';
+		} catch {
+			return typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'check-failed';
+		}
+	}, []);
+
+	const continueEncrypted = React.useCallback(async () => {
+		if (busy || refreshing || checkingEncryption || !props.authUserId) return;
+		const nextName = createName.trim();
+		if (hasDuplicateWorkspaceName(workspaces, nextName, props.t)) {
+			setError(props.t('workspace.duplicateName'));
+			return;
+		}
+		setError(null);
+		setCheckingEncryption(true);
+		try {
+			const hasKeysHere = await hasEncryptionKeysHere(deviceKeyStore(), props.authUserId);
+			const firstTime: FirstTimeState = hasKeysHere ? 'ready' : await checkFirstTime();
+			setEncryptedStep({ hasKeysHere, firstTime });
+		} catch {
+			setError(props.t('encrypt.keysUnavailable'));
+		} finally {
+			setCheckingEncryption(false);
+		}
+	}, [busy, checkFirstTime, checkingEncryption, createName, props.authUserId, props.t, refreshing, workspaces]);
+
+	const retryFirstTimeCheck = React.useCallback(async () => {
+		if (!encryptedStep || encryptedStep.hasKeysHere) return;
+		const firstTime = await checkFirstTime();
+		setEncryptedStep((current) => (current ? { ...current, firstTime } : current));
+	}, [checkFirstTime, encryptedStep]);
+
+	// Offline on screen 2 the first time: coming back online makes Continue work, where they're looking.
+	React.useEffect(() => {
+		if (!encryptedStep || encryptedStep.hasKeysHere || encryptedStep.firstTime !== 'offline') return;
+		const onOnline = () => void retryFirstTimeCheck();
+		window.addEventListener('online', onOnline);
+		return () => window.removeEventListener('online', onOnline);
+	}, [encryptedStep, retryFirstTimeCheck]);
+
+	// One of their encrypted workspaces, for screen 2b's "the phrase you saved for Work". One phrase
+	// covers every encrypted workspace a person is in (decision 21), so any of them will do.
+	const coveredBy = React.useMemo(() => {
+		const encrypted = workspaces.find((workspace) => workspace.encrypted);
+		return encrypted ? getWorkspaceDisplayName(encrypted, props.t) : null;
+	}, [props.t, workspaces]);
+
+	const makeEncryptedWorkspace = React.useCallback(
+		async (phraseWords: string[] | null) => {
+			if (busy || !props.authUserId) return;
+			const userId = props.authUserId;
+			const name = createName.trim();
+			// The id is chosen here, not by the server: every key is bound to it before anything is sent.
+			const workspaceId = createWorkspaceId();
+			setBusy(true);
+			setError(null);
+			setMaking(phraseWords ? 'keys' : 'workspace');
+			try {
+				const outcome = await sendEncryptedCreate({
+					store: deviceKeyStore(),
+					userId,
+					workspaceId,
+					name,
+					appDeviceId: deviceId,
+					phraseWords,
+				});
+				if (outcome.kind === 'created') {
+					const [created] = mapWorkspaces([outcome.workspace]);
+					if (created) await cacheWorkspaceDetails({ workspace: { ...created, encrypted: true }, userId, role: 'OWNER' });
+					leaveCreate();
+					await load();
+					return;
+				}
+				if (outcome.kind === 'unreachable') {
+					// The keys are on this device already; the request waits in the queue and the
+					// workspace is usable now (screen 4: "it works offline too").
+					const now = new Date().toISOString();
+					await queueOfflineWorkspaceCreate({
+						userId,
+						deviceId,
+						workspace: { id: workspaceId, name, ownerUserId: userId, encrypted: true, createdAt: now, updatedAt: now },
+						role: 'OWNER',
+					});
+					leaveCreate();
+					const merged = await readCachedWorkspaceSnapshot(userId, deviceId);
+					setActiveWorkspaceId(merged.activeWorkspaceId);
+					setWorkspaces(merged.workspaces);
+					return;
+				}
+				if (outcome.kind === 'identity-exists') {
+					// Made on another device since the check: nothing was made, and the keys made here
+					// are already gone. Back to the name, saying why.
+					setEncryptedStep(null);
+					setError(props.t('encrypt.identityExists'));
+					return;
+				}
+				setError(outcome.kind === 'refused' ? outcome.message : props.t('encrypt.keysUnavailable'));
+			} catch {
+				setError(props.t('encrypt.keysUnavailable'));
+			} finally {
+				setMaking(null);
+				setBusy(false);
+			}
+		},
+		[busy, createName, deviceId, leaveCreate, load, props.authUserId, props.t]
+	);
+
 
 	const activateWorkspace = React.useCallback(
 		async (workspaceId: string) => {
@@ -655,11 +831,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 						<button
 							type="button"
 							className={styles.headerButton}
-							onClick={() => {
-								setCreating(false);
-								setCreateName('');
-								setError(null);
-							}}
+							onClick={leaveCreate}
 							disabled={busy}
 						>
 							{props.t('common.cancel')}
@@ -673,13 +845,32 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 
 				{error ? <div className={styles.error}>{error}</div> : null}
 
-				{creating ? (
+				{creating && encryptedStep ? (
+					<div className={styles.body}>
+						<EncryptedWorkspaceSteps
+							t={props.t}
+							name={createName}
+							hasKeysHere={encryptedStep.hasKeysHere}
+							coveredBy={coveredBy}
+							firstTime={encryptedStep.firstTime}
+							making={making}
+							onCancel={() => {
+								setEncryptedStep(null);
+								setError(null);
+							}}
+							onRetryCheck={() => void retryFirstTimeCheck()}
+							onMake={(words) => void makeEncryptedWorkspace(words)}
+						/>
+					</div>
+				) : creating ? (
 					<div className={styles.body}>
 						<form
 							className={styles.createForm}
 							onSubmit={(event) => {
 								event.preventDefault();
-								if (nameTyped) void createWorkspace();
+								if (!nameTyped) return;
+								if (encryptOn) void continueEncrypted();
+								else void createWorkspace();
 							}}
 						>
 							<label htmlFor="new-workspace-name" className={styles.fieldLabel}>
@@ -691,13 +882,48 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 								value={createName}
 								onChange={(e) => setCreateName(e.target.value)}
 								placeholder={props.t('workspace.namePlaceholder')}
-								disabled={busy}
+								disabled={busy || checkingEncryption}
 								autoFocus
 							/>
+							{/* Switching it changes only the line under it and the button's words; nothing moves
+							    (canvas screens 1b and 1c). */}
+							<button
+								type="button"
+								role="switch"
+								aria-checked={encryptOn}
+								className={styles.encryptRow}
+								onClick={() => setEncryptOn((on) => !on)}
+								disabled={busy || checkingEncryption || cryptoSupported === false}
+							>
+								<span className={styles.encryptLabel}>{props.t('encrypt.switchLabel')}</span>
+								<span className={styles.encryptState}>
+									<span className={`${styles.encryptWord} ${encryptOn ? styles.encryptWordOn : ''}`}>
+										{encryptOn ? props.t('encrypt.switchOn') : props.t('encrypt.switchOff')}
+									</span>
+									<span className={`${styles.toggle} ${encryptOn ? styles.toggleOn : ''}`} aria-hidden="true">
+										<span className={styles.toggleThumb} />
+									</span>
+								</span>
+							</button>
+							<p className={`${styles.encryptLine} ${encryptOn ? styles.encryptLineOn : ''}`}>
+								{cryptoSupported === false
+									? props.t('encrypt.unsupported')
+									: encryptOn
+										? keysHere
+											? props.t('encrypt.onLineCovered')
+											: props.t('encrypt.onLine')
+										: props.t('encrypt.offLine')}
+							</p>
 							{/* Right under the name, not at the bottom of the screen: on a phone the keyboard
 							    covers the bottom. */}
-							<button type="submit" className={styles.primaryButton} disabled={busy || refreshing || !nameTyped}>
-								{busy ? props.t('common.loading') : props.t('workspace.create')}
+							<button type="submit" className={styles.primaryButton} disabled={busy || refreshing || checkingEncryption || !nameTyped}>
+								{busy
+									? props.t('common.loading')
+									: checkingEncryption
+										? props.t('encrypt.checking')
+										: encryptOn
+											? props.t('encrypt.continue')
+											: props.t('workspace.create')}
 							</button>
 						</form>
 					</div>

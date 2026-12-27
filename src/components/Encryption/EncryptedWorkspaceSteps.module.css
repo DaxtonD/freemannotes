@@ -1,0 +1,226 @@
+/* The encrypted-workspace screens inside New workspace (EncryptedWorkspaceSteps.tsx). They sit in
+   the Workspaces window's scrolling body, which already has overscroll-behavior: contain. */
+
+.screen {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	font-size: 15px;
+	line-height: 1.45;
+}
+
+.stepLabel {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-text-muted);
+}
+
+.title {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 650;
+	overflow-wrap: anywhere;
+}
+
+.point {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.pointTitle {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 650;
+	overflow-wrap: anywhere;
+}
+
+.pointBody {
+	margin: 0;
+	color: var(--color-text);
+}
+
+.bullets {
+	margin: 2px 0 0;
+	padding-left: 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.note {
+	margin: 0;
+	font-size: 14px;
+	color: var(--color-text-muted);
+}
+
+/* A line that may be empty: it keeps its height either way, so what's under it never moves. */
+.statusLine {
+	margin: 0;
+	min-height: 42px;
+	font-size: 14px;
+	color: var(--color-text-muted);
+}
+
+.linkButton,
+.inlineLink {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--color-accent);
+	font: inherit;
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+.linkButton {
+	align-self: flex-start;
+	min-height: 44px;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.inlineLink:disabled,
+.linkButton:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+/* ── The six words ─────────────────────────────────────────────────────────── */
+
+.words {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.word {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 48px;
+	padding: 0 12px;
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-surface);
+}
+
+.wordNumber {
+	flex: 0 0 auto;
+	width: 18px;
+	font-size: 13px;
+	color: var(--color-text-muted);
+	text-align: right;
+}
+
+.wordText {
+	font-size: 18px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+	user-select: text;
+}
+
+.phraseActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+/* ── Typing two back ───────────────────────────────────────────────────────── */
+
+.checkForm {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.checkField {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.fieldLabel {
+	font-size: 14px;
+	font-weight: 600;
+}
+
+/* 16px or more: smaller and iOS zooms the page when the field is tapped. */
+.wordInput {
+	min-height: 48px;
+	box-sizing: border-box;
+	padding: 0 12px;
+	border: 1px solid var(--color-outline);
+	border-radius: 10px;
+	background: var(--color-input-bg);
+	color: var(--color-input-text);
+	font: inherit;
+	font-size: 17px;
+}
+
+/* No success colour in the theme: a green mixed toward the text colour reads on light and dark. */
+.wordInputRight {
+	border-color: #2e9d4f;
+}
+
+.wordInputWrong {
+	border-color: var(--color-danger);
+}
+
+.wordFeedback {
+	margin: 0;
+	min-height: 20px;
+	font-size: 14px;
+}
+
+.feedbackRight {
+	color: color-mix(in srgb, #2e9d4f 75%, var(--color-text));
+}
+
+.feedbackWrong {
+	color: var(--color-danger);
+}
+
+/* ── Buttons ───────────────────────────────────────────────────────────────── */
+
+.buttons {
+	display: flex;
+	gap: 8px;
+}
+
+.primaryButton,
+.secondaryButton {
+	min-height: 48px;
+	padding: 0 16px;
+	border-radius: 10px;
+	font: inherit;
+	font-size: 16px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.buttons .primaryButton {
+	flex: 1 1 auto;
+}
+
+.primaryButton {
+	border: 0;
+	background: var(--color-accent);
+	color: #fff;
+}
+
+.secondaryButton {
+	border: 1px solid var(--color-border);
+	background: var(--color-surface);
+	color: var(--color-text);
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled {
+	opacity: 0.6;
+	cursor: default;
+}

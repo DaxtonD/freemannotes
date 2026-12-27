@@ -104,6 +104,8 @@ import {
 } from './core/deviceAppearancePreferences';
 import { useDocumentManager } from './core/DocumentManagerContext';
 import { fetchWithTimeout } from './core/network';
+import { deviceKeyStore } from './core/e2ee/keyStore';
+import { sendEncryptedCreate } from './core/e2ee/encryptedWorkspaceApi';
 import { type LocaleCode, useI18n } from './core/i18n';
 import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
 import { getNotePinPrefsSnapshot, moveUserNotePinPreference, replaceUserNotePinPrefs, resolveUserNotePinned, setUserNotePinnedOnDoc, setUserNotePinPreferenceScope } from './core/notePinPreferences';
@@ -5383,6 +5385,41 @@ export function App(): React.JSX.Element {
 
 		for (const mutation of pending) {
 			try {
+				if (mutation.kind === 'create' && mutation.encrypted) {
+					// Rebuilt from this device's keys, which give the same workspace key every time
+					// (encrypted-workspaces-plan.md, decision 40), so the server gets the key the notes use.
+					const outcome = await sendEncryptedCreate({
+						store: deviceKeyStore(),
+						userId: authUserId,
+						workspaceId: mutation.workspaceId,
+						name: mutation.workspaceName || '',
+						appDeviceId: deviceId,
+					});
+					if (outcome.kind === 'unreachable' || outcome.kind === 'refused') {
+						throw new Error(outcome.kind === 'refused' ? outcome.message : 'unreachable');
+					}
+					if (outcome.kind === 'created') {
+						await cacheWorkspaceDetails({
+							workspace: {
+								id: mutation.workspaceId,
+								name: typeof outcome.workspace.name === 'string' ? outcome.workspace.name : mutation.workspaceName || '',
+								ownerUserId: authUserId,
+								encrypted: true,
+								createdAt: typeof outcome.workspace.createdAt === 'string' ? outcome.workspace.createdAt : mutation.createdAt,
+								updatedAt: typeof outcome.workspace.updatedAt === 'string' ? outcome.workspace.updatedAt : mutation.updatedAt,
+							},
+							userId: authUserId,
+							role: 'OWNER',
+						});
+					} else {
+						// This device can't make it any more (its keys are gone, or the person's keys were
+						// made on another device first). It never reached the server, so it leaves the list.
+						console.warn('[workspace] queued encrypted workspace dropped:', outcome.kind);
+						await removeCachedWorkspace({ workspaceId: mutation.workspaceId, userId: authUserId, deviceId });
+					}
+					await removePendingWorkspaceMutation({ userId: authUserId, deviceId, workspaceId: mutation.workspaceId, kind: 'create' });
+					continue;
+				}
 				if (mutation.kind === 'create') {
 					const res = await fetch('/api/workspaces', {
 						method: 'POST',

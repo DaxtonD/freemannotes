@@ -21,6 +21,9 @@ type WorkspaceRow = {
 	ownerEmail?: string | null;
 	ownerProfileImage?: string | null;
 	systemKind: string | null;
+	// Encrypted is decided when a workspace is made and never changes, so a cached copy can't go
+	// stale. Older rows lack it: missing means no.
+	encrypted?: boolean;
 	createdAt: string;
 	updatedAt: string;
 };
@@ -49,6 +52,8 @@ type WorkspaceMutationRow = {
 	workspaceName: string | null;
 	ownerUserId: string | null;
 	role: WorkspaceRole;
+	/** A create of an encrypted workspace: its keys are on this device, and replay rebuilds the request from them. */
+	encrypted?: boolean;
 	createdAt: string;
 	updatedAt: string;
 	deletedAt: string | null;
@@ -63,6 +68,7 @@ export type CachedWorkspaceListItem = {
 	ownerEmail?: string | null;
 	ownerProfileImage?: string | null;
 	systemKind?: string | null;
+	encrypted?: boolean;
 	createdAt: string;
 	updatedAt: string;
 	pendingSync?: boolean;
@@ -83,6 +89,7 @@ export type PendingWorkspaceMutation = {
 	workspaceName: string | null;
 	ownerUserId: string | null;
 	role: WorkspaceRole;
+	encrypted: boolean;
 	createdAt: string;
 	updatedAt: string;
 	deletedAt: string | null;
@@ -215,6 +222,7 @@ function applyWorkspaceMutations(snapshot: CachedWorkspaceSnapshot, rows: readon
 				role: asWorkspaceRole(row.role),
 				ownerUserId: row.ownerUserId ?? null,
 				systemKind: null,
+				encrypted: row.encrypted === true,
 				createdAt: asIsoString(row.createdAt),
 				updatedAt: asIsoString(row.updatedAt, asIsoString(row.createdAt)),
 				pendingSync: true,
@@ -279,6 +287,7 @@ export async function readPendingWorkspaceMutations(userId: string, deviceId: st
 			workspaceName: row.workspaceName ?? null,
 			ownerUserId: row.ownerUserId ?? null,
 			role: asWorkspaceRole(row.role),
+			encrypted: row.encrypted === true,
 			createdAt: asIsoString(row.createdAt),
 			updatedAt: asIsoString(row.updatedAt, asIsoString(row.createdAt)),
 			deletedAt: row.deletedAt ? asIsoString(row.deletedAt) : null,
@@ -328,6 +337,7 @@ export async function readCachedWorkspaceSnapshot(userId: string, deviceId: stri
 						ownerEmail: workspace.ownerEmail ?? null,
 						ownerProfileImage: workspace.ownerProfileImage ?? null,
 						systemKind: workspace.systemKind ?? null,
+						encrypted: workspace.encrypted === true,
 						createdAt: asIsoString(workspace.createdAt),
 						updatedAt: asIsoString(workspace.updatedAt, asIsoString(workspace.createdAt)),
 						pendingSync: false,
@@ -375,6 +385,7 @@ export async function cacheWorkspaceSnapshot(args: {
 				ownerEmail: workspace.ownerEmail ?? null,
 				ownerProfileImage: workspace.ownerProfileImage ?? null,
 				systemKind: typeof workspace.systemKind === 'string' ? workspace.systemKind : null,
+				encrypted: workspace.encrypted === true,
 				createdAt: asIsoString(workspace.createdAt, now),
 				updatedAt: asIsoString(workspace.updatedAt, asIsoString(workspace.createdAt, now)),
 			};
@@ -416,6 +427,7 @@ export async function cacheWorkspaceDetails(args: {
 		ownerEmail?: string | null;
 		ownerProfileImage?: string | null;
 		systemKind?: string | null;
+		encrypted?: boolean;
 		createdAt?: string | null;
 		updatedAt?: string | null;
 	};
@@ -449,6 +461,7 @@ export async function cacheWorkspaceDetails(args: {
 					? existingWorkspace?.ownerProfileImage ?? null
 					: args.workspace.ownerProfileImage ?? null,
 			systemKind: args.workspace.systemKind ?? existingWorkspace?.systemKind ?? null,
+			encrypted: args.workspace.encrypted ?? existingWorkspace?.encrypted ?? false,
 			createdAt: asIsoString(args.workspace.createdAt ?? existingWorkspace?.createdAt ?? now, now),
 			updatedAt: asIsoString(args.workspace.updatedAt ?? existingWorkspace?.updatedAt ?? now, now),
 		};
@@ -510,6 +523,7 @@ export async function queueOfflineWorkspaceCreate(args: {
 		id: string;
 		name: string;
 		ownerUserId?: string | null;
+		encrypted?: boolean;
 		createdAt?: string | null;
 		updatedAt?: string | null;
 	};
@@ -544,6 +558,7 @@ export async function queueOfflineWorkspaceCreate(args: {
 			workspaceName: args.workspace.name,
 			ownerUserId: args.workspace.ownerUserId ?? args.userId,
 			role: asWorkspaceRole(args.role ?? 'OWNER'),
+			encrypted: args.workspace.encrypted === true,
 			createdAt: asIsoString(args.workspace.createdAt ?? now, now),
 			updatedAt: asIsoString(args.workspace.updatedAt ?? now, now),
 			deletedAt: null,
