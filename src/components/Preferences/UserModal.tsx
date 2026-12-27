@@ -1,6 +1,8 @@
 import React from 'react';
 import Cropper from 'react-easy-crop';
 import type { CropAreaPixels } from '../../core/avatarProfileImage';
+import type { ChangePasswordOutcome } from '../../core/changePassword';
+import { getPasswordStrengthLevel, getPasswordStrengthScore } from '../../core/passwordStrength';
 import styles from './PreferencesModal.module.css';
 
 export type UserModalProps = {
@@ -19,9 +21,15 @@ export type UserModalProps = {
 	onSave: (args: { imageUrl: string; crop: CropAreaPixels | null }) => Promise<void> | void;
 	/** Signs out every other device on the account. False when nothing changed (offline, refused). */
 	onSignOutOtherDevices?: () => Promise<boolean>;
+	/** Changes the password (signing out every other device); the outcome carries the words to show. */
+	onChangePassword?: (currentPassword: string, newPassword: string) => Promise<ChangePasswordOutcome>;
+	/** False while the server can't be reached: changing the password waits, greyed, with a line why. */
+	online?: boolean;
 };
 
 type SignOutOthersState = 'idle' | 'busy' | 'done' | 'failed';
+const STRENGTH_KEYS = { weak: 'prefs.passwordStrengthWeak', fair: 'prefs.passwordStrengthFair', good: 'prefs.passwordStrengthGood', strong: 'prefs.passwordStrengthStrong' } as const;
+type PasswordChange = { state: 'idle' | 'busy' | 'done' } | { state: 'failed'; message: string };
 
 export function UserModal(props: UserModalProps): React.JSX.Element | null {
 	const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -31,10 +39,17 @@ export function UserModal(props: UserModalProps): React.JSX.Element | null {
 	const [zoom, setZoom] = React.useState(1);
 	const [areaPixels, setAreaPixels] = React.useState<CropAreaPixels | null>(null);
 	const [signOutOthers, setSignOutOthers] = React.useState<SignOutOthersState>('idle');
+	const [currentPassword, setCurrentPassword] = React.useState('');
+	const [newPassword, setNewPassword] = React.useState('');
+	const [passwordChange, setPasswordChange] = React.useState<PasswordChange>({ state: 'idle' });
 
 	React.useEffect(() => {
 		if (props.isOpen) return;
 		setSignOutOthers('idle');
+		// Passwords never outlive the window.
+		setCurrentPassword('');
+		setNewPassword('');
+		setPasswordChange({ state: 'idle' });
 		setSelectedImageUrl(null);
 		setSelectedFileName('');
 		setCrop({ x: 0, y: 0 });
@@ -167,6 +182,77 @@ export function UserModal(props: UserModalProps): React.JSX.Element | null {
 							{props.busy ? props.t('common.loading') : props.t('common.save')}
 						</button>
 					</div>
+
+					{props.onChangePassword ? (
+						<form
+							className={styles.userCopy}
+							onSubmit={(event) => {
+								event.preventDefault();
+								const run = props.onChangePassword;
+								if (!run || passwordChange.state === 'busy' || !currentPassword || !newPassword || props.online === false) return;
+								setPasswordChange({ state: 'busy' });
+								void run(currentPassword, newPassword).then((outcome) => {
+									if (outcome.ok) {
+										setCurrentPassword('');
+										setNewPassword('');
+										setPasswordChange({ state: 'done' });
+									} else {
+										setPasswordChange({ state: 'failed', message: outcome.message });
+									}
+								});
+							}}
+						>
+							<p className={styles.userTitle}>{props.t('prefs.passwordTitle')}</p>
+							<p className={styles.userDescription}>{props.t('prefs.passwordDescription')}</p>
+							{/* For password managers: whose password this is. */}
+							<input type="text" name="username" autoComplete="username" value={props.email ?? ''} readOnly hidden />
+							<label className={styles.field}>
+								<span>{props.t('prefs.currentPassword')}</span>
+								<input
+									className={styles.passwordInput}
+									type="password"
+									autoComplete="current-password"
+									value={currentPassword}
+									onChange={(event) => { setCurrentPassword(event.target.value); if (passwordChange.state !== 'busy') setPasswordChange({ state: 'idle' }); }}
+									disabled={passwordChange.state === 'busy'}
+								/>
+							</label>
+							<label className={styles.field}>
+								<span>{props.t('prefs.newPassword')}</span>
+								<input
+									className={styles.passwordInput}
+									type="password"
+									autoComplete="new-password"
+									value={newPassword}
+									onChange={(event) => { setNewPassword(event.target.value); if (passwordChange.state !== 'busy') setPasswordChange({ state: 'idle' }); }}
+									disabled={passwordChange.state === 'busy'}
+								/>
+							</label>
+							{/* The same meter as the sign-up and reset screens, there from the start so nothing moves. */}
+							<div className="auth-password-strength" aria-live="polite">
+								<div className="auth-password-strength-bar" aria-hidden="true">
+									<div
+										className={`auth-password-strength-fill auth-password-strength-${getPasswordStrengthLevel(newPassword)}`}
+										style={{ width: `${Math.max(8, getPasswordStrengthScore(newPassword) * 25)}%` }}
+									/>
+								</div>
+								<div className="auth-password-strength-copy">
+									{props.t('prefs.passwordStrength').split('{level}').join(props.t(STRENGTH_KEYS[getPasswordStrengthLevel(newPassword)]))}
+								</div>
+							</div>
+							<button
+								type="submit"
+								className={styles.footerButton}
+								disabled={passwordChange.state === 'busy' || !currentPassword || !newPassword || props.online === false}
+							>
+								{passwordChange.state === 'busy' ? props.t('common.loading') : props.t('prefs.changePasswordButton')}
+							</button>
+							{/* Last thing in the section, so the answer appearing moves nothing below it. */}
+							{props.online === false && passwordChange.state !== 'done' ? <p className={styles.userDescription} role="status">{props.t('prefs.passwordNeedsConnection')}</p> : null}
+							{passwordChange.state === 'done' ? <p className={styles.userDescription} role="status">{props.t('prefs.passwordChanged')}</p> : null}
+							{passwordChange.state === 'failed' ? <p className={styles.userError} role="alert">{passwordChange.message}</p> : null}
+						</form>
+					) : null}
 
 					{props.onSignOutOtherDevices ? (
 						<div className={styles.userCopy}>

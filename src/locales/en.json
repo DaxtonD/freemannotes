@@ -93,6 +93,21 @@
     "emptyTrashOfflineUnavailable": "Trash can only be emptied while online"
   },
   "prefs": {
+    "passwordStrength": "Password strength: {level}",
+    "passwordStrengthWeak": "Weak",
+    "passwordStrengthFair": "Fair",
+    "passwordStrengthGood": "Good",
+    "passwordStrengthStrong": "Strong",
+    "passwordTitle": "Password",
+    "passwordDescription": "Changing it signs out every other device and switches off your access keys. This one stays signed in.",
+    "currentPassword": "Current password",
+    "newPassword": "New password",
+    "changePasswordButton": "Change password",
+    "passwordChanged": "Password changed. Every other device has been signed out.",
+    "currentPasswordWrong": "That isn't your current password.",
+    "passwordUnchanged": "That's the password you have now. Choose a different one.",
+    "passwordNeedsConnection": "Changing your password needs a connection.",
+    "passwordChangeFailed": "Couldn't reach the server, so nothing changed. Try again when you're online.",
     "aboutBeta": "Beta",
     "aboutBetaBlurb": "Freeman Notes is in beta. Things move fast and the odd thing breaks. Keep a backup of anything you can't lose.",
     "reportBug": "Report a bug",
@@ -255,6 +270,7 @@
     "userEmailLabel": "Email"
   },
   "auth": {
+    "signedOutPasswordChanged": "You were signed out because this account's password was changed on another device. Sign in with the new one.",
     "betaPill": "Beta",
     "betaNotice": "Beta: expect the odd rough edge. Found one?",
     "reportBug": "Report a bug",
@@ -2255,6 +2271,7 @@
     "howInvitedYou": "Invited you to a workspace"
   },
   "accessKeys": {
+    "revokedPasswordChanged": "Switched off {date}, when your password was changed.",
     "intro": "An access key lets a program on your computer read and write the notes in one workspace, as you. It can make notes, and change the ones it made. It can't trash, share or move anything.",
     "signOutNote": "Signing out your other devices, or resetting your password, switches every key off.",
     "makeKey": "Make a key",

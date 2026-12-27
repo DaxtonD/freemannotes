@@ -93,6 +93,21 @@
     "emptyTrashOfflineUnavailable": "La papelera solo se puede vaciar con conexión"
   },
   "prefs": {
+    "passwordStrength": "Seguridad de la contraseña: {level}",
+    "passwordStrengthWeak": "Débil",
+    "passwordStrengthFair": "Aceptable",
+    "passwordStrengthGood": "Buena",
+    "passwordStrengthStrong": "Fuerte",
+    "passwordTitle": "Contraseña",
+    "passwordDescription": "Cambiarla cierra la sesión en todos tus otros dispositivos y desactiva tus claves de acceso. Este sigue con la sesión iniciada.",
+    "currentPassword": "Contraseña actual",
+    "newPassword": "Contraseña nueva",
+    "changePasswordButton": "Cambiar contraseña",
+    "passwordChanged": "Contraseña cambiada. Se cerró la sesión en todos los demás dispositivos.",
+    "currentPasswordWrong": "Esa no es tu contraseña actual.",
+    "passwordUnchanged": "Esa es la contraseña que ya tienes. Elige otra.",
+    "passwordNeedsConnection": "Cambiar la contraseña necesita conexión.",
+    "passwordChangeFailed": "No se pudo conectar con el servidor, así que no cambió nada. Vuelve a intentarlo cuando tengas conexión.",
     "aboutBeta": "Beta",
     "aboutBetaBlurb": "Freeman Notes está en beta. Las cosas cambian rápido y alguna se rompe. Guarda una copia de lo que no puedas perder.",
     "reportBug": "Informar de un error",
@@ -255,6 +270,7 @@
     "userEmailLabel": "Correo electrónico"
   },
   "auth": {
+    "signedOutPasswordChanged": "Se cerró tu sesión porque la contraseña de esta cuenta se cambió en otro dispositivo. Inicia sesión con la nueva.",
     "betaPill": "Beta",
     "betaNotice": "Beta: puede que algo falle de vez en cuando. ¿Has encontrado algo?",
     "reportBug": "Informar de un error",
@@ -2255,6 +2271,7 @@
     "howInvitedYou": "Te invitó a un espacio de trabajo"
   },
   "accessKeys": {
+    "revokedPasswordChanged": "Desactivada el {date}, cuando se cambió tu contraseña.",
     "intro": "Una clave de acceso permite que un programa de tu ordenador lea y escriba las notas de un espacio de trabajo, como si fueras tú. Puede crear notas y cambiar las que creó. No puede enviar nada a la papelera, compartir ni mover.",
     "signOutNote": "Al cerrar la sesión en tus otros dispositivos, o al restablecer tu contraseña, se desactivan todas las claves.",
     "makeKey": "Crear una clave",
