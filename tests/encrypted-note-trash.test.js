@@ -126,6 +126,23 @@ describe("an encrypted note's trash time", () => {
 	});
 });
 
+describe("the server's list of trashed encrypted notes", () => {
+	const { listEncryptedTrash } = require('../server/encryptedNoteFacts');
+
+	it('is for members of that encrypted workspace only', async () => {
+		const prisma = makePrisma();
+		prisma.encryptedNoteTrash.findMany = async () => [{ docId: `${WS_ENCRYPTED}:a`, trashedAt: new Date('2026-12-01T00:00:00Z') }];
+		const ok = await listEncryptedTrash({ prisma, session, workspaceId: WS_ENCRYPTED });
+		assert.equal(ok.status, 200);
+		assert.deepEqual(ok.body, { trashed: [{ room: `${WS_ENCRYPTED}:a`, trashedAt: '2026-12-01T00:00:00.000Z' }] });
+
+		assert.equal((await listEncryptedTrash({ prisma, session, workspaceId: randomUUID() })).status, 403);
+		assert.equal((await listEncryptedTrash({ prisma, session, workspaceId: 'not-an-id' })).status, 400);
+		assert.equal((await listEncryptedTrash({ prisma, session, workspaceId: WS_PLAIN })).status, 409);
+		assert.equal((await listEncryptedTrash({ prisma, session: null, workspaceId: WS_ENCRYPTED })).status, 401);
+	});
+});
+
 describe('POST /api/e2ee/trash', () => {
 	function request(handle, { method = 'POST', body, raw }) {
 		return new Promise((resolve, reject) => {
@@ -152,7 +169,9 @@ describe('POST /api/e2ee/trash', () => {
 		const answer = await request(handle, { body: { room: `${WS_ENCRYPTED}:note-1`, trashed: true } });
 		assert.equal(answer.status, 200);
 		assert.equal(answer.body.trashed, true);
-		assert.equal((await request(handle, { method: 'GET' })).status, 405);
+		// GET is the list, and needs a workspace; nothing else but POST is accepted.
+		assert.equal((await request(handle, { method: 'GET' })).status, 400);
+		assert.equal((await request(handle, { method: 'PUT', body: { room: 'x', trashed: true } })).status, 405);
 		assert.equal((await request(handle, { raw: 'not json' })).status, 400);
 		assert.equal((await request(handle, { raw: JSON.stringify({ room: 'x'.repeat(5000), trashed: true }) })).status, 400);
 	});

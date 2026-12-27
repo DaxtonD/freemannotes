@@ -33,8 +33,8 @@ beforeEach(() => {
 	realFetch = globalThis.fetch;
 	sent = [];
 	respond = async () => new Response('{}', { status: 200 });
-	globalThis.fetch = async (url, init) => {
-		sent.push({ url, body: JSON.parse(init.body) });
+	globalThis.fetch = async (url, init = {}) => {
+		sent.push({ url, body: init.body ? JSON.parse(init.body) : null });
 		return respond();
 	};
 });
@@ -112,6 +112,36 @@ describe('reporting trash in an encrypted workspace', () => {
 		await reporter.flushEncryptedTrash(user);
 		assert.deepEqual(sent.map((entry) => entry.body.trashed), [true, false]);
 		assert.equal(reporter.hasPendingEncryptedTrash(user), false);
+	});
+
+	it('corrects the server from this device, both ways, and never from a copy that has not loaded', () => {
+		const { trashDifferences } = require('../src/core/e2ee/encryptedTrashReconcile.ts');
+		const server = new Set(['ws:restored-here', 'ws:both-trashed', 'ws:not-loaded']);
+		const local = [
+			{ room: 'ws:restored-here', trashed: false },
+			{ room: 'ws:both-trashed', trashed: true },
+			{ room: 'ws:trashed-here', trashed: true },
+			{ room: 'ws:live', trashed: false },
+			// An empty stub reads as "not trashed": it must not "restore" anything.
+			{ room: 'ws:not-loaded', trashed: null },
+		];
+		assert.deepEqual(trashDifferences(server, local), [
+			{ room: 'ws:restored-here', trashed: false },
+			{ room: 'ws:trashed-here', trashed: true },
+		]);
+	});
+
+	it('reports the differences it finds, and nothing when the server cannot be asked', async () => {
+		const { reconcileEncryptedTrash } = require('../src/core/e2ee/encryptedTrashReconcile.ts');
+		const user = randomUUID();
+		respond = async () => new Response(JSON.stringify({ trashed: [{ room: 'ws:a', trashedAt: '2026-12-01T00:00:00.000Z' }] }), { status: 200 });
+		const readLocal = async () => [{ room: 'ws:a', trashed: false }];
+		assert.equal(await reconcileEncryptedTrash({ userId: user, workspaceId: 'ws', readLocal }), 1);
+		await reporter.flushEncryptedTrash(user);
+		assert.deepEqual(sent.find((entry) => entry.url === '/api/e2ee/trash')?.body, { room: 'ws:a', trashed: false });
+
+		respond = async () => new Response('{}', { status: 503 });
+		assert.equal(await reconcileEncryptedTrash({ userId: randomUUID(), workspaceId: 'ws', readLocal }), 0);
 	});
 
 	it("keeps each person's waiting changes to themselves", async () => {

@@ -3,6 +3,7 @@
 // Reading your own encrypted-workspaces keys (server/e2eeKeys.js, plan decision 35):
 //   GET /api/e2ee/me                                  your identity row and your devices
 //   GET /api/workspaces/:id/e2ee-keys?device=<keyId>  your wrapped keys for one workspace
+//   GET /api/e2ee/trash?workspace=<id>                which notes the server thinks are trashed
 //   POST /api/e2ee/trash {room, trashed}              an encrypted note went into or out of the
 //                                                     trash; the server stamps the time
 //                                                     (server/encryptedNoteFacts.js)
@@ -14,7 +15,7 @@ const { enforceSameOrigin } = require('./auth');
 const { canonicalUuid } = require('./canonicalUuid');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { E2eeRequestError, keyIdField, readOwnE2ee, readOwnWorkspaceKeys } = require('./e2eeKeys');
-const { setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
+const { listEncryptedTrash, setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
 const { readJsonBody } = require('./jsonBody');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 
@@ -37,6 +38,11 @@ function createE2eeRouter({ prisma }) {
 			const userId = req.auth?.userId;
 			if (!userId) {
 				sendJson(res, 401, { error: 'Unauthorized' });
+				return;
+			}
+			if (route.kind === 'trash' && req.method === 'GET') {
+				const result = await listEncryptedTrash({ prisma, session: req.auth, workspaceId: url.searchParams.get('workspace') || '' });
+				sendJson(res, result.status, result.body);
 				return;
 			}
 			if (route.kind === 'trash') {

@@ -108,6 +108,7 @@ import { deviceKeyStore } from './core/e2ee/keyStore';
 import { sendEncryptedCreate } from './core/e2ee/encryptedWorkspaceApi';
 import { createRoomKeyResolver } from './core/e2ee/roomKeys';
 import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
+import { reconcileEncryptedTrash } from './core/e2ee/encryptedTrashReconcile';
 import { type LocaleCode, useI18n } from './core/i18n';
 import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readTrashState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
 import { getNotePinPrefsSnapshot, moveUserNotePinPreference, replaceUserNotePinPrefs, resolveUserNotePinned, setUserNotePinnedOnDoc, setUserNotePinPreferenceScope } from './core/notePinPreferences';
@@ -10791,6 +10792,34 @@ export function App(): React.JSX.Element {
 		}
 		return { deletedCount: noteIds.length, noteIds };
 	}, [manager]);
+	// Once per encrypted workspace per session, when it's open and online: make the server's trash
+	// stamps match this device's copies (encryptedTrashReconcile.ts). Copies with nothing in them yet
+	// can't say, and are left out.
+	const reconciledTrashWorkspacesRef = React.useRef(new Set<string>());
+	React.useEffect(() => {
+		if (!authUserId || !authWorkspaceId || !activeEncryptedWorkspaceName || authOfflineMode) return;
+		if (reconciledTrashWorkspacesRef.current.has(authWorkspaceId)) return;
+		reconciledTrashWorkspacesRef.current.add(authWorkspaceId);
+		const workspaceId = authWorkspaceId;
+		void reconcileEncryptedTrash({
+			userId: authUserId,
+			workspaceId,
+			readLocal: async () => {
+				const order = await manager.getNoteOrder();
+				const ids = order.toArray().filter((id): id is string => typeof id === 'string' && id.length > 0 && !id.startsWith('shared-placement:'));
+				const states = [];
+				for (const id of ids) {
+					const doc = await manager.getDocWithSync(id, { connect: false });
+					const known = doc.getMap('metadata').size > 0;
+					states.push({ room: `${workspaceId}:${id}`, trashed: known ? readTrashState(doc).trashed : null });
+				}
+				return states;
+			},
+		}).catch(() => {
+			// Not this time: the next session tries again.
+			reconciledTrashWorkspacesRef.current.delete(workspaceId);
+		});
+	}, [activeEncryptedWorkspaceName, authOfflineMode, authUserId, authWorkspaceId, manager]);
 	const handleEmptyTrashNow = React.useCallback(async () => {
 		if (authStatus !== 'authed' || authOfflineMode || typeof navigator !== 'undefined' && navigator.onLine === false) {
 			showBriefDialog(t('app.emptyTrashOfflineUnavailable'));

@@ -13,6 +13,8 @@
 
 const { resolveNoteRoomAccess } = require('./roomAccess');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
+const { canonicalUuid } = require('./canonicalUuid');
+const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 
 const MAX_ROOM_LENGTH = 200;
 
@@ -67,10 +69,31 @@ async function setEncryptedNoteTrashed({ prisma, session, room, trashed }) {
 	});
 }
 
+/**
+ * Which of an encrypted workspace's notes the server believes are in the trash, so a device can
+ * compare with its own copies and correct either side (decision 45d's reconciliation: a restore that
+ * never reached the server would otherwise have the note auto-deleted). Any live member may ask: the
+ * same thing is in the notes themselves, which every member reads.
+ *
+ * @returns {Promise<{ status: number, body: object }>}
+ */
+async function listEncryptedTrash({ prisma, session, workspaceId }) {
+	if (!session || !session.userId) return answer(401, { error: 'Not authenticated' });
+	const id = canonicalUuid(workspaceId);
+	if (!id) return answer(400, { error: 'Invalid workspace id' });
+	const member = await findLiveWorkspaceMembership(prisma, session.userId, id, { role: true });
+	if (!member) return answer(403, { error: 'Forbidden' });
+	if (!(await isWorkspaceEncrypted(prisma, id))) {
+		return answer(409, { error: 'This workspace is not encrypted', code: 'WORKSPACE_NOT_ENCRYPTED' });
+	}
+	const rows = await prisma.encryptedNoteTrash.findMany({ where: { workspaceId: id }, select: { docId: true, trashedAt: true } });
+	return answer(200, { trashed: rows.map((row) => ({ room: row.docId, trashedAt: row.trashedAt.toISOString() })) });
+}
+
 /** For the reminder guard: is this encrypted note in the trash, as far as the server was told? */
 async function isEncryptedNoteTrashed(prisma, docId) {
 	const row = await prisma.encryptedNoteTrash.findUnique({ where: { docId }, select: { docId: true } });
 	return Boolean(row);
 }
 
-module.exports = { setEncryptedNoteTrashed, isEncryptedNoteTrashed };
+module.exports = { setEncryptedNoteTrashed, listEncryptedTrash, isEncryptedNoteTrashed };
