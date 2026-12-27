@@ -1824,11 +1824,13 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 
 					// shareAccessToken references notes polymorphically via entityId rather
 					// than a foreign key, so it does not cascade and has to go explicitly.
-					// Everything else that points at Document does cascade (see schema).
+					// Everything else that points at Document does cascade (see schema), except the
+					// server's trash record (server/noteTrashRecords.js), which isn't tied to the row.
 					await prisma.shareAccessToken.deleteMany({
 						where: { entityType: 'NOTE', entityId: storedDocId },
 					});
 					await prisma.document.delete({ where: { id: row.id } });
+					if (prisma.noteTrash) await prisma.noteTrash.deleteMany({ where: { docId: storedDocId } });
 
 					// Invalidate the Redis cache or the document comes straight back: the
 					// adapter reads from cache before Postgres, with a 24h TTL. The key is
@@ -2608,6 +2610,8 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 							where: { docId: { in: trashedNoteIds } },
 						});
 						await tx.document.deleteMany({ where: { id: { in: trashedDocIds } } });
+						// The server's trash records (server/noteTrashRecords.js) aren't tied to the row.
+						if (tx.noteTrash) await tx.noteTrash.deleteMany({ where: { docId: { in: trashedNoteIds } } });
 						await saveRegistryRow(tx, workspaceId, registry);
 					});
 

@@ -57,6 +57,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
 - [Startup Only Flushes Workspaces That Owe the Server Something](#startup-only-flushes-workspaces-that-owe-the-server-something)
 - [Connections Are Staggered, and the Window Is Fixed on Purpose](#connections-are-staggered-and-the-window-is-fixed-on-purpose)
 - [Deleting a Note Has to Tell the Server, and Then Stop It Saving It Back](#deleting-a-note-has-to-tell-the-server-and-then-stop-it-saving-it-back)
+- [The Trash Auto-Delete Goes by the Server's Own Record](#the-trash-auto-delete-goes-by-the-servers-own-record)
 - [The Orphaned-Document Cleanup Tool, and Its Four Exclusions](#the-orphaned-document-cleanup-tool-and-its-four-exclusions)
 - [The Note Digest (`GET /api/note-digest`) — Read by the Grid](#the-note-digest-get-apinote-digest--read-by-the-grid)
 - [Holding a Card's Height Was Tried Twice and Reverted Twice — Read Before Attempt Three](#holding-a-cards-height-was-tried-twice-and-reverted-twice--read-before-attempt-three)
@@ -2179,6 +2180,38 @@ A third, smaller one closed a long-standing mystery: `ensureRelatedNoteAlias` re
 ordinary local room to an alias *target*, so `setExternalRoomAliases` would destroy it. Those
 were the 2-3 "phantom" never-synced rooms in every sync report since 1.21.3; `never synced` went
 to **0** when it was fixed, after three earlier attempts had aimed at the sync code instead.
+
+## The Trash Auto-Delete Goes by the Server's Own Record
+
+"Delete trashed notes after N days" is `server/trashCleanup.js`, hourly, for every workspace by its
+owner's setting (0 means never). **When** a note went into the trash comes from the `note_trash`
+table, never from `metadata.trashedAt` inside the note. That date is whatever the last device to
+write it said: a phone with its clock wrong, a copy that was offline for a month. The note's own
+`trashed` flag still says *whether* it's in the trash; the table says since when, and who put it
+there.
+
+`server/noteTrashRecords.js` writes the table as the server sees changes arrive on `/yjs`:
+
+- **Into the trash** is recorded only when a person's connection delivered it (the transaction
+  origin is their socket, `yjsConnectionUsers` in `server.js`), with the server's clock and their
+  id. Loading a note that was already trashed is not somebody trashing it now: it reads as an `add`
+  of `trashed: true` exactly like a live trash, which is why the check is on the origin and on
+  `oldValue`, never the value alone (`tests/yjs-metadata-change-semantics.test.js` pins down how
+  Yjs reports the two).
+- **Out of the trash** removes the row, whoever did it. Keeping a note is always the safe direction.
+- A note the scheduler finds in the trash with no row (trashed before the table existed, or by the
+  import) is stamped then, with nobody named, and gets its full retention from that moment.
+
+The scheduler only acts on a trash by a **member of the workspace who can edit** (OWNER, ADMIN or
+EDITOR, account not disabled), checked when it runs, or on a row with nobody named. Someone a single
+note is shared with leaves it rather than trashing it (that's what trashing a shared note does in
+the app), so a trashed flag from them isn't the workspace's decision; that note stays in the trash
+until somebody restores it or empties the trash.
+
+If you add a path that permanently deletes notes, delete their `note_trash` rows too (the table
+isn't tied to `document`, because a note can be trashed before its row is first saved). Anything
+you miss is swept by the next cycle. And anything new that asks "how long has this been in the
+trash" reads the table, never the note.
 
 ## The Orphaned-Document Cleanup Tool, and Its Four Exclusions
 
