@@ -1,5 +1,6 @@
 import React from 'react';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
+import { useBackdropDismiss } from '../../core/backdropDismiss';
 import type { EditorToolbarMode } from '../../core/deviceAppearancePreferences';
 import { fetchAboutHudStats, type AboutHudStatsResponse, devClearAllNotifications, devClearInbox } from '../../core/noteManagementApi';
 import { readPwaDebugLog, clearPwaDebugLog, getPwaDebugEnabled, setPwaDebugEnabled } from '../../core/pwa';
@@ -933,9 +934,11 @@ function ImportSectionContent(props: { t: (key: string) => string; onImportReque
 function SectionModal(props: SectionModalProps): React.JSX.Element {
 	const sectionConfig = getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested)).find((item) => item.id === props.section);
 	const sectionTitle = sectionConfig ? props.t(sectionConfig.labelKey) : props.t('prefs.title');
+	// Only a press that starts and ends beside the window closes it (core/backdropDismiss.ts).
+	const backdrop = useBackdropDismiss(props.onClose);
 
 	return (
-		<div className={styles.subOverlay} role="presentation" onClick={props.onClose}>
+		<div className={styles.subOverlay} role="presentation" {...backdrop}>
 			<section className={styles.subModal} role="dialog" aria-modal="true" aria-label={sectionTitle} onClick={(e) => e.stopPropagation()}>
 				<header className={styles.subHeader}>
 					<h3 className={styles.subTitle}>{sectionTitle}</h3>
@@ -1070,10 +1073,13 @@ export function PreferencesModal(props: PreferencesModalProps): React.JSX.Elemen
 		return () => window.removeEventListener('keydown', onKeyDown);
 	}, [props.isOpen, props.onClose, activeSection]);
 
+	// Only a press that starts and ends beside the window closes it (core/backdropDismiss.ts).
+	const backdrop = useBackdropDismiss(props.onClose);
+
 	if (!props.isOpen) return null;
 
 	return (
-		<div className={styles.overlay} role="presentation" onClick={props.onClose}>
+		<div className={styles.overlay} role="presentation" {...backdrop}>
 			<section
 				className={styles.modal}
 				role="dialog"

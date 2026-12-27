@@ -1,4 +1,5 @@
 import React from 'react';
+import { useBackdropDismiss } from '../../core/backdropDismiss';
 import type { LocaleCode } from '../../core/i18n';
 import type { ThemeId } from '../../core/theme';
 import type { NoteCardBannerTitlePosition } from '../../core/deviceAppearancePreferences';
@@ -249,10 +250,16 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 		setBannerColorsCard(displaySizeInitial.bannerColorsCard);
 	};
 
+	// Only a press that starts and ends beside the window closes it (core/backdropDismiss.ts).
+	const backdrop = useBackdropDismiss(() => {
+		if (hasDisplaySizeChanges) revertDisplaySizePreview();
+		props.onClose();
+	});
+
 	if (!props.isOpen) return null;
 
 	return (
-		<div className={styles.subOverlay} role="presentation" onClick={() => { if (hasDisplaySizeChanges) revertDisplaySizePreview(); props.onClose(); }}>
+		<div className={styles.subOverlay} role="presentation" {...backdrop}>
 			<section
 				className={styles.subModal}
 				role="dialog"
