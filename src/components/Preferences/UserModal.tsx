@@ -1,5 +1,6 @@
 import React from 'react';
 import Cropper from 'react-easy-crop';
+import { useBackdropDismiss } from '../../core/backdropDismiss';
 import type { CropAreaPixels } from '../../core/avatarProfileImage';
 import type { ChangePasswordOutcome } from '../../core/changePassword';
 import { getPasswordStrengthLevel, getPasswordStrengthScore } from '../../core/passwordStrength';
@@ -63,12 +64,72 @@ export function UserModal(props: UserModalProps): React.JSX.Element | null {
 		};
 	}, [selectedImageUrl]);
 
+	// Only a press that starts and ends beside the window closes it: selecting a password and
+	// letting go past the edge used to (core/backdropDismiss.ts).
+	const backdrop = useBackdropDismiss(props.onClose);
+
 	if (!props.isOpen) return null;
 
 	const previewImageUrl = selectedImageUrl || props.currentProfileImage;
+	const discardPhoto = () => {
+		setSelectedImageUrl(null);
+		setSelectedFileName('');
+		setCrop({ x: 0, y: 0 });
+		setZoom(1);
+		setAreaPixels(null);
+	};
+
+	// A photo just chosen gets the window to itself: the cropper, then its own Cancel and Save
+	// right under it. In the middle of the account details it pushed Save off the bottom of a phone,
+	// with nothing saying there was more below (2026-12-27). Cancel here drops the photo, not the
+	// window.
+	const cropScreen = selectedImageUrl ? (
+		<div className={styles.userCropSection}>
+			<p className={styles.userTitle}>{props.t('prefs.userAvatarTitle')}</p>
+			<div className={styles.userCropper}>
+				<Cropper
+					image={selectedImageUrl}
+					crop={crop}
+					zoom={zoom}
+					aspect={1}
+					onCropChange={setCrop}
+					onZoomChange={setZoom}
+					onCropComplete={(_area, nextAreaPixels) => {
+						setAreaPixels({
+							width: nextAreaPixels.width,
+							height: nextAreaPixels.height,
+							x: nextAreaPixels.x,
+							y: nextAreaPixels.y,
+						});
+					}}
+				/>
+			</div>
+			<label className={styles.userZoomField}>
+				<span>{props.t('prefs.avatarZoom')}</span>
+				<input type="range" min={1} max={3} step={0.1} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} disabled={Boolean(props.busy)} />
+			</label>
+			{props.error ? <p className={styles.userError}>{props.error}</p> : null}
+			<div className={styles.userActions}>
+				<button type="button" className={styles.footerButton} onClick={discardPhoto} disabled={Boolean(props.busy)}>
+					{props.t('common.cancel')}
+				</button>
+				<button
+					type="button"
+					className={styles.footerButton}
+					onClick={() => {
+						if (props.busy) return;
+						void props.onSave({ imageUrl: selectedImageUrl, crop: areaPixels });
+					}}
+					disabled={Boolean(props.busy)}
+				>
+					{props.busy ? props.t('common.loading') : props.t('common.save')}
+				</button>
+			</div>
+		</div>
+	) : null;
 
 	return (
-		<div className={styles.subOverlay} role="presentation" onClick={props.onClose}>
+		<div className={styles.subOverlay} role="presentation" {...backdrop}>
 			<section className={styles.subModal} role="dialog" aria-modal="true" aria-label={props.t('prefs.user')} onClick={(event) => event.stopPropagation()}>
 				<header className={styles.subHeader}>
 					<h3 className={styles.subTitle}>{props.t('prefs.user')}</h3>
@@ -78,6 +139,8 @@ export function UserModal(props: UserModalProps): React.JSX.Element | null {
 				</header>
 
 				<div className={styles.subBody}>
+					{/* The crop screen while a new photo is being placed, the account screen otherwise. */}
+					{cropScreen ?? (<>
 					{(props.displayName || props.email) ? (
 						<dl className={styles.userIdentity}>
 							{props.displayName ? (
@@ -137,51 +200,7 @@ export function UserModal(props: UserModalProps): React.JSX.Element | null {
 						</div>
 					</label>
 
-					{selectedImageUrl ? (
-						<div className={styles.userCropSection}>
-							<div className={styles.userCropper}>
-								<Cropper
-									image={selectedImageUrl}
-									crop={crop}
-									zoom={zoom}
-									aspect={1}
-									onCropChange={setCrop}
-									onZoomChange={setZoom}
-									onCropComplete={(_area, nextAreaPixels) => {
-										setAreaPixels({
-											width: nextAreaPixels.width,
-											height: nextAreaPixels.height,
-											x: nextAreaPixels.x,
-											y: nextAreaPixels.y,
-										});
-									}}
-								/>
-							</div>
-							<label className={styles.userZoomField}>
-								<span>{props.t('prefs.avatarZoom')}</span>
-								<input type="range" min={1} max={3} step={0.1} value={zoom} onChange={(event) => setZoom(Number(event.target.value))} disabled={Boolean(props.busy)} />
-							</label>
-						</div>
-					) : null}
-
 					{props.error ? <p className={styles.userError}>{props.error}</p> : null}
-
-					<div className={styles.userActions}>
-						<button type="button" className={styles.footerButton} onClick={props.onClose} disabled={Boolean(props.busy)}>
-							{props.t('common.cancel')}
-						</button>
-						<button
-							type="button"
-							className={styles.footerButton}
-							onClick={() => {
-								if (!selectedImageUrl || props.busy) return;
-								void props.onSave({ imageUrl: selectedImageUrl, crop: areaPixels });
-							}}
-							disabled={!selectedImageUrl || Boolean(props.busy)}
-						>
-							{props.busy ? props.t('common.loading') : props.t('common.save')}
-						</button>
-					</div>
 
 					{props.onChangePassword ? (
 						<form
@@ -277,6 +296,7 @@ export function UserModal(props: UserModalProps): React.JSX.Element | null {
 							{signOutOthers === 'failed' ? <p className={styles.userError} role="alert">{props.t('prefs.signOutOthersFailed')}</p> : null}
 						</div>
 					) : null}
+					</>)}{/* end of the account screen */}
 				</div>
 
 				<footer className={styles.subFooter}>
