@@ -16,6 +16,17 @@
 // "Empty trash now" (POST /api/trash/empty) now apply, plus the delete route's tombstone, so a note
 // open somewhere can't be written straight back after it's deleted.
 //
+// WHEN a note went into the trash comes from the server's own record (note_trash, written by
+// noteTrashRecords.js as it sees the change arrive), never from the trashed date inside the note,
+// which is whatever the last device to write it said. And only a trash by someone who can edit the
+// workspace's notes as a member counts: someone a single note is shared with leaves it rather than
+// trashing it, so a trashed flag from them isn't the workspace's decision. Such a note stays in the
+// owner's trash until somebody restores it or empties the trash.
+//
+// A note found in the trash with no record (trashed before the record existed, or by the import) is
+// stamped then, and gets its full retention from that moment. So the first run after this arrived
+// deletes nothing that was already in the trash; that comes one retention period later.
+//
 // Dependencies:
 //   - @prisma/client (PostgreSQL ORM)
 //   - yjs (for decoding binary doc state to read metadata)
@@ -24,6 +35,7 @@
 
 const Y = require('yjs');
 const { docs: liveDocs } = require('y-websocket/bin/utils');
+const { canEditWorkspaceContent } = require('./workspaceRoles');
 
 // ── Configuration constants ─────────────────────────────────────────────────
 
@@ -65,13 +77,12 @@ async function readDeleteAfterDays(prisma, workspaceId) {
 	return pref.deleteAfterDays;
 }
 
-/** When a note went into the trash, in ms, or null if it isn't trashed (or the date is unreadable). */
-function trashedAtOf(doc) {
-	const metadata = doc.getMap('metadata');
-	if (!metadata.get('trashed')) return null;
-	const raw = metadata.get('trashedAt');
-	const ms = typeof raw === 'string' ? new Date(raw).getTime() : typeof raw === 'number' ? raw : NaN;
-	return Number.isFinite(ms) ? ms : null;
+/**
+ * Is the note in the trash? Only that, from the note: when it went there comes from the server's own
+ * record, never from the note's trashedAt, which is whatever the last device to write it said.
+ */
+function isTrashed(doc) {
+	return doc.getMap('metadata').get('trashed') === true;
 }
 
 /** Removes these note ids from a registry doc's notesList and noteOrder. Returns whether it changed. */
@@ -161,33 +172,90 @@ function createTrashCleanup({ prisma, adapter = null, redis = null, intervalMs =
 		const cutoff = cycleStart - deleteAfterDays * DAY_MS;
 		const registryDocIds = new Set(REGISTRY_IDS.map((id) => `${workspaceId}:${id}`));
 
+		// The server's records are read BEFORE the notes. A record written while this runs (someone
+		// trashed a note a moment ago) is then not in this list, so it can't be swept as stale below
+		// and come back next cycle as one with nobody behind it.
+		const records = await prisma.noteTrash.findMany({
+			where: { workspaceId },
+			select: { docId: true, trashedAt: true, trashedByUserId: true },
+		});
+		const recordByDocId = new Map(records.map((record) => [record.docId, record]));
+
 		const rows = await prisma.document.findMany({
 			where: { workspaceId },
 			select: { id: true, docId: true, state: true },
 		});
 
-		const expired = [];
+		/** Notes in the trash right now. */
+		const trashed = [];
+		/** Notes the trashed check couldn't read: their records are left alone. */
+		const unreadable = new Set();
 		for (const row of rows) {
 			if (registryDocIds.has(row.docId) || REGISTRY_IDS.includes(row.docId)) continue;
 			// A note open on someone's screen is judged by that copy: it may have been restored a moment
 			// ago and not saved yet.
 			const live = liveDocs.get(row.docId) || null;
-			let trashedAt = null;
+			let inTrash = false;
 			try {
 				if (live) {
-					trashedAt = trashedAtOf(live);
+					inTrash = isTrashed(live);
 				} else if (row.state && row.state.length > 0) {
 					const doc = new Y.Doc();
 					Y.applyUpdate(doc, new Uint8Array(row.state));
-					trashedAt = trashedAtOf(doc);
+					inTrash = isTrashed(doc);
 					doc.destroy();
 				}
 			} catch (err) {
 				console.warn(`[trash-cleanup] Failed to decode doc ${row.docId}:`, err.message);
+				unreadable.add(row.docId);
 				continue;
 			}
-			if (trashedAt !== null && trashedAt <= cutoff) expired.push(row);
+			if (inTrash) trashed.push(row);
 		}
+		const trashedDocIds = new Set(trashed.map((row) => row.docId));
+
+		// A record for a note that isn't in the trash now: restored by a path that doesn't go through a
+		// live room, or the note is gone. Matched on its time too, so a record rewritten since it was
+		// read (trashed again just now) is kept.
+		const stale = records.filter((record) => !trashedDocIds.has(record.docId) && !unreadable.has(record.docId));
+		if (stale.length > 0) {
+			await prisma.noteTrash.deleteMany({
+				where: { OR: stale.map((record) => ({ docId: record.docId, trashedAt: record.trashedAt })) },
+			});
+		}
+
+		// In the trash with no record: trashed before records existed, or by the import. The clock
+		// starts now, so it gets its full retention from here; nothing is deleted on a date from a device.
+		const unseen = trashed.filter((row) => !recordByDocId.has(row.docId));
+		if (unseen.length > 0) {
+			await prisma.noteTrash.createMany({
+				data: unseen.map((row) => ({ docId: row.docId, workspaceId, trashedAt: new Date(cycleStart), trashedByUserId: null })),
+				skipDuplicates: true,
+			});
+		}
+
+		// Whose trash counts: a member of this workspace who can edit its notes and isn't disabled.
+		// Checked now, not when they trashed it, so someone removed since no longer empties anyone's
+		// trash. A note whose trash doesn't count stays in the trash until someone acts on it.
+		const trasherIds = [...new Set(records.map((record) => record.trashedByUserId).filter(Boolean))];
+		const editingMembers = new Set();
+		if (trasherIds.length > 0) {
+			const members = await prisma.workspaceMember.findMany({
+				where: { workspaceId, userId: { in: trasherIds } },
+				select: { userId: true, role: true, user: { select: { disabled: true } } },
+			});
+			for (const member of members) {
+				if (canEditWorkspaceContent(member.role) && member.user && member.user.disabled !== true) editingMembers.add(member.userId);
+			}
+		}
+
+		const expired = trashed.filter((row) => {
+			const record = recordByDocId.get(row.docId);
+			if (!record) return false;
+			const trashedAtMs = new Date(record.trashedAt).getTime();
+			if (!Number.isFinite(trashedAtMs) || trashedAtMs > cutoff) return false;
+			return record.trashedByUserId === null || editingMembers.has(record.trashedByUserId);
+		});
 		if (expired.length === 0) return 0;
 
 		const expiredDocIds = expired.map((row) => row.docId);
@@ -215,6 +283,7 @@ function createTrashCleanup({ prisma, adapter = null, redis = null, intervalMs =
 			await tx.shareAccessToken.deleteMany({ where: { entityType: 'NOTE', entityId: { in: expiredDocIds } } });
 			await tx.shareToken.deleteMany({ where: { docId: { in: expiredDocIds } } });
 			await tx.document.deleteMany({ where: { id: { in: expired.map((row) => row.id) } } });
+			await tx.noteTrash.deleteMany({ where: { docId: { in: expiredDocIds } } });
 
 			// The note list: from the open copy if there is one (it's the freshest), else the stored one.
 			const registryRow = await tx.document.findUnique({ where: { docId: registryDocId }, select: { id: true, state: true } });

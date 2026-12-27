@@ -76,6 +76,7 @@ model Workspace {
   noteDocuments NoteDocument[]
   noteImports NoteImport[]
   accessKeys AccessKey[]
+  noteTrash NoteTrash[]
 
   // Enforce unique workspace names to prevent accidental duplicates.
   @@unique([name])
@@ -1104,4 +1105,25 @@ model NoteImportItem {
   @@index([docId])
   @@index([sourceKey])
   @@map("note_import_item")
+}
+
+/// When an ordinary note went into the trash, by the server's own clock, and whose connection put it
+/// there. The trash auto-delete (server/trashCleanup.js) goes by this, never by the trashed date
+/// inside the note, which is whatever the last device to write it said. A row exists while the note
+/// is in the trash (server/noteTrashRecords.js).
+///
+/// trashedByUserId is null when the note was already in the trash the first time the server looked
+/// (trashed before this table existed, or by a path that isn't a person's connection, like import).
+/// Deliberately not a foreign key to User: a deleted person's trash must not turn into "unknown".
+/// Not a foreign key to Document either: a note can be trashed before its row is first saved.
+model NoteTrash {
+  docId           String   @id @map("doc_id")
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  trashedAt       DateTime @default(now()) @map("trashed_at")
+  trashedByUserId String?  @map("trashed_by_user_id") @db.Uuid
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@map("note_trash")
 }

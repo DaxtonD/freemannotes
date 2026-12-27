@@ -1036,8 +1036,19 @@ if (persistAdapter) {
 	// official extension point for custom persistence backends.
 	try {
 		const { setPersistence } = require('y-websocket/bin/utils');
+		// The server's own record of when a note went into the trash and whose connection put it there,
+		// which the trash auto-delete goes by (server/noteTrashRecords.js). Watching starts before the
+		// saved copy loads; loading isn't anyone's connection, so it records nothing.
+		const { createNoteTrashRecorder } = require('./server/noteTrashRecords');
+		const noteTrashRecorder = prisma
+			? createNoteTrashRecorder({
+					prisma,
+					connectionUserId: (origin) => (origin && typeof origin === 'object' ? yjsConnectionUsers.get(origin) || null : null),
+				})
+			: null;
 		setPersistence({
 			bindState: (docName, yDoc) => {
+				if (noteTrashRecorder && isNoteRoomName(docName)) noteTrashRecorder.watch(yDoc, docName);
 				// Kept on the room so a new connection can wait for the saved copy to load before
 				// answering its client (see attachRoomConnection in the /yjs connection handler).
 				//
