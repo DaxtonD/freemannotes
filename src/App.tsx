@@ -13325,6 +13325,7 @@ export function App(): React.JSX.Element {
 				isOpen={isShareNotificationsOpen}
 				onClose={() => setIsShareNotificationsOpen(false)}
 				authUserId={authUserId}
+				sharedFolderNames={sharedFolderNames}
 				failedLinkNotifications={failedLinkNotifications}
 				firedReminders={firedReminders}
 				pendingReminderCount={pendingReminderNotificationCount}

@@ -40,6 +40,8 @@ type Props = {
 	onDismissImportCompleted?: () => void;
 	onChanged?: () => void;
 	onAcceptedPlacement?: (args: { target: 'personal' | 'shared'; targetWorkspaceId: string; folderName: string | null }) => void;
+	/** The folders already in Shared With Me, offered by name when accepting a note into one. */
+	sharedFolderNames?: readonly string[];
 	onAcceptedWorkspaceInvite?: (workspaceId: string) => void;
 	onClearFailedLinks?: () => void;
 	onOpenFailedLink?: (failure: FailedNoteLinkRecord) => void;
@@ -47,7 +49,17 @@ type Props = {
 	onOpenInbox?: () => void;
 };
 
-type PlacementChoice = 'personal' | 'shared-root' | 'shared-folder';
+// 'shared-folder' is a new folder, typed in; `existing:<name>` is one of the folders already there.
+type PlacementChoice = 'personal' | 'shared-root' | 'shared-folder' | `existing:${string}`;
+
+const EXISTING_FOLDER_PREFIX = 'existing:';
+
+/** A typed folder name that matches one already there, whatever its capitals, goes into that one. */
+function resolveTypedFolder(typed: string, existing: readonly string[]): string {
+	const name = typed.trim();
+	const key = name.toLocaleLowerCase();
+	return existing.find((folder) => folder.toLocaleLowerCase() === key) ?? name;
+}
 
 /** The server's answer to an invitation that was withdrawn, or answered already (STALE_INVITATION). */
 function isInvitationClosed(error: unknown): boolean {
@@ -92,6 +104,9 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 	const [acceptingId, setAcceptingId] = React.useState<string | null>(null);
 	const [placementChoiceByInvitationId, setPlacementChoiceByInvitationId] = React.useState<Record<string, PlacementChoice>>({});
 	const [folderByInvitationId, setFolderByInvitationId] = React.useState<Record<string, string>>({});
+	// The existing folders offered, as they were when Accept was tapped: a list that refreshes while
+	// the choice is open can't add or move rows under the thumb.
+	const [offeredFolders, setOfferedFolders] = React.useState<readonly string[]>([]);
 	const failedLinkNotifications = React.useMemo(() => Array.isArray(props.failedLinkNotifications) ? props.failedLinkNotifications : [], [props.failedLinkNotifications]);
 	const firedReminders = React.useMemo(() => Array.isArray(props.firedReminders) ? props.firedReminders : [], [props.firedReminders]);
 	const hasAppUpdate = props.hasAppUpdateNotification === true;
@@ -279,7 +294,11 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 		setError(null);
 		const placementChoice = placementChoiceByInvitationId[invitation.id] || 'personal';
 		const target = placementChoice === 'personal' ? 'personal' : 'shared';
-		const folderName = placementChoice === 'shared-folder' ? (folderByInvitationId[invitation.id] || '').trim() : '';
+		const folderName = placementChoice.startsWith(EXISTING_FOLDER_PREFIX)
+			? placementChoice.slice(EXISTING_FOLDER_PREFIX.length)
+			: placementChoice === 'shared-folder'
+				? resolveTypedFolder(folderByInvitationId[invitation.id] || '', props.sharedFolderNames ?? [])
+				: '';
 		const queueThisAccept = () => {
 			queueAction({
 				id: `accept:${invitation.id}`,
@@ -598,6 +617,15 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 														<input type="radio" checked={placementChoice === 'shared-root'} onChange={() => setPlacementChoiceByInvitationId((current) => ({ ...current, [invitation.id]: 'shared-root' }))} />
 														{t('share.placeInSharedWithMeRoot')}
 													</label>
+													{offeredFolders.map((folder) => {
+														const choice: PlacementChoice = `${EXISTING_FOLDER_PREFIX}${folder}`;
+														return (
+															<label key={folder} className={styles.radioLabel}>
+																<input type="radio" checked={placementChoice === choice} onChange={() => setPlacementChoiceByInvitationId((current) => ({ ...current, [invitation.id]: choice }))} />
+																{t('share.placeInSharedFolderNamed').replace('{name}', folder)}
+															</label>
+														);
+													})}
 													<label className={styles.radioLabel}>
 														<input type="radio" checked={placementChoice === 'shared-folder'} onChange={() => setPlacementChoiceByInvitationId((current) => ({ ...current, [invitation.id]: 'shared-folder' }))} />
 														{t('share.placeInSharedWithMeFolder')}
@@ -616,7 +644,17 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 												</div>
 											) : (
 												<div className={styles.actionRow}>
-													<button type="button" className={styles.primaryButton} onClick={() => setAcceptingId(invitation.id)} disabled={busyId === invitation.id}>{t('share.accept')}</button>
+													<button
+														type="button"
+														className={styles.primaryButton}
+														onClick={() => {
+															setOfferedFolders(props.sharedFolderNames ?? []);
+															setAcceptingId(invitation.id);
+														}}
+														disabled={busyId === invitation.id}
+													>
+														{t('share.accept')}
+													</button>
 													<button type="button" className={styles.secondaryButton} onClick={() => void handleDecline(invitation)} disabled={busyId === invitation.id}>{t('share.decline')}</button>
 												</div>
 											)}
