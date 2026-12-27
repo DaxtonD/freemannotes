@@ -106,6 +106,7 @@ import { useDocumentManager } from './core/DocumentManagerContext';
 import { fetchWithTimeout } from './core/network';
 import { deviceKeyStore } from './core/e2ee/keyStore';
 import { sendEncryptedCreate } from './core/e2ee/encryptedWorkspaceApi';
+import { createRoomKeyResolver } from './core/e2ee/roomKeys';
 import { type LocaleCode, useI18n } from './core/i18n';
 import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
 import { getNotePinPrefsSnapshot, moveUserNotePinPreference, replaceUserNotePinPrefs, resolveUserNotePinned, setUserNotePinnedOnDoc, setUserNotePinPreferenceScope } from './core/notePinPreferences';
@@ -835,6 +836,23 @@ export function App(): React.JSX.Element {
 	const [sidebarWorkspaces, setSidebarWorkspaces] = React.useState<readonly SidebarWorkspaceListItem[]>(
 		() => startupHydration.workspaceList.length > 0 ? startupHydration.workspaceList : readWorkspaceListLocalCache(cachedAuth?.userId ?? ''),
 	);
+	// Encrypted workspaces' rooms go through the relay, never /yjs. DocumentManager is told during
+	// this FIRST render, from the list seeded just above, because an effect would be too late:
+	// React runs children's effects before this component's, and the grid asks for rooms in its own.
+	// Safe during render: the set only grows, and nothing is connected yet the first time. Later
+	// changes go through the effect below.
+	const encryptionSeededRef = React.useRef(false);
+	if (!encryptionSeededRef.current) {
+		encryptionSeededRef.current = true;
+		manager.markEncryptedWorkspaces(sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id));
+		if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId));
+	}
+	React.useEffect(() => {
+		manager.markEncryptedWorkspaces(sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id));
+	}, [manager, sidebarWorkspaces]);
+	React.useEffect(() => {
+		manager.setEncryptedRoomKeyResolver(authUserId ? createRoomKeyResolver(deviceKeyStore(), authUserId) : null);
+	}, [authUserId, manager]);
 	// Piece three of four. This was the one that actually explained the "sometimes it
 	// flashes, sometimes it just gets stuck at the wrong folder" intermittent nonsense —
 	// pieces one and two above weren't enough on their own. Seeded from the same
@@ -5016,6 +5034,7 @@ export function App(): React.JSX.Element {
 		clearAuthCache();
 		manager.setActiveWorkspaceId(null);
 		manager.setWebsocketEnabled(false, 'signOut');
+		manager.forgetEncryptedWorkspaces();
 		cancelSyncOutboxWorker(authUserId);
 		setIsUserOpen(false);
 		setUserModalBusy(false);
@@ -13516,6 +13535,7 @@ export function App(): React.JSX.Element {
 						manager.setWebsocketEnabled(true, 'onWorkspaceActivationComplete');
 					}
 				}}
+				onEncryptedWorkspaceCreated={(workspaceId) => manager.markEncryptedWorkspaces([workspaceId])}
 			/>
 
 			<UserManagementModal

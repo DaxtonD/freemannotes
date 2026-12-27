@@ -22,6 +22,7 @@ export function mapWorkspaceList(value: unknown): SidebarWorkspaceListItem[] {
 				ownerEmail: typeof workspace.ownerEmail === 'string' ? workspace.ownerEmail : null,
 				ownerProfileImage: typeof workspace.ownerProfileImage === 'string' ? workspace.ownerProfileImage : null,
 				systemKind: typeof workspace.systemKind === 'string' ? workspace.systemKind.toUpperCase() : null,
+				encrypted: workspace.encrypted === true,
 				createdAt: typeof workspace.createdAt === 'string' ? workspace.createdAt : new Date(0).toISOString(),
 				updatedAt: typeof workspace.updatedAt === 'string' ? workspace.updatedAt : typeof workspace.createdAt === 'string' ? workspace.createdAt : new Date(0).toISOString(),
 			};

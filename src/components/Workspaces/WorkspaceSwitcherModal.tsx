@@ -73,6 +73,8 @@ type Props = {
 	 * can re-enable WebSocket sync once the session cookie is up-to-date.
 	 */
 	onWorkspaceActivationComplete?: (workspaceId: string) => void;
+	/** An encrypted workspace was just made here (or queued): its rooms must use the relay from now on. */
+	onEncryptedWorkspaceCreated?: (workspaceId: string) => void;
 };
 
 function mapWorkspaces(value: unknown): WorkspaceListItem[] {
@@ -424,6 +426,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					appDeviceId: deviceId,
 					phraseWords,
 				});
+				if (outcome.kind === 'created' || outcome.kind === 'unreachable') props.onEncryptedWorkspaceCreated?.(workspaceId);
 				if (outcome.kind === 'created') {
 					const [created] = mapWorkspaces([outcome.workspace]);
 					if (created) await cacheWorkspaceDetails({ workspace: { ...created, encrypted: true }, userId, role: 'OWNER' });
