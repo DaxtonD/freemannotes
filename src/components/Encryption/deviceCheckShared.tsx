@@ -1,4 +1,5 @@
 import React from 'react';
+import { useBackButtonTarget } from '../../core/backButtonLayer';
 import type { FlowSnapshot } from '../../core/e2ee/pairingFlow';
 import styles from './DeviceCheck.module.css';
 
@@ -55,7 +56,13 @@ export function timeOf(iso: string): string {
 	return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
-/** A centred dialog on a computer, the whole screen on a phone; Close or Cancel in words, top right. */
+/**
+ * A centred dialog on a computer, the whole screen on a phone; Close or Cancel in words, top right.
+ * The phone's Back button and Escape do what that button does on the screen showing (Cancel ends a
+ * check for both devices, Close just closes), and nothing while it's greyed. The dialog's one
+ * history entry belongs to useDeviceChecks, not to this frame: the phrase screen and Not me mount a
+ * frame of their own, and an entry per frame would be popped and pushed again on every such step.
+ */
 export function DeviceCheckShell(props: {
 	title: string;
 	closeLabel: string;
@@ -65,6 +72,19 @@ export function DeviceCheckShell(props: {
 	footer?: React.ReactNode;
 	children: React.ReactNode;
 }): React.JSX.Element {
+	const disabled = Boolean(props.closeDisabled);
+	const onClose = props.onClose;
+	useBackButtonTarget(onClose, disabled);
+	React.useEffect(() => {
+		if (disabled) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape' || event.defaultPrevented) return;
+			event.preventDefault();
+			onClose();
+		};
+		document.addEventListener('keydown', onKeyDown);
+		return () => document.removeEventListener('keydown', onKeyDown);
+	}, [disabled, onClose]);
 	return (
 		<div className={styles.overlay} role="presentation">
 			<section className={`${styles.modal} ${props.narrow ? styles.narrow : ''}`} role="dialog" aria-modal="true" aria-label={props.title}>

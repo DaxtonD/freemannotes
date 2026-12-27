@@ -117,6 +117,8 @@ export function isNoteEditorMediaDockHistoryState(value: unknown): boolean {
 
 /** The Workspaces window's New workspace screen (WorkspaceSwitcherModal.tsx). */
 export const WORKSPACE_CREATE_HISTORY_KEY = '__workspaceCreate';
+/** Setting up a device for encrypted workspaces, or answering one (Encryption/useDeviceChecks.tsx). */
+export const DEVICE_CHECK_HISTORY_KEY = '__deviceCheck';
 
 /**
  * Returns true for history markers pushed by coarse-pointer card-action modals
@@ -145,6 +147,7 @@ export function isMobileDismissLayerHistoryState(value: unknown): boolean {
 	if (state.__shareDestination === true) return true;
 	// Screens inside a window, through core/backButtonLayer.ts.
 	if (state[WORKSPACE_CREATE_HISTORY_KEY] === true) return true;
+	if (state[DEVICE_CHECK_HISTORY_KEY] === true) return true;
 	const chipOverlay = state.__chipOverlay;
 	return chipOverlay === 'collaborator' || chipOverlay === 'attachments';
 }

@@ -1,4 +1,6 @@
 import React from 'react';
+import { BackButtonTargetProvider, useBackButtonLayer } from '../../core/backButtonLayer';
+import { DEVICE_CHECK_HISTORY_KEY } from '../../core/overlayHistory';
 import { describeDevice } from '../../core/e2ee/deviceNames';
 import { announceKeysChanged, useKeysHere } from '../../core/e2ee/keysHere';
 import { listOwnKeyDevices, listPairingRequests, readOwnDeviceStanding, type PairingRequest } from '../../core/e2ee/pairingApi';
@@ -112,6 +114,12 @@ export function useDeviceChecks(args: Args) {
 		refreshRequests();
 	}, [refreshRequests]);
 
+	// The phone's Back button: one history entry for as long as a dialog is open, whichever screen it
+	// shows; each frame says what Back does on it (deviceCheckShared.tsx, core/backButtonLayer.ts).
+	// Handing over to another window (the account window, a workspace) steps off the entry first.
+	const back = useBackButtonLayer(DEVICE_CHECK_HISTORY_KEY, dialog !== null, closeDialog);
+	const leaveThen = back.leaveThen;
+
 	let element: React.ReactNode = null;
 	if (dialog?.kind === 'set-up' && args.userId) {
 		element = (
@@ -129,10 +137,10 @@ export function useDeviceChecks(args: Args) {
 					announceKeysChanged();
 					argsRef.current.onKeysArrived();
 				}}
-				onOpenWorkspace={(workspaceId) => {
+				onOpenWorkspace={(workspaceId) => leaveThen(() => {
 					setDialog(null);
 					argsRef.current.onOpenWorkspace(workspaceId);
-				}}
+				})}
 			/>
 		);
 	} else if (dialog?.kind === 'answer' && args.userId) {
@@ -143,13 +151,14 @@ export function useDeviceChecks(args: Args) {
 				request={dialog.request}
 				onClose={closeDialog}
 				onSignOutOthers={args.onSignOutOthers}
-				onChangePassword={() => {
+				onChangePassword={() => leaveThen(() => {
 					setDialog(null);
 					argsRef.current.onOpenAccount();
-				}}
+				})}
 			/>
 		);
 	}
+	if (element) element = <BackButtonTargetProvider value={back.targetRef}>{element}</BackButtonTargetProvider>;
 
 	return {
 		keysHere,

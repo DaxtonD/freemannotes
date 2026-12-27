@@ -15,7 +15,7 @@ const { bundleClient } = require('../scripts/testing/bundleClient.cjs');
 
 const app = bundleClient(`
 	export { createBackButtonLayer } from './src/core/backButtonLayer';
-	export { isMobileDismissLayerHistoryState, WORKSPACE_CREATE_HISTORY_KEY } from './src/core/overlayHistory';
+	export { isMobileDismissLayerHistoryState, WORKSPACE_CREATE_HISTORY_KEY, DEVICE_CHECK_HISTORY_KEY } from './src/core/overlayHistory';
 `);
 
 const KEY = '__testLayer';
@@ -203,5 +203,9 @@ describe('the Back button layer', () => {
 describe('App knows these entries are still inside the app', () => {
 	it('recognises the New workspace screen', () => {
 		assert.equal(app.isMobileDismissLayerHistoryState({ [app.WORKSPACE_CREATE_HISTORY_KEY]: true }), true);
+	});
+
+	it('recognises the device checks for encrypted workspaces', () => {
+		assert.equal(app.isMobileDismissLayerHistoryState({ [app.DEVICE_CHECK_HISTORY_KEY]: true }), true);
 	});
 });

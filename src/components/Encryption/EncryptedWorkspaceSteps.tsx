@@ -1,4 +1,5 @@
 import React from 'react';
+import { useBackButtonTarget } from '../../core/backButtonLayer';
 import { generateRecoveryPhrase, isWordAt, normalizeTypedWord, pickWordsToCheck } from '../../core/e2ee/recoveryPhrase';
 import styles from './EncryptedWorkspaceSteps.module.css';
 
@@ -62,6 +63,17 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 
 	const name = props.name.trim();
 	const busy = props.making !== null;
+
+	// The phone's Back button does what this screen's own Back or Cancel does, one screen at a time,
+	// and waits while the workspace is being made (core/backButtonLayer.ts).
+	const backAction = step === 'details'
+		? () => setStep(detailsFrom)
+		: step === 'phrase'
+			? () => setStep('what')
+			: step === 'check'
+				? () => setStep('phrase')
+				: props.onCancel;
+	useBackButtonTarget(backAction, busy);
 
 	const newPhrase = React.useCallback(() => {
 		// The old phrase is about to mean nothing; don't leave it sitting in the clipboard looking
