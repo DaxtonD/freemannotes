@@ -24,6 +24,8 @@ type Args = {
 	onKeysArrived: () => void;
 	onOpenWorkspace: (workspaceId: string) => void;
 	onSignOutOthers: () => Promise<boolean>;
+	/** Opens the account window (Change password lives there). */
+	onOpenAccount: () => void;
 };
 
 type Dialog =
@@ -113,6 +115,10 @@ export function useDeviceChecks(args: Args) {
 				request={dialog.request}
 				onClose={closeDialog}
 				onSignOutOthers={args.onSignOutOthers}
+				onChangePassword={() => {
+					setDialog(null);
+					argsRef.current.onOpenAccount();
+				}}
 			/>
 		);
 	}

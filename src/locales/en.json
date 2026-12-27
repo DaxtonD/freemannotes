@@ -2134,6 +2134,9 @@
     "historyUndone": "undone"
   },
   "inbox": {
+    "deviceAdded": "{device} was set up to open your encrypted workspaces.",
+    "deviceRefused": "You said {device} wasn't yours when it asked for your encrypted workspaces' keys. Nothing was sent.",
+    "unnamedDevice": "A device",
     "title": "Inbox",
     "tabAll": "All",
     "tabMentions": "Mentions",
@@ -2595,6 +2598,7 @@
     "endMismatchHolder": "Nothing was sent: that picture isn't on the other screen. Tapped the wrong one? Start again from the other device. Sure you didn't? Then something between your devices changed the pictures, so try again on a network you trust.",
     "endCancelled": "You stopped the check. Nothing was sent.",
     "endElsewhereJoiner": "Your other device stopped the check, so nothing was sent.",
+    "endNotMeJoiner": "Your other device said this request isn't yours, so nothing was sent. If it was you after all, start again.",
     "endElsewhereHolder": "The other device stopped asking, so nothing was sent.",
     "endTaken": "Another of your devices is answering this one. There's nothing to do here.",
     "endGoneJoiner": "Nobody answered within 10 minutes, so this request has ended. Nothing was sent.",
@@ -2628,7 +2632,8 @@
     "itsMine": "It's mine. Compare pictures",
     "notMe": "Not me",
     "notMeTitle": "Nothing was sent",
-    "notMeBody": "Whoever asked is signed in as you, so they have your password. They can't open your encrypted workspaces, but they can see your other ones. Signing out your other devices shuts them out.",
+    "notMeBody": "Whoever asked is signed in as you, so they have your password. They can't open your encrypted workspaces, but they can see your other ones. Changing your password shuts them out: it signs out every other device too.",
+    "changePassword": "Change my password",
     "notMeForgot": "Was it you after all, on a device you'd forgotten? Then start again from that device.",
     "gettingPicturesTitle": "Comparing pictures",
     "gettingPictures": "Getting the pictures…",

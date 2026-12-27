@@ -51,6 +51,8 @@ export type PairingEndReason =
 	| 'ended-elsewhere'
 	/** Another of your devices answered first: this one has nothing to do. */
 	| 'taken'
+	/** The device asked said the request isn't yours (the asking side hears this one). */
+	| 'not-me'
 	/** It ran out of time, or the server no longer has it. */
 	| 'gone'
 	/** Anything else: the server refused something it shouldn't have, or becoming a device failed. */
@@ -89,6 +91,13 @@ const browserTimers: Timers = {
 	setInterval: (fn, ms) => setInterval(fn, ms),
 	clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
 };
+
+/** The other device stopped the check: why, as this device's ending. */
+function endingFromAbort(reason: string | undefined): PairingEndReason {
+	if (reason === 'mismatch') return 'mismatch';
+	if (reason === 'not-me') return 'not-me';
+	return 'ended-elsewhere';
+}
 
 export function endReasonFor(error: unknown): PairingEndReason {
 	if (error instanceof PairingFlowError) return error.reason;
@@ -196,11 +205,13 @@ abstract class Flow<State extends { stage: string }> {
 		// "Gone" covers both "ran out of time" and "the other device stopped it", and the person should
 		// hear which. An ended check still reads, with its status, so ask.
 		if (reason === 'gone' && this.sessionId && this.token) {
-			const status = await this.transport.readPairingMessages(this.sessionId, this.token, this.lastSeq).then((read) => read.status, () => null);
-			if (status === 'aborted') reason = 'ended-elsewhere';
+			const read = await this.transport.readPairingMessages(this.sessionId, this.token, this.lastSeq).catch(() => null);
+			if (read?.status === 'aborted') reason = endingFromAbort(read.abortReason);
 		}
 		this.end(reason);
-		if (reason !== 'ended-elsewhere' && reason !== 'taken' && this.sessionId && this.token) await this.transport.abortPairing(this.sessionId, this.token).catch(() => undefined);
+		const endedHere = reason !== 'ended-elsewhere' && reason !== 'taken' && reason !== 'not-me';
+		// A picture that didn't match is said so, so the other device can tell its person which.
+		if (endedHere && this.sessionId && this.token) await this.transport.abortPairing(this.sessionId, this.token, reason === 'mismatch' ? 'mismatch' : 'cancelled').catch(() => undefined);
 	}
 
 	protected startPolling(): void {
@@ -285,7 +296,7 @@ abstract class Flow<State extends { stage: string }> {
 		if (read.value.status === 'aborted') {
 			this.abortCeremony();
 			this.outbox = [];
-			this.end('ended-elsewhere');
+			this.end(endingFromAbort(read.value.abortReason));
 		} else if (read.value.status === 'done') {
 			this.onServerDone();
 		}

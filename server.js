@@ -917,6 +917,15 @@ if (DATABASE_URL.length > 0) {
 					broadcastWorkspaceMetadataChanged(normalized);
 					if (redis) void publishWorkspaceMetadataEvent(redis, normalized).catch(() => undefined);
 				},
+				// The inbox's line for a device set up, or a Not me; then the inbox refreshes.
+				onPairingEnded: (ending) => {
+					const { recordDeviceCheckEnding } = require('./server/deviceCheckActivity');
+					void recordDeviceCheckEnding(prisma, ending)
+						.then((activityId) => {
+							if (activityId) broadcastWorkspaceMetadataChanged({ reason: 'inbox_updated', workspaceId: null, userIds: [ending.userId] });
+						})
+						.catch((error) => console.warn('[inbox] device check record failed:', error?.message || error));
+				},
 				// A request is something to answer: it pushes once to the person's devices that hold their
 				// keys, never the one that asked (decision 47g; 51: only the ones that can answer).
 				onPairingRequested: ({ userId, appDeviceId }) => {

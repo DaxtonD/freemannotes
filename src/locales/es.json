@@ -2134,6 +2134,9 @@
     "historyUndone": "deshecha"
   },
   "inbox": {
+    "deviceAdded": "{device} se configuró para abrir tus espacios de trabajo cifrados.",
+    "deviceRefused": "Dijiste que {device} no era tuyo cuando pidió las claves de tus espacios de trabajo cifrados. No se envió nada.",
+    "unnamedDevice": "Un dispositivo",
     "title": "Bandeja de entrada",
     "tabAll": "Todo",
     "tabMentions": "Menciones",
@@ -2595,6 +2598,7 @@
     "endMismatchHolder": "No se envió nada: esa imagen no está en la otra pantalla. ¿Tocaste la que no era? Empieza de nuevo desde el otro dispositivo. ¿Seguro que no? Entonces algo entre tus dispositivos cambió las imágenes, así que vuelve a intentarlo en una red de confianza.",
     "endCancelled": "Detuviste la comprobación. No se envió nada.",
     "endElsewhereJoiner": "Tu otro dispositivo detuvo la comprobación, así que no se envió nada.",
+    "endNotMeJoiner": "Tu otro dispositivo dijo que esta solicitud no es tuya, así que no se envió nada. Si al final eras tú, empieza de nuevo.",
     "endElsewhereHolder": "El otro dispositivo dejó de pedirlas, así que no se envió nada.",
     "endTaken": "Otro de tus dispositivos está respondiendo esta. Aquí no hay nada que hacer.",
     "endGoneJoiner": "Nadie respondió en 10 minutos, así que esta solicitud ha terminado. No se envió nada.",
@@ -2628,7 +2632,8 @@
     "itsMine": "Es mío. Comparar imágenes",
     "notMe": "No soy yo",
     "notMeTitle": "No se envió nada",
-    "notMeBody": "Quien lo pidió tiene tu sesión iniciada, así que tiene tu contraseña. No puede abrir tus espacios de trabajo cifrados, pero sí ver los demás. Cerrar la sesión en tus otros dispositivos lo deja fuera.",
+    "notMeBody": "Quien lo pidió tiene tu sesión iniciada, así que tiene tu contraseña. No puede abrir tus espacios de trabajo cifrados, pero sí ver los demás. Cambiar tu contraseña lo deja fuera: también cierra la sesión en todos los demás dispositivos.",
+    "changePassword": "Cambiar mi contraseña",
     "notMeForgot": "¿Al final eras tú, en un dispositivo que habías olvidado? Entonces empieza de nuevo desde ese dispositivo.",
     "gettingPicturesTitle": "Comparando imágenes",
     "gettingPictures": "Obteniendo las imágenes…",

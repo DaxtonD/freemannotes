@@ -39,6 +39,7 @@ const JOINER_ENDINGS: Record<string, string> = {
 	cancelled: 'deviceCheck.endCancelled',
 	'ended-elsewhere': 'deviceCheck.endElsewhereJoiner',
 	taken: 'deviceCheck.endElsewhereJoiner',
+	'not-me': 'deviceCheck.endNotMeJoiner',
 	gone: 'deviceCheck.endGoneJoiner',
 	failed: 'deviceCheck.endFailedJoiner',
 };

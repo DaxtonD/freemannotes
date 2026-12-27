@@ -107,10 +107,10 @@ function expectedNext(messages) {
 	return [];
 }
 
-async function endSession(prisma, sessionId, status) {
+async function endSession(prisma, sessionId, status, abortReason = null) {
 	await prisma.$transaction([
 		prisma.e2eePairingMessage.deleteMany({ where: { sessionId } }),
-		prisma.e2eePairingSession.update({ where: { id: sessionId }, data: { status } }),
+		prisma.e2eePairingSession.update({ where: { id: sessionId }, data: status === 'aborted' ? { status, abortReason } : { status } }),
 	]);
 }
 
@@ -127,7 +127,7 @@ async function readMessagesAfter(prisma, sessionId, afterSeq) {
 async function openSession(prisma, userId, sessionId, token, now) {
 	const session = await prisma.e2eePairingSession.findFirst({
 		where: { id: sessionId, userId },
-		select: { id: true, status: true, expiresAt: true, joinerTokenHash: true, holderTokenHash: true },
+		select: { id: true, status: true, abortReason: true, expiresAt: true, joinerTokenHash: true, holderTokenHash: true },
 	});
 	if (!session || session.expiresAt.getTime() <= now) throw gone();
 	const side = tokenMatches(token, session.joinerTokenHash) ? 'joiner' : tokenMatches(token, session.holderTokenHash) ? 'holder' : null;
@@ -258,14 +258,19 @@ async function readPairingMessages({ prisma, userId, sessionId, token, after, no
 	const { session, side } = await openSession(prisma, userId, id, token, now);
 	const afterSeq = Number.isSafeInteger(Number(after)) && Number(after) > 0 ? Number(after) : 0;
 	const messages = OPEN_STATUSES.includes(session.status) ? await readMessagesAfter(prisma, id, afterSeq) : [];
-	return { status: session.status, side, expiresAt: session.expiresAt.toISOString(), messages };
+	const ended = session.status === 'aborted' ? { abortReason: session.abortReason || 'cancelled' } : {};
+	return { status: session.status, side, expiresAt: session.expiresAt.toISOString(), messages, ...ended };
 }
 
 /**
  * Ends a check for both sides. With a side's token, at any point. Without one, only a request nobody
  * has answered: that's "No" from one of the person's other devices.
+ *
+ * The reason is the ending's, so the other device can say which: "not-me" only comes from a device
+ * that hasn't answered (no token), "mismatch" from either side of a running check (a picture that
+ * didn't match, or an exchange that didn't check out), and anything else is "cancelled".
  */
-async function endPairing({ prisma, userId, sessionId, token, now = Date.now() }) {
+async function endPairing({ prisma, userId, sessionId, token, reason, now = Date.now() }) {
 	const id = sessionIdField(sessionId);
 	const session = await prisma.e2eePairingSession.findFirst({
 		where: { id, userId },
@@ -274,13 +279,17 @@ async function endPairing({ prisma, userId, sessionId, token, now = Date.now() }
 	if (!session || session.expiresAt.getTime() <= now) throw gone();
 	if (!OPEN_STATUSES.includes(session.status)) return { status: session.status };
 	const hasToken = typeof token === 'string' && token.length > 0;
+	let side = null;
 	if (hasToken) {
-		if (!tokenMatches(token, session.joinerTokenHash) && !tokenMatches(token, session.holderTokenHash)) throw notYourSide();
+		if (tokenMatches(token, session.joinerTokenHash)) side = 'joiner';
+		else if (tokenMatches(token, session.holderTokenHash)) side = 'holder';
+		else throw notYourSide();
 	} else if (session.status !== 'waiting') {
 		throw notYourSide();
 	}
-	await endSession(prisma, id, 'aborted');
-	return { status: 'aborted' };
+	const abortReason = !hasToken && reason === 'not-me' ? 'not-me' : side && reason === 'mismatch' ? 'mismatch' : 'cancelled';
+	await endSession(prisma, id, 'aborted', abortReason);
+	return { status: 'aborted', abortReason };
 }
 
 /**
@@ -299,6 +308,13 @@ async function answeringAppDeviceIds(prisma, userId, askingAppDeviceId = '') {
 	return [...new Set(devices.map((device) => String(device.appDeviceId || '')).filter((id) => id && id !== asking))];
 }
 
+/** What the asking device called itself, for the inbox's record of how a check ended. */
+async function pairingLabel(prisma, userId, sessionId) {
+	const id = sessionIdField(sessionId);
+	const row = await prisma.e2eePairingSession.findFirst({ where: { id, userId }, select: { id: true, joinerLabel: true } });
+	return row ? { sessionId: row.id, label: row.joinerLabel || '' } : null;
+}
+
 module.exports = {
 	MAX_OPEN_SESSIONS,
 	SESSION_LIFETIME_MS,
@@ -308,6 +324,7 @@ module.exports = {
 	endPairing,
 	expectedNext,
 	listPairingRequests,
+	pairingLabel,
 	postPairingMessage,
 	readPairingMessages,
 };

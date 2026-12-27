@@ -137,7 +137,7 @@ describe('the broker between two of your devices', () => {
 		assert.equal(listed[0].appDeviceId, 'laptop');
 		assert.equal(listed[0].expiresAt, new Date(T0 + pairing.SESSION_LIFETIME_MS).toISOString());
 
-		assert.deepEqual(await pairing.endPairing({ prisma: db, userId, sessionId: id, now: T0 }), { status: 'aborted' });
+		assert.deepEqual(await pairing.endPairing({ prisma: db, userId, sessionId: id, now: T0 }), { status: 'aborted', abortReason: 'cancelled' });
 		const seen = await pairing.readPairingMessages({ prisma: db, userId, sessionId: id, token: asked.token, now: T0 });
 		assert.deepEqual([seen.status, seen.messages], ['aborted', []]);
 		assert.equal(db.e2eePairingMessage.rows.size, 0);
@@ -146,7 +146,32 @@ describe('the broker between two of your devices', () => {
 		const second = await ask(db, userId);
 		const answered = await pairing.acceptPairing({ prisma: db, userId, sessionId: second.session.sessionId, deviceKeyId: keyId, now: T0 });
 		await assert.rejects(pairing.endPairing({ prisma: db, userId, sessionId: second.session.sessionId, now: T0 }), code('E2EE_PAIRING_FORBIDDEN'));
-		assert.deepEqual(await pairing.endPairing({ prisma: db, userId, sessionId: second.session.sessionId, token: answered.token, now: T0 }), { status: 'aborted' });
+		assert.deepEqual(await pairing.endPairing({ prisma: db, userId, sessionId: second.session.sessionId, token: answered.token, now: T0 }), { status: 'aborted', abortReason: 'cancelled' });
+	});
+
+	it('says why a check stopped, and a side can only give its own kind of reason', async () => {
+		const db = makeDb();
+		const { userId, keyId } = await personWithDevice(db);
+		const reasonAfter = async (sessionId, token) => (await pairing.readPairingMessages({ prisma: db, userId, sessionId, token, now: T0 })).abortReason;
+
+		// Not me: from a device that hasn't answered.
+		const refused = await ask(db, userId);
+		assert.equal((await pairing.endPairing({ prisma: db, userId, sessionId: refused.session.sessionId, reason: 'not-me', now: T0 })).abortReason, 'not-me');
+		assert.equal(await reasonAfter(refused.session.sessionId, refused.token), 'not-me');
+
+		// The asking side can't plant a Not me on itself.
+		const own = await ask(db, userId);
+		assert.equal((await pairing.endPairing({ prisma: db, userId, sessionId: own.session.sessionId, token: own.token, reason: 'not-me', now: T0 })).abortReason, 'cancelled');
+
+		// A mismatch, from the side that answered.
+		const checked = await ask(db, userId);
+		const answered = await pairing.acceptPairing({ prisma: db, userId, sessionId: checked.session.sessionId, deviceKeyId: keyId, now: T0 });
+		assert.equal((await pairing.endPairing({ prisma: db, userId, sessionId: checked.session.sessionId, token: answered.token, reason: 'mismatch', now: T0 })).abortReason, 'mismatch');
+		assert.equal(await reasonAfter(checked.session.sessionId, checked.token), 'mismatch', 'the asking side reads it');
+
+		// Anything else is a cancel.
+		const other = await ask(db, userId);
+		assert.equal((await pairing.endPairing({ prisma: db, userId, sessionId: other.session.sessionId, token: other.token, reason: 'because', now: T0 })).abortReason, 'cancelled');
 	});
 
 	it('expires after ten minutes, and the next request sweeps it away', async () => {
@@ -259,13 +284,15 @@ function routerWorld() {
 	const db = makeDb();
 	const woken = [];
 	const pushed = [];
+	const ended = [];
 	const handle = createE2eeRouter({
 		prisma: db,
 		onPairingChanged: (userId) => woken.push(userId),
 		onPairingRequested: (request) => pushed.push(request),
+		onPairingEnded: (ending) => ended.push(ending),
 		now: () => T0,
 	});
-	return { db, woken, pushed, handle };
+	return { db, woken, pushed, ended, handle };
 }
 
 describe('the check, through its routes', () => {
@@ -305,7 +332,7 @@ describe('the check, through its routes', () => {
 		assert.deepEqual(read.body.messages.map((m) => m.type), ['key']);
 
 		const ended = await request(handle, { method: 'POST', url: `/api/e2ee/pairing/${sessionId}/abort`, body: { token: asked.body.token }, userId });
-		assert.deepEqual(ended.body, { status: 'aborted' });
+		assert.deepEqual(ended.body, { status: 'aborted', abortReason: 'cancelled' });
 	});
 
 	it('lets ten requests an hour through, and a refused one does not count', async () => {
@@ -330,6 +357,39 @@ describe('the check, through its routes', () => {
 		}
 		const huge = await request(handle, { method: 'POST', url: '/api/e2ee/devices', body: { devicePublicKeys: 'A'.repeat(10_000) }, userId });
 		assert.equal(huge.status, 400);
+	});
+
+	it('tells the inbox when a device was set up, and when someone said Not me', async () => {
+		const { db, ended, handle } = routerWorld();
+		const { userId, keyId } = await personWithDevice(db);
+		const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+		const refused = await request(handle, { method: 'POST', url: '/api/e2ee/pairing', body: { sessionId: randomUUID(), appDeviceId: 'laptop', label: 'Windows · Chrome', commitment: bytesOf(32) }, userId });
+		await request(handle, { method: 'POST', url: `/api/e2ee/pairing/${refused.body.session.sessionId}/abort`, body: { reason: 'not-me' }, userId });
+		await settle();
+		assert.deepEqual(ended, [{ userId, sessionId: refused.body.session.sessionId, label: 'Windows · Chrome', outcome: 'not-me' }]);
+
+		// A plain cancel is not news.
+		const cancelled = await request(handle, { method: 'POST', url: '/api/e2ee/pairing', body: { sessionId: randomUUID(), appDeviceId: 'laptop', label: 'Windows · Chrome', commitment: bytesOf(32) }, userId });
+		await request(handle, { method: 'POST', url: `/api/e2ee/pairing/${cancelled.body.session.sessionId}/abort`, body: { token: cancelled.body.token }, userId });
+		await settle();
+		assert.equal(ended.length, 1);
+
+		// A whole check, as far as the server can see one: the right messages in the right order.
+		const asked = await request(handle, { method: 'POST', url: '/api/e2ee/pairing', body: { sessionId: randomUUID(), appDeviceId: 'laptop', label: 'Windows · Chrome', commitment: bytesOf(32) }, userId });
+		const sessionId = asked.body.session.sessionId;
+		const answered = await request(handle, { method: 'POST', url: `/api/e2ee/pairing/${sessionId}/accept`, body: { deviceKeyId: keyId }, userId });
+		const post = (token, type, size) => request(handle, { method: 'POST', url: `/api/e2ee/pairing/${sessionId}/messages`, body: { token, type, body: size ? bytesOf(size) : '' }, userId });
+		await post(answered.body.token, 'key', 32);
+		await post(asked.body.token, 'reveal', 32 + 1184);
+		await post(answered.body.token, 'encapsulation', 1088);
+		await post(answered.body.token, 'confirm', 32);
+		await post(asked.body.token, 'confirm', 32);
+		await post(answered.body.token, 'handover', 64);
+		const done = await post(asked.body.token, 'done', 0);
+		assert.equal(done.body.status, 'done');
+		await settle();
+		assert.deepEqual(ended[1], { userId, sessionId, label: 'Windows · Chrome', outcome: 'set-up' });
 	});
 
 	it('removes a device through its route, and wakes the other devices', async () => {

@@ -132,8 +132,26 @@ describe('checking two of your devices, start to finish', () => {
 
 		await laptop.confirm();
 		await laptop.wake();
-		assert.deepEqual(laptop.getSnapshot().state, { stage: 'ended', reason: 'ended-elsewhere' });
+		assert.deepEqual(laptop.getSnapshot().state, { stage: 'ended', reason: 'mismatch' }, 'the laptop hears it was a picture');
 		assert.equal(await laptopStore.getPerson(world.userId), null);
+	});
+
+	it('tells the asking device when the other said Not me', async () => {
+		const world = await phoneWithWorkspace();
+		const laptop = new JoinerFlow({
+			userId: world.userId,
+			appDeviceId: 'laptop',
+			label: 'Laptop',
+			store: createMemoryKeyStore(),
+			becomeApi: createBecomeDeviceApi(),
+			workspaceIds: () => [world.workspaceId],
+			pollMs: 0,
+		});
+		await laptop.start();
+		const [request] = await listPairingRequests();
+		await require('../src/core/e2ee/pairingApi.ts').abortPairing(request.sessionId, undefined, 'not-me');
+		await laptop.wake();
+		assert.deepEqual(laptop.getSnapshot().state, { stage: 'ended', reason: 'not-me' });
 	});
 
 	it('takes "none of these" as a mismatch', async () => {

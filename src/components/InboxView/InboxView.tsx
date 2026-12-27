@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faAt, faListCheck, faCheckDouble, faBoxArchive, faInbox, faTrashCan, faBell, faUserPlus, faUserMinus, faBan, faRightFromBracket } from '@fortawesome/free-solid-svg-icons';
+import { faAt, faListCheck, faCheckDouble, faBoxArchive, faInbox, faTrashCan, faBell, faUserPlus, faUserMinus, faBan, faRightFromBracket, faKey, faShieldHalved } from '@fortawesome/free-solid-svg-icons';
 import type { PendingSelfMention } from '../../core/pendingSelfMentions';
 import { useI18n } from '../../core/i18n';
 import { useLiveAvatarUrlLookup } from '../../core/liveUserAvatarCache';
@@ -20,7 +20,10 @@ type ActivityKind =
 	| 'note_share_accepted'
 	| 'note_share_declined'
 	| 'note_share_revoked'
-	| 'note_share_left';
+	| 'note_share_left'
+	// Checks between your own devices (server/deviceCheckActivity.js): about no note, open nothing.
+	| 'e2ee_device_added'
+	| 'e2ee_device_refused';
 
 interface ActivityActor {
 	id: string;
@@ -42,6 +45,7 @@ interface Activity {
 		assigneeLabel?: string | null;
 		mentionExcerpt?: string | null;
 		invitationId?: string | null;
+		deviceLabel?: string | null;
 	} | null;
 }
 
@@ -197,6 +201,10 @@ function activityMessage(activity: Activity, authUserId: string | null, t: (key:
 			return isSelf
 				? t('inbox.shareLeftSelf').replace('{inNote}', inNote)
 				: t('inbox.shareLeftOther').replace('{actorName}', actorName).replace('{inNote}', inNote);
+		case 'e2ee_device_added':
+			return t('inbox.deviceAdded').replace('{device}', activity.snapshot?.deviceLabel || t('inbox.unnamedDevice'));
+		case 'e2ee_device_refused':
+			return t('inbox.deviceRefused').replace('{device}', activity.snapshot?.deviceLabel || t('inbox.unnamedDevice'));
 		default:
 			return t('inbox.unknownActivity').replace('{actorName}', actorName);
 	}
@@ -211,6 +219,8 @@ function activityIcon(kind: ActivityKind) {
 		case 'note_share_declined':return faBan;
 		case 'note_share_revoked': return faUserMinus;
 		case 'note_share_left':    return faRightFromBracket;
+		case 'e2ee_device_added':  return faKey;
+		case 'e2ee_device_refused': return faShieldHalved;
 		default:                   return faAt;
 	}
 }

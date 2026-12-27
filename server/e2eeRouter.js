@@ -27,7 +27,7 @@ const { enforceSameOrigin } = require('./auth');
 const { canonicalUuid } = require('./canonicalUuid');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { E2eeRequestError, addOwnDeviceWrap, keyIdField, readOwnE2ee, readOwnWorkspaceKeys, registerOwnDevice, revokeOwnDevice } = require('./e2eeKeys');
-const { acceptPairing, createPairing, endPairing, listPairingRequests, postPairingMessage, readPairingMessages } = require('./e2eePairing');
+const { acceptPairing, createPairing, endPairing, listPairingRequests, pairingLabel, postPairingMessage, readPairingMessages } = require('./e2eePairing');
 const { listEncryptedTrash, setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
 const { readJsonBody } = require('./jsonBody');
 const { createRateLimiter } = require('./rateLimit');
@@ -73,12 +73,22 @@ async function readObjectBody(req, maxBytes) {
  *   prisma: any,
  *   onPairingChanged?: (userId: string) => void,
  *   onPairingRequested?: (request: { userId: string, appDeviceId: string, label: string }) => void,
+ *   onPairingEnded?: (ending: { userId: string, sessionId: string, label: string, outcome: 'set-up' | 'not-me' }) => void,
  *   now?: () => number,
  * }} options
  *   onPairingChanged wakes the person's other devices (a /ws/metadata event naming no session);
  *   onPairingRequested pushes the request to them.
  */
-function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested = null, now = Date.now }) {
+function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested = null, onPairingEnded = null, now = Date.now }) {
+	// A check that gave a device the keys, or a Not me: the inbox keeps a line (decision 51). After the
+	// answer, and never in its way.
+	function pairingEnded(userId, sessionId, outcome) {
+		if (typeof onPairingEnded !== 'function') return;
+		void pairingLabel(prisma, userId, sessionId)
+			.then((found) => { if (found) onPairingEnded({ userId, sessionId: found.sessionId, label: found.label, outcome }); })
+			.catch((error) => console.warn('[e2ee] could not record how a check ended:', error?.message || error));
+	}
+
 	// Each request buzzes the person's other devices (decision 47f).
 	const pairingRequests = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
 
@@ -234,15 +244,17 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 				const result = await postPairingMessage({ prisma, userId, sessionId: route.sessionId, token: body.token, type: body.type, body: body.body, now: t });
 				pairingChanged(userId);
 				sendJson(res, 201, result);
+				if (result.status === 'done') pairingEnded(userId, route.sessionId, 'set-up');
 				return;
 			}
 
 			if (route.kind === 'pairing-abort') {
 				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
 				const body = await readObjectBody(req, PAIRING_BODY_MAX_BYTES);
-				const result = await endPairing({ prisma, userId, sessionId: route.sessionId, token: body.token, now: t });
+				const result = await endPairing({ prisma, userId, sessionId: route.sessionId, token: body.token, reason: body.reason, now: t });
 				pairingChanged(userId);
 				sendJson(res, 200, result);
+				if (result.abortReason === 'not-me') pairingEnded(userId, route.sessionId, 'not-me');
 				return;
 			}
 

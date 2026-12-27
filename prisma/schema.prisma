@@ -330,6 +330,8 @@ model E2eePairingSession {
   holderDeviceKeyId String?   @map("holder_device_key_id")
   /// waiting (nobody answered yet), answering, done, aborted.
   status            String    @default("waiting")
+  /// Why an aborted check stopped: cancelled, mismatch (a picture didn't match), not-me.
+  abortReason       String?   @map("abort_reason")
   createdAt         DateTime  @default(now()) @map("created_at")
   expiresAt         DateTime  @map("expires_at")
 

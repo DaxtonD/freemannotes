@@ -22,6 +22,8 @@ type Props = {
 	onClose: () => void;
 	/** Signs out every other device of this account (the existing Preferences action). */
 	onSignOutOthers: () => Promise<boolean>;
+	/** Opens the account window, where the password is changed. */
+	onChangePassword: () => void;
 };
 
 const HOLDER_ENDINGS: Record<string, string> = {
@@ -29,6 +31,7 @@ const HOLDER_ENDINGS: Record<string, string> = {
 	cancelled: 'deviceCheck.endCancelled',
 	'ended-elsewhere': 'deviceCheck.endElsewhereHolder',
 	taken: 'deviceCheck.endTaken',
+	'not-me': 'deviceCheck.endElsewhereHolder',
 	gone: 'deviceCheck.endGoneHolder',
 	failed: 'deviceCheck.endFailedHolder',
 };
@@ -78,10 +81,10 @@ export function AnswerDeviceRequest(props: Props): React.JSX.Element {
 	const notMe = () => {
 		setPhase('not-me');
 		// Nothing has been sent; this just takes the request off every device's bell.
-		void abortPairing(request.sessionId).catch(() => undefined);
+		void abortPairing(request.sessionId, undefined, 'not-me').catch(() => undefined);
 	};
 
-	if (phase === 'not-me') return <NotMe t={t} onClose={props.onClose} onSignOutOthers={props.onSignOutOthers} />;
+	if (phase === 'not-me') return <NotMe t={t} onClose={props.onClose} onSignOutOthers={props.onSignOutOthers} onChangePassword={props.onChangePassword} />;
 
 	if (phase === 'question') {
 		return (
@@ -201,7 +204,7 @@ export function AnswerDeviceRequest(props: Props): React.JSX.Element {
 	);
 }
 
-function NotMe(props: { t: (key: string) => string; onClose: () => void; onSignOutOthers: () => Promise<boolean> }): React.JSX.Element {
+function NotMe(props: { t: (key: string) => string; onClose: () => void; onSignOutOthers: () => Promise<boolean>; onChangePassword: () => void }): React.JSX.Element {
 	const { t } = props;
 	const [signOut, setSignOut] = React.useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
 	const run = async () => {
@@ -220,6 +223,7 @@ function NotMe(props: { t: (key: string) => string; onClose: () => void; onSignO
 			<h3 className={styles.title}>{t('deviceCheck.notMeTitle')}</h3>
 			<p className={styles.lead}>{t('deviceCheck.notMeBody')}</p>
 			<div className={styles.stack}>
+				<button type="button" className={styles.secondaryButton} onClick={props.onChangePassword}>{t('deviceCheck.changePassword')}</button>
 				<button type="button" className={styles.secondaryButton} onClick={() => void run()} disabled={signOut === 'busy' || signOut === 'done'}>
 					{signOut === 'busy' ? t('common.loading') : t('prefs.signOutOthersButton')}
 				</button>

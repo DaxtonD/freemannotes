@@ -101,7 +101,10 @@ export function acceptPairing(sessionId: string, deviceKeyId: string): Promise<{
 }
 
 /** Messages after `after` (a sequence number), and where the check stands. The token travels in a header, never the address. */
-export function readPairingMessages(sessionId: string, token: string, after: number): Promise<{ status: PairingStatus; side: PairingSide; expiresAt: string; messages: PairingMessage[] }> {
+/** Why an aborted check stopped (server/e2eePairing.js endPairing). */
+export type PairingAbortReason = 'cancelled' | 'mismatch' | 'not-me';
+
+export function readPairingMessages(sessionId: string, token: string, after: number): Promise<{ status: PairingStatus; side: PairingSide; expiresAt: string; messages: PairingMessage[]; abortReason?: PairingAbortReason }> {
 	return call(`/api/e2ee/pairing/${id(sessionId)}/messages?after=${Math.max(0, Math.floor(after))}`, {
 		headers: { 'X-Pairing-Token': token },
 		requestName: 'e2ee-pairing-read',
@@ -114,8 +117,8 @@ export function postPairingMessage(sessionId: string, token: string, type: Pairi
 }
 
 /** End the check. Without a token, only a request nobody has answered can be ended (saying no to it). */
-export async function abortPairing(sessionId: string, token?: string): Promise<void> {
-	await call(`/api/e2ee/pairing/${id(sessionId)}/abort`, { method: 'POST', body: token ? { token } : {}, requestName: 'e2ee-pairing-abort' });
+export async function abortPairing(sessionId: string, token?: string, reason: PairingAbortReason = 'cancelled'): Promise<void> {
+	await call(`/api/e2ee/pairing/${id(sessionId)}/abort`, { method: 'POST', body: token ? { token, reason } : { reason }, requestName: 'e2ee-pairing-abort' });
 }
 
 /** Remove one of your devices: it's sent no keys from then on (decision 49). */

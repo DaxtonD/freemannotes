@@ -1354,6 +1354,7 @@ export function App(): React.JSX.Element {
 	// defined further down and reach it through refs.
 	const openWorkspaceFromDeviceCheckRef = React.useRef<(workspaceId: string) => void>(() => undefined);
 	const signOutOthersFromDeviceCheckRef = React.useRef<() => Promise<boolean>>(async () => false);
+	const openAccountFromDeviceCheckRef = React.useRef<() => void>(() => undefined);
 	const encryptedWorkspaceChoices = React.useMemo(
 		() => sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => ({ id: workspace.id, name: workspace.name || '' })),
 		[sidebarWorkspaces],
@@ -1371,6 +1372,7 @@ export function App(): React.JSX.Element {
 		},
 		onOpenWorkspace: (workspaceId) => openWorkspaceFromDeviceCheckRef.current(workspaceId),
 		onSignOutOthers: () => signOutOthersFromDeviceCheckRef.current(),
+		onOpenAccount: () => openAccountFromDeviceCheckRef.current(),
 	});
 	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && deviceChecks.keysHere === false;
 	const refreshDeviceRequests = deviceChecks.refreshRequests;
@@ -2266,6 +2268,7 @@ export function App(): React.JSX.Element {
 			'push'
 		);
 	}, [commitOverlaySnapshot, getOverlaySnapshot]);
+	openAccountFromDeviceCheckRef.current = openUserFromPreferences;
 
 	const backToPreferencesFromAppearance = React.useCallback(() => {
 		if (goBackIfOverlayHistory()) return;
