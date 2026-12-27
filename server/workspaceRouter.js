@@ -282,7 +282,11 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						jsonResponse(res, 400, { error: 'Invalid workspace id' });
 						return;
 					}
-					const conflictingWorkspace = await findCaseInsensitiveWorkspaceNameConflict(wsName);
+					// The requested id is left out: replaying an offline create whose answer got lost finds its own
+					// workspace by name, and that's not a clash (the transaction checks the id is yours).
+					const conflictingWorkspace = await findCaseInsensitiveWorkspaceNameConflict(wsName, {
+						excludeWorkspaceId: requestedId || undefined,
+					});
 					if (conflictingWorkspace) {
 						jsonResponse(res, 409, { error: 'Workspace name already exists' });
 						return;
