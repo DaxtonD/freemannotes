@@ -1,6 +1,6 @@
 import React from 'react';
 import { canEditWorkspaceContent, getWorkspaceRoleLabelKey, type WorkspaceRole } from '../../core/workspaceRoles';
-import { getWorkspaceDisplayName } from '../../core/workspaceDisplay';
+import { getWorkspaceDisplayName, labelWorkspaceChoices } from '../../core/workspaceDisplay';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import styles from './MoveNoteModal.module.css';
 
@@ -9,6 +9,7 @@ type WorkspaceOption = {
 	name: string;
 	role: WorkspaceRole;
 	ownerUserId?: string | null;
+	ownerName?: string | null;
 	systemKind?: string | null;
 };
 
@@ -39,6 +40,12 @@ export function MoveNoteModal(props: MoveNoteModalProps): React.JSX.Element | nu
 			return canEditWorkspaceContent(workspace.role);
 		});
 	}, [props.currentWorkspaceId, props.workspaces]);
+	// Twins are counted over every workspace, the open one included: moving out of your "Family",
+	// the only other "Family" in the list is someone else's, and it should say so.
+	const labels = React.useMemo(
+		() => labelWorkspaceChoices(props.workspaces.map((workspace) => ({ ...workspace, mine: workspace.role === 'OWNER' })), props.t),
+		[props.t, props.workspaces]
+	);
 
 	if (!props.isOpen) return null;
 
@@ -95,7 +102,7 @@ export function MoveNoteModal(props: MoveNoteModalProps): React.JSX.Element | nu
 								disabled={Boolean(props.busy)}
 							>
 								<span className={styles.workspaceMeta}>
-									<span className={styles.workspaceName}>{getWorkspaceDisplayName(workspace, props.t)}</span>
+									<span className={styles.workspaceName}>{labels.get(workspace.id) ?? getWorkspaceDisplayName(workspace, props.t)}</span>
 									<span className={styles.workspaceRole}>{props.t(getWorkspaceRoleLabelKey(workspace.role))}</span>
 								</span>
 								<span className={styles.status}>{props.busy ? props.t('common.loading') : props.t('workspace.moveNoteAction')}</span>

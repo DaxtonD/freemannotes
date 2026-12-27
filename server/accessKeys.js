@@ -156,9 +156,17 @@ async function editableWorkspaces(prisma, userId) {
  * 8): the server can't read its notes, so a key, which works through the server, couldn't either.
  */
 async function listKeyWorkspaces(prisma, userId) {
-	return (await editableWorkspaces(prisma, userId))
+	const workspaces = (await editableWorkspaces(prisma, userId))
 		.filter((membership) => membership.workspace.encrypted !== true)
-		.map((membership) => ({ id: membership.workspaceId, ...describeWorkspace(membership.workspace) }));
+		.map((membership) => ({ id: membership.workspaceId, ...describeWorkspace(membership.workspace), ownedByYou: membership.workspace.ownerUserId === userId }));
+	// Names are unique per owner, so this list can hold your "Family" and someone else's. The app
+	// tells those apart by owner, which it can only do with the owner's name (members already see it
+	// in the workspace list).
+	const ownerIds = [...new Set(workspaces.filter((workspace) => !workspace.ownedByYou && workspace.ownerUserId).map((workspace) => workspace.ownerUserId))];
+	if (ownerIds.length === 0) return workspaces;
+	const owners = await prisma.user.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } });
+	const ownerNames = new Map(owners.map((owner) => [owner.id, owner.name ?? null]));
+	return workspaces.map((workspace) => (workspace.ownedByYou ? workspace : { ...workspace, ownerName: ownerNames.get(workspace.ownerUserId) ?? null }));
 }
 
 /** This person's keys, newest first: the working ones, and the ones that stopped, with why. */

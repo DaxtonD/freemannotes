@@ -38,6 +38,7 @@ function makeAccessKeyWorld() {
 	const prisma = {
 		user: {
 			findUnique: async ({ where, select }) => pick(users.get(where.id) ?? null, select),
+			findMany: async ({ where, select }) => (where.id?.in ?? []).map((id) => users.get(id)).filter(Boolean).map((user) => pick(user, select)),
 		},
 		// Every write path asks whether the workspace is encrypted (server/encryptedWorkspaces.js).
 		workspace: {

@@ -202,7 +202,16 @@ async function fetchJson<T>(input: RequestInfo | URL, init: RequestInit = {}): P
 	return body as T;
 }
 
-function isGatewayError(error: unknown): boolean {
+// "Couldn't reach the server", as opposed to "the server said no". The browser's online flag can't
+// tell: wifi with no internet, a server that's down or a phone between towers all read as online.
+// So a request that fails at the network (TypeError, the "Failed to fetch" people were shown),
+// runs out of time (fetchWithTimeout throws an AbortError) or meets a gateway error is treated as
+// offline, and the change is queued exactly as when the browser admits it's offline. Every queued
+// change is safe to send twice: a create carries its id, a rename repeats, and a delete that already
+// happened comes back 404, which the replay counts as done.
+function isServerUnreachable(error: unknown): boolean {
+	if (error instanceof TypeError) return true;
+	if ((error as { name?: unknown } | null)?.name === 'AbortError') return true;
 	const status = (error as { status?: number } | null)?.status;
 	return status === 502 || status === 503 || status === 504;
 }
@@ -544,35 +553,42 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 			setError(props.t('workspace.duplicateName'));
 			return;
 		}
-		if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-			if (!props.authUserId) {
-				setError(props.t('workspace.createFailed'));
-				return;
-			}
-			// Offline-create branch: materialize the row locally and queue the mutation for
-			// replay on the next online transition instead of blocking on the server.
+		// One id for this create's whole life: sent with the request, and kept by the queue if the
+		// server can't be reached. A request that got through but whose answer was lost then replays
+		// as this same workspace (the server hands back the one it already has), not a second one.
+		const workspaceId = createWorkspaceId();
+		const queueCreate = async (userId: string): Promise<void> => {
+			// Materialize the row locally and queue the create for replay on the next online
+			// transition instead of blocking on the server.
 			const now = new Date().toISOString();
 			const workspace: WorkspaceListItem = {
-				id: createWorkspaceId(),
+				id: workspaceId,
 				name: nextName || props.t('workspace.unnamed'),
 				role: 'OWNER',
-				ownerUserId: props.authUserId,
+				ownerUserId: userId,
 				createdAt: now,
 				updatedAt: now,
 				pendingSync: true,
 				pendingSyncKind: 'create',
 			};
 			await queueOfflineWorkspaceCreate({
-				userId: props.authUserId,
+				userId,
 				deviceId,
 				workspace,
 				role: 'OWNER',
 			});
 			setCreateName('');
 			setCreating(false);
-			const merged = await readCachedWorkspaceSnapshot(props.authUserId, deviceId);
+			const merged = await readCachedWorkspaceSnapshot(userId, deviceId);
 			setActiveWorkspaceId(merged.activeWorkspaceId);
 			setWorkspaces(merged.workspaces);
+		};
+		if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+			if (!props.authUserId) {
+				setError(props.t('workspace.createFailed'));
+				return;
+			}
+			await queueCreate(props.authUserId);
 			return;
 		}
 		setBusy(true);
@@ -581,7 +597,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 			const data = await fetchJson<{ workspace: WorkspaceListItem }>(`/api/workspaces`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ name: nextName }),
+				body: JSON.stringify({ id: workspaceId, name: nextName }),
 			});
 			if (data.workspace) {
 				await cacheWorkspaceDetails({ workspace: data.workspace, userId: props.authUserId, role: 'OWNER' });
@@ -590,30 +606,8 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 			setCreating(false);
 			await load();
 		} catch (err) {
-			if (isGatewayError(err) && props.authUserId) {
-				// Server unreachable (502/503/504) — queue the create for replay once online.
-				const now = new Date().toISOString();
-				const workspace: WorkspaceListItem = {
-					id: createWorkspaceId(),
-					name: nextName || props.t('workspace.unnamed'),
-					role: 'OWNER',
-					ownerUserId: props.authUserId,
-					createdAt: now,
-					updatedAt: now,
-					pendingSync: true,
-					pendingSyncKind: 'create',
-				};
-				await queueOfflineWorkspaceCreate({
-					userId: props.authUserId,
-					deviceId,
-					workspace,
-					role: 'OWNER',
-				});
-				setCreateName('');
-				setCreating(false);
-				const merged = await readCachedWorkspaceSnapshot(props.authUserId, deviceId);
-				setActiveWorkspaceId(merged.activeWorkspaceId);
-				setWorkspaces(merged.workspaces);
+			if (isServerUnreachable(err) && props.authUserId) {
+				await queueCreate(props.authUserId);
 			} else {
 				setError(err instanceof Error ? err.message : props.t('workspace.createFailed'));
 			}
@@ -635,26 +629,28 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				return;
 			}
 
+			// Queue the rename and update the cached workspace records now, so the new name shows
+			// straight away without waiting for the next successful server round-trip.
+			const queueRename = async (userId: string): Promise<void> => {
+				await queueOfflineWorkspaceRename({
+					userId,
+					deviceId: getDeviceId(),
+					workspaceId,
+					nextName,
+					ownerUserId: userId,
+					role: getWorkspaceRole(workspaces, workspaceId),
+				});
+				setRenameId(null);
+				setRenameValue('');
+				await load();
+			};
 			const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 			if (isOffline) {
 				if (!props.authUserId) {
 					setError(props.t('workspace.renameFailed'));
 					return;
 				}
-				// Offline rename flow: queue the mutation and update cached workspace
-				// records now so the new name is visible immediately without waiting
-				// for the next successful server round-trip.
-				await queueOfflineWorkspaceRename({
-					userId: props.authUserId,
-					deviceId: getDeviceId(),
-					workspaceId,
-					nextName,
-					ownerUserId: props.authUserId,
-					role: getWorkspaceRole(workspaces, workspaceId),
-				});
-				setRenameId(null);
-				setRenameValue('');
-				await load();
+				await queueRename(props.authUserId);
 				return;
 			}
 
@@ -682,7 +678,11 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					props.onActiveWorkspaceRenamed?.();
 				}
 			} catch (err) {
-				setError(err instanceof Error ? err.message : props.t('workspace.renameFailed'));
+				if (isServerUnreachable(err) && props.authUserId) {
+					await queueRename(props.authUserId);
+				} else {
+					setError(err instanceof Error ? err.message : props.t('workspace.renameFailed'));
+				}
 			} finally {
 				setBusy(false);
 			}
@@ -705,26 +705,26 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				: window.confirm(`${props.t('workspace.deleteConfirm')} "${getWorkspaceDisplayName(workspace, props.t)}"?`);
 			if (!confirmed) return;
 
-			if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-				// Offline-delete branch: hide the workspace immediately, persist the next active
-				// selection locally, and let App replay the delete request once back online.
+			// Hide the workspace immediately, persist the next active selection locally, and let
+			// App replay the delete request once the server can be reached.
+			const queueDelete = async (userId: string): Promise<void> => {
 				const remaining = workspaces.filter((entry) => entry.id !== workspace.id);
 				const nextActiveWorkspaceId = activeWorkspaceId === workspace.id ? (remaining[0]?.id ?? null) : activeWorkspaceId;
 				await queueOfflineWorkspaceDelete({
-					userId: props.authUserId!,
+					userId,
 					deviceId,
 					workspaceId: workspace.id,
 					workspaceName: workspace.name,
-					ownerUserId: workspace.ownerUserId ?? props.authUserId,
+					ownerUserId: workspace.ownerUserId ?? userId,
 					role: workspace.role,
 				});
 				await removeCachedWorkspace({
 					workspaceId: workspace.id,
-					userId: props.authUserId,
+					userId,
 					deviceId,
 				});
 				await cacheActiveWorkspaceSelection({
-					userId: props.authUserId!,
+					userId,
 					deviceId,
 					activeWorkspaceId: nextActiveWorkspaceId,
 				});
@@ -732,6 +732,9 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				setActiveWorkspaceId(nextActiveWorkspaceId);
 				props.onWorkspaceDeleted?.(workspace.id, nextActiveWorkspaceId);
 				props.onClose();
+			};
+			if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+				await queueDelete(props.authUserId!);
 				return;
 			}
 
@@ -775,7 +778,11 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				props.onWorkspaceDeleted?.(workspace.id, data.activeWorkspaceId ?? null);
 				props.onClose();
 			} catch (err) {
-				setError(err instanceof Error ? err.message : props.t('workspace.deleteFailed'));
+				if (isServerUnreachable(err) && props.authUserId) {
+					await queueDelete(props.authUserId);
+				} else {
+					setError(err instanceof Error ? err.message : props.t('workspace.deleteFailed'));
+				}
 			} finally {
 				setBusy(false);
 			}

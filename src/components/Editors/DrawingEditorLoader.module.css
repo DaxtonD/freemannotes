@@ -1,0 +1,76 @@
+/* Where the drawing editor goes while its code loads, or in its place when it can't open. Same
+   layer as the editor itself (App's editor overlays sit at z-index 220). */
+.surface {
+	position: fixed;
+	inset: 0;
+	z-index: 220;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	background: var(--color-surface);
+	overscroll-behavior: contain;
+}
+
+.loading {
+	opacity: 0.35;
+}
+
+.card {
+	width: 100%;
+	max-width: 400px;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg, 16px);
+	box-shadow: 0 12px 40px color-mix(in srgb, black 30%, transparent);
+	padding: 24px;
+	text-align: center;
+}
+
+.title {
+	margin: 0 0 10px;
+	font-size: 1.05rem;
+	font-weight: 700;
+	color: var(--color-text);
+}
+
+.body {
+	margin: 0 0 20px;
+	font-size: 0.92rem;
+	line-height: 1.5;
+	color: var(--color-text-muted);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 10px;
+}
+
+.primaryButton,
+.secondaryButton {
+	appearance: none;
+	border-radius: var(--radius-md, 10px);
+	padding: 10px 18px;
+	font-size: 0.92rem;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.primaryButton {
+	border: none;
+	color: var(--color-accent-contrast, #fff);
+	background: var(--color-accent);
+}
+
+.secondaryButton {
+	border: 1px solid var(--color-border);
+	color: var(--color-text);
+	background: transparent;
+}
+
+.primaryButton:hover,
+.secondaryButton:hover {
+	filter: brightness(1.06);
+}

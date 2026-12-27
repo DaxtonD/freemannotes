@@ -4,7 +4,7 @@ import { useI18n } from '../../core/i18n';
 import type { ParsedImport } from '../../core/import/ImportTypes';
 import type { ImportTarget } from '../../core/import/runImport';
 import { workspaceMayHaveNotes } from '../../core/noteOrderSnapshot';
-import { getWorkspaceDisplayName } from '../../core/workspaceDisplay';
+import { getWorkspaceDisplayName, labelWorkspaceChoices } from '../../core/workspaceDisplay';
 import { canEditWorkspaceContent } from '../../core/workspaceRoles';
 import type { WorkspaceListItem } from '../Workspaces/WorkspaceSwitcherModal';
 import { ImportLeftoversList } from './ImportLeftoversList';
@@ -53,6 +53,8 @@ export function ImportReview(props: {
 	const choices = props.workspaces.filter(
 		(workspace) => canEditWorkspaceContent(workspace.role) && workspace.systemKind !== 'SHARED_WITH_ME' && !workspace.encrypted,
 	);
+	// Your "Family" and someone else's both offered: the other one says whose it is.
+	const labels = labelWorkspaceChoices(props.workspaces.map((workspace) => ({ ...workspace, mine: workspace.role === 'OWNER' })), t);
 	const canImport = where !== NEW || name.trim().length > 0;
 
 	return (
@@ -69,7 +71,7 @@ export function ImportReview(props: {
 					<span className={styles.fieldLabel}>{t('importExport.importInto')}</span>
 					<select className={styles.input} value={where} onChange={(event) => setWhere(event.target.value)}>
 						<option value={NEW}>{t('importExport.newWorkspace')}</option>
-						{choices.map((workspace) => <option key={workspace.id} value={workspace.id}>{getWorkspaceDisplayName(workspace, t)}</option>)}
+						{choices.map((workspace) => <option key={workspace.id} value={workspace.id}>{labels.get(workspace.id) ?? getWorkspaceDisplayName(workspace, t)}</option>)}
 					</select>
 				</label>
 				{where === NEW ? (

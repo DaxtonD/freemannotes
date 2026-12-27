@@ -82,7 +82,11 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 		return RESERVED_WORKSPACE_NAME_RE.test(normalized) || LEGACY_RESERVED_WORKSPACE_NAME_RE.test(normalized);
 	}
 
-	async function findCaseInsensitiveWorkspaceNameConflict(name, options = {}) {
+	// Names are unique per owner, not across the server: two people can each have a "Groceries".
+	// Somebody can still end up with two of the same name in their own list (their "Family" and
+	// someone else's shared with them); the app tells those apart by owner (labelWorkspaceChoices in
+	// src/core/workspaceDisplay.ts).
+	async function findCaseInsensitiveWorkspaceNameConflict(name, options) {
 		const normalized = String(name || '').trim();
 		if (!normalized) return null;
 		if (isReservedWorkspaceName(normalized)) {
@@ -90,6 +94,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 		}
 		const where = {
 			deletedAt: null,
+			ownerUserId: options.ownerUserId,
 			name: {
 				equals: normalized,
 				mode: 'insensitive',
@@ -284,6 +289,11 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						jsonResponse(res, 400, { error: 'Invalid workspace id' });
 						return;
 					}
+					// Same limit as renaming.
+					if (wsName.length > 120) {
+						jsonResponse(res, 400, { error: 'Invalid workspace name' });
+						return;
+					}
 					// Encrypted is decided now and never changes (a trigger refuses). Its keys come in the same
 					// request and go in the same transaction (server/e2eeKeys.js, plan decision 32).
 					const encrypted = body.encrypted === true;
@@ -301,6 +311,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					// workspace by name, and that's not a clash (the transaction checks the id is yours).
 					const conflictingWorkspace = await findCaseInsensitiveWorkspaceNameConflict(wsName, {
 						excludeWorkspaceId: requestedId || undefined,
+						ownerUserId: session.userId,
 					});
 					if (conflictingWorkspace) {
 						jsonResponse(res, 409, { error: 'Workspace name already exists' });
@@ -399,7 +410,11 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						where: { id: workspaceId },
 						select: { systemKind: true, name: true, ownerUserId: true },
 					});
-					if (workspace && (workspace.systemKind || isPersonalWorkspaceRow(workspace))) {
+					if (!workspace) {
+						jsonResponse(res, 404, { error: 'Workspace not found' });
+						return;
+					}
+					if (workspace.systemKind || isPersonalWorkspaceRow(workspace)) {
 						jsonResponse(res, 400, { error: 'Personal and Shared With Me cannot be renamed' });
 						return;
 					}
@@ -414,8 +429,10 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						jsonResponse(res, 400, { error: 'Invalid workspace name' });
 						return;
 					}
+					// Against the owner's other workspaces, whoever is renaming it (an admin can).
 					const conflictingWorkspace = await findCaseInsensitiveWorkspaceNameConflict(name, {
 						excludeWorkspaceId: workspaceId,
+						ownerUserId: workspace.ownerUserId,
 					});
 					if (conflictingWorkspace) {
 						jsonResponse(res, 409, { error: 'Workspace name already exists' });
