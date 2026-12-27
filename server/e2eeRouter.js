@@ -3,6 +3,9 @@
 // Reading your own encrypted-workspaces keys (server/e2eeKeys.js, plan decision 35):
 //   GET /api/e2ee/me                                  your identity row and your devices
 //   GET /api/workspaces/:id/e2ee-keys?device=<keyId>  your wrapped keys for one workspace
+//   POST /api/e2ee/trash {room, trashed}              an encrypted note went into or out of the
+//                                                     trash; the server stamps the time
+//                                                     (server/encryptedNoteFacts.js)
 //
 // Writing happens with the workspace itself (POST /api/workspaces, decision 32). Nothing here ever
 // returns another person's rows: every query is keyed on the session's user.
@@ -11,9 +14,13 @@ const { enforceSameOrigin } = require('./auth');
 const { canonicalUuid } = require('./canonicalUuid');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { E2eeRequestError, keyIdField, readOwnE2ee, readOwnWorkspaceKeys } = require('./e2eeKeys');
+const { setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
+const { readJsonBody } = require('./jsonBody');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 
 const WORKSPACE_KEYS_PATH = /^\/api\/workspaces\/([^/]+)\/e2ee-keys$/;
+// A room id and a flag: nothing legitimate comes near this.
+const TRASH_BODY_MAX_BYTES = 4 * 1024;
 
 function sendJson(res, status, body) {
 	if (res.headersSent) return;
@@ -30,6 +37,20 @@ function createE2eeRouter({ prisma }) {
 			const userId = req.auth?.userId;
 			if (!userId) {
 				sendJson(res, 401, { error: 'Unauthorized' });
+				return;
+			}
+			if (route.kind === 'trash') {
+				if (req.method !== 'POST') {
+					sendJson(res, 405, { error: 'Method not allowed' });
+					return;
+				}
+				const body = await readJsonBody(req, { maxBytes: TRASH_BODY_MAX_BYTES });
+				if (!body || typeof body !== 'object') {
+					sendJson(res, 400, { error: 'Request body must be a JSON object' });
+					return;
+				}
+				const result = await setEncryptedNoteTrashed({ prisma, session: req.auth, room: body.room, trashed: body.trashed });
+				sendJson(res, result.status, result.body);
 				return;
 			}
 			if (req.method !== 'GET') {
@@ -72,6 +93,7 @@ function createE2eeRouter({ prisma }) {
 
 	function routeFor(pathname) {
 		if (pathname === '/api/e2ee/me') return { kind: 'me' };
+		if (pathname === '/api/e2ee/trash') return { kind: 'trash' };
 		const match = WORKSPACE_KEYS_PATH.exec(pathname);
 		if (!match) return null;
 		let workspaceId = '';

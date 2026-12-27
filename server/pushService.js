@@ -239,6 +239,15 @@ function buildReminderTargetUrl(reminder) {
 
 async function isReminderNoteTrashed(prisma, reminder) {
 	try {
+		// An encrypted note's trashed flag is inside the note, where this can't read it; its device
+		// tells the server instead (server/encryptedNoteFacts.js). Asked first: such a note's stored
+		// state is empty, and reading it below would say "not trashed" whatever the truth.
+		// (One query here rather than encryptedNoteFacts.js, which would pull the room check and the
+		// share router into this module's requires.)
+		const encryptedTrash = prisma.encryptedNoteTrash
+			? await prisma.encryptedNoteTrash.findUnique({ where: { docId: reminder.docId }, select: { docId: true } })
+			: null;
+		if (encryptedTrash) return true;
 		const document = await prisma.document.findUnique({
 			where: { docId: reminder.docId },
 			select: { state: true },

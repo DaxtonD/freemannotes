@@ -158,6 +158,9 @@ export class DocumentManager {
 	// Opens a room's key on this device (src/core/e2ee/workspaceKeys.ts), set by the app once
 	// it knows who's signed in. Null: encrypted rooms wait, unconnected, until it's set.
 	private encryptedRoomKeys: ((roomName: string) => Promise<EncryptedRoomKeys | null>) | null = null;
+	// Told when an encrypted note is trashed or restored here: the server can't read that out of the
+	// note, so the app passes it on (src/core/e2ee/encryptedTrashReporter.ts, plan decision 45b).
+	private readonly encryptedTrashSubscribers = new Set<(roomName: string, trashed: boolean) => void>();
 	private readonly connectionSubscribers = new Set<() => void>();
 	// Notified when the server slams a room shut with 1008. Normally that means access was
 	// revoked and there is nothing to do, but an attached drawing can be refused simply
@@ -775,6 +778,12 @@ export class DocumentManager {
 		this.encryptedRoomKeys = null;
 	}
 
+	/** Hear about trash and restore in encrypted rooms on this device. Returns the unsubscribe. */
+	public subscribeEncryptedNoteTrash(listener: (roomName: string, trashed: boolean) => void): () => void {
+		this.encryptedTrashSubscribers.add(listener);
+		return () => this.encryptedTrashSubscribers.delete(listener);
+	}
+
 	/** How this device opens an encrypted room's key; set once someone is signed in. */
 	public setEncryptedRoomKeyResolver(resolver: ((roomName: string) => Promise<EncryptedRoomKeys | null>) | null): void {
 		this.encryptedRoomKeys = resolver;
@@ -1381,6 +1390,15 @@ export class DocumentManager {
 		const room = this.roomNameFor(key);
 		const wasStub = !this.hasPersistedNoteContent(doc);
 		this.applyNoteState(doc, action);
+		if ((action === 'trash' || action === 'restore') && this.isEncryptedRoom(room)) {
+			for (const listener of this.encryptedTrashSubscribers) {
+				try {
+					listener(room, action === 'trash');
+				} catch (err) {
+					console.warn('[e2ee] trash listener failed', err);
+				}
+			}
+		}
 		if (!wasStub) {
 			// It knew everything already, so nothing can undo it. Drop any older intent for this room.
 			forgetStubAction(room);

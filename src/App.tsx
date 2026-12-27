@@ -107,8 +107,9 @@ import { fetchWithTimeout } from './core/network';
 import { deviceKeyStore } from './core/e2ee/keyStore';
 import { sendEncryptedCreate } from './core/e2ee/encryptedWorkspaceApi';
 import { createRoomKeyResolver } from './core/e2ee/roomKeys';
+import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
 import { type LocaleCode, useI18n } from './core/i18n';
-import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
+import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readTrashState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
 import { getNotePinPrefsSnapshot, moveUserNotePinPreference, replaceUserNotePinPrefs, resolveUserNotePinned, setUserNotePinnedOnDoc, setUserNotePinPreferenceScope } from './core/notePinPreferences';
 import { seedNoteCardCompletedExpandedByNoteId } from './core/noteCardCompletedExpansion';
 import { applyTheme, getStoredThemeId, getStoredThemeIdForUser, isLightTheme, persistThemeId, persistThemeIdForUser, THEMES, type ThemeId } from './core/theme';
@@ -857,6 +858,20 @@ export function App(): React.JSX.Element {
 	}, [authWorkspaceId, sidebarWorkspaces]);
 	React.useEffect(() => {
 		manager.setEncryptedRoomKeyResolver(authUserId ? createRoomKeyResolver(deviceKeyStore(), authUserId) : null);
+	}, [authUserId, manager]);
+	// Trash and restore in an encrypted workspace: the server can't read that out of the note, so it's
+	// told, and stamps the time itself (encryptedTrashReporter.ts). Whatever waited offline goes now,
+	// and whenever the connection comes back.
+	React.useEffect(() => {
+		if (!authUserId) return;
+		const unsubscribe = manager.subscribeEncryptedNoteTrash((roomName, trashed) => reportEncryptedTrash(authUserId, roomName, trashed));
+		const flush = () => void flushEncryptedTrash(authUserId);
+		flush();
+		window.addEventListener('online', flush);
+		return () => {
+			unsubscribe();
+			window.removeEventListener('online', flush);
+		};
 	}, [authUserId, manager]);
 	// Piece three of four. This was the one that actually explained the "sometimes it
 	// flashes, sometimes it just gets stuck at the wrong folder" intermittent nonsense —
@@ -10758,6 +10773,21 @@ export function App(): React.JSX.Element {
 		}
 	}, [authOfflineMode, authUserId, authWorkspaceId, bumpCollaborationRefreshToken, manager, moveNoteModalState, removeManualRoomAlias, showBriefDialog, t]);
 
+	// An encrypted workspace's trash can't be listed by the server (it can't read which notes are
+	// trashed, and /api/trash/empty refuses), so this device lists it from its own copies. The rest is
+	// the same as for any workspace: each one is deleted for good below, the server's rows go with a
+	// tombstone, and the note list changes through the relay (encrypted-workspaces-plan.md, 45c).
+	const listEncryptedTrashHere = React.useCallback(async (): Promise<{ deletedCount: number; noteIds: string[] }> => {
+		const order = await manager.getNoteOrder();
+		const ids = order.toArray().filter((id): id is string => typeof id === 'string' && id.length > 0 && !id.startsWith('shared-placement:'));
+		const noteIds: string[] = [];
+		for (const id of ids) {
+			// No socket each: only this device's copy is being read.
+			const doc = await manager.getDocWithSync(id, { connect: false });
+			if (readTrashState(doc).trashed) noteIds.push(id);
+		}
+		return { deletedCount: noteIds.length, noteIds };
+	}, [manager]);
 	const handleEmptyTrashNow = React.useCallback(async () => {
 		if (authStatus !== 'authed' || authOfflineMode || typeof navigator !== 'undefined' && navigator.onLine === false) {
 			showBriefDialog(t('app.emptyTrashOfflineUnavailable'));
@@ -10766,7 +10796,7 @@ export function App(): React.JSX.Element {
 		if (!window.confirm(t('app.emptyTrashConfirm'))) return;
 		setEmptyTrashBusy(true);
 		try {
-			const result = await emptyTrashNow();
+			const result = activeEncryptedWorkspaceName ? await listEncryptedTrashHere() : await emptyTrashNow();
 			await Promise.all(result.noteIds.map((noteId) => manager.permanentlyDeleteNote(noteId).catch(() => undefined)));
 			// Emptying the trash by hand went through the client only. The SCHEDULED cleanup in
 			// server/trashCleanup.js always deleted the row properly, so this path was the
@@ -10792,7 +10822,7 @@ export function App(): React.JSX.Element {
 		} finally {
 			setEmptyTrashBusy(false);
 		}
-	}, [authOfflineMode, authStatus, manager, showBriefDialog, t]);
+	}, [activeEncryptedWorkspaceName, authOfflineMode, authStatus, listEncryptedTrashHere, manager, showBriefDialog, t]);
 
 	const selectedNoteRoomId = React.useMemo(() => {
 		if (!selectedNoteId) return '';

@@ -85,6 +85,7 @@ model Workspace {
   /// An encrypted workspace's key, wrapped for each member's devices and recovery (server/e2eeKeys.js).
   e2eeKeys E2eeWorkspaceKey[]
   deletedEncryptedRooms DeletedEncryptedRoom[]
+  encryptedNoteTrash EncryptedNoteTrash[]
 
   // Enforce unique workspace names to prevent accidental duplicates.
   @@unique([name])
@@ -634,6 +635,7 @@ model Document {
   noteDocuments NoteDocument[]
   importItems NoteImportItem[]
   encryptedRoom EncryptedRoom?
+  encryptedTrash EncryptedNoteTrash?
 
   // Index for fast workspace-scoped queries (list all docs in a workspace).
   @@index([workspaceId])
@@ -663,6 +665,22 @@ model EncryptedRoom {
   updates EncryptedRoomUpdate[]
 
   @@map("encrypted_room")
+}
+
+/// An encrypted note in the trash, and since when by the SERVER's clock (decisions 15 and 45b). Its
+/// trashed flag lives inside the note where the server can't read it, so the device that trashes or
+/// restores one says so; the server stamps the time itself, since a device could send one in the past
+/// to have the auto-delete remove a note at once. A row exists only while the note is in the trash.
+model EncryptedNoteTrash {
+  docId       String   @id @map("doc_id")
+  workspaceId String   @map("workspace_id") @db.Uuid
+  trashedAt   DateTime @default(now()) @map("trashed_at")
+
+  document  Document  @relation(fields: [docId], references: [docId], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, trashedAt])
+  @@map("encrypted_note_trash")
 }
 
 /// An encrypted note that was deleted. The relay refuses its room from then on: otherwise the next
