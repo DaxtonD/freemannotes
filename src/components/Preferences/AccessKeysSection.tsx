@@ -57,6 +57,7 @@ const REVOKED_REASON_KEYS: Record<string, string> = {
 	REVOKED: 'accessKeys.revokedByYou',
 	SIGNED_OUT_ELSEWHERE: 'accessKeys.revokedSignedOut',
 	SIGNED_OUT_PASSWORD_RESET: 'accessKeys.revokedPasswordReset',
+	SIGNED_OUT_PASSWORD_CHANGED: 'accessKeys.revokedPasswordChanged',
 	SIGNED_OUT_ADMIN_RESET: 'accessKeys.revokedAdminReset',
 };
 

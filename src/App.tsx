@@ -116,6 +116,7 @@ import { seedNoteCardCompletedExpandedByNoteId } from './core/noteCardCompletedE
 import { applyTheme, getStoredThemeId, getStoredThemeIdForUser, isLightTheme, persistThemeId, persistThemeIdForUser, THEMES, type ThemeId } from './core/theme';
 import { activateWorkspace, fetchUserPreferences, flushUserPreferences, updateUserPreferences, type UserDevicePreferences } from './core/userDevicePreferencesApi';
 import { useConnectionStatus } from './core/useConnectionStatus';
+import { changePassword } from './core/changePassword';
 import { useBodyScrollLock } from './core/useBodyScrollLock';
 import { useIsCoarsePointer } from './core/useIsCoarsePointer';
 import { useIsMobileLandscape } from './core/useIsMobileLandscape';
@@ -13446,6 +13447,8 @@ export function App(): React.JSX.Element {
 				busy={userModalBusy}
 				error={userModalError}
 				onSignOutOtherDevices={signOutOtherDevices}
+				onChangePassword={(currentPassword, newPassword) => changePassword(currentPassword, newPassword, t, locale)}
+				online={!authOfflineMode && connection.state !== 'offline'}
 				onSave={handleSaveUserAvatar}
 			/>
 

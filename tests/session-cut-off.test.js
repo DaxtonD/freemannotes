@@ -243,3 +243,79 @@ describe('the role a request carries', () => {
 		assert.equal((await sessionState.readLiveSession(app.prisma, req)).session.role, 'ADMIN');
 	});
 });
+
+describe('changing your password', () => {
+	const NEW = 'tractor-lamp-42-river';
+
+	it('keeps this device in, signs the others out with the reason, and emails the account', async () => {
+		const phone = app.browser();
+		const laptop = app.browser();
+		await phone.signIn();
+		await laptop.signIn();
+		later();
+		const changed = await laptop.send('POST', 'change-password', { currentPassword: PASSWORD, newPassword: NEW });
+		assert.equal(changed.status, 200);
+		assert.equal((await laptop.me()).authenticated, true, 'the device that changed it stays in');
+		const answer = await phone.me();
+		assert.equal(answer.authenticated, false);
+		assert.equal(answer.code, 'SIGNED_OUT_PASSWORD_CHANGED');
+		const sent = await emailsSent();
+		assert.equal(sent.length, 1);
+		assert.match(sent[0].subject, /password was changed/);
+		assert.equal(sent[0].to, app.alice.email);
+
+		later();
+		assert.equal((await phone.signIn(PASSWORD)).status, 401, 'the old password is gone');
+		assert.equal((await phone.signIn(NEW)).status, 200, 'the new one works');
+	});
+
+	it('refuses a wrong current password and changes nothing', async () => {
+		const phone = app.browser();
+		const laptop = app.browser();
+		await phone.signIn();
+		await laptop.signIn();
+		later();
+		const refused = await laptop.send('POST', 'change-password', { currentPassword: 'not-it-at-all', newPassword: NEW });
+		assert.equal(refused.status, 403, 'not 401, which the app reads as signed out');
+		assert.equal(refused.body.code, 'CURRENT_PASSWORD_WRONG');
+		assert.equal((await phone.me()).authenticated, true, 'nobody was signed out');
+		later();
+		assert.equal((await phone.signIn(PASSWORD)).status, 200, 'the password is unchanged');
+		assert.equal((await emailsSent()).length, 0);
+	});
+
+	it('refuses the same password, a weak one, and anyone not signed in', async () => {
+		const laptop = app.browser();
+		await laptop.signIn();
+		const same = await laptop.send('POST', 'change-password', { currentPassword: PASSWORD, newPassword: PASSWORD });
+		assert.equal(same.status, 400);
+		assert.equal(same.body.code, 'PASSWORD_UNCHANGED');
+		const weak = await laptop.send('POST', 'change-password', { currentPassword: PASSWORD, newPassword: 'short' });
+		assert.equal(weak.status, 400);
+		assert.equal(weak.body.code, 'PASSWORD_TOO_SHORT');
+		const stranger = app.browser();
+		assert.equal((await stranger.send('POST', 'change-password', { currentPassword: PASSWORD, newPassword: NEW })).status, 401);
+	});
+
+	it('counts wrong current passwords against the sign-in limit', async () => {
+		const laptop = app.browser();
+		await laptop.signIn();
+		let limited = null;
+		for (let i = 0; i < 60 && !limited; i += 1) {
+			const answer = await laptop.send('POST', 'change-password', { currentPassword: `wrong-${i}`, newPassword: NEW });
+			if (answer.status === 429) limited = answer;
+		}
+		assert.ok(limited, 'guessing stops');
+		assert.ok(limited.body.retryAfterSeconds > 0);
+	});
+
+	it('makes a reset link already in someone\'s email stop working', async () => {
+		const laptop = app.browser();
+		await laptop.signIn();
+		await laptop.send('POST', 'forgot-password', { email: app.alice.email });
+		const token = decodeURIComponent((await emailsSent())[0].text.match(/resetPassword=(\S+)/)[1]);
+		later();
+		assert.equal((await laptop.send('POST', 'change-password', { currentPassword: PASSWORD, newPassword: NEW })).status, 200);
+		assert.equal((await laptop.send('POST', 'reset-password', { token, password: 'another-good-one-77' })).status, 400);
+	});
+});

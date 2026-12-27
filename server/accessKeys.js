@@ -55,7 +55,7 @@ const REFUSALS = {
 	KEY_MISSING: [401, 'This needs an access key, sent as "Authorization: Bearer fnk_...". Make one in Preferences.'],
 	KEY_UNKNOWN: [401, 'That is not a key this server knows. Check the key file, or make a new key in Preferences.'],
 	KEY_REVOKED: [401, 'This key was switched off in Preferences. Make a new one there if it is still needed.'],
-	KEY_SIGNED_OUT: [401, 'This key stopped working when its account was signed out everywhere (a password reset, or "Sign out other devices"). Make a new one in Preferences.'],
+	KEY_SIGNED_OUT: [401, 'This key stopped working when its account was signed out everywhere (a password change or reset, or "Sign out other devices"). Make a new one in Preferences.'],
 	ACCOUNT_DISABLED: [401, 'The account this key belongs to has been turned off.'],
 	KEY_NO_ACCESS: [403, 'The account this key belongs to can no longer edit that workspace, so the key cannot be used. Ask the workspace owner, or make a key for another workspace.'],
 };

@@ -24,7 +24,7 @@ const CHECK_AGAIN_MS = 30_000;
 const MAX_REMEMBERED = 5_000;
 
 /** The codes the app turns into "you were signed out because…" (src/core/authRefusal.ts). */
-const REASONS = new Set(['SIGNED_OUT_PASSWORD_RESET', 'SIGNED_OUT_ADMIN_RESET', 'SIGNED_OUT_ELSEWHERE']);
+const REASONS = new Set(['SIGNED_OUT_PASSWORD_RESET', 'SIGNED_OUT_PASSWORD_CHANGED', 'SIGNED_OUT_ADMIN_RESET', 'SIGNED_OUT_ELSEWHERE']);
 
 const remembered = new Map();
 const listeners = new Set();

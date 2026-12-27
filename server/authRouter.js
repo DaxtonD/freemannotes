@@ -645,6 +645,93 @@ function createApiAuthRouter({ prisma }) {
 			return true;
 		}
 
+		// ── POST /api/auth/change-password ───────────────────────────────
+		// { currentPassword, newPassword }. Signed in AND knowing the current password: a session alone
+		// (a phone left unlocked, a stolen cookie) can't lock the owner out. Wrong current passwords
+		// count against the same per-account limit as signing in. On success every other device is
+		// signed out (which also switches off access keys), any reset link still out there stops
+		// working, this device gets a fresh cookie, and the account's email hears of it.
+		if (pathname === '/api/auth/change-password' && method === 'POST') {
+			(async () => {
+				try {
+					const session = req.auth;
+					if (!session) {
+						jsonResponse(res, 401, { error: 'Not signed in' });
+						return;
+					}
+					const body = await readJsonBody(req);
+					const currentPassword = String(body?.currentPassword || '');
+					const newPassword = String(body?.newPassword || '');
+					const user = await prisma.user.findUnique({
+						where: { id: session.userId },
+						select: { id: true, email: true, name: true, role: true, disabled: true, passwordHash: true },
+					});
+					if (!user || user.disabled) {
+						jsonResponse(res, 403, { error: 'This account is turned off', code: 'ACCOUNT_DISABLED' });
+						return;
+					}
+
+					const attempt = loginGuard.begin(req, { userId: user.id, email: user.email });
+					if (!attempt.ok) {
+						tooMany(res, SIGN_IN_REFUSALS[attempt.because], attempt.retryAfterMs);
+						return;
+					}
+					if (!currentPassword || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+						// Not 401: that reads as "signed out" everywhere in the app.
+						jsonResponse(res, 403, { error: "That isn't your current password", code: 'CURRENT_PASSWORD_WRONG' });
+						return;
+					}
+					attempt.succeeded();
+
+					const passwordError = validatePassword(newPassword, { email: user.email, name: user.name });
+					if (passwordError) {
+						jsonResponse(res, 400, passwordError);
+						return;
+					}
+					if (await bcrypt.compare(newPassword, user.passwordHash)) {
+						jsonResponse(res, 400, { error: "That's the password you have now", code: 'PASSWORD_UNCHANGED' });
+						return;
+					}
+
+					const passwordHash = await bcrypt.hash(newPassword, Number.isFinite(BCRYPT_ROUNDS) ? BCRYPT_ROUNDS : 12);
+					await prisma.$transaction(async (tx) => {
+						await tx.user.update({
+							where: { id: user.id },
+							data: { passwordHash, ...endSessionsData('SIGNED_OUT_PASSWORD_CHANGED') },
+						});
+						await tx.passwordResetToken.deleteMany({ where: { userId: user.id } });
+					});
+					// Before the sockets close, so this device's reconnect carries the new cookie.
+					appendSetCookie(res, makeSessionCookie(signSession({
+						userId: session.userId,
+						role: session.role,
+						workspaceId: session.workspaceId,
+					}), { secure: isSecureRequest(req) }));
+					jsonResponse(res, 200, { ok: true });
+					sessionsEnded(user.id, 'SIGNED_OUT_PASSWORD_CHANGED');
+
+					// After the answer: whoever changed it doesn't wait on the mail server. If it wasn't the
+					// owner, this is how the owner finds out, and "Forgot password" takes the account back.
+					if (isSmtpConfigured()) {
+						void sendNotificationEmail({
+							to: user.email,
+							subject: 'Your FreemanNotes password was changed',
+							text: [
+								'Your FreemanNotes password was just changed, and every other device was signed out.',
+								'',
+								"If that was you, there's nothing to do.",
+								"If it wasn't, choose Forgot password on the sign-in screen to set a new one: that signs out everyone, including whoever changed it.",
+							].join('\n'),
+						}).catch((error) => console.warn('[auth] password-changed email failed:', error?.message || error));
+					}
+				} catch (err) {
+					console.error('[auth] change-password error:', err);
+					if (!res.headersSent) jsonResponse(res, 500, { error: 'Internal server error' });
+				}
+			})();
+			return true;
+		}
+
 		// ── POST /api/auth/logout ────────────────────────────────────────
 		if (pathname === '/api/auth/logout' && method === 'POST') {
 			const secure = isSecureRequest(req);
