@@ -30,7 +30,12 @@ export type AccessKeyInfo = {
 	status: AccessKeyStatus;
 };
 
-export type KeyableWorkspace = AccessKeyWorkspace & { id: string };
+export type KeyableWorkspace = AccessKeyWorkspace & {
+	id: string;
+	ownedByYou?: boolean;
+	/** Only for a workspace someone else owns, to tell it apart from yours of the same name. */
+	ownerName?: string | null;
+};
 
 /** A refusal from the server, with its code for the screen to pick words by. */
 export class AccessKeyRequestError extends Error {

@@ -7,7 +7,7 @@ import {
 	type AccessKeyInfo,
 	type KeyableWorkspace,
 } from '../../core/accessKeysApi';
-import { getWorkspaceDisplayName } from '../../core/workspaceDisplay';
+import { getWorkspaceDisplayName, labelWorkspaceChoices } from '../../core/workspaceDisplay';
 import prefStyles from './PreferencesModal.module.css';
 import styles from './AccessKeysSection.module.css';
 
@@ -136,6 +136,11 @@ function MakeKeyForm(props: {
 	const [busy, setBusy] = React.useState(false);
 	const [error, setError] = React.useState<FieldError | null>(null);
 	const workspace = props.workspaces.find((candidate) => candidate.id === workspaceId) ?? null;
+	// A key for the wrong "Family" would be a real mistake: the one that isn't yours says whose it is.
+	const choiceLabels = React.useMemo(
+		() => labelWorkspaceChoices(props.workspaces.map((candidate) => ({ ...candidate, mine: candidate.ownedByYou !== false })), t),
+		[props.workspaces, t]
+	);
 	const workspaceName = workspace ? getWorkspaceDisplayName(workspace, t) : '';
 	const canSubmit = props.online && !busy && name.trim().length > 0 && Boolean(workspace) && password.length > 0;
 
@@ -186,7 +191,7 @@ function MakeKeyForm(props: {
 						onChange={(event) => setWorkspaceId(event.target.value)}
 					>
 						{props.workspaces.map((candidate) => (
-							<option key={candidate.id} value={candidate.id}>{getWorkspaceDisplayName(candidate, t)}</option>
+							<option key={candidate.id} value={candidate.id}>{choiceLabels.get(candidate.id) ?? getWorkspaceDisplayName(candidate, t)}</option>
 						))}
 					</select>
 					{hint('workspace', 'accessKeys.workspaceHint')}

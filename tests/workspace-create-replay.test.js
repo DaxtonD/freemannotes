@@ -23,25 +23,45 @@ function makeWorld(existing = []) {
 		members,
 		workspace: {
 			findUnique: async ({ where, select }) => pick(rows.get(where.id), select),
-			// Only the name check asks this: live rows, case-insensitive, optionally leaving one id out.
+			// Only the name check asks this: live rows, case-insensitive, one owner's, optionally leaving one id out.
 			findFirst: async ({ where, select }) => {
 				const wanted = String(where.name?.equals ?? '').toLowerCase();
 				for (const row of rows.values()) {
 					if (row.deletedAt !== null) continue;
+					if (where.ownerUserId !== undefined && row.ownerUserId !== where.ownerUserId) continue;
 					if (where.id?.not && row.id === where.id.not) continue;
 					if (row.name.toLowerCase() === wanted) return pick(row, select);
 				}
 				return null;
 			},
+			update: async ({ where, data, select }) => {
+				const row = rows.get(where.id);
+				for (const other of rows.values()) {
+					if (other !== row && other.ownerUserId === row.ownerUserId && other.name === data.name) {
+						throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+					}
+				}
+				Object.assign(row, data);
+				return pick(row, select);
+			},
 			create: async ({ data, select }) => {
 				const id = data.id || randomUUID();
 				if (rows.has(id)) throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+				// The database's own rule: unique per owner (migration 20261227120000).
+				for (const other of rows.values()) {
+					if (other.ownerUserId === data.ownerUserId && other.name === data.name) {
+						throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+					}
+				}
 				const row = { id, name: data.name, ownerUserId: data.ownerUserId, systemKind: null, deletedAt: null, createdAt: new Date(), updatedAt: new Date() };
 				rows.set(id, row);
 				return pick(row, select);
 			},
 		},
 		workspaceMember: {
+			// The rename route's role check: the members listed in the world, by workspace.
+			findFirst: async ({ where }) => members.find((m) => m.userId === where.userId && m.workspaceId === where.workspaceId) ?? null,
+			findMany: async ({ where }) => members.filter((m) => m.workspaceId === where.workspaceId),
 			create: async ({ data }) => {
 				members.push(data);
 				return data;
@@ -56,11 +76,11 @@ function makeWorld(existing = []) {
 	return prisma;
 }
 
-function send(router, { userId, body }) {
+function send(router, { userId, body, method = 'POST', url = '/api/workspaces' }) {
 	return new Promise((resolve) => {
 		const req = Readable.from([Buffer.from(JSON.stringify(body))]);
 		// Same origin, as the app's own requests are (changes from anywhere else are refused first).
-		Object.assign(req, { method: 'POST', url: '/api/workspaces', headers: { host: 'localhost', origin: 'http://localhost', 'content-type': 'application/json' }, auth: { userId } });
+		Object.assign(req, { method, url, headers: { host: 'localhost', origin: 'http://localhost', 'content-type': 'application/json' }, auth: { userId } });
 		const res = {
 			headersSent: false,
 			statusCode: 0,
@@ -94,10 +114,11 @@ describe('replaying a workspace create', () => {
 		assert.equal(prisma.rows.size, 1, 'no second workspace');
 	});
 
-	it('still refuses a name another workspace has', async () => {
-		const prisma = makeWorld([{ id: randomUUID(), name: 'Groceries', ownerUserId: randomUUID() }]);
+	it('still refuses a second workspace of yours with the same name', async () => {
+		const owner = randomUUID();
+		const prisma = makeWorld([{ id: randomUUID(), name: 'Groceries', ownerUserId: owner }]);
 		const router = createWorkspaceRouter({ prisma });
-		const answer = await send(router, { userId: randomUUID(), body: { id: randomUUID(), name: 'groceries' } });
+		const answer = await send(router, { userId: owner, body: { id: randomUUID(), name: 'groceries' } });
 		assert.equal(answer.status, 409);
 		assert.equal(prisma.rows.size, 1);
 	});
@@ -110,5 +131,52 @@ describe('replaying a workspace create', () => {
 		assert.equal(answer.status, 409);
 		assert.equal(prisma.members.length, 0, 'nobody was made a member of it');
 		assert.equal(prisma.rows.get(theirs.id).ownerUserId, theirs.ownerUserId);
+	});
+
+	it('refuses a name that is too long, as renaming does', async () => {
+		const prisma = makeWorld();
+		const router = createWorkspaceRouter({ prisma });
+		const answer = await send(router, { userId: randomUUID(), body: { id: randomUUID(), name: 'x'.repeat(121) } });
+		assert.equal(answer.status, 400);
+		assert.equal(prisma.rows.size, 0);
+	});
+});
+
+// Names are unique per owner: two people can each have a "Groceries".
+describe('workspace names are per owner', () => {
+	it('lets two people make workspaces with the same name', async () => {
+		const prisma = makeWorld([{ id: randomUUID(), name: 'Groceries', ownerUserId: randomUUID() }]);
+		const router = createWorkspaceRouter({ prisma });
+		const answer = await send(router, { userId: randomUUID(), body: { id: randomUUID(), name: 'Groceries' } });
+		assert.equal(answer.status, 201);
+		assert.equal(prisma.rows.size, 2);
+	});
+
+	it("lets you rename yours to a name only somebody else uses", async () => {
+		const me = randomUUID();
+		const mine = { id: randomUUID(), name: 'Shopping', ownerUserId: me };
+		const prisma = makeWorld([mine, { id: randomUUID(), name: 'Groceries', ownerUserId: randomUUID() }]);
+		prisma.members.push({ userId: me, workspaceId: mine.id, role: 'OWNER' });
+		const router = createWorkspaceRouter({ prisma });
+		const answer = await send(router, { method: 'PATCH', url: `/api/workspaces/${mine.id}`, userId: me, body: { name: 'Groceries' } });
+		assert.equal(answer.status, 200);
+		assert.equal(prisma.rows.get(mine.id).name, 'Groceries');
+	});
+
+	it("an admin's rename is checked against the owner's workspaces, not the admin's", async () => {
+		const owner = randomUUID();
+		const admin = randomUUID();
+		const family = { id: randomUUID(), name: 'Family', ownerUserId: owner };
+		const prisma = makeWorld([
+			family,
+			{ id: randomUUID(), name: 'Holidays', ownerUserId: owner },
+			{ id: randomUUID(), name: 'Camping', ownerUserId: admin },
+		]);
+		prisma.members.push({ userId: admin, workspaceId: family.id, role: 'ADMIN' });
+		const router = createWorkspaceRouter({ prisma });
+		const clash = await send(router, { method: 'PATCH', url: `/api/workspaces/${family.id}`, userId: admin, body: { name: 'holidays' } });
+		assert.equal(clash.status, 409, "the owner already has a Holidays");
+		const fine = await send(router, { method: 'PATCH', url: `/api/workspaces/${family.id}`, userId: admin, body: { name: 'Camping' } });
+		assert.equal(fine.status, 200, "the admin's own Camping is no clash for the owner's workspace");
 	});
 });

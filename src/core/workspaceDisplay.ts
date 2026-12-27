@@ -25,6 +25,49 @@ export function isPersonalWorkspace(workspace: WorkspaceDisplayInput | null | un
 	return Boolean(workspace.ownerUserId && LEGACY_PERSONAL_NAME_RE.test(rawName));
 }
 
+export type WorkspaceChoiceInput = WorkspaceDisplayInput & {
+	id: string;
+	/** You own it. */
+	mine: boolean;
+	ownerName?: string | null;
+};
+
+/**
+ * Names for a list somebody picks a workspace from. Names are unique per owner, so a person can
+ * have their own "Family" and be a member of someone else's "Family". Where two in one list read
+ * the same, the ones that aren't theirs say whose they are, "Family (Kathy)", and yours keeps its
+ * plain name. Anything without a twin reads as it always did. Returns id -> label.
+ */
+export function labelWorkspaceChoices(
+	workspaces: readonly WorkspaceChoiceInput[],
+	t: (key: string) => string
+): Map<string, string> {
+	const names = new Map<string, string>();
+	const counts = new Map<string, number>();
+	for (const workspace of workspaces) {
+		const name = getWorkspaceDisplayName(workspace, t);
+		names.set(workspace.id, name);
+		const key = name.trim().toLocaleLowerCase();
+		counts.set(key, (counts.get(key) ?? 0) + 1);
+	}
+	const labels = new Map<string, string>();
+	for (const workspace of workspaces) {
+		const name = names.get(workspace.id) ?? '';
+		if (workspace.mine || (counts.get(name.trim().toLocaleLowerCase()) ?? 0) < 2) {
+			labels.set(workspace.id, name);
+			continue;
+		}
+		const owner = workspace.ownerName?.trim();
+		labels.set(
+			workspace.id,
+			owner
+				? t('workspace.nameWithOwner').replace('{name}', name).replace('{owner}', owner)
+				: t('workspace.nameSomeoneElses').replace('{name}', name)
+		);
+	}
+	return labels;
+}
+
 export function getWorkspaceDisplayName(
 	workspace: WorkspaceDisplayInput | null | undefined,
 	t: (key: string) => string

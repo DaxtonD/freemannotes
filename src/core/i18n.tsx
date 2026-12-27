@@ -1515,6 +1515,8 @@ const FALLBACK_MESSAGES: Dictionary = {
 		chooseAnother: 'Choose workspace',
 		ownedBy: 'Owned by',
 		ownedByUnknown: 'Unknown owner',
+		nameWithOwner: '{name} ({owner})',
+		nameSomeoneElses: "{name} (someone else's)",
 		openNow: 'Open now',
 		sharedWithMeHint: 'Notes others shared with you',
 		roleOwnedBy: '{role}, owned by {name}',

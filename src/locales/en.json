@@ -1422,6 +1422,8 @@
     "chooseAnother": "Choose workspace",
     "ownedBy": "Owned by",
     "ownedByUnknown": "Owned by another user",
+    "nameWithOwner": "{name} ({owner})",
+    "nameSomeoneElses": "{name} (someone else's)",
     "openNow": "Open now",
     "sharedWithMeHint": "Notes others shared with you",
     "roleOwnedBy": "{role}, owned by {name}",

@@ -78,8 +78,10 @@ model Workspace {
   accessKeys AccessKey[]
   noteTrash NoteTrash[]
 
-  // Enforce unique workspace names to prevent accidental duplicates.
-  @@unique([name])
+  // Names are unique per owner, not across the server (two people can each have a "Groceries").
+  // Case-insensitively too, but that part is the server's check (workspaceRouter.js), since the
+  // rule here has to hold for every name already stored.
+  @@unique([ownerUserId, name])
   @@unique([systemKind, ownerUserId])
   @@map("workspace")
 }

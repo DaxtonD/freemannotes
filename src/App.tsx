@@ -305,7 +305,7 @@ import { orderWorkspacesByRecency, readWorkspaceRecency, recordWorkspaceVisit } 
 import { captureNoteMorphOrigin, isNoteOpenMorphing, noteMorphSelectionChanged, prefersReducedMotion } from './components/Motion/noteEditorMorph';
 
 const DOCUMENT_VIEWER_STATE_EVENT = 'freemannotes:document-viewer-state';
-import { getWorkspaceDisplayName, isPersonalWorkspace } from './core/workspaceDisplay';
+import { getWorkspaceDisplayName, isPersonalWorkspace, labelWorkspaceChoices } from './core/workspaceDisplay';
 import { readWorkspaceListLocalCache, writeWorkspaceListLocalCache, clearWorkspaceListLocalCache } from './core/workspaceListLocalCache';
 import { clearWorkspaceSelectionCache, readWorkspaceSelectionCache, writeWorkspaceSelectionCache } from './core/workspaceSelectionCache';
 import { type ViewMode, loadViewMode, saveViewMode } from './core/viewMode';
@@ -6057,9 +6057,6 @@ export function App(): React.JSX.Element {
 		});
 	}, [getOverlaySnapshot, goBackIfOverlayHistory, isMobileViewport, replaceActiveOverlaySnapshot]);
 
-	const moveNoteWorkspaceOptions = React.useMemo(() => {
-		return sidebarWorkspaces.filter((workspace) => workspace.id !== authWorkspaceId && workspace.systemKind !== 'SHARED_WITH_ME' && canEditWorkspaceContent(workspace.role));
-	}, [authWorkspaceId, sidebarWorkspaces]);
 	const selectedNoteSharedPlacement = React.useMemo(
 		() => selectedNoteId ? sharedPlacements.find((placement) => placement.aliasId === selectedNoteId) ?? null : null,
 		[selectedNoteId, sharedPlacements]
@@ -9198,13 +9195,22 @@ export function App(): React.JSX.Element {
 	const filterSidebarView = sidebarView === 'images' || sidebarView === 'documents' ? 'images' : 'notes';
 
 	const bubbleWorkspaceLegend = React.useMemo(() => {
+		// Your "Family" and someone else's shared with you can sit side by side in the + button's row:
+		// the other one says whose it is (labelWorkspaceChoices).
+		const labels = labelWorkspaceChoices(
+			sidebarWorkspacesSorted.map((workspace) => ({
+				...workspace,
+				mine: workspace.ownerUserId && authUserId ? workspace.ownerUserId === authUserId : normalizeWorkspaceRole(workspace.role) === 'OWNER',
+			})),
+			t
+		);
 		return sidebarWorkspacesSorted.map((workspace) => ({
 			id: workspace.id,
-			name: getWorkspaceDisplayName(workspace, t),
+			name: labels.get(workspace.id) ?? getWorkspaceDisplayName(workspace, t),
 			isActive: workspace.id === (viewMode === 'bubble' ? (bubbleWorkspaceSelectionId || authWorkspaceId) : authWorkspaceId),
 			style: toWorkspaceBubbleColorStyle(getWorkspaceBubbleColorSchemeOverridden(themeId, workspace.id, bubbleWorkspaceColorOverrides)),
 		}));
-	}, [authWorkspaceId, bubbleWorkspaceColorOverrides, bubbleWorkspaceSelectionId, sidebarWorkspacesSorted, t, themeId, viewMode]);
+	}, [authUserId, authWorkspaceId, bubbleWorkspaceColorOverrides, bubbleWorkspaceSelectionId, sidebarWorkspacesSorted, t, themeId, viewMode]);
 
 	// Recently used workspaces on this device, which order the + button's workspace row. Recorded
 	// whenever the active workspace changes, which catches every way of switching, not just the
@@ -13238,7 +13244,9 @@ export function App(): React.JSX.Element {
 				onClose={closeMoveNoteModal}
 				onSelectWorkspace={(workspaceId) => void handleMoveNoteToWorkspace(workspaceId)}
 				t={t}
-				workspaces={moveNoteWorkspaceOptions}
+				// The whole list: the modal leaves out the open workspace, Shared With Me and anything you
+				// can't edit itself, and needs the rest to tell same-named workspaces apart.
+				workspaces={sidebarWorkspaces}
 				currentWorkspaceId={authWorkspaceId}
 				noteTitle={moveNoteModalState?.title ?? ''}
 				busy={moveNoteBusy}

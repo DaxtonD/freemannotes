@@ -252,6 +252,8 @@ class YjsPersistenceAdapter {
 
 		/** @type {string} */
 		this._workspaceName = options.workspaceName || DEFAULT_WORKSPACE_NAME;
+		/** @type {Promise<string> | null} the lookup in _ensureWorkspace, while it runs */
+		this._ensureWorkspacePromise = null;
 
 		/** @type {number} */
 		this._debounceMs = options.debounceMs ?? DEBOUNCE_MS;
@@ -756,18 +758,30 @@ class YjsPersistenceAdapter {
 	 */
 	async _ensureWorkspace() {
 		if (this._workspaceId) return this._workspaceId;
-
-		// Upsert: create if missing, return existing if already present.
-		const workspace = await this._prisma.workspace.upsert({
-			where: { name: this._workspaceName },
-			update: {},
-			create: { name: this._workspaceName },
-			select: { id: true },
-		});
-
-		this._workspaceId = workspace.id;
-		console.info(`[persist] workspace="${this._workspaceName}" id=${this._workspaceId}`);
-		return this._workspaceId;
+		// One lookup at a time: several rooms can ask at start-up, and with no unique name to upsert
+		// on (names are unique per owner, and this one has no owner) two could each make one.
+		if (!this._ensureWorkspacePromise) {
+			this._ensureWorkspacePromise = (async () => {
+				// The server's own workspace has no owner. Look for exactly that: a person's workspace
+				// that happens to share its name must never be taken for it.
+				const existing = await this._prisma.workspace.findFirst({
+					where: { name: this._workspaceName, ownerUserId: null },
+					orderBy: { createdAt: 'asc' },
+					select: { id: true },
+				});
+				const workspace = existing || await this._prisma.workspace.create({
+					data: { name: this._workspaceName },
+					select: { id: true },
+				});
+				this._workspaceId = workspace.id;
+				console.info(`[persist] workspace="${this._workspaceName}" id=${this._workspaceId}`);
+				return this._workspaceId;
+			})().catch((err) => {
+				this._ensureWorkspacePromise = null;
+				throw err;
+			});
+		}
+		return this._ensureWorkspacePromise;
 	}
 
 	/**

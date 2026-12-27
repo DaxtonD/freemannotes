@@ -85,7 +85,7 @@ describe('making a key', () => {
 		for (const workspace of [viewing, strangers, sharedWithMe, gone]) {
 			await refused(keys.createKey(world.prisma, { userId: user.id, workspaceId: workspace.id, name: 'x', password: PASSWORD }), 'CANNOT_EDIT_WORKSPACE');
 		}
-		assert.deepEqual(await keys.listKeyWorkspaces(world.prisma, user.id), [{ id: personal.id, name: personal.name, ownerUserId: user.id, systemKind: 'PERSONAL' }]);
+		assert.deepEqual(await keys.listKeyWorkspaces(world.prisma, user.id), [{ id: personal.id, name: personal.name, ownerUserId: user.id, systemKind: 'PERSONAL', ownedByYou: true }]);
 		const made = await keys.createKey(world.prisma, { userId: user.id, workspaceId: personal.id, name: 'x', password: PASSWORD });
 		assert.equal(made.accessKey.workspace.systemKind, 'PERSONAL', 'enough to name it the way the app does');
 	});
