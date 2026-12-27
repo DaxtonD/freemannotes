@@ -2109,6 +2109,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		deletedForever: "{count} note(s) deleted permanently.",
 	},
 	encrypt: {
+		queuedDropped: "{name} couldn't be made: the encryption keys this device made it with are gone (it was signed out since, or keys were made on another device first). Nothing in it reached the server, so make it again to keep using it.",
 		switchLabel: "Encrypt it",
 		switchOn: "On",
 		switchOff: "Off",

@@ -2460,6 +2460,7 @@
     "backToWords": "Go back to the words.",
     "sameSix": "They're still the same six.",
     "nextTitle": "What happens next",
-    "nextBody": "This device makes {name}'s keys and locks them with your phrase. It works offline too: {name} appears straight away and reaches the server when you're back online."
+    "nextBody": "This device makes {name}'s keys and locks them with your phrase. It works offline too: {name} appears straight away and reaches the server when you're back online.",
+    "queuedDropped": "{name} couldn't be made: the encryption keys this device made it with are gone (it was signed out since, or keys were made on another device first). Nothing in it reached the server, so make it again to keep using it."
   }
 }

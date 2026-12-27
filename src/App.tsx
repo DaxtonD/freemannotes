@@ -5459,6 +5459,9 @@ export function App(): React.JSX.Element {
 						// made on another device first). It never reached the server, so it leaves the list.
 						console.warn('[workspace] queued encrypted workspace dropped:', outcome.kind);
 						await removeCachedWorkspace({ workspaceId: mutation.workspaceId, userId: authUserId, deviceId });
+						// Said, not just done: a workspace vanishing from the list with no word is exactly
+						// the kind of thing people come back asking about.
+						showBriefDialog(t('encrypt.queuedDropped').split('{name}').join(mutation.workspaceName || t('workspace.unnamed')), 9000);
 					}
 					await removePendingWorkspaceMutation({ userId: authUserId, deviceId, workspaceId: mutation.workspaceId, kind: 'create' });
 					continue;
@@ -5565,7 +5568,7 @@ export function App(): React.JSX.Element {
 		} else if (authWorkspaceId && !mergedSnapshot.workspaces.some((workspace) => workspace.id === authWorkspaceId)) {
 			clearActiveWorkspaceState({ preserveAuthCache: true });
 		}
-	}, [authStatus, authUserId, deviceId, authWorkspaceId, handleWorkspaceActivated, clearActiveWorkspaceState]);
+	}, [authStatus, authUserId, deviceId, authWorkspaceId, handleWorkspaceActivated, clearActiveWorkspaceState, showBriefDialog, t]);
 
 	const syncPendingWorkspaceMutationsRef = React.useRef(syncPendingWorkspaceMutations);
 

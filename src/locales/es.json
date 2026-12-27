@@ -2460,6 +2460,7 @@
     "backToWords": "Vuelve a las palabras.",
     "sameSix": "Siguen siendo las mismas seis.",
     "nextTitle": "Qué pasa después",
-    "nextBody": "Este dispositivo crea las claves de {name} y las protege con tu frase. También funciona sin conexión: {name} aparece al momento y llega al servidor cuando vuelvas a tener conexión."
+    "nextBody": "Este dispositivo crea las claves de {name} y las protege con tu frase. También funciona sin conexión: {name} aparece al momento y llega al servidor cuando vuelvas a tener conexión.",
+    "queuedDropped": "No se pudo crear {name}: las claves de cifrado con las que este dispositivo lo creó ya no están (se cerró la sesión desde entonces, o se crearon claves en otro dispositivo antes). Nada de su contenido llegó al servidor; créalo de nuevo para seguir usándolo."
   }
 }
