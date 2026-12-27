@@ -210,6 +210,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 							userId: session.userId,
 							role: session.role,
 							workspaceId: activeWorkspaceId || undefined,
+							kd: session.knownDeviceId,
 						});
 						appendSetCookie(res, makeSessionCookie(newJwt, { secure }));
 					}
@@ -335,7 +336,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 									update: { role: 'OWNER' },
 									create: { userId: session.userId, workspaceId: existing.id, role: 'OWNER' },
 								});
-								if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: existing.id, payload: e2eePayload });
+								if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: existing.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId });
 								const { deletedAt: _deletedAt, ...workspace } = existing;
 								return { workspace, createdNew: false };
 							}
@@ -348,7 +349,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						await tx.workspaceMember.create({
 							data: { userId: session.userId, workspaceId: workspace.id, role: 'OWNER' },
 						});
-						if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: workspace.id, payload: e2eePayload });
+						if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: workspace.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId });
 						return { workspace, createdNew: true };
 					});
 					// One made offline has its id already, so the app may have asked for it before now.
@@ -593,6 +594,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						userId: session.userId,
 						role: session.role,
 						workspaceId: result.nextActiveWorkspaceId || undefined,
+						kd: session.knownDeviceId,
 					});
 					appendSetCookie(res, makeSessionCookie(newJwt, { secure }));
 
@@ -674,7 +676,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					}
 
 					const secure = isSecureRequest(req);
-					const newJwt = signSession({ userId: session.userId, role: session.role, workspaceId });
+					const newJwt = signSession({ userId: session.userId, role: session.role, workspaceId, kd: session.knownDeviceId });
 					appendSetCookie(res, makeSessionCookie(newJwt, { secure }));
 
 					jsonResponse(res, 200, { activeWorkspaceId: workspaceId });

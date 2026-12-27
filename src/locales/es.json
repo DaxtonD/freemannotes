@@ -291,6 +291,7 @@
     "signedOutPasswordReset": "Se ha cerrado tu sesión porque se cambió la contraseña de esta cuenta. Entra con la nueva.",
     "signedOutAdminReset": "Se ha cerrado tu sesión porque un administrador puso una contraseña nueva a esta cuenta. Pídesela o restablécela tú.",
     "signedOutElsewhere": "Se ha cerrado tu sesión desde otro dispositivo. Si no fuiste tú, restablece tu contraseña.",
+    "signedOutDeviceRemoved": "Este dispositivo se quitó en Preferencias › Cifrado desde otro de tus dispositivos, así que se cerró su sesión. Vuelve a iniciar sesión para usar Freeman aquí.",
     "accountDisabled": "Esta cuenta está desactivada. Pregunta a quien administra este servidor.",
     "accountGone": "Esta cuenta ya no existe en este servidor.",
     "registrationClosed": "Este servidor no acepta registros nuevos. Pide una invitación a quien lo administra."

@@ -1,7 +1,10 @@
 import React from 'react';
 import { describeDevice } from '../../core/e2ee/deviceNames';
 import { announceKeysChanged, useKeysHere } from '../../core/e2ee/keysHere';
-import { listOwnKeyDevices, listPairingRequests, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { listOwnKeyDevices, listPairingRequests, readOwnDeviceStanding, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { toHex } from '../../core/crypto/bytes';
+import { deviceKeyStore } from '../../core/e2ee/keyStore';
+import { deviceKeyIdHere, removeEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
 import { AnswerDeviceRequest } from './AnswerDeviceRequest';
 import type { KeyHoldingDevice } from './EncryptedWorkspaceLocked';
 import { SetUpThisDevice } from './SetUpThisDevice';
@@ -63,6 +66,31 @@ export function useDeviceChecks(args: Args) {
 			document.removeEventListener('visibilitychange', onVisible);
 		};
 	}, [canAnswer, refreshRequests]);
+
+	// Removed on another device (Preferences > Encryption, decision 49a): this device lets its keys go.
+	// Only when the server says outright that this device was removed: a device it doesn't know yet
+	// (set up offline, not sent) keeps them. Asked on start and whenever a check's nudge arrives, which
+	// removing a device sends.
+	React.useEffect(() => {
+		const userId = args.userId;
+		if (!userId || keysHere !== true || !args.online) return;
+		let alive = true;
+		const check = async () => {
+			const keyId = await deviceKeyIdHere(deviceKeyStore(), userId).catch(() => null);
+			if (!keyId || !alive) return;
+			const standing = await readOwnDeviceStanding(toHex(keyId)).catch(() => 'unknown' as const);
+			if (standing !== 'removed' || !alive) return;
+			await removeEncryptionKeysHere(deviceKeyStore(), userId).catch((error) => console.warn('[e2ee] could not drop the keys of a removed device', error));
+			announceKeysChanged();
+		};
+		void check();
+		const onNews = () => void check();
+		window.addEventListener(PAIRING_NEWS_EVENT, onNews);
+		return () => {
+			alive = false;
+			window.removeEventListener(PAIRING_NEWS_EVENT, onNews);
+		};
+	}, [args.userId, args.online, keysHere]);
 
 	// Who could send the keys, for the locked panel's line. Asked when it shows and when back online.
 	const wantDevices = Boolean(args.userId) && keysHere === false && args.lockedWorkspaceOpen && args.online;

@@ -44,8 +44,10 @@ function readKnownDevice(req, userId) {
 }
 
 /** Call once somebody has shown the account is theirs. Does nothing if this browser is known already. */
+/** Gives this browser its id for the account if it has none yet. Returns the id either way. */
 function rememberDevice(req, res, userId) {
-	if (readKnownDevice(req, userId)) return;
+	const known = readKnownDevice(req, userId);
+	if (known) return known;
 	const deviceId = crypto.randomBytes(16).toString('base64url');
 	const attrs = [
 		`${cookieNameFor(userId)}=${deviceId}.${sign(userId, deviceId)}`,
@@ -56,6 +58,7 @@ function rememberDevice(req, res, userId) {
 	];
 	if (isSecureRequest(req)) attrs.push('Secure');
 	appendSetCookie(res, attrs.join('; '));
+	return deviceId;
 }
 
 module.exports = { readKnownDevice, rememberDevice };

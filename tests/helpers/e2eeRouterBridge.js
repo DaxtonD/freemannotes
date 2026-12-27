@@ -53,7 +53,7 @@ function installRouterBridge({ now = () => Date.now() } = {}) {
 
 	const route = ({ method, url, body, headers }) => new Promise((resolve, reject) => {
 		const req = Readable.from(body === undefined ? [] : [Buffer.from(body)]);
-		Object.assign(req, { method, url, headers: { host: 'localhost', origin: 'http://localhost', ...headers }, auth: bridge.signedIn ? { userId: bridge.signedIn } : null });
+		Object.assign(req, { method, url, headers: { host: 'localhost', origin: 'http://localhost', ...headers }, auth: bridge.signedIn ? { userId: bridge.signedIn, knownDeviceId: bridge.browser || undefined } : null });
 		const res = {
 			headersSent: false,
 			setHeader() {},

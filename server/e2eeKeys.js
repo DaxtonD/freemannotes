@@ -146,7 +146,12 @@ function parseCreatePayload(raw) {
  * again for a replayed offline request (decision 33): nothing already there is changed, and an
  * identity that differs from the one stored is refused (decision 34).
  */
-async function writeWorkspaceKeys(tx, { userId, workspaceId, payload }) {
+/** The browser a device is in, from the session cookie (never from the request body). */
+function browserIdOf(knownDeviceId) {
+	return typeof knownDeviceId === 'string' ? knownDeviceId.slice(0, 64) : '';
+}
+
+async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDeviceId = '' }) {
 	let deviceKeyId = payload.deviceKeyId;
 	const existingIdentity = await tx.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } });
 
@@ -178,6 +183,7 @@ async function writeWorkspaceKeys(tx, { userId, workspaceId, payload }) {
 					userId,
 					keyId: deviceKeyId,
 					appDeviceId: setup.appDeviceId,
+					knownDeviceId: browserIdOf(knownDeviceId),
 					encodedPublicKeys: setup.encodedPublicKeys,
 					signature: setup.deviceSignature,
 				},
@@ -253,7 +259,7 @@ async function readOwnWorkspaceKeys(prisma, { userId, workspaceId, deviceKeyId }
  * with the identity key it was given. The signature is checked here, as at create, so only someone
  * holding the identity key can add a device; a removed device stays removed. Safe to repeat.
  */
-async function registerOwnDevice(prisma, { userId, raw }) {
+async function registerOwnDevice(prisma, { userId, raw, knownDeviceId = '' }) {
 	if (!raw || typeof raw !== 'object') throw new E2eeRequestError('a device needs its keys');
 	const encodedPublicKeys = bytesField(raw.devicePublicKeys, 'device public keys', { exact: ENCODED_DEVICE_KEYS_LENGTH });
 	if (encodedPublicKeys[0] !== FORMAT_VERSION || encodedPublicKeys[1] !== ALG_DEVICE_KEYS) throw new E2eeRequestError('device public keys: unknown format');
@@ -269,7 +275,7 @@ async function registerOwnDevice(prisma, { userId, raw }) {
 	if (existing?.revokedAt) throw new E2eeRequestError('that device was removed', 409, 'E2EE_DEVICE_REVOKED');
 	if (existing) return { deviceKeyId, created: false };
 	try {
-		await prisma.e2eeDevice.create({ data: { userId, keyId: deviceKeyId, appDeviceId, encodedPublicKeys, signature } });
+		await prisma.e2eeDevice.create({ data: { userId, keyId: deviceKeyId, appDeviceId, knownDeviceId: browserIdOf(knownDeviceId), encodedPublicKeys, signature } });
 	} catch (error) {
 		// The same request twice at once: the other one made it.
 		if (error?.code !== 'P2002') throw error;
@@ -315,15 +321,25 @@ async function addOwnDeviceWrap(prisma, { userId, workspaceId, raw }) {
  */
 async function revokeOwnDevice(prisma, { userId, keyId }) {
 	const deviceKeyId = keyIdField(keyId);
-	const device = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true } });
+	const device = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true, knownDeviceId: true } });
 	if (!device) throw new E2eeRequestError('that device is not one of yours', 404, 'E2EE_NOT_YOUR_DEVICE');
 	const revokedAt = device.revokedAt ?? new Date();
+	// Decision 49a: the browser it's in is signed out too, every sign-in made there before now.
+	const browser = browserIdOf(device.knownDeviceId);
+	const signOut = browser
+		? [prisma.browserSignOut.upsert({
+			where: { userId_knownDeviceId: { userId, knownDeviceId: browser } },
+			create: { userId, knownDeviceId: browser, signedOutAt: new Date() },
+			update: { signedOutAt: new Date() },
+		})]
+		: [];
 	await prisma.$transaction([
 		prisma.e2eeDevice.update({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, data: { revokedAt } }),
 		prisma.e2eeWorkspaceKey.deleteMany({ where: { userId, recipient: deviceKeyId } }),
 		prisma.e2eePairingSession.updateMany({ where: { userId, holderDeviceKeyId: deviceKeyId, status: { in: ['waiting', 'answering'] } }, data: { status: 'aborted' } }),
+		...signOut,
 	]);
-	return { deviceKeyId, revokedAt: revokedAt.toISOString() };
+	return { deviceKeyId, revokedAt: revokedAt.toISOString(), signedOut: Boolean(browser) };
 }
 
 module.exports = {

@@ -63,6 +63,14 @@ function table(keyOf, defaults = {}) {
 			Object.assign(row, data);
 			return { ...row };
 		},
+		upsert: async ({ where, create, update }) => {
+			const row = [...rows.values()].find((candidate) => matches(candidate, flat(where)));
+			if (row) {
+				Object.assign(row, update);
+				return { ...row };
+			}
+			return api.create({ data: create });
+		},
 		updateMany: async ({ where, data }) => {
 			let count = 0;
 			for (const row of rows.values()) {
@@ -94,6 +102,7 @@ function makeDb() {
 		e2eeWorkspaceKey: table((row) => `${row.workspaceId}|${row.userId}|${row.recipient}|${row.epoch}`),
 		e2eePairingSession: table((row) => row.id, { purpose: 'own-device', status: 'waiting', holderTokenHash: null, holderDeviceKeyId: null }),
 		e2eePairingMessage: table((row) => `${row.sessionId}|${row.seq}`),
+		browserSignOut: table((row) => `${row.userId}|${row.knownDeviceId}`),
 		async $transaction(work) {
 			return Array.isArray(work) ? Promise.all(work) : work(db);
 		},

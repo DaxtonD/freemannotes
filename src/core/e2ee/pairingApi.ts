@@ -89,6 +89,14 @@ export async function listOwnKeyDevices(): Promise<OwnKeyDevice[]> {
 		.map((device) => ({ keyId: String(device.keyId || ''), appDeviceId: String(device.appDeviceId || ''), createdAt: String(device.createdAt || '') }));
 }
 
+/** Whether the server still counts this device as one of yours: 'removed' only when it says so outright. */
+export async function readOwnDeviceStanding(keyId: string): Promise<'live' | 'removed' | 'unknown'> {
+	const body = await call<{ devices?: Array<{ keyId?: unknown; revokedAt?: unknown }> }>('/api/e2ee/me', { requestName: 'e2ee-me-standing' });
+	const mine = (Array.isArray(body?.devices) ? body.devices : []).find((device) => device.keyId === keyId);
+	if (!mine) return 'unknown';
+	return mine.revokedAt ? 'removed' : 'live';
+}
+
 /** Requests from your other devices nobody has answered yet, newest first. */
 export async function listPairingRequests(): Promise<PairingRequest[]> {
 	const body = await call<{ requests?: PairingRequest[] }>('/api/e2ee/pairing', { requestName: 'e2ee-pairing-list' });

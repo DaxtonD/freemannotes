@@ -917,6 +917,13 @@ if (DATABASE_URL.length > 0) {
 					broadcastWorkspaceMetadataChanged(normalized);
 					if (redis) void publishWorkspaceMetadataEvent(redis, normalized).catch(() => undefined);
 				},
+				// A removed device's browser was signed out (decision 49a): forget the cached answer and
+				// close the account's sockets, so that browser's reconnect is refused and the rest carry on.
+				onDeviceRemoved: (userId) => {
+					const { forgetSessionState } = require('./server/sessionState');
+					forgetSessionState(userId);
+					closeConnectionsOf(userId, { reason: 'session-ended' });
+				},
 				// The inbox's line for a device set up, or a Not me; then the inbox refreshes.
 				onPairingEnded: (ending) => {
 					const { recordDeviceCheckEnding } = require('./server/deviceCheckActivity');

@@ -74,12 +74,13 @@ async function readObjectBody(req, maxBytes) {
  *   onPairingChanged?: (userId: string) => void,
  *   onPairingRequested?: (request: { userId: string, appDeviceId: string, label: string }) => void,
  *   onPairingEnded?: (ending: { userId: string, sessionId: string, label: string, outcome: 'set-up' | 'not-me' }) => void,
+ *   onDeviceRemoved?: (userId: string) => void,
  *   now?: () => number,
  * }} options
  *   onPairingChanged wakes the person's other devices (a /ws/metadata event naming no session);
  *   onPairingRequested pushes the request to them.
  */
-function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested = null, onPairingEnded = null, now = Date.now }) {
+function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested = null, onPairingEnded = null, onDeviceRemoved = null, now = Date.now }) {
 	// A check that gave a device the keys, or a Not me: the inbox keeps a line (decision 51). After the
 	// answer, and never in its way.
 	function pairingEnded(userId, sessionId, outcome) {
@@ -162,7 +163,7 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 			if (route.kind === 'devices') {
 				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
 				const body = await readObjectBody(req, DEVICE_BODY_MAX_BYTES);
-				const result = await registerOwnDevice(prisma, { userId, raw: body });
+				const result = await registerOwnDevice(prisma, { userId, raw: body, knownDeviceId: req.auth.knownDeviceId });
 				sendJson(res, result.created ? 201 : 200, result);
 				return;
 			}
@@ -171,6 +172,8 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
 				const result = await revokeOwnDevice(prisma, { userId, keyId: route.keyId });
 				pairingChanged(userId);
+				// Its browser was signed out: the session cache forgets, and open sockets reconnect through the check.
+				if (result.signedOut && typeof onDeviceRemoved === 'function') onDeviceRemoved(userId);
 				sendJson(res, 200, result);
 				return;
 			}

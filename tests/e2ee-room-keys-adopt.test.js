@@ -68,6 +68,24 @@ it('opens a workspace made on the phone after the laptop was set up', async () =
 	assert.equal((await laptopStore.getWorkspaceKeys(userId, second)).length, 1, 'kept here once');
 });
 
+it('a device records the browser it was set up in, from the session, and removing it signs that browser out', async () => {
+	const userId = randomUUID();
+	bridge.signedIn = userId;
+	const phoneStore = createMemoryKeyStore();
+	const first = await makeWorkspace(phoneStore, userId, ['anchor', 'velvet', 'orbit', 'harvest', 'pigeon', 'timber']);
+	const phone = await phoneStore.getPerson(userId);
+	bridge.browser = 'laptop-browser-id';
+	const joined = await becomeDevice({ store: createMemoryKeyStore(), api: createBecomeDeviceApi(), userId, appDeviceId: 'laptop', recoveryMasterKey: phone.recoveryMasterKey, expectedIdentityPublicKey: phone.identityPublicKey, workspaceIds: [first] });
+	bridge.browser = undefined;
+	const row = (await bridge.db.e2eeDevice.findMany({ where: { userId } })).find((device) => device.keyId === joined.deviceKeyId);
+	assert.equal(row.knownDeviceId, 'laptop-browser-id');
+
+	const { revokeOwnDevice } = require('../src/core/e2ee/pairingApi.ts');
+	await revokeOwnDevice(joined.deviceKeyId);
+	const signedOut = await bridge.db.browserSignOut.findMany({ where: { userId } });
+	assert.deepEqual(signedOut.map((entry) => entry.knownDeviceId), ['laptop-browser-id']);
+});
+
 it('a device with no keys for this person is never handed any', async () => {
 	const userId = randomUUID();
 	bridge.signedIn = userId;

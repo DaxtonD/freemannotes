@@ -239,6 +239,7 @@ model User {
   e2eeIdentity E2eeIdentity?
   e2eeDevices E2eeDevice[]
   e2eePairingSessions E2eePairingSession[]
+  browserSignOuts BrowserSignOut[]
   e2eeWorkspaceKeys E2eeWorkspaceKey[]
 
   @@map("user")
@@ -267,6 +268,18 @@ model E2eeIdentity {
 
 /// One device's public keys (X25519 + ML-KEM-768), signed by its person's identity. The server
 /// works out the key id and checks the signature itself (decision 31).
+/// A browser signed out on its own (a removed device, decision 49a): its sign-ins made before then end.
+model BrowserSignOut {
+  userId        String   @map("user_id") @db.Uuid
+  knownDeviceId String   @map("known_device_id")
+  signedOutAt   DateTime @default(now()) @map("signed_out_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, knownDeviceId])
+  @@map("browser_sign_out")
+}
+
 model E2eeDevice {
   id                String    @id @default(uuid()) @db.Uuid
   userId            String    @map("user_id") @db.Uuid
@@ -274,6 +287,8 @@ model E2eeDevice {
   keyId             String    @map("key_id")
   /// The app's own device id, so the person's device list can say which device it is.
   appDeviceId       String    @default("") @map("app_device_id")
+  /// The browser it's in (server/knownDevice.js), from the session cookie: removing the device signs it out.
+  knownDeviceId     String    @default("") @map("known_device_id")
   /// deviceKeys.ts's encoding: version, algorithm, X25519 public, ML-KEM-768 public (1218 bytes).
   encodedPublicKeys Bytes     @map("encoded_public_keys")
   /// The identity's 66-byte signature over the user id and the encoded keys.
