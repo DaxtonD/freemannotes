@@ -1,27 +1,49 @@
 'use strict';
 
-// Reading your own encrypted-workspaces keys (server/e2eeKeys.js, plan decision 35):
-//   GET /api/e2ee/me                                  your identity row and your devices
-//   GET /api/workspaces/:id/e2ee-keys?device=<keyId>  your wrapped keys for one workspace
-//   GET /api/e2ee/trash?workspace=<id>                which notes the server thinks are trashed
-//   POST /api/e2ee/trash {room, trashed}              an encrypted note went into or out of the
-//                                                     trash; the server stamps the time
-//                                                     (server/encryptedNoteFacts.js)
+// Encrypted workspaces: keys, devices and the check between devices (server/e2eeKeys.js,
+// server/e2eePairing.js; encrypted-workspaces-plan.md decisions 35 and 46-49).
 //
-// Writing happens with the workspace itself (POST /api/workspaces, decision 32). Nothing here ever
-// returns another person's rows: every query is keyed on the session's user.
+//   GET  /api/e2ee/me                                  your identity row and your devices
+//   GET  /api/workspaces/:id/e2ee-keys?device=<keyId>  your wrapped keys for one workspace
+//   POST /api/workspaces/:id/e2ee-keys                 add your own device's copy of its key
+//   POST /api/e2ee/devices                             register another of your devices
+//   POST /api/e2ee/devices/:keyId/revoke               remove one of your devices
+//   GET  /api/e2ee/pairing                             requests from your devices nobody answered yet
+//   POST /api/e2ee/pairing                             this device asks for the keys
+//   POST /api/e2ee/pairing/:id/accept                  this device answers
+//   GET  /api/e2ee/pairing/:id/messages?after=<seq>    the other side's messages (token in X-Pairing-Token)
+//   POST /api/e2ee/pairing/:id/messages                this side's next message
+//   POST /api/e2ee/pairing/:id/abort                   end the check (or say no to a request)
+//   GET  /api/e2ee/trash?workspace=<id>                which notes the server thinks are trashed
+//   POST /api/e2ee/trash {room, trashed}               an encrypted note went into or out of the
+//                                                      trash; the server stamps the time
+//                                                      (server/encryptedNoteFacts.js)
+//
+// Workspaces' first keys are written with the workspace itself (POST /api/workspaces, decision 32).
+// Nothing here ever returns or changes another person's rows: every query is keyed on the session's
+// user, and a request for someone else's check reads as gone.
 
 const { enforceSameOrigin } = require('./auth');
 const { canonicalUuid } = require('./canonicalUuid');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
-const { E2eeRequestError, keyIdField, readOwnE2ee, readOwnWorkspaceKeys } = require('./e2eeKeys');
+const { E2eeRequestError, addOwnDeviceWrap, keyIdField, readOwnE2ee, readOwnWorkspaceKeys, registerOwnDevice, revokeOwnDevice } = require('./e2eeKeys');
+const { acceptPairing, createPairing, endPairing, listPairingRequests, postPairingMessage, readPairingMessages } = require('./e2eePairing');
 const { listEncryptedTrash, setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
 const { readJsonBody } = require('./jsonBody');
+const { createRateLimiter } = require('./rateLimit');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 
 const WORKSPACE_KEYS_PATH = /^\/api\/workspaces\/([^/]+)\/e2ee-keys$/;
-// A room id and a flag: nothing legitimate comes near this.
+const DEVICE_REVOKE_PATH = /^\/api\/e2ee\/devices\/([^/]+)\/revoke$/;
+const PAIRING_PATH = /^\/api\/e2ee\/pairing\/([^/]+)\/(accept|messages|abort)$/;
+
+// Nothing legitimate comes near these. A room id and a flag; device keys (1218 bytes) and a
+// signature; a sealed workspace key (at most 8 KiB, as stored); a check's largest message (the
+// 1216-byte reveal, or a hand-over of at most 4 KiB) with its token.
 const TRASH_BODY_MAX_BYTES = 4 * 1024;
+const DEVICE_BODY_MAX_BYTES = 4 * 1024;
+const WRAP_BODY_MAX_BYTES = 16 * 1024;
+const PAIRING_BODY_MAX_BYTES = 8 * 1024;
 
 function sendJson(res, status, body) {
 	if (res.headersSent) return;
@@ -30,8 +52,57 @@ function sendJson(res, status, body) {
 	res.end(JSON.stringify(body));
 }
 
-/** @param {{ prisma: any }} options */
-function createE2eeRouter({ prisma }) {
+function decodeSegment(value) {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		// A malformed escape names nothing.
+		return '';
+	}
+}
+
+/** Over the cap, or not JSON, reads as null (jsonBody.js): a 400 either way. */
+async function readObjectBody(req, maxBytes) {
+	const body = await readJsonBody(req, { maxBytes });
+	if (!body || typeof body !== 'object' || Array.isArray(body)) throw new E2eeRequestError('Request body must be a JSON object');
+	return body;
+}
+
+/**
+ * @param {{
+ *   prisma: any,
+ *   onPairingChanged?: (userId: string) => void,
+ *   onPairingRequested?: (request: { userId: string, appDeviceId: string, label: string }) => void,
+ *   now?: () => number,
+ * }} options
+ *   onPairingChanged wakes the person's other devices (a /ws/metadata event naming no session);
+ *   onPairingRequested pushes the request to them.
+ */
+function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested = null, now = Date.now }) {
+	// Each request buzzes the person's other devices (decision 47f).
+	const pairingRequests = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
+
+	function pairingChanged(userId) {
+		if (typeof onPairingChanged !== 'function') return;
+		try {
+			onPairingChanged(userId);
+		} catch (error) {
+			console.warn('[e2ee] could not wake the other devices:', error?.message || error);
+		}
+	}
+
+	async function liveEncryptedMember(userId, rawWorkspaceId) {
+		const workspaceId = canonicalUuid(rawWorkspaceId);
+		if (!workspaceId) throw new E2eeRequestError('Invalid workspace id');
+		// Live membership: someone removed, or a deleted workspace, gets nothing.
+		const member = await findLiveWorkspaceMembership(prisma, userId, workspaceId, { role: true });
+		if (!member) throw new E2eeRequestError('Forbidden', 403, 'FORBIDDEN');
+		if (!(await isWorkspaceEncrypted(prisma, workspaceId))) {
+			throw new E2eeRequestError('This workspace is not encrypted', 409, 'WORKSPACE_NOT_ENCRYPTED');
+		}
+		return workspaceId;
+	}
+
 	async function handle(req, res, route, url) {
 		try {
 			if (!enforceSameOrigin(req, res)) return;
@@ -40,53 +111,142 @@ function createE2eeRouter({ prisma }) {
 				sendJson(res, 401, { error: 'Unauthorized' });
 				return;
 			}
-			if (route.kind === 'trash' && req.method === 'GET') {
-				const result = await listEncryptedTrash({ prisma, session: req.auth, workspaceId: url.searchParams.get('workspace') || '' });
-				sendJson(res, result.status, result.body);
-				return;
-			}
+			const method = req.method;
+			const t = now();
+
 			if (route.kind === 'trash') {
-				if (req.method !== 'POST') {
-					sendJson(res, 405, { error: 'Method not allowed' });
+				if (method === 'GET') {
+					const result = await listEncryptedTrash({ prisma, session: req.auth, workspaceId: url.searchParams.get('workspace') || '' });
+					sendJson(res, result.status, result.body);
 					return;
 				}
-				const body = await readJsonBody(req, { maxBytes: TRASH_BODY_MAX_BYTES });
-				if (!body || typeof body !== 'object') {
-					sendJson(res, 400, { error: 'Request body must be a JSON object' });
-					return;
-				}
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, TRASH_BODY_MAX_BYTES);
 				const result = await setEncryptedNoteTrashed({ prisma, session: req.auth, room: body.room, trashed: body.trashed });
 				sendJson(res, result.status, result.body);
 				return;
 			}
-			if (req.method !== 'GET') {
-				sendJson(res, 405, { error: 'Method not allowed' });
-				return;
-			}
 
 			if (route.kind === 'me') {
+				if (method !== 'GET') return void sendJson(res, 405, { error: 'Method not allowed' });
 				sendJson(res, 200, await readOwnE2ee(prisma, userId));
 				return;
 			}
 
-			const workspaceId = canonicalUuid(route.workspaceId);
-			if (!workspaceId) {
-				sendJson(res, 400, { error: 'Invalid workspace id' });
+			if (route.kind === 'workspace-keys') {
+				if (method === 'GET') {
+					const workspaceId = await liveEncryptedMember(userId, route.workspaceId);
+					const deviceParam = url.searchParams.get('device');
+					const deviceKeyId = deviceParam ? keyIdField(deviceParam) : null;
+					sendJson(res, 200, { keys: await readOwnWorkspaceKeys(prisma, { userId, workspaceId, deviceKeyId }) });
+					return;
+				}
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const workspaceId = await liveEncryptedMember(userId, route.workspaceId);
+				const body = await readObjectBody(req, WRAP_BODY_MAX_BYTES);
+				const result = await addOwnDeviceWrap(prisma, { userId, workspaceId, raw: body });
+				sendJson(res, result.created ? 201 : 200, result);
 				return;
 			}
-			// Live membership: someone removed, or a deleted workspace, gets nothing.
-			const member = await findLiveWorkspaceMembership(prisma, userId, workspaceId, { role: true });
-			if (!member) {
-				sendJson(res, 403, { error: 'Forbidden' });
+
+			if (route.kind === 'devices') {
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, DEVICE_BODY_MAX_BYTES);
+				const result = await registerOwnDevice(prisma, { userId, raw: body });
+				sendJson(res, result.created ? 201 : 200, result);
 				return;
 			}
-			if (!(await isWorkspaceEncrypted(prisma, workspaceId))) {
-				sendJson(res, 409, { error: 'This workspace is not encrypted', code: 'WORKSPACE_NOT_ENCRYPTED' });
+
+			if (route.kind === 'device-revoke') {
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const result = await revokeOwnDevice(prisma, { userId, keyId: route.keyId });
+				pairingChanged(userId);
+				sendJson(res, 200, result);
 				return;
 			}
-			const deviceParam = url.searchParams.get('device');
-			const deviceKeyId = deviceParam ? keyIdField(deviceParam) : null;
-			sendJson(res, 200, { keys: await readOwnWorkspaceKeys(prisma, { userId, workspaceId, deviceKeyId }) });
+
+			if (route.kind === 'pairing') {
+				if (method === 'GET') {
+					sendJson(res, 200, { requests: await listPairingRequests({ prisma, userId, now: t }) });
+					return;
+				}
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, PAIRING_BODY_MAX_BYTES);
+				const allowed = pairingRequests.take(userId);
+				if (!allowed.ok) {
+					res.setHeader('Retry-After', String(Math.ceil(allowed.retryAfterMs / 1000)));
+					sendJson(res, 429, { error: 'Too many requests from your devices; try again later', code: 'E2EE_PAIRING_RATE_LIMITED' });
+					return;
+				}
+				let result;
+				try {
+					result = await createPairing({
+						prisma,
+						userId,
+						sessionId: body.sessionId,
+						appDeviceId: body.appDeviceId,
+						label: body.label,
+						commitment: body.commitment,
+						now: t,
+					});
+				} catch (error) {
+					// A request refused for what it carried doesn't count against the person.
+					allowed.undo();
+					throw error;
+				}
+				pairingChanged(userId);
+				if (typeof onPairingRequested === 'function') {
+					try {
+						onPairingRequested({ userId, appDeviceId: String(body.appDeviceId || ''), label: String(body.label || '') });
+					} catch (error) {
+						console.warn('[e2ee] could not push the request:', error?.message || error);
+					}
+				}
+				sendJson(res, 201, result);
+				return;
+			}
+
+			if (route.kind === 'pairing-accept') {
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, PAIRING_BODY_MAX_BYTES);
+				const result = await acceptPairing({ prisma, userId, sessionId: route.sessionId, deviceKeyId: body.deviceKeyId, now: t });
+				pairingChanged(userId);
+				sendJson(res, 200, result);
+				return;
+			}
+
+			if (route.kind === 'pairing-messages') {
+				if (method === 'GET') {
+					const token = req.headers['x-pairing-token'];
+					const result = await readPairingMessages({
+						prisma,
+						userId,
+						sessionId: route.sessionId,
+						token: typeof token === 'string' ? token : '',
+						after: url.searchParams.get('after'),
+						now: t,
+					});
+					sendJson(res, 200, result);
+					return;
+				}
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, PAIRING_BODY_MAX_BYTES);
+				const result = await postPairingMessage({ prisma, userId, sessionId: route.sessionId, token: body.token, type: body.type, body: body.body, now: t });
+				pairingChanged(userId);
+				sendJson(res, 201, result);
+				return;
+			}
+
+			if (route.kind === 'pairing-abort') {
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, PAIRING_BODY_MAX_BYTES);
+				const result = await endPairing({ prisma, userId, sessionId: route.sessionId, token: body.token, now: t });
+				pairingChanged(userId);
+				sendJson(res, 200, result);
+				return;
+			}
+
+			sendJson(res, 404, { error: 'Not found' });
 		} catch (error) {
 			if (error instanceof E2eeRequestError) {
 				sendJson(res, error.status, { error: error.message, code: error.code });
@@ -100,15 +260,15 @@ function createE2eeRouter({ prisma }) {
 	function routeFor(pathname) {
 		if (pathname === '/api/e2ee/me') return { kind: 'me' };
 		if (pathname === '/api/e2ee/trash') return { kind: 'trash' };
-		const match = WORKSPACE_KEYS_PATH.exec(pathname);
-		if (!match) return null;
-		let workspaceId = '';
-		try {
-			workspaceId = decodeURIComponent(match[1]);
-		} catch {
-			// A malformed escape names no workspace.
-		}
-		return { kind: 'workspace-keys', workspaceId };
+		if (pathname === '/api/e2ee/devices') return { kind: 'devices' };
+		if (pathname === '/api/e2ee/pairing') return { kind: 'pairing' };
+		let match = WORKSPACE_KEYS_PATH.exec(pathname);
+		if (match) return { kind: 'workspace-keys', workspaceId: decodeSegment(match[1]) };
+		match = DEVICE_REVOKE_PATH.exec(pathname);
+		if (match) return { kind: 'device-revoke', keyId: decodeSegment(match[1]) };
+		match = PAIRING_PATH.exec(pathname);
+		if (match) return { kind: `pairing-${match[2]}`, sessionId: decodeSegment(match[1]) };
+		return null;
 	}
 
 	// Synchronous on purpose: it says whether the request is ours straight away, so the router chain

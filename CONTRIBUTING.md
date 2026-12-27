@@ -1083,6 +1083,31 @@ out a device's key id and checks the identity's signature over its keys itself, 
 code and verifies with the server's, so change both or neither. Reads (`server/e2eeRouter.js`) only
 ever return the caller's own rows, and removing a member deletes their wraps for that workspace.
 
+**Checking two of your devices** (`server/e2eePairing.js`, the check itself in
+`src/core/crypto/ceremony.ts`). One device asks, another of the same person's answers, and the server
+passes the messages between them in a short-lived session. It can't use them: what it could do is
+swap keys in the middle, and the pictures plus a confirmation on both devices catch that. So the
+server's checks keep the session honest rather than secret, and each one is load-bearing:
+
+- Both sides are the same account, so the cookie can't tell them apart. Each side gets a random token
+  (stored only as a SHA-256) and shows it with every message; the first device to answer is the
+  holder, and nobody else can take either side.
+- Messages must come in the check's order, from the right side, at their exact sizes; the hand-over
+  only after both confirms. A session lasts 10 minutes, is single use, and its messages are deleted
+  when it ends. The database checks the same shapes (`20261227010000_e2ee_pairing`).
+- The asking device picks the session id, because its first message (the commitment) binds it.
+- What's handed over is the recovery master key and the identity public key, nothing else. The new
+  device unwraps its identity key and every workspace key from what the server already keeps, signs
+  and registers its own keys (`POST /api/e2ee/devices`, signature checked), and uploads its own
+  sealed copies (`POST /api/workspaces/:id/e2ee-keys`, never over an existing one). Recovery with the
+  phrase ends in the same routine.
+- Removing a device (`POST /api/e2ee/devices/:keyId/revoke`) deletes its copies and ends any check it
+  was answering, and it can never be registered again. It keeps what it already had; only rotating
+  the key cuts that off.
+
+Covered by `tests/e2ee-pairing.test.js` (the rules, then the whole check with the real crypto ending
+in a working second device) and `tests/e2ee-pairing-postgres.test.js`.
+
 ---
 
 ## The Fingerprint Lock

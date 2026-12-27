@@ -768,15 +768,21 @@ function shouldSendEmailFallback(subscriptions, platformHint) {
  * @param {import('@prisma/client').PrismaClient} prisma
  * @param {string} userId
  * @param {{ type: string; title: string; body: string; data?: Record<string, unknown> }} payload
+ * @param {{ excludeDeviceId?: string }} [options]  excludeDeviceId: skip that device's subscriptions
+ *   (a device asking the person's OTHER devices for something shouldn't buzz itself).
  * @returns {Promise<{ sent: number; failed: number }>}
  */
-async function sendPushToUser(prisma, userId, payload) {
+async function sendPushToUser(prisma, userId, payload, options = {}) {
 	if (!prisma || !userId) return { sent: 0, failed: 0 };
 
 	let subscriptions;
 	try {
 		subscriptions = await prisma.pushSubscription.findMany({
-			where: { userId, enabled: true },
+			where: {
+				userId,
+				enabled: true,
+				...(options.excludeDeviceId ? { NOT: { deviceId: options.excludeDeviceId } } : {}),
+			},
 		});
 	} catch {
 		return { sent: 0, failed: 0 };

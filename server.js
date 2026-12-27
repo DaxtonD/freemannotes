@@ -901,7 +901,39 @@ if (DATABASE_URL.length > 0) {
 
 		try {
 			const { createE2eeRouter } = require('./server/e2eeRouter');
-			e2eeRouter = createE2eeRouter({ prisma });
+			e2eeRouter = createE2eeRouter({
+				prisma,
+				// Wakes the person's other devices for a check between two of them (plan decision 47e).
+				// Names no session: the devices fetch their own requests and messages.
+				onPairingChanged: (userId) => {
+					const normalized = normalizeWorkspaceMetadataEvent({
+						type: 'workspace-metadata-changed',
+						reason: 'e2ee-pairing',
+						workspaceId: null,
+						userIds: [userId],
+						origin: SERVER_INSTANCE_ID,
+					});
+					if (!normalized) return;
+					broadcastWorkspaceMetadataChanged(normalized);
+					if (redis) void publishWorkspaceMetadataEvent(redis, normalized).catch(() => undefined);
+				},
+				// A request is something to answer: it pushes once to the person's other devices, never
+				// the one that asked (decision 47g).
+				onPairingRequested: ({ userId, appDeviceId }) => {
+					const { sendPushToUser } = require('./server/pushService');
+					void sendPushToUser(
+						prisma,
+						userId,
+						{
+							type: 'e2ee-pairing',
+							title: 'Another of your devices wants your encrypted workspaces',
+							body: 'Open Freeman here to compare pictures with it, or say no if it isn\'t yours.',
+							data: { type: 'e2ee-pairing', url: '/' },
+						},
+						{ excludeDeviceId: appDeviceId || undefined }
+					).catch((error) => console.warn('[push] e2ee-pairing push failed:', error?.message || error));
+				},
+			});
 			console.info('[server] Encrypted workspaces keys router initialized');
 		} catch (err) {
 			console.error('[server] Failed to initialize encrypted workspaces keys router:', err.message);

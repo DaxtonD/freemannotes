@@ -247,14 +247,97 @@ async function readOwnWorkspaceKeys(prisma, { userId, workspaceId, deviceKeyId }
 	return rows.map((row) => ({ recipient: row.recipient, epoch: row.epoch, wrapped: toBase64Url(row.wrapped), senderUserId: row.senderUserId }));
 }
 
+/**
+ * Registers another device for a person who already has an identity (decision 48): after the check
+ * between two of their devices, or after recovery with the phrase, the new device signs its own keys
+ * with the identity key it was given. The signature is checked here, as at create, so only someone
+ * holding the identity key can add a device; a removed device stays removed. Safe to repeat.
+ */
+async function registerOwnDevice(prisma, { userId, raw }) {
+	if (!raw || typeof raw !== 'object') throw new E2eeRequestError('a device needs its keys');
+	const encodedPublicKeys = bytesField(raw.devicePublicKeys, 'device public keys', { exact: ENCODED_DEVICE_KEYS_LENGTH });
+	if (encodedPublicKeys[0] !== FORMAT_VERSION || encodedPublicKeys[1] !== ALG_DEVICE_KEYS) throw new E2eeRequestError('device public keys: unknown format');
+	const signature = bytesField(raw.deviceSignature, 'device signature', { exact: SIGNATURE_LENGTH });
+	const appDeviceId = typeof raw.appDeviceId === 'string' ? raw.appDeviceId.slice(0, 200) : '';
+	const identity = await prisma.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } });
+	if (!identity) throw new E2eeRequestError('set up encrypted workspaces first', 409, 'E2EE_NO_IDENTITY');
+	if (!verifyDeviceKeySignature(identity.identityPublicKey, userId, encodedPublicKeys, signature)) {
+		throw new E2eeRequestError("this device's keys aren't signed by your identity", 400, 'E2EE_BAD_SIGNATURE');
+	}
+	const deviceKeyId = deviceKeyIdOf(encodedPublicKeys);
+	const existing = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true } });
+	if (existing?.revokedAt) throw new E2eeRequestError('that device was removed', 409, 'E2EE_DEVICE_REVOKED');
+	if (existing) return { deviceKeyId, created: false };
+	try {
+		await prisma.e2eeDevice.create({ data: { userId, keyId: deviceKeyId, appDeviceId, encodedPublicKeys, signature } });
+	} catch (error) {
+		// The same request twice at once: the other one made it.
+		if (error?.code !== 'P2002') throw error;
+		return { deviceKeyId, created: false };
+	}
+	return { deviceKeyId, created: true };
+}
+
+/**
+ * Adds your own device's copy of a workspace key (decision 48): the device sealed it to itself after
+ * opening the recovery copy. The caller has already checked live membership and that the workspace is
+ * encrypted. The device must be yours and not removed, the epoch must be one you have a recovery copy
+ * for (so it's a key that exists), and an existing copy is never overwritten.
+ */
+async function addOwnDeviceWrap(prisma, { userId, workspaceId, raw }) {
+	if (!raw || typeof raw !== 'object') throw new E2eeRequestError('a workspace key needs its device and its sealed copy');
+	const deviceKeyId = keyIdField(raw.deviceKeyId);
+	const epoch = raw.epoch === undefined ? 0 : raw.epoch;
+	if (!Number.isSafeInteger(epoch) || epoch < 0) throw new E2eeRequestError('epoch: must be a whole number');
+	const wrapped = bytesField(raw.wrapped, 'sealed workspace key', SEALED_BLOB);
+	const device = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true } });
+	if (!device || device.revokedAt) throw new E2eeRequestError('that device is not one of yours', 403, 'E2EE_NOT_YOUR_DEVICE');
+	const recovery = await prisma.e2eeWorkspaceKey.findUnique({
+		where: { workspaceId_userId_recipient_epoch: { workspaceId, userId, recipient: RECOVERY_RECIPIENT, epoch } },
+		select: { id: true },
+	});
+	if (!recovery) throw new E2eeRequestError('you have no key for that workspace at that epoch', 409, 'E2EE_NO_KEY');
+	const where = { workspaceId_userId_recipient_epoch: { workspaceId, userId, recipient: deviceKeyId, epoch } };
+	if (await prisma.e2eeWorkspaceKey.findUnique({ where, select: { id: true } })) return { created: false };
+	try {
+		await prisma.e2eeWorkspaceKey.create({ data: { workspaceId, userId, recipient: deviceKeyId, epoch, wrapped, senderUserId: userId } });
+	} catch (error) {
+		if (error?.code !== 'P2002') throw error;
+		return { created: false };
+	}
+	return { created: true };
+}
+
+/**
+ * Removes one of your devices (decision 49): marked removed, its copies of workspace keys deleted,
+ * and any check it was answering ended. It's never sent a key again and can't be registered again.
+ * What it already holds it keeps; cutting that off is key rotation (phase 8).
+ */
+async function revokeOwnDevice(prisma, { userId, keyId }) {
+	const deviceKeyId = keyIdField(keyId);
+	const device = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true } });
+	if (!device) throw new E2eeRequestError('that device is not one of yours', 404, 'E2EE_NOT_YOUR_DEVICE');
+	const revokedAt = device.revokedAt ?? new Date();
+	await prisma.$transaction([
+		prisma.e2eeDevice.update({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, data: { revokedAt } }),
+		prisma.e2eeWorkspaceKey.deleteMany({ where: { userId, recipient: deviceKeyId } }),
+		prisma.e2eePairingSession.updateMany({ where: { userId, holderDeviceKeyId: deviceKeyId, status: { in: ['waiting', 'answering'] } }, data: { status: 'aborted' } }),
+	]);
+	return { deviceKeyId, revokedAt: revokedAt.toISOString() };
+}
+
 module.exports = {
 	E2eeRequestError,
 	RECOVERY_RECIPIENT,
+	addOwnDeviceWrap,
+	bytesField,
 	deviceKeyIdOf,
 	keyIdField,
 	parseCreatePayload,
 	readOwnE2ee,
 	readOwnWorkspaceKeys,
+	registerOwnDevice,
+	revokeOwnDevice,
 	verifyDeviceKeySignature,
 	writeWorkspaceKeys,
 };

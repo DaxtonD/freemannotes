@@ -236,6 +236,7 @@ model User {
   /// devices' public keys, and the workspace keys wrapped for them.
   e2eeIdentity E2eeIdentity?
   e2eeDevices E2eeDevice[]
+  e2eePairingSessions E2eePairingSession[]
   e2eeWorkspaceKeys E2eeWorkspaceKey[]
 
   @@map("user")
@@ -305,6 +306,54 @@ model E2eeWorkspaceKey {
   @@unique([workspaceId, userId, recipient, epoch])
   @@index([userId])
   @@map("e2ee_workspace_key")
+}
+
+/// A request to check two devices before the keys change hands (plan decision 47). One of the
+/// person's devices asks, another answers, and the server passes the check's messages between them
+/// without being able to use any of them. Lives 10 minutes; single use.
+model E2eePairingSession {
+  /// Made by the server, random.
+  id                String    @id @db.Uuid
+  /// The person. For your own devices both sides are you; phase 6 adds people.
+  userId            String    @map("user_id") @db.Uuid
+  purpose           String    @default("own-device")
+  /// The asking device's app device id, so the push skips it.
+  joinerAppDeviceId String    @default("") @map("joiner_app_device_id")
+  /// What the asking device calls itself, for the request shown on the others.
+  joinerLabel       String    @default("") @map("joiner_label")
+  /// SHA-256 of each side's token. Both sides are the same account, so the token is what tells them apart.
+  joinerTokenHash   Bytes     @map("joiner_token_hash")
+  holderTokenHash   Bytes?    @map("holder_token_hash")
+  /// The device key id of the device that answered.
+  holderDeviceKeyId String?   @map("holder_device_key_id")
+  /// waiting (nobody answered yet), answering, done, aborted.
+  status            String    @default("waiting")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  expiresAt         DateTime  @map("expires_at")
+
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages E2eePairingMessage[]
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+  @@map("e2ee_pairing_session")
+}
+
+/// One message of a check, in order. Opaque to the server; deleted when the check ends.
+model E2eePairingMessage {
+  sessionId String   @map("session_id") @db.Uuid
+  seq       Int
+  /// joiner or holder.
+  side      String
+  /// commit, key, reveal, encapsulation, confirm, handover, done.
+  type      String
+  body      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session E2eePairingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, seq])
+  @@map("e2ee_pairing_message")
 }
 
 /// A key that lets a program read and write one workspace's notes as this person (server/accessKeys.js).
