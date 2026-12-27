@@ -6,6 +6,7 @@
 // name in place. An export's progress shows on the card itself, since the strip can be closed.
 
 import React from 'react';
+import { useConnectionStatus } from '../../core/useConnectionStatus';
 import { useWorkspaceExport } from './useWorkspaceExport';
 import styles from './WorkspaceSwitcherModal.module.css';
 
@@ -39,6 +40,13 @@ export function WorkspaceRow(props: Props): React.JSX.Element {
 	const exportState = useWorkspaceExport(props.workspaceId, props.displayName, t);
 	const stripId = `workspace-more-${props.workspaceId}`;
 	const changesWait = props.busy || props.refreshing;
+	// The server puts an export together, so with no way to reach it Export stays where it is, greyed,
+	// with a line saying why. "Definitely offline" is the browser saying so OR the app's own
+	// connection being down: a phone in airplane mode can still tell the browser it's online.
+	// Still connecting counts as maybe: the export then waits or says it failed, as it always has.
+	const connection = useConnectionStatus();
+	const exportNeedsConnection = !exportState.runningHere
+		&& ((typeof navigator !== 'undefined' && navigator.onLine === false) || connection.state === 'offline');
 
 	return (
 		<li className={`${styles.card}${props.isActive ? ` ${styles.cardActive}` : ''}`}>
@@ -111,7 +119,7 @@ export function WorkspaceRow(props: Props): React.JSX.Element {
 							type="button"
 							className={styles.actionButton}
 							onClick={exportState.start}
-							disabled={props.busy || exportState.runningElsewhere}
+							disabled={props.busy || exportState.runningElsewhere || exportNeedsConnection}
 						>
 							{t('importExport.exportWorkspace')}
 						</button>
@@ -122,6 +130,9 @@ export function WorkspaceRow(props: Props): React.JSX.Element {
 						</button>
 					) : null}
 				</div>
+			) : null}
+			{props.menuOpen && !props.isRenaming && exportNeedsConnection ? (
+				<p className={styles.exportStatus}>{t('importExport.exportNeedsConnection')}</p>
 			) : null}
 		</li>
 	);

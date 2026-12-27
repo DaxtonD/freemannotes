@@ -2049,6 +2049,7 @@
     "exportMissingSingular": "No se pudo descargar {count} archivo. El ZIP indica cuál.",
     "exportMissingPlural": "No se pudieron descargar {count} archivos. El ZIP los enumera.",
     "exportFailedRetry": "La exportación falló. Revisa tu conexión e inténtalo de nuevo.",
+    "exportNeedsConnection": "Exportar necesita conexión: el servidor reúne las notas y los archivos.",
     "noNotesToImport": "No había notas ahí.",
     "importNotificationTitle": "Importación completa",
     "importCompleteBadge": "Listo",

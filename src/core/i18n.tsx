@@ -1940,6 +1940,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		exportMissingSingular: "{count} file couldn't be downloaded. The ZIP says which one.",
 		exportMissingPlural: "{count} files couldn't be downloaded. The ZIP lists them.",
 		exportFailedRetry: 'The export failed. Check your connection and try again.',
+		exportNeedsConnection: 'Export needs a connection: the server puts the notes and files together.',
 		noNotesToImport: 'There were no notes in there.',
 		importNotificationTitle: 'Import complete',
 		importCompleteBadge: 'Done',
