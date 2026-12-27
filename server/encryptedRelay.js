@@ -173,6 +173,10 @@ function createEncryptedRelay(deps) {
 			close(conn, 1008, 'deleted');
 			return null;
 		}
+		// The note's row, as soon as someone who can write opens it, as /yjs does: sharing, collaborators
+		// and attachments all look a note up by that row, and a brand-new note used to have none until
+		// its first edit was stored (its own owner got 403 from the collaborator list meanwhile).
+		if (!access.readOnly && typeof store.ensureRoomExists === 'function') await store.ensureRoomExists(access.docName, access.workspaceId);
 		if (conn.readyState !== OPEN) return null;
 		const peer = {
 			conn,
@@ -398,6 +402,13 @@ function createPrismaEncryptedRoomStore(prisma) {
 		/** Its rows went (the note was deleted): check again before trusting they exist. */
 		forget(docName) {
 			ensured.delete(docName);
+		},
+
+		/** The note's empty anchor row (RoomDeletedError if it was deleted). */
+		async ensureRoomExists(docName, workspaceId) {
+			if (ensured.has(docName)) return;
+			await prisma.$transaction((tx) => ensureRoom(tx, docName, workspaceId));
+			ensured.add(docName);
 		},
 
 		async readRoom(docName) {

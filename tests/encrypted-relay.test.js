@@ -48,6 +48,11 @@ function memoryStore() {
 			return deleted.has(docName);
 		},
 		forget() {},
+		anchored: [],
+		async ensureRoomExists(docName) {
+			if (deleted.has(docName)) throw new RoomDeletedError(docName);
+			if (!this.anchored.includes(docName)) this.anchored.push(docName);
+		},
 		async readRoom(docName) {
 			const room = rooms.get(docName);
 			return room ? { lastSeq: room.lastSeq, generation: room.generation, coversSeq: room.coversSeq, checkpoint: room.checkpoint } : null;
@@ -450,6 +455,18 @@ describe('encrypted relay', () => {
 		accessChanged(bob.userId, world.encryptedWs);
 		assert.equal(await denied, 'forbidden');
 		assert.equal(provider.status, 'disconnected');
+	});
+
+	it("gives a note its row as soon as someone who can write opens it, and a viewer doesn't", async () => {
+		// Sharing and collaborators look a note up by that row; a brand-new note used to have none until
+		// its first edit was stored, and its own owner got 403 from the collaborator list meanwhile.
+		const world = await makeWorld();
+		const viewer = world.client(world.person('VIEWER'));
+		await waitFor(() => viewer.synced, 'the viewer synced');
+		assert.deepEqual(world.store.anchored, []);
+		const editor = world.client(world.person('EDITOR'));
+		await waitFor(() => editor.synced, 'the editor synced');
+		assert.deepEqual(world.store.anchored, [world.room]);
 	});
 
 	it('keeps a deleted note deleted: open copies are closed, and nothing can write it back', async () => {
