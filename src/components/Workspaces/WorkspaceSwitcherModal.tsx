@@ -1,5 +1,7 @@
 import React from 'react';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
+import { useBackButtonLayer, useBackButtonTarget } from '../../core/backButtonLayer';
+import { WORKSPACE_CREATE_HISTORY_KEY } from '../../core/overlayHistory';
 import { getDeviceId } from '../../core/deviceId';
 import { canManageWorkspace, getWorkspaceRoleLabelKey, normalizeWorkspaceRole, type WorkspaceRole } from '../../core/workspaceRoles';
 import {
@@ -225,6 +227,16 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	const [menuOpenId, setMenuOpenId] = React.useState<string | null>(null);
 	// The New workspace screen, in place of the list.
 	const [creating, setCreating] = React.useState(false);
+	const cancelCreate = React.useCallback(() => {
+		setCreating(false);
+		setCreateName('');
+		setError(null);
+	}, []);
+	// The phone's Back button on the New workspace screen goes back to the list, as Cancel does,
+	// instead of closing the whole window with the name typed (core/backButtonLayer.ts). Ignored
+	// while a create is being sent.
+	const createBack = useBackButtonLayer(WORKSPACE_CREATE_HISTORY_KEY, props.isOpen && creating, cancelCreate);
+	useBackButtonTarget(creating ? cancelCreate : null, busy, createBack.targetRef);
 
 	const load = React.useCallback(async () => {
 		setRefreshing(true);
@@ -646,7 +658,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	const nameTyped = createName.trim().length > 0;
 
 	return (
-		<div className={styles.overlay} role="presentation" onClick={props.onClose}>
+		<div className={styles.overlay} role="presentation" onClick={() => createBack.leaveThen(props.onClose)}>
 			<section
 				className={styles.modal}
 				role="dialog"
@@ -662,11 +674,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 						<button
 							type="button"
 							className={styles.headerButton}
-							onClick={() => {
-								setCreating(false);
-								setCreateName('');
-								setError(null);
-							}}
+							onClick={cancelCreate}
 							disabled={busy}
 						>
 							{props.t('common.cancel')}

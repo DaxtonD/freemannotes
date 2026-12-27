@@ -115,6 +115,9 @@ export function isNoteEditorMediaDockHistoryState(value: unknown): boolean {
 	return typeof (value as { __noteEditorMediaDock?: unknown }).__noteEditorMediaDock === 'string';
 }
 
+/** The Workspaces window's New workspace screen (WorkspaceSwitcherModal.tsx). */
+export const WORKSPACE_CREATE_HISTORY_KEY = '__workspaceCreate';
+
 /**
  * Returns true for history markers pushed by coarse-pointer card-action modals
  * (⋮ menu, reminder, collection, labels, color picker, chip overlays).
@@ -140,6 +143,8 @@ export function isMobileDismissLayerHistoryState(value: unknown): boolean {
 	if (state.__noteSelection === true) return true;
 	// The "Save to" screen for something shared from another app (useShareIntoNote.ts).
 	if (state.__shareDestination === true) return true;
+	// Screens inside a window, through core/backButtonLayer.ts.
+	if (state[WORKSPACE_CREATE_HISTORY_KEY] === true) return true;
 	const chipOverlay = state.__chipOverlay;
 	return chipOverlay === 'collaborator' || chipOverlay === 'attachments';
 }
