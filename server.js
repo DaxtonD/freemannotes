@@ -2125,6 +2125,8 @@ process.on('uncaughtException', (err) => {
 				prisma,
 				adapter: persistAdapter,
 				redis: redis || null,
+				// The delete route's tombstone, so a room still open can't write a deleted note back.
+				onNoteDocumentDeleted: markNoteDocumentDeleted,
 				// Default: run every 60 minutes. Can be overridden via env var.
 				intervalMs: Number(process.env.TRASH_CLEANUP_INTERVAL_MS) || 60 * 60 * 1000,
 			});
