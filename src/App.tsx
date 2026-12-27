@@ -30,10 +30,6 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { ChecklistEditor } from './components/Editors/ChecklistEditor';
 import { NoteEditor } from './components/Editors/NoteEditor';
-const DrawingEditor = React.lazy(async () => {
-	const module = await import('./components/Editors/DrawingEditor');
-	return { default: module.DrawingEditor };
-});
 import { UserManagementModal } from './components/Admin/UserManagementModal';
 import { UserRegistrationInviteModal } from './components/Admin/UserRegistrationInviteModal';
 import { AuthGate } from './components/Auth/AuthGate';
@@ -331,7 +327,7 @@ import { BubbleView, type BubbleWorkspaceInfo } from './components/BubbleView/Bu
 import { BubbleZoomSlider } from './components/BubbleView/BubbleZoomSlider';
 import { InboxView } from './components/InboxView/InboxView';
 import { CrossWorkspaceNoteModal } from './components/BubbleView/CrossWorkspaceNoteModal';
-import { DrawingEditorErrorBoundary } from './components/Editors/DrawingEditorErrorBoundary';
+import { DrawingEditorLoader } from './components/Editors/DrawingEditorLoader';
 import { hasDrawingContent } from './components/NoteDocuments/markup/drawingPages';
 import { type EditorMode, type SidebarView, type CollaboratorModalState, type NoteAttachmentBrowserState, type OverlaySnapshot, OVERLAY_HISTORY_KEY, type OverlayHistoryState, EMPTY_OVERLAY_SNAPSHOT, stripRestoredOverlayToCurrentView, isOverlayHistoryState, SS_OVERLAY_KEY, isMoreMenuHistoryState, isNoteImageUploadHistoryState, isNoteImageViewerHistoryState, isNotePdfViewerHistoryState, isNoteEditorMediaDockHistoryState, isMobileDismissLayerHistoryState, hasOverlaySnapshotContent, shouldUseMobileOverlayHistory } from './core/overlayHistory';
 import { type GlobalUserRole, normalizeGlobalUserRole, readAuthCache, writeAuthCache, clearAuthCache, readAuthTimeoutRecoveryAttempted, markAuthTimeoutRecoveryAttempted, isOwnRequestTimeout } from './core/authCache';
@@ -1298,6 +1294,9 @@ export function App(): React.JSX.Element {
 	}, []);
 	const pendingNewNoteCleanupIdsRef = React.useRef<Set<string>>(new Set());
 	const pendingAttachedDrawingParentsRef = React.useRef<Map<string, string>>(new Map());
+	// New attached drawings whose history entry sits directly on their note's own entry, so closing
+	// one steps back to the note instead of putting a second copy of it in history (createAttachedDrawing).
+	const attachedDrawingsOverNoteEntryRef = React.useRef<Set<string>>(new Set());
 	// Tracks the note currently being created as a draft — kept hidden from the grid
 	// and bubble view until finalization (saved = visible, discarded = never shown).
 	const [draftNoteId, setDraftNoteId] = React.useState<string | null>(null);
@@ -3135,8 +3134,36 @@ export function App(): React.JSX.Element {
 		setDraftNoteId(drawingId);
 		const drawingDoc = await manager.getDocWithSync(drawingId);
 		initDrawingNoteDoc(drawingDoc, '');
+		// Where the drawing's history entry is about to go decides how closing it gets back to the
+		// note. On a phone, with the note open, it goes on top of the note's own entry, or takes the
+		// place of the media sheet's, which is on top of the note's: either way the note's entry is
+		// right under it, and closing the drawing steps back to it. Cancel and Done used to put a copy
+		// of the note in the drawing's place instead, which left the note in history twice, so the
+		// note's next Done stepped back onto the first copy: it closed and opened again.
+		if (shouldUseMobileOverlayHistory(isMobileViewport) && typeof window !== 'undefined') {
+			const current = getOverlaySnapshot();
+			const state = window.history.state;
+			const noteEntryIsOnTop = isOverlayHistoryState(state) && (state as OverlayHistoryState).snapshot?.selectedNoteId === normalizedNoteId;
+			if (current.selectedNoteId === normalizedNoteId && !current.isMobileSidebarOpen && !current.isFabOpen
+				&& (noteEntryIsOnTop || isNoteEditorMediaDockHistoryState(state))) {
+				attachedDrawingsOverNoteEntryRef.current.add(drawingId);
+			}
+		}
 		openNoteEditor(drawingId);
-	}, [ensureRelatedNoteAlias, manager, markPendingNewNotesChanged, openNoteEditor]);
+	}, [ensureRelatedNoteAlias, getOverlaySnapshot, isMobileViewport, manager, markPendingNewNotesChanged, openNoteEditor]);
+
+	// Closing a new attached drawing whose entry sits on its note's: step back to that entry (see
+	// createAttachedDrawing). Only while the drawing's own entry is on top; anything else and the
+	// caller puts the note back in its place as before.
+	const stepBackToAttachedDrawingNote = React.useCallback((drawingId: string): boolean => {
+		if (!attachedDrawingsOverNoteEntryRef.current.delete(drawingId) || typeof window === 'undefined') return false;
+		const state = window.history.state;
+		if (!isOverlayHistoryState(state) || (state as OverlayHistoryState).snapshot?.selectedNoteId !== drawingId) return false;
+		if (!goBackIfOverlayHistory()) return false;
+		recordHistoryNote('Done: stepping back from a new drawing to its note');
+		setDraftNoteId((prev) => prev === drawingId ? null : prev);
+		return true;
+	}, [goBackIfOverlayHistory]);
 
 	const getPendingNewNoteDisposition = React.useCallback(
 		async (noteId: string): Promise<{ keep: boolean; type: 'text' | 'checklist' | 'drawing' }> => {
@@ -3320,6 +3347,7 @@ export function App(): React.JSX.Element {
 			void fetch(`/api/notes/${closingNoteId}/flush-mentions`, { method: 'POST' }).catch(() => {});
 		}
 		if (attachedParentNoteId) {
+			if (closingNoteId && stepBackToAttachedDrawingNote(closingNoteId)) return;
 			openNoteEditor(attachedParentNoteId, { replaceTop: true });
 			return;
 		}
@@ -3364,7 +3392,7 @@ export function App(): React.JSX.Element {
 		if (closingNoteId) {
 			setDraftNoteId((prev) => prev === closingNoteId ? null : prev);
 		}
-	}, [collapseEditorOverlay, finalizePendingNewNote, goBackIfOverlayHistory, isMobileViewport, openNoteEditor, selectedNoteId]);
+	}, [collapseEditorOverlay, finalizePendingNewNote, goBackIfOverlayHistory, isMobileViewport, openNoteEditor, selectedNoteId, stepBackToAttachedDrawingNote]);
 
 	const saveDrawingEditor = React.useCallback(async () => {
 		const closingNoteId = selectedNoteId;
@@ -3387,6 +3415,7 @@ export function App(): React.JSX.Element {
 			}
 		}
 		if (attachedParentNoteId) {
+			if (closingNoteId && stepBackToAttachedDrawingNote(closingNoteId)) return;
 			openNoteEditor(attachedParentNoteId, { replaceTop: true });
 			return;
 		}
@@ -3408,7 +3437,7 @@ export function App(): React.JSX.Element {
 		if (closingNoteId) {
 			setDraftNoteId((prev) => prev === closingNoteId ? null : prev);
 		}
-	}, [collapseEditorOverlay, finalizePendingNewNote, goBackIfOverlayHistory, openNoteEditor, selectedNoteId, showBriefDialog]);
+	}, [collapseEditorOverlay, finalizePendingNewNote, goBackIfOverlayHistory, openNoteEditor, selectedNoteId, showBriefDialog, stepBackToAttachedDrawingNote]);
 
 	const savePendingNewNoteAndClose = React.useCallback(async () => {
 		const closingNoteId = selectedNoteId;
@@ -12913,25 +12942,7 @@ export function App(): React.JSX.Element {
 			   Same mutual exclusion guard as above. */}
 			{editorMode === 'none' && selectedNoteId && openDoc && openDocId === selectedNoteId ? (
 				String(openDoc.getMap<any>('metadata').get('type') ?? 'text') === 'drawing' ? (
-					<DrawingEditorErrorBoundary
-						fallback={
-							<div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 220, background: 'var(--color-surface)' }}>
-								<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', opacity: 0.35 }}>
-									{t('app.loadingEditor')}
-								</div>
-							</div>
-						}
-					>
-					<React.Suspense
-						fallback={
-							<div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 220, background: 'var(--color-surface)' }}>
-								<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', opacity: 0.35 }}>
-									{t('app.loadingEditor')}
-								</div>
-							</div>
-						}
-					>
-						<DrawingEditor
+						<DrawingEditorLoader
 							noteId={selectedNoteId}
 							docId={selectedNoteDocId}
 							themeId={themeId}
@@ -12957,8 +12968,6 @@ export function App(): React.JSX.Element {
 							readOnly={selectedNoteReadOnly}
 							userId={authUserId}
 						/>
-					</React.Suspense>
-					</DrawingEditorErrorBoundary>
 				) : (
 					<NoteEditor
 						noteId={selectedNoteId}
