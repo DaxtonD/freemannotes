@@ -20,7 +20,7 @@
 
 import * as Y from 'yjs';
 import { applyAwarenessUpdate, encodeAwarenessUpdate, type Awareness } from 'y-protocols/awareness';
-import { FRAME_KIND } from '../crypto/frames';
+import { FRAME_KIND, parseFrame } from '../crypto/frames';
 import type { RoomCipher } from '../crypto/updateCipher';
 import { MESSAGE, PROTOCOL_VERSION, decodeMessage, encodeMessage, wholeNumber, type RelayMessage } from './protocol';
 
@@ -109,6 +109,9 @@ export class EncryptedRelayProvider {
 	private pending: Uint8Array[] = [];
 	private inFlight: { ref: number; update: Uint8Array } | null = null;
 	private checkpointInFlight = false;
+	// The checkpoint this device was given couldn't be read although it holds that epoch's key: a
+	// damaged or forged frame. Once this device's own state is stored, it posts a checkpoint to replace it.
+	private replaceCheckpoint = false;
 	private nextRef = 1;
 	private received: Promise<void> = Promise.resolve();
 	private saving: Promise<void> = Promise.resolve();
@@ -245,7 +248,9 @@ export class EncryptedRelayProvider {
 			this.emit('denied', reason);
 			return;
 		}
-		const delay = code === 4000 ? 0 : Math.min(MAX_BACKOFF_MS, 100 * 2 ** this.attempts) * (0.5 + Math.random() / 2);
+		// A resync (4000) goes straight back the first time; if it keeps happening something is wrong
+		// that reconnecting won't fix, so it backs off like any other failure (attempts resets on SYNCED).
+		const delay = code === 4000 && this.attempts === 0 ? 0 : Math.min(MAX_BACKOFF_MS, 100 * 2 ** this.attempts) * (0.5 + Math.random() / 2);
 		this.attempts += 1;
 		this.reconnectTimer = setTimeout(() => {
 			this.reconnectTimer = null;
@@ -276,9 +281,26 @@ export class EncryptedRelayProvider {
 					this.generation = wholeNumber(message.head.generation, 'generation');
 					this.after = from;
 					if (message.body.length > 0) {
-						const snapshot = await this.decrypt(message.body, FRAME_KIND.CHECKPOINT);
-						Y.applyUpdate(this.doc, snapshot, this);
-						mergeVector(this.serverVector, snapshot);
+						try {
+							const snapshot = await this.decrypt(message.body, FRAME_KIND.CHECKPOINT);
+							Y.applyUpdate(this.doc, snapshot, this);
+							mergeVector(this.serverVector, snapshot);
+						} catch (error) {
+							// Not fatal. Throwing here used to resync every device onto the same unreadable
+							// checkpoint for ever. This device carries on from the log after it and sends all
+							// it has (the server is treated as holding nothing it can vouch for). It replaces
+							// the checkpoint only if the frame itself is bad: a device that simply lacks that
+							// epoch's key (rotated after it left, say) must never overwrite newer notes with
+							// its older copy.
+							this.emit('error', error);
+							let epoch = -1;
+							try {
+								epoch = parseFrame(message.body).header.epoch;
+							} catch {
+								// Unparseable: certainly bad.
+							}
+							this.replaceCheckpoint = epoch < 0 || this.options.cipher.hasKeyForEpoch(epoch);
+						}
 					}
 				} else if (from !== this.after) {
 					throw new Error(`relay: catch-up from ${from}, but this copy is at ${this.after}`);
@@ -317,6 +339,7 @@ export class EncryptedRelayProvider {
 				await this.sendNext();
 				const logCount = typeof message.head.logCount === 'number' ? message.head.logCount : 0;
 				await this.maybeCheckpoint(logCount);
+				await this.maybeReplaceCheckpoint();
 				return;
 			}
 			case MESSAGE.ACK: {
@@ -330,6 +353,7 @@ export class EncryptedRelayProvider {
 				this.saveState();
 				await this.sendNext();
 				if (!this.hasPendingChanges) this.emit('pending', false);
+				await this.maybeReplaceCheckpoint();
 				return;
 			}
 			case MESSAGE.PEER_AWARENESS: {
@@ -379,10 +403,20 @@ export class EncryptedRelayProvider {
 		if (this.socket === socket && socket.readyState === 1) socket.send(encodeMessage(MESSAGE.UPDATE, { ref }, frame));
 	}
 
-	private async maybeCheckpoint(logCount: number): Promise<void> {
+	/**
+	 * After an unreadable checkpoint: once everything this device has is stored (so the new checkpoint
+	 * covers a sequence number past the bad one's, which the server requires), post one of its own.
+	 */
+	private async maybeReplaceCheckpoint(): Promise<void> {
+		if (!this.replaceCheckpoint || this.readOnly || this.inFlight || this.pending.length > 0) return;
+		this.replaceCheckpoint = false;
+		await this.maybeCheckpoint(0, true);
+	}
+
+	private async maybeCheckpoint(logCount: number, force = false): Promise<void> {
 		const socket = this.socket;
 		const threshold = this.options.compactAfterUpdates ?? 500;
-		if (!socket || this.readOnly || this.checkpointInFlight || logCount < threshold) return;
+		if (!socket || this.readOnly || this.checkpointInFlight || (!force && logCount < threshold)) return;
 		this.checkpointInFlight = true;
 		// Everything up to `after` is in this document, so the snapshot covers it.
 		const coversSeq = this.after;

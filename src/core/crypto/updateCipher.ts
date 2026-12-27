@@ -47,6 +47,11 @@ export class RoomCipher {
 		this.noteKeyForEpoch = noteKeyForEpoch;
 	}
 
+	/** Whether this device holds the room's key for `epoch` at all (as opposed to a frame being bad). */
+	hasKeyForEpoch(epoch: number): boolean {
+		return this.noteKeyForEpoch(epoch) !== null;
+	}
+
 	private writerKey(epoch: number, writerKeyId: Uint8Array): Promise<CryptoKey> {
 		const cacheKey = `${epoch}:${toHex(writerKeyId)}`;
 		let pending = this.writerKeys.get(cacheKey);

@@ -335,6 +335,57 @@ describe('encrypted relay', () => {
 		await waitFor(() => newcomer.synced && text(newcomer) === '01234567', 'the newcomer, from the checkpoint');
 	});
 
+	it('survives a checkpoint nobody can read: no resync loop, and a device with the note replaces it', async () => {
+		const world = await makeWorld();
+		const alice = world.person();
+		const writer = world.client(alice, { compactAfterUpdates: 3 });
+		// A laptop that has the whole note, then goes offline before the checkpoint is made.
+		const laptop = world.client(alice);
+		await waitFor(() => writer.synced && laptop.synced, 'synced');
+		for (let i = 0; i < 4; i++) {
+			type(writer, `${i}`);
+			await waitFor(() => !writer.hasPendingChanges, `update ${i}`);
+		}
+		await waitFor(() => text(laptop) === '0123', 'the laptop has it all');
+		laptop.disconnect();
+		await waitFor(() => !laptop.synced, 'laptop offline');
+		writer.disconnect();
+		await waitFor(() => !writer.synced, 'gone');
+		writer.connect();
+		await waitFor(() => world.store.rooms.get(world.room).generation === 1, 'a checkpoint');
+		await waitFor(() => writer.synced, 'back');
+		writer.disconnect();
+		await waitFor(() => !writer.synced, 'gone again');
+
+		// The stored checkpoint gets damaged (a disk error, a meddling server): same epoch, bad bytes.
+		const room = world.store.rooms.get(world.room);
+		const damaged = Buffer.from(room.checkpoint);
+		damaged[damaged.length - 1] ^= 1;
+		room.checkpoint = damaged;
+
+		// A device with nothing of its own: it can't read the checkpoint, says so once, and settles,
+		// instead of resyncing onto the same checkpoint over and over.
+		const fresh = world.client(alice);
+		const statuses = [];
+		const errors = [];
+		fresh.on('status', (status) => statuses.push(status));
+		fresh.on('error', (error) => errors.push(error));
+		await waitFor(() => fresh.synced, 'the fresh device synced anyway');
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		assert.equal(fresh.synced, true);
+		// Its first connect happened before anything could listen; a loop would show as more.
+		assert.equal(statuses.filter((status) => status === 'connecting').length, 0, 'never reconnected');
+		assert.equal(statuses.includes('disconnected'), false);
+		assert.equal(errors.length, 1);
+
+		// The laptop comes back: it's sent the damaged checkpoint too, but it has the note, so it sends
+		// all of it and posts a checkpoint to replace the bad one.
+		laptop.connect();
+		await waitFor(() => world.store.rooms.get(world.room).generation >= 2, 'a replacement checkpoint');
+		const newcomer = world.client(alice);
+		await waitFor(() => newcomer.synced && text(newcomer) === '0123', 'a newcomer reads the note again');
+	});
+
 	it('skips a frame the server tampered with, without letting it into the note', async () => {
 		const world = await makeWorld();
 		const alice = world.person();
