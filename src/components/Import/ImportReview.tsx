@@ -47,8 +47,12 @@ export function ImportReview(props: {
 		return counts.filter(([, count]) => count > 0);
 	}, [parsed]);
 
-	// "Shared With Me" holds other people's notes. Yours don't go in there.
-	const choices = props.workspaces.filter((workspace) => canEditWorkspaceContent(workspace.role) && workspace.systemKind !== 'SHARED_WITH_ME');
+	// "Shared With Me" holds other people's notes. Yours don't go in there. Nor into an encrypted
+	// workspace yet: importing writes notes through the server, which can't write encrypted ones
+	// (encrypted-workspaces-plan.md, decision 8; the server refuses it too).
+	const choices = props.workspaces.filter(
+		(workspace) => canEditWorkspaceContent(workspace.role) && workspace.systemKind !== 'SHARED_WITH_ME' && !workspace.encrypted,
+	);
 	const canImport = where !== NEW || name.trim().length > 0;
 
 	return (

@@ -1981,6 +1981,9 @@ export function App(): React.JSX.Element {
 		// re-reads the same window rather than skipping notes it never saw.
 		if (authOfflineMode) return;
 		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+		// The server can't describe notes it can't read: an encrypted workspace's cards are drawn once
+		// they decrypt here (plan section 1b), and the server refuses the request anyway.
+		if (activeEncryptedWorkspaceName) return;
 		let cancelled = false;
 		void (async () => {
 			const result = await seedWorkspaceDigest({ workspaceId: authWorkspaceId, deviceId });
@@ -1997,7 +2000,7 @@ export function App(): React.JSX.Element {
 		return () => {
 			cancelled = true;
 		};
-	}, [authOfflineMode, authStatus, authWorkspaceId, deviceId]);
+	}, [activeEncryptedWorkspaceName, authOfflineMode, authStatus, authWorkspaceId, deviceId]);
 	const exitBackPressRef = React.useRef({ count: 0, lastAt: 0 });
 	// Guard: prevent queuing multiple history.back() calls from rapid taps.
 	// Reset in the popstate handler once the navigation actually completes.
