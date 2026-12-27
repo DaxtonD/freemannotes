@@ -2192,6 +2192,8 @@ process.on('uncaughtException', (err) => {
 				prisma,
 				adapter: persistAdapter,
 				redis: redis || null,
+				// The delete route's tombstone, so a room still open can't write a deleted note back.
+				onNoteDocumentDeleted: markNoteDocumentDeleted,
 				// Expired encrypted notes are tombstoned and deleted; this closes their open copies.
 				onEncryptedRoomDeleted: (docName) => encryptedRelay?.roomDeleted(docName),
 				// Default: run every 60 minutes. Can be overridden via env var.

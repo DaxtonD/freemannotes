@@ -171,7 +171,9 @@ describe('server paths that would treat an encrypted note as plaintext', () => {
 
 	it('the trash cleanup skips an encrypted workspace without reading its notes', async () => {
 		const prisma = makePrisma();
-		const cleanup = createTrashCleanup({ prisma, adapter: { getWorkspaceId: () => WS_ENCRYPTED } });
+		// It goes through every workspace now; this one is encrypted.
+		prisma.workspace.findMany = async () => [{ id: WS_ENCRYPTED, systemKind: null }];
+		const cleanup = createTrashCleanup({ prisma });
 		try {
 			assert.equal(await cleanup.runNow(), 0);
 		} finally {

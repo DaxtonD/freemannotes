@@ -3,28 +3,18 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // trashCleanup.js – Server-side automatic cleanup of expired trashed notes.
 //
-// Periodically scans all persisted Yjs documents for notes whose metadata
-// contains `trashed === true` with a `trashedAt` timestamp older than the
-// user's configured `deleteAfterDays` preference. Matching notes are
-// permanently deleted from both PostgreSQL and Redis.
+// Every workspace, each by its owner's "delete after" preference (Preferences > Trash). A note in the
+// trash longer than that is deleted for good: its rows, its share links, and its place in the
+// workspace's note list, which changes in the open copy too so anyone looking sees it go.
 //
-// The cleanup runs on a configurable interval (default: every 60 minutes)
-// and also performs an initial scan shortly after server boot (30-second
-// delay to allow workspace initialization to complete).
+// It runs every hour (and 30 seconds after the server starts).
 //
-// Architecture:
-//   - Decodes each persisted Yjs doc's binary state to read the metadata map.
-//   - Compares `trashedAt + deleteAfterDays` against the current time.
-//   - Deletes the Yjs document row from PostgreSQL and invalidates Redis cache.
-//   - Also removes the note from the notes registry Yjs doc (if still present)
-//     so cross-tab CRDT sync picks up the removal.
-//   - Logs a summary each cycle with the number of expired notes cleaned up.
-//
-// Design:
-//   - The cleanup is purely server-side — no client involvement required.
-//   - It operates on persisted state only (PostgreSQL rows), not in-memory docs.
-//   - Safe to run while clients are connected: Yjs handles the conflict
-//     resolution when the registry update propagates.
+// What this used to do, and why it's written down: it cleaned ONE workspace, the persistence adapter's
+// legacy default, so nobody's real workspace was ever cleaned and trashed notes stayed on the server
+// for ever. It also read a stored 0 ("never") as "use the 30-day default", looked for the note list
+// under a name without its workspace, and cleared the cache under the wrong key. The same rules as
+// "Empty trash now" (POST /api/trash/empty) now apply, plus the delete route's tombstone, so a note
+// open somewhere can't be written straight back after it's deleted.
 //
 // Dependencies:
 //   - @prisma/client (PostgreSQL ORM)
@@ -33,6 +23,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const Y = require('yjs');
+const { docs: liveDocs } = require('y-websocket/bin/utils');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 
 // ── Configuration constants ─────────────────────────────────────────────────
@@ -43,8 +34,9 @@ const DEFAULT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 /** Delay before first cleanup run after server boot (30 seconds). */
 const INITIAL_DELAY_MS = 30 * 1000;
 
-/** The notes registry room name (must match DocumentManager). */
+/** The registry rooms (must match DocumentManager). None of them is a note. */
 const NOTES_REGISTRY_ID = '__notes_registry__';
+const REGISTRY_IDS = ['__notes_registry__', '__collections_registry__', '__labels_registry__'];
 
 /** Default retention period if no user preference exists (30 days). */
 const DEFAULT_DELETE_AFTER_DAYS = 30;
@@ -54,6 +46,8 @@ const NEVER_DELETE_AFTER_DAYS = 0;
 
 /** Maximum time (ms) to wait for a Redis operation before giving up. */
 const REDIS_TIMEOUT_MS = 3000;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The trash retention for a workspace, from its owner's preference: days, or NEVER_DELETE_AFTER_DAYS
@@ -73,12 +67,12 @@ async function readDeleteAfterDays(prisma, workspaceId) {
 }
 
 /**
- * Deletes encrypted notes whose time in the trash has run out (plan decision 45d). The server can't
- * read an encrypted note, so it goes by the time it stamped when the device said "trashed"
- * (encrypted_note_trash, server/encryptedNoteFacts.js). Every encrypted workspace, not just one: the
- * stamp is all it needs. Each note is tombstoned in the same transaction as its rows go, so no copy
- * still open can write it back, and `onEncryptedRoomDeleted` closes those copies; their devices then
- * take it out of the note list, which only a device can edit.
+ * Deletes encrypted notes whose time in the trash has run out (encrypted-workspaces-plan.md, decision
+ * 45d). The server can't read an encrypted note, so it goes by the time it stamped when the device
+ * said "trashed" (encrypted_note_trash, server/encryptedNoteFacts.js). Each note is tombstoned in the
+ * same transaction as its rows go, so no copy still open can write it back, and
+ * `onEncryptedRoomDeleted` closes those copies; their devices then take it out of the note list, which
+ * only a device can edit.
  *
  * @returns {Promise<number>} Notes deleted.
  */
@@ -95,7 +89,7 @@ async function purgeExpiredEncryptedTrash({ prisma, onEncryptedRoomDeleted = nul
 			continue;
 		}
 		if (days <= NEVER_DELETE_AFTER_DAYS) continue;
-		const cutoff = new Date(now - days * 24 * 60 * 60 * 1000);
+		const cutoff = new Date(now - days * DAY_MS);
 		const expired = await prisma.encryptedNoteTrash.findMany({
 			where: { workspaceId, trashedAt: { lt: cutoff } },
 			select: { docId: true },
@@ -126,6 +120,40 @@ async function purgeExpiredEncryptedTrash({ prisma, onEncryptedRoomDeleted = nul
 	return deleted;
 }
 
+/** When a note went into the trash, in ms, or null if it isn't trashed (or the date is unreadable). */
+function trashedAtOf(doc) {
+	const metadata = doc.getMap('metadata');
+	if (!metadata.get('trashed')) return null;
+	const raw = metadata.get('trashedAt');
+	const ms = typeof raw === 'string' ? new Date(raw).getTime() : typeof raw === 'number' ? raw : NaN;
+	return Number.isFinite(ms) ? ms : null;
+}
+
+/** Removes these note ids from a registry doc's notesList and noteOrder. Returns whether it changed. */
+function removeNotesFromRegistry(doc, noteIds) {
+	const remove = new Set(noteIds);
+	let changed = false;
+	doc.transact(() => {
+		const notesList = doc.getArray('notesList');
+		for (let index = notesList.length - 1; index >= 0; index -= 1) {
+			const item = notesList.get(index);
+			const id = typeof item?.get === 'function' ? String(item.get('id') ?? '').trim() : String(item ?? '').trim();
+			if (remove.has(id)) {
+				notesList.delete(index, 1);
+				changed = true;
+			}
+		}
+		const noteOrder = doc.getArray('noteOrder');
+		for (let index = noteOrder.length - 1; index >= 0; index -= 1) {
+			if (remove.has(String(noteOrder.get(index) ?? '').trim())) {
+				noteOrder.delete(index, 1);
+				changed = true;
+			}
+		}
+	});
+	return changed;
+}
+
 /**
  * Wraps a promise with a timeout so Redis calls don't hang indefinitely.
  * @template T
@@ -148,275 +176,165 @@ function withTimeout(promise, ms) {
  *
  * @param {object} deps — Injected dependencies.
  * @param {import('@prisma/client').PrismaClient} deps.prisma — Prisma client.
- * @param {import('./YjsPersistenceAdapter').YjsPersistenceAdapter} deps.adapter — Persistence adapter (for workspace ID + Redis access).
+ * @param {import('./YjsPersistenceAdapter').YjsPersistenceAdapter} [deps.adapter] — Persistence adapter (for its Redis cache keys).
  * @param {import('ioredis').Redis | null} [deps.redis] — Optional Redis client for cache invalidation.
  * @param {number} [deps.intervalMs] — Cleanup interval in ms (default: 60 min).
+ * @param {(docId: string) => void} [deps.onNoteDocumentDeleted] — Tombstones a note so a live room can't write it back.
+ * @param {() => number} [deps.now] — The clock, for tests.
  * @returns {{ stop: () => void, runNow: () => Promise<number> }}
- *   - `stop()` — Cancels the periodic cleanup timer.
- *   - `runNow()` — Triggers an immediate cleanup cycle; returns the number of notes deleted.
  */
-function createTrashCleanup({ prisma, adapter, redis = null, intervalMs = DEFAULT_CLEANUP_INTERVAL_MS, onEncryptedRoomDeleted = null }) {
+function createTrashCleanup({ prisma, adapter = null, redis = null, intervalMs = DEFAULT_CLEANUP_INTERVAL_MS, onNoteDocumentDeleted = null, onEncryptedRoomDeleted = null, now = Date.now }) {
 	/** @type {ReturnType<typeof setInterval> | null} */
 	let intervalTimer = null;
 
 	/** @type {ReturnType<typeof setTimeout> | null} */
 	let initialTimer = null;
 
+	/** The adapter's cache keys for a doc, in both of the forms it may have written. */
+	function cacheKeys(docId, workspaceId) {
+		if (!adapter || typeof adapter._redisKey !== 'function') return [];
+		return [...new Set([adapter._redisKey(docId, workspaceId), adapter._redisKey(docId, null)])];
+	}
+
+	async function dropFromCache(docIds, workspaceId) {
+		if (!redis) return;
+		for (const docId of docIds) {
+			for (const key of cacheKeys(docId, workspaceId)) {
+				try {
+					await withTimeout(redis.del(key), REDIS_TIMEOUT_MS);
+				} catch (err) {
+					console.warn(`[trash-cleanup] Failed to invalidate Redis cache for ${key}:`, err.message);
+				}
+			}
+		}
+	}
+
+	/** Cleans one workspace. Returns the number of notes deleted. */
+	async function cleanWorkspace(workspaceId, cycleStart) {
+		const deleteAfterDays = await readDeleteAfterDays(prisma, workspaceId);
+		if (deleteAfterDays <= NEVER_DELETE_AFTER_DAYS) return 0;
+		const cutoff = cycleStart - deleteAfterDays * DAY_MS;
+		const registryDocIds = new Set(REGISTRY_IDS.map((id) => `${workspaceId}:${id}`));
+
+		const rows = await prisma.document.findMany({
+			where: { workspaceId },
+			select: { id: true, docId: true, state: true },
+		});
+
+		const expired = [];
+		for (const row of rows) {
+			if (registryDocIds.has(row.docId) || REGISTRY_IDS.includes(row.docId)) continue;
+			// A note open on someone's screen is judged by that copy: it may have been restored a moment
+			// ago and not saved yet.
+			const live = liveDocs.get(row.docId) || null;
+			let trashedAt = null;
+			try {
+				if (live) {
+					trashedAt = trashedAtOf(live);
+				} else if (row.state && row.state.length > 0) {
+					const doc = new Y.Doc();
+					Y.applyUpdate(doc, new Uint8Array(row.state));
+					trashedAt = trashedAtOf(doc);
+					doc.destroy();
+				}
+			} catch (err) {
+				console.warn(`[trash-cleanup] Failed to decode doc ${row.docId}:`, err.message);
+				continue;
+			}
+			if (trashedAt !== null && trashedAt <= cutoff) expired.push(row);
+		}
+		if (expired.length === 0) return 0;
+
+		const expiredDocIds = expired.map((row) => row.docId);
+		const noteIds = expiredDocIds.map((docId) => docId.slice(workspaceId.length + 1));
+
+		// Tombstone FIRST, as the delete route does: a room still open would otherwise write the note back
+		// when its last connection closes.
+		if (typeof onNoteDocumentDeleted === 'function') {
+			for (const docId of expiredDocIds) {
+				try {
+					onNoteDocumentDeleted(docId);
+				} catch (err) {
+					console.warn('[trash-cleanup] Failed to record delete tombstone:', err.message);
+				}
+			}
+		}
+
+		const registryDocId = `${workspaceId}:${NOTES_REGISTRY_ID}`;
+		await prisma.$transaction(async (tx) => {
+			// Collaborators lose access first, so their apps stop trying to sync notes that are gone.
+			await tx.noteCollaborator.updateMany({
+				where: { docId: { in: expiredDocIds }, revokedAt: null },
+				data: { revokedAt: new Date(cycleStart) },
+			});
+			await tx.shareAccessToken.deleteMany({ where: { entityType: 'NOTE', entityId: { in: expiredDocIds } } });
+			await tx.shareToken.deleteMany({ where: { docId: { in: expiredDocIds } } });
+			await tx.document.deleteMany({ where: { id: { in: expired.map((row) => row.id) } } });
+
+			// The note list: from the open copy if there is one (it's the freshest), else the stored one.
+			const registryRow = await tx.document.findUnique({ where: { docId: registryDocId }, select: { id: true, state: true } });
+			const registry = new Y.Doc();
+			const liveRegistry = liveDocs.get(registryDocId) || null;
+			if (liveRegistry) Y.applyUpdate(registry, Y.encodeStateAsUpdate(liveRegistry));
+			else if (registryRow?.state && registryRow.state.length > 0) Y.applyUpdate(registry, new Uint8Array(registryRow.state));
+			if (registryRow?.id && removeNotesFromRegistry(registry, noteIds)) {
+				await tx.document.update({
+					where: { id: registryRow.id },
+					data: { state: Buffer.from(Y.encodeStateAsUpdate(registry)), stateVector: Buffer.from(Y.encodeStateVector(registry)) },
+				});
+			}
+			registry.destroy();
+		});
+
+		// Everyone looking at the workspace sees the notes go.
+		const liveRegistry = liveDocs.get(registryDocId);
+		if (liveRegistry) removeNotesFromRegistry(liveRegistry, noteIds);
+
+		await dropFromCache([...expiredDocIds, registryDocId], workspaceId);
+		return expired.length;
+	}
+
 	/**
-	 * Runs a single cleanup cycle.
-	 *
-	 * 1. Reads the user's deleteAfterDays preference.
-	 * 2. Fetches all Yjs doc rows from PostgreSQL for the active workspace.
-	 * 3. Decodes each doc's binary state and checks metadata for trash expiry.
-	 * 4. Permanently deletes expired docs from PostgreSQL and Redis.
-	 * 5. Removes expired note IDs from the notes registry (CRDT sync).
+	 * One cycle over every workspace. Shared With Me holds placements, not notes of its own, so it's
+	 * skipped; a deleted workspace has its own cleanup (workspaceCleanup.js).
 	 *
 	 * @returns {Promise<number>} Number of notes permanently deleted.
 	 */
 	async function runCleanupCycle() {
-		const workspaceId = adapter.getWorkspaceId();
-		if (!workspaceId) {
-			console.warn('[trash-cleanup] Skipping cycle — workspace not initialized yet');
-			return 0;
-		}
-		// This finds expired notes by reading them and then rewrites the registry, neither of which
-		// can work on an encrypted workspace; its trash runs on server-stamped dates (plan decision 15).
-		if (await isWorkspaceEncrypted(prisma, workspaceId)) return 0;
-
-		const cycleStart = Date.now();
-
-		// ── Step 1: Read the user's deleteAfterDays preference ──────────
-		let deleteAfterDays = DEFAULT_DELETE_AFTER_DAYS;
+		const cycleStart = now();
+		let workspaces;
 		try {
-			const ws = await prisma.workspace.findUnique({
-				where: { id: workspaceId },
-				select: { ownerUserId: true },
-			});
-			const ownerUserId = ws?.ownerUserId || null;
-			const pref = ownerUserId
-				? await prisma.userPreference.findUnique({
-					where: { userId: ownerUserId },
-					select: { deleteAfterDays: true },
-				})
-				: null;
-			if (pref && typeof pref.deleteAfterDays === 'number' && pref.deleteAfterDays > 0) {
-				deleteAfterDays = pref.deleteAfterDays;
-			}
+			workspaces = await prisma.workspace.findMany({ where: { deletedAt: null }, select: { id: true, systemKind: true } });
 		} catch (err) {
-			console.warn('[trash-cleanup] Could not read user preferences, using default:', err.message);
-		}
-
-		if (deleteAfterDays <= NEVER_DELETE_AFTER_DAYS) {
-			console.info(
-				`[trash-cleanup] Cycle complete in ${Date.now() - cycleStart}ms — ` +
-				`auto-delete disabled for workspace ${workspaceId}`
-			);
+			console.error('[trash-cleanup] Failed to list workspaces:', err.message);
 			return 0;
 		}
-
-		const retentionMs = deleteAfterDays * 24 * 60 * 60 * 1000;
-		const cutoffTimestamp = cycleStart - retentionMs;
-
-		// ── Step 2: Fetch all persisted docs for the workspace ──────────
-		let allDocs;
-		try {
-			allDocs = await prisma.document.findMany({
-				where: { workspaceId },
-				select: { id: true, docId: true, state: true },
-			});
-		} catch (err) {
-			console.error('[trash-cleanup] Failed to fetch docs from PostgreSQL:', err.message);
-			return 0;
-		}
-
-		// ── Step 3: Identify expired trashed notes ──────────────────────
-		const expiredDocIds = [];
-		const expiredNoteIds = [];
-
-		for (const row of allDocs) {
-			// Skip the notes registry doc itself — it's not a note.
-			if (row.docId === NOTES_REGISTRY_ID) continue;
-			if (!row.state || row.state.length === 0) continue;
-
+		let deleted = 0;
+		let failed = 0;
+		for (const workspace of workspaces) {
+			if (workspace.systemKind === 'SHARED_WITH_ME') continue;
 			try {
-				// Decode the binary Yjs state into a temporary Y.Doc to read metadata.
-				const tempDoc = new Y.Doc();
-				Y.applyUpdate(tempDoc, new Uint8Array(row.state));
-				const metadata = tempDoc.getMap('metadata');
-
-				const trashed = Boolean(metadata.get('trashed'));
-				const trashedAt = metadata.get('trashedAt');
-
-				tempDoc.destroy();
-
-				// Only delete if: note is trashed AND trashedAt is older than the cutoff.
-				// trashedAt is stored as an ISO-8601 string (e.g. "2026-03-01T12:00:00.000Z").
-				// Parse it to epoch-ms for numeric comparison against the cutoff.
-				if (trashed && typeof trashedAt === 'string') {
-					const trashedAtMs = new Date(trashedAt).getTime();
-					if (Number.isFinite(trashedAtMs) && trashedAtMs <= cutoffTimestamp) {
-						expiredDocIds.push(row.id);
-						expiredNoteIds.push(row.docId);
-					}
-				}
+				// Its notes can't be read here; purgeExpiredEncryptedTrash goes by the server's stamps instead.
+				if (await isWorkspaceEncrypted(prisma, workspace.id)) continue;
+				deleted += await cleanWorkspace(workspace.id, cycleStart);
 			} catch (err) {
-				// Corrupted doc state — log but continue scanning others.
-				console.warn(`[trash-cleanup] Failed to decode doc ${row.docId}:`, err.message);
+				failed += 1;
+				console.error(`[trash-cleanup] Workspace ${workspace.id} failed:`, err.message);
 			}
 		}
-
-		if (expiredNoteIds.length === 0) {
-			console.info(
-				`[trash-cleanup] Cycle complete in ${Date.now() - cycleStart}ms — ` +
-				`0 expired notes (scanned ${allDocs.length} docs, retention=${deleteAfterDays}d)`
-			);
-			return 0;
-		}
-
-		// ── Step 4: Permanently delete expired docs from PostgreSQL ─────
-		let deletedCount = 0;
-		try {
-			// Revoke NoteCollaborator access before deleting the docs so that
-			// collaborators' clients stop trying to sync removed notes and so
-			// the placements API (filtered by revokedAt: null) no longer returns them.
-			await prisma.noteCollaborator.updateMany({
-				where: { docId: { in: expiredNoteIds }, revokedAt: null },
-				data: { revokedAt: new Date() },
-			});
-			await prisma.shareAccessToken.deleteMany({
-				where: {
-					entityType: 'NOTE',
-					entityId: { in: expiredNoteIds },
-				},
-			});
-			await prisma.shareToken.deleteMany({
-				where: { docId: { in: expiredNoteIds } },
-			});
-			const result = await prisma.document.deleteMany({
-				where: { id: { in: expiredDocIds } },
-			});
-			deletedCount = result.count;
-		} catch (err) {
-			console.error('[trash-cleanup] Failed to delete expired docs from PostgreSQL:', err.message);
-			return 0;
-		}
-
-		// ── Step 5: Invalidate Redis cache for deleted docs ─────────────
-		if (redis) {
-			for (const noteId of expiredNoteIds) {
-				try {
-					const key = `fn:yjs:${adapter._workspaceName || 'default'}:${noteId}`;
-					await withTimeout(redis.del(key), REDIS_TIMEOUT_MS);
-				} catch (err) {
-					console.warn(`[trash-cleanup] Failed to invalidate Redis cache for ${noteId}:`, err.message);
-				}
-			}
-		}
-
-		// ── Step 6: Remove from notes registry (CRDT propagation) ───────
-		// Load the persisted registry doc, remove references to the deleted
-		// notes, and write the updated state back to PostgreSQL. This ensures
-		// that when clients next sync, they receive the removal.
-		try {
-			const registryRow = await prisma.document.findUnique({
-				where: { docId: NOTES_REGISTRY_ID },
-				select: { state: true },
-			});
-
-			if (registryRow && registryRow.state && registryRow.state.length > 0) {
-				const registryDoc = new Y.Doc();
-				Y.applyUpdate(registryDoc, new Uint8Array(registryRow.state));
-
-				const expiredSet = new Set(expiredNoteIds);
-				let registryModified = false;
-
-				// Remove from notesList (Y.Array<Y.Map>).
-				const notesList = registryDoc.getArray('notesList');
-				const notesArr = notesList.toArray();
-				// Walk backwards to avoid index-shifting on delete.
-				for (let i = notesArr.length - 1; i >= 0; i--) {
-					const item = notesArr[i];
-					const id = typeof item.get === 'function'
-						? String(item.get('id') ?? '').trim()
-						: String(item ?? '').trim();
-					if (expiredSet.has(id)) {
-						registryDoc.transact(() => { notesList.delete(i, 1); });
-						registryModified = true;
-					}
-				}
-
-				// Remove from noteOrder (Y.Array<string>).
-				const noteOrder = registryDoc.getArray('noteOrder');
-				const orderArr = noteOrder.toArray();
-				for (let i = orderArr.length - 1; i >= 0; i--) {
-					if (expiredSet.has(String(orderArr[i]).trim())) {
-						registryDoc.transact(() => { noteOrder.delete(i, 1); });
-						registryModified = true;
-					}
-				}
-
-				// Write modified registry back to PostgreSQL.
-				if (registryModified) {
-					const updatedState = Buffer.from(Y.encodeStateAsUpdate(registryDoc));
-					const updatedVector = Buffer.from(Y.encodeStateVector(registryDoc));
-					await prisma.document.update({
-						where: { docId: NOTES_REGISTRY_ID },
-						data: {
-							state: updatedState,
-							stateVector: updatedVector,
-						},
-					});
-
-					// Also refresh the Redis cache for the registry.
-					if (redis) {
-						try {
-							const key = `fn:yjs:${adapter._workspaceName || 'default'}:${NOTES_REGISTRY_ID}`;
-							await withTimeout(redis.set(key, updatedState, 'EX', 86400), REDIS_TIMEOUT_MS);
-						} catch (err) {
-							console.warn('[trash-cleanup] Failed to update Redis cache for registry:', err.message);
-						}
-					}
-				}
-
-				registryDoc.destroy();
-			}
-		} catch (err) {
-			// Non-fatal: the rows are already deleted from the document table.
-			// The registry will be cleaned up on the next cycle or when clients
-			// interact with the stale entries.
-			console.warn('[trash-cleanup] Failed to update notes registry:', err.message);
-		}
-
-		// ── Step 7: Log summary ─────────────────────────────────────────
-		const elapsed = Date.now() - cycleStart;
+		// One line a cycle, not one per workspace.
 		console.info(
-			`[trash-cleanup] Cycle complete in ${elapsed}ms — ` +
-			`${deletedCount} notes permanently deleted ` +
-			`(scanned ${allDocs.length} docs, retention=${deleteAfterDays}d)`
+			`[trash-cleanup] Cycle complete in ${now() - cycleStart}ms — ${deleted} notes permanently deleted ` +
+				`across ${workspaces.length} workspaces${failed ? ` (${failed} failed)` : ''}`
 		);
-
-		// Dev-mode warning: if any of the deleted notes might still be open
-		// in a connected client. This is best-effort — the server doesn't
-		// track individual WebSocket rooms directly, but the log helps
-		// during development.
-		if (process.env.NODE_ENV !== 'production') {
-			for (const noteId of expiredNoteIds) {
-				console.warn(
-					`[trash-cleanup] [DEV] Permanently deleted note "${noteId}" — ` +
-					`if this note was open in another tab, the client will receive ` +
-					`a registry removal via CRDT sync.`
-				);
-			}
-		}
-
-		return deletedCount;
+		return deleted;
 	}
 
-	// Both kinds each time: encrypted workspaces by their server-stamped dates, then the one below.
+	// Both kinds each time: encrypted workspaces by their server-stamped dates, then everything else.
 	async function runAllCleanup() {
 		let encrypted = 0;
 		try {
-			encrypted = await purgeExpiredEncryptedTrash({ prisma, onEncryptedRoomDeleted });
+			encrypted = await purgeExpiredEncryptedTrash({ prisma, onEncryptedRoomDeleted, now: now() });
 		} catch (err) {
 			console.error('[trash-cleanup] encrypted cycle failed:', err.message);
 		}
@@ -425,8 +343,7 @@ function createTrashCleanup({ prisma, adapter, redis = null, intervalMs = DEFAUL
 
 	// ── Schedule periodic cleanup ───────────────────────────────────────────
 
-	// Delay the first run to allow the server to finish booting and
-	// the workspace to be fully initialized.
+	// Delay the first run to allow the server to finish booting.
 	initialTimer = setTimeout(() => {
 		initialTimer = null;
 		runAllCleanup().catch((err) => {
