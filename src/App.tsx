@@ -858,6 +858,8 @@ export function App(): React.JSX.Element {
 		const active = sidebarWorkspaces.find((workspace) => workspace.id === authWorkspaceId);
 		return active?.encrypted ? active.name || null : null;
 	}, [authWorkspaceId, sidebarWorkspaces]);
+	// Whether the list has said anything about the open workspace yet, encrypted or not.
+	const activeWorkspaceListed = sidebarWorkspaces.some((workspace) => workspace.id === authWorkspaceId);
 	React.useEffect(() => {
 		manager.setEncryptedRoomKeyResolver(authUserId ? createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()) : null);
 	}, [authUserId, manager]);
@@ -2019,6 +2021,11 @@ export function App(): React.JSX.Element {
 		// The server can't describe notes it can't read: an encrypted workspace's cards are drawn once
 		// they decrypt here (plan section 1b), and the server refuses the request anyway.
 		if (activeEncryptedWorkspaceName) return;
+		// Which is only known once the open workspace is in the list. A start with nothing cached
+		// (first sign-in on this device, storage cleared) has an empty list until the server answers,
+		// and asked anyway, for an encrypted workspace, only to be refused. Every other start has the
+		// list from the cache before the first render, so nothing waits.
+		if (!activeWorkspaceListed) return;
 		let cancelled = false;
 		void (async () => {
 			const result = await seedWorkspaceDigest({ workspaceId: authWorkspaceId, deviceId });
@@ -2035,7 +2042,7 @@ export function App(): React.JSX.Element {
 		return () => {
 			cancelled = true;
 		};
-	}, [activeEncryptedWorkspaceName, authOfflineMode, authStatus, authWorkspaceId, deviceId]);
+	}, [activeEncryptedWorkspaceName, activeWorkspaceListed, authOfflineMode, authStatus, authWorkspaceId, deviceId]);
 	const exitBackPressRef = React.useRef({ count: 0, lastAt: 0 });
 	// Guard: prevent queuing multiple history.back() calls from rapid taps.
 	// Reset in the popstate handler once the navigation actually completes.
