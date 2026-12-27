@@ -1,0 +1,139 @@
+// The device's side of the server routes for checking two of your devices (server/e2eeRouter.js,
+// server/e2eePairing.js; encrypted-workspaces-plan.md decisions 46-50), and the four calls
+// becomeDevice.ts makes once a check is through.
+//
+// The server here is a broker: it passes the check's messages between the two devices in order and
+// can't use any of them. Nothing in this file reads a message either: the ceremony does
+// (src/core/crypto/ceremony.ts, driven by pairingFlow.ts). Every body that holds bytes is base64url,
+// as the server sends it.
+//
+// Two kinds of failure, kept apart because the screens say different things about them: the server
+// couldn't be reached (PairingUnreachableError: nothing is known to have changed, try again), or it
+// answered no (PairingRequestError, with the server's code: E2EE_PAIRING_TAKEN, E2EE_PAIRING_GONE,
+// E2EE_PAIRING_RATE_LIMITED and so on). A gateway error counts as unreachable.
+
+import { fetchWithTimeout } from '../network';
+import type { BecomeDeviceApi } from './becomeDevice';
+
+// A check is a handful of small requests a person is watching, so a wait has to end in something
+// they can act on. Long enough for a slow phone connection to get a few hundred bytes through; a
+// timeout is reported as unreachable, and every call here is safe to try again.
+const REQUEST_TIMEOUT_MS = 15000;
+
+export type PairingSide = 'joiner' | 'holder';
+export type PairingMessageType = 'commit' | 'key' | 'reveal' | 'encapsulation' | 'confirm' | 'handover' | 'done';
+export type PairingStatus = 'waiting' | 'answering' | 'done' | 'aborted';
+
+export type PairingMessage = { seq: number; side: PairingSide; type: PairingMessageType; body: string };
+export type PairingSession = { sessionId: string; purpose: 'own-device'; keyHolderUserId: string; joinerUserId: string };
+/** A request from another of your devices that nobody has answered yet. */
+export type PairingRequest = { sessionId: string; label: string; appDeviceId: string; createdAt: string; expiresAt: string };
+
+/** The server answered no. `code` is its reason, for the screen to pick words by. */
+export class PairingRequestError extends Error {
+	constructor(readonly status: number, readonly code: string | null, message: string) {
+		super(message);
+		this.name = 'PairingRequestError';
+	}
+}
+
+/** The server couldn't be reached, or its gateway couldn't reach it. */
+export class PairingUnreachableError extends Error {
+	constructor(readonly requestName: string) {
+		super(`${requestName}: the server couldn't be reached`);
+		this.name = 'PairingUnreachableError';
+	}
+}
+
+async function call<T>(path: string, init: { method?: 'GET' | 'POST'; body?: unknown; headers?: Record<string, string>; requestName: string }): Promise<T> {
+	let response: Response;
+	try {
+		response = await fetchWithTimeout(path, {
+			method: init.method ?? 'GET',
+			credentials: 'include',
+			cache: 'no-store',
+			headers: { ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }), ...init.headers },
+			body: init.body === undefined ? undefined : JSON.stringify(init.body),
+			timeoutMs: REQUEST_TIMEOUT_MS,
+			requestName: init.requestName,
+		});
+	} catch {
+		throw new PairingUnreachableError(init.requestName);
+	}
+	if (response.status === 502 || response.status === 503 || response.status === 504) throw new PairingUnreachableError(init.requestName);
+	const body = (await response.json().catch(() => null)) as (Record<string, unknown> & { error?: unknown; code?: unknown }) | null;
+	if (!response.ok) {
+		throw new PairingRequestError(
+			response.status,
+			typeof body?.code === 'string' ? body.code : null,
+			typeof body?.error === 'string' ? body.error : `${init.requestName}: ${response.status}`,
+		);
+	}
+	return body as T;
+}
+
+const id = (value: string): string => encodeURIComponent(value);
+
+/** The joiner asks. It picks the session id itself, because the commitment it sends is bound to it. */
+export function createPairing(args: { sessionId: string; appDeviceId: string; label: string; commitment: string }): Promise<{ session: PairingSession; token: string; expiresAt: string }> {
+	return call('/api/e2ee/pairing', { method: 'POST', body: args, requestName: 'e2ee-pairing-create' });
+}
+
+/** Requests from your other devices nobody has answered yet, newest first. */
+export async function listPairingRequests(): Promise<PairingRequest[]> {
+	const body = await call<{ requests?: PairingRequest[] }>('/api/e2ee/pairing', { requestName: 'e2ee-pairing-list' });
+	return Array.isArray(body?.requests) ? body.requests : [];
+}
+
+/** This device answers as the one with the keys. The first device to answer gets it; any other is told it's taken. */
+export function acceptPairing(sessionId: string, deviceKeyId: string): Promise<{ session: PairingSession; token: string; messages: PairingMessage[] }> {
+	return call(`/api/e2ee/pairing/${id(sessionId)}/accept`, { method: 'POST', body: { deviceKeyId }, requestName: 'e2ee-pairing-accept' });
+}
+
+/** Messages after `after` (a sequence number), and where the check stands. The token travels in a header, never the address. */
+export function readPairingMessages(sessionId: string, token: string, after: number): Promise<{ status: PairingStatus; side: PairingSide; expiresAt: string; messages: PairingMessage[] }> {
+	return call(`/api/e2ee/pairing/${id(sessionId)}/messages?after=${Math.max(0, Math.floor(after))}`, {
+		headers: { 'X-Pairing-Token': token },
+		requestName: 'e2ee-pairing-read',
+	});
+}
+
+/** This side's next message. The server takes them only in the check's order, and only at their exact sizes. */
+export function postPairingMessage(sessionId: string, token: string, type: PairingMessageType, body: string): Promise<{ seq: number; status: PairingStatus }> {
+	return call(`/api/e2ee/pairing/${id(sessionId)}/messages`, { method: 'POST', body: { token, type, body }, requestName: 'e2ee-pairing-post' });
+}
+
+/** End the check. Without a token, only a request nobody has answered can be ended (saying no to it). */
+export async function abortPairing(sessionId: string, token?: string): Promise<void> {
+	await call(`/api/e2ee/pairing/${id(sessionId)}/abort`, { method: 'POST', body: token ? { token } : {}, requestName: 'e2ee-pairing-abort' });
+}
+
+/** Remove one of your devices: it's sent no keys from then on (decision 49). */
+export async function revokeOwnDevice(deviceKeyId: string): Promise<void> {
+	await call(`/api/e2ee/devices/${id(deviceKeyId)}/revoke`, { method: 'POST', body: {}, requestName: 'e2ee-device-revoke' });
+}
+
+/** What becomeDevice.ts needs from the server, over these routes. */
+export function createBecomeDeviceApi(): BecomeDeviceApi {
+	return {
+		async readOwnKeys() {
+			const body = await call<{ identity?: { identityPublicKey: string; identityWrapped: string; recoveryKit: string } | null }>('/api/e2ee/me', { requestName: 'e2ee-me' });
+			return { identity: body?.identity ?? null };
+		},
+		async registerDevice(body) {
+			const result = await call<{ deviceKeyId?: unknown }>('/api/e2ee/devices', { method: 'POST', body, requestName: 'e2ee-device-register' });
+			if (typeof result?.deviceKeyId !== 'string') throw new PairingRequestError(500, null, 'e2ee-device-register: no device key id in the answer');
+			return { deviceKeyId: result.deviceKeyId };
+		},
+		async readWorkspaceKeys(workspaceId, deviceKeyId) {
+			const body = await call<{ keys?: Array<{ recipient: string; epoch: number; wrapped: string; senderUserId: string }> }>(
+				`/api/workspaces/${id(workspaceId)}/e2ee-keys?device=${id(deviceKeyId)}`,
+				{ requestName: 'e2ee-workspace-keys' },
+			);
+			return Array.isArray(body?.keys) ? body.keys : [];
+		},
+		async addDeviceWrap(workspaceId, body) {
+			await call(`/api/workspaces/${id(workspaceId)}/e2ee-keys`, { method: 'POST', body, requestName: 'e2ee-workspace-key-add' });
+		},
+	};
+}
