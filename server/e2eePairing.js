@@ -283,10 +283,27 @@ async function endPairing({ prisma, userId, sessionId, token, now = Date.now() }
 	return { status: 'aborted' };
 }
 
+/**
+ * Which of the person's devices can answer a request: those holding their keys (a device row not
+ * removed), named by the app's device id, never the one asking. A request's push goes only to these,
+ * so a phone that has never opened an encrypted workspace isn't told to answer something it can't.
+ * A device registered before app device ids were kept has '' and is left out; it still sees the
+ * request in its bell.
+ */
+async function answeringAppDeviceIds(prisma, userId, askingAppDeviceId = '') {
+	const devices = await prisma.e2eeDevice.findMany({
+		where: { userId, revokedAt: null },
+		select: { appDeviceId: true },
+	});
+	const asking = String(askingAppDeviceId || '');
+	return [...new Set(devices.map((device) => String(device.appDeviceId || '')).filter((id) => id && id !== asking))];
+}
+
 module.exports = {
 	MAX_OPEN_SESSIONS,
 	SESSION_LIFETIME_MS,
 	acceptPairing,
+	answeringAppDeviceIds,
 	createPairing,
 	endPairing,
 	expectedNext,

@@ -79,6 +79,16 @@ export function createPairing(args: { sessionId: string; appDeviceId: string; la
 	return call('/api/e2ee/pairing', { method: 'POST', body: args, requestName: 'e2ee-pairing-create' });
 }
 
+export type OwnKeyDevice = { appDeviceId: string; createdAt: string };
+
+/** This person's devices that hold their keys (not removed), oldest first: who could answer a request. */
+export async function listOwnKeyDevices(): Promise<OwnKeyDevice[]> {
+	const body = await call<{ devices?: Array<{ appDeviceId?: unknown; createdAt?: unknown; revokedAt?: unknown }> }>('/api/e2ee/me', { requestName: 'e2ee-me-devices' });
+	return (Array.isArray(body?.devices) ? body.devices : [])
+		.filter((device) => !device.revokedAt)
+		.map((device) => ({ appDeviceId: String(device.appDeviceId || ''), createdAt: String(device.createdAt || '') }));
+}
+
 /** Requests from your other devices nobody has answered yet, newest first. */
 export async function listPairingRequests(): Promise<PairingRequest[]> {
 	const body = await call<{ requests?: PairingRequest[] }>('/api/e2ee/pairing', { requestName: 'e2ee-pairing-list' });

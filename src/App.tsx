@@ -103,6 +103,10 @@ import { fetchWithTimeout } from './core/network';
 import { deviceKeyStore } from './core/e2ee/keyStore';
 import { sendEncryptedCreate } from './core/e2ee/encryptedWorkspaceApi';
 import { createRoomKeyResolver } from './core/e2ee/roomKeys';
+import { createBecomeDeviceApi } from './core/e2ee/pairingApi';
+import { useDeviceChecks } from './components/Encryption/useDeviceChecks';
+import { EncryptedWorkspaceLocked } from './components/Encryption/EncryptedWorkspaceLocked';
+import { PAIRING_NEWS_EVENT } from './components/Encryption/deviceCheckShared';
 import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
 import { reconcileEncryptedTrash } from './core/e2ee/encryptedTrashReconcile';
 import { type LocaleCode, useI18n } from './core/i18n';
@@ -843,7 +847,7 @@ export function App(): React.JSX.Element {
 	if (!encryptionSeededRef.current) {
 		encryptionSeededRef.current = true;
 		manager.markEncryptedWorkspaces(sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id));
-		if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId));
+		if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()));
 	}
 	React.useEffect(() => {
 		manager.markEncryptedWorkspaces(sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id));
@@ -854,7 +858,7 @@ export function App(): React.JSX.Element {
 		return active?.encrypted ? active.name || null : null;
 	}, [authWorkspaceId, sidebarWorkspaces]);
 	React.useEffect(() => {
-		manager.setEncryptedRoomKeyResolver(authUserId ? createRoomKeyResolver(deviceKeyStore(), authUserId) : null);
+		manager.setEncryptedRoomKeyResolver(authUserId ? createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()) : null);
 	}, [authUserId, manager]);
 	// Trash and restore in an encrypted workspace: the server can't read that out of the note, so it's
 	// told, and stamps the time itself (encryptedTrashReporter.ts). Whatever waited offline goes now,
@@ -1344,6 +1348,34 @@ export function App(): React.JSX.Element {
 	const pendingNewNoteCollectionSeedRef = React.useRef<Map<string, { collectionId: string; label: string }>>(new Map());
 	const previousSelectedNoteIdRef = React.useRef<string | null>(null);
 	const deviceId = startupHydration.deviceId;
+	// Checks between two of your devices: an encrypted workspace's keys for a device that has none, and
+	// answering such a request here (components/Encryption/useDeviceChecks.tsx). Two callbacks are
+	// defined further down and reach it through refs.
+	const openWorkspaceFromDeviceCheckRef = React.useRef<(workspaceId: string) => void>(() => undefined);
+	const signOutOthersFromDeviceCheckRef = React.useRef<() => Promise<boolean>>(async () => false);
+	const encryptedWorkspaceChoices = React.useMemo(
+		() => sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => ({ id: workspace.id, name: workspace.name || '' })),
+		[sidebarWorkspaces],
+	);
+	const deviceChecks = useDeviceChecks({
+		t,
+		userId: authUserId,
+		appDeviceId: deviceId,
+		online: !authOfflineMode && connection.state !== 'offline',
+		encryptedWorkspaces: encryptedWorkspaceChoices,
+		lockedWorkspaceOpen: Boolean(activeEncryptedWorkspaceName),
+		onKeysArrived: () => {
+			// Rooms that were waiting for a key get another go.
+			if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()));
+		},
+		onOpenWorkspace: (workspaceId) => openWorkspaceFromDeviceCheckRef.current(workspaceId),
+		onSignOutOthers: () => signOutOthersFromDeviceCheckRef.current(),
+	});
+	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && deviceChecks.keysHere === false;
+	const refreshDeviceRequests = deviceChecks.refreshRequests;
+	React.useEffect(() => {
+		if (isShareNotificationsOpen) refreshDeviceRequests();
+	}, [isShareNotificationsOpen, refreshDeviceRequests]);
 	const authStatusRef = React.useRef(authStatus);
 	authStatusRef.current = authStatus;
 	const gridReadyRef = React.useRef(gridReady);
@@ -2778,7 +2810,7 @@ export function App(): React.JSX.Element {
 	// as both a pending invitation AND an unread inbox item in the same count, in the
 	// same panel. If you ever find yourself adding one of these to the other, the two
 	// surfaces have stopped meaning different things and the confusion is back.
-	const totalNotificationCount = pendingShareNotificationCount + pendingReminderNotificationCount + ((hasAppUpdateNotification || hasAppUpdatedNotification) ? 1 : 0) + (importCompletedNotification ? 1 : 0);
+	const totalNotificationCount = pendingShareNotificationCount + pendingReminderNotificationCount + ((hasAppUpdateNotification || hasAppUpdatedNotification) ? 1 : 0) + (importCompletedNotification ? 1 : 0) + deviceChecks.requests.length;
 	const inboxBadgeCount = inboxUnreadCount + pendingSelfMentions.length;
 	// Rendered in three places (both header variants plus the inbox entry in the view
 	// picker), so it lives here rather than being copy-pasted and drifting apart.
@@ -4450,6 +4482,7 @@ export function App(): React.JSX.Element {
 			if (signingOutOtherDevicesRef.current === request) signingOutOtherDevicesRef.current = null;
 		}
 	}, []);
+	signOutOthersFromDeviceCheckRef.current = signOutOtherDevices;
 
 	const refreshAuthenticatedProfile = React.useCallback(async (): Promise<string | null> => {
 		if (authStatus !== 'authed') return null;
@@ -8242,6 +8275,10 @@ export function App(): React.JSX.Element {
 							}
 							return;
 						}
+						if (payload.type === 'workspace-metadata-changed' && payload.reason === 'e2ee-pairing') {
+							window.dispatchEvent(new Event(PAIRING_NEWS_EVENT));
+							return;
+						}
 						if (payload.type === 'workspace-metadata-changed' && payload.reason === 'inbox_updated') {
 							bumpInboxRefreshToken();
 							return;
@@ -9338,6 +9375,7 @@ export function App(): React.JSX.Element {
 			setIsFabOpen(false);
 		}
 	}, [activateWorkspaceFromSidebar, authWorkspaceId, goBackIfOverlayHistory]);
+	openWorkspaceFromDeviceCheckRef.current = handleQuickSwitchWorkspace;
 
 	const clearReminderSidebarFilter = React.useCallback(() => {
 		setActiveReminderFilter('all');
@@ -12420,8 +12458,19 @@ export function App(): React.JSX.Element {
 						) : null}
 					</section>
 
+				{/* An encrypted workspace without its keys here says so in the grid's place, and offers the two ways in. */}
+				{isNoteGridSurfaceActive && encryptedWorkspaceLockedHere ? (
+					<EncryptedWorkspaceLocked
+						t={t}
+						workspaceName={activeEncryptedWorkspaceName || t('workspace.unnamed')}
+						devices={deviceChecks.devices}
+						online={!authOfflineMode && connection.state !== 'offline'}
+						onUseDevice={() => deviceChecks.setUp('device', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
+						onUsePhrase={() => deviceChecks.setUp('phrase', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
+					/>
+				) : null}
 				{/* NoteGrid stays mounted in bubble/inbox mode (display:none) so DocumentManager keeps docs loaded. */}
-				<div style={{ display: isNoteGridSurfaceActive ? undefined : 'none', position: 'relative' }}>
+				<div style={{ display: isNoteGridSurfaceActive && !encryptedWorkspaceLockedHere ? undefined : 'none', position: 'relative' }}>
 					<NoteGrid
 						key={stableWorkspaceKeyRef.current}
 						// Width behavior (desktop vs mobile, portrait/landscape) is centralized in NoteGrid.
@@ -13448,9 +13497,15 @@ export function App(): React.JSX.Element {
 				workspaceName={sendInviteContext?.kind === 'workspace' ? sendInviteContext.workspaceName : activeWorkspaceName}
 			/>
 
+			{deviceChecks.element}
 			<ShareNotificationsModal
 				isOpen={isShareNotificationsOpen}
 				onClose={() => setIsShareNotificationsOpen(false)}
+				deviceRequests={deviceChecks.requests}
+				onAnswerDeviceRequest={(request) => {
+					setIsShareNotificationsOpen(false);
+					deviceChecks.answer(request);
+				}}
 				authUserId={authUserId}
 				sharedFolderNames={sharedFolderNames}
 				failedLinkNotifications={failedLinkNotifications}

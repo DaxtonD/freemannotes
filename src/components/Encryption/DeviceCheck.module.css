@@ -1,0 +1,448 @@
+/* Setting up this device and answering another device's request (SetUpThisDevice.tsx,
+   AnswerDeviceRequest.tsx), and the panel an encrypted workspace shows without its keys
+   (EncryptedWorkspaceLocked.tsx). A centred dialog on a computer, the whole screen on a phone,
+   like the Workspaces window. Every line that can change keeps its space, so nothing moves. */
+
+.overlay {
+	position: fixed;
+	inset: 0;
+	background: var(--color-overlay);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: calc(env(safe-area-inset-top, 0px) + 20px) calc(env(safe-area-inset-right, 0px) + 20px) calc(env(safe-area-inset-bottom, 0px) + 20px) calc(env(safe-area-inset-left, 0px) + 20px);
+	z-index: 140;
+	touch-action: none;
+	overscroll-behavior: none;
+}
+
+/* overflow: hidden makes it a scroll container, so it needs the overscroll rule too (CLAUDE.md, Scroll Lock). */
+.modal {
+	width: min(720px, 100%);
+	max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 40px);
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	overscroll-behavior: contain;
+	background: var(--color-surface-2);
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
+	box-shadow: 0 24px 50px rgba(0, 0, 0, 0.35);
+}
+
+.narrow {
+	width: min(480px, 100%);
+}
+
+.header {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 16px 12px 20px;
+	background: var(--color-surface);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.headerTitle {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 650;
+}
+
+.body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	font-size: 15px;
+	line-height: 1.5;
+}
+
+.footer {
+	flex: 0 0 auto;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 10px;
+	padding: 14px 16px 16px;
+	background: var(--color-surface);
+	border-top: 1px solid var(--color-border);
+}
+
+.footerStart {
+	margin-right: auto;
+}
+
+.title {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 650;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+
+.lead {
+	margin: 0;
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+
+.note {
+	margin: 0;
+	font-size: 14px;
+	color: var(--color-text-muted);
+}
+
+.stepLabel {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+
+/* A line that may be empty or change: it keeps its height, so what's under it never moves. */
+.status {
+	margin: 0;
+	min-height: 46px;
+	padding: 12px 14px;
+	box-sizing: border-box;
+	border-radius: 10px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	font-size: 14px;
+}
+
+.errorLine {
+	margin: 0;
+	min-height: 24px;
+	font-size: 14px;
+	color: var(--color-danger);
+}
+
+.steps {
+	margin: 0;
+	padding-left: 22px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	font-size: 16px;
+}
+
+.steps strong {
+	overflow-wrap: anywhere;
+}
+
+/* The asking device's seven pictures: one row on a computer, wrapping on a phone. */
+.pictures {
+	display: grid;
+	grid-template-columns: repeat(7, minmax(0, 1fr));
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.picture {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	padding: 10px 2px 8px;
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	background: #fff;
+	color: #111827;
+}
+
+.pictureNumber {
+	width: 26px;
+	height: 26px;
+	border-radius: 13px;
+	background: #111827;
+	color: #fff;
+	font-size: 13px;
+	font-weight: 700;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.pictureName {
+	font-size: 13px;
+	font-weight: 600;
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+/* The phone's four choices: always light, so the pictures' colours read the same on every theme. */
+.options {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.option {
+	min-height: 132px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	border: 2px solid #d5dbe6;
+	border-radius: 14px;
+	background: #fff;
+	color: #111827;
+	font: inherit;
+	font-size: 15px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.option:disabled {
+	cursor: default;
+}
+
+.dots {
+	display: flex;
+	gap: 6px;
+}
+
+.dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 5px;
+	background: var(--color-border);
+}
+
+.dotDone {
+	background: var(--color-accent);
+}
+
+.dotNow {
+	width: 22px;
+	background: var(--color-text);
+}
+
+.facts {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.fact {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 0;
+	border-top: 1px solid var(--color-border);
+}
+
+.fact:last-child {
+	border-bottom: 1px solid var(--color-border);
+}
+
+.fact dt {
+	color: var(--color-text-muted);
+}
+
+.fact dd {
+	margin: 0;
+	font-weight: 650;
+	text-align: right;
+	overflow-wrap: anywhere;
+}
+
+.readyList {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.readyRow {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 12px;
+	padding: 12px 0;
+	border-top: 1px solid var(--color-border);
+}
+
+.readyRow:last-child {
+	border-bottom: 1px solid var(--color-border);
+}
+
+.readyName {
+	font-size: 16px;
+	overflow-wrap: anywhere;
+}
+
+.ready {
+	font-size: 14px;
+	font-weight: 600;
+	color: color-mix(in srgb, #2e9d4f 75%, var(--color-text));
+	white-space: nowrap;
+}
+
+.notReady {
+	font-size: 14px;
+	color: var(--color-text-muted);
+	text-align: right;
+}
+
+.words {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 12px 14px;
+}
+
+.wordField {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.wordLabel {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-text-muted);
+}
+
+.wordInput {
+	min-height: 46px;
+	box-sizing: border-box;
+	padding: 0 12px;
+	border: 1px solid var(--color-outline);
+	border-radius: 10px;
+	background: var(--color-input-bg);
+	color: var(--color-input-text);
+	font: inherit;
+	font-size: 17px;
+}
+
+.wordInputWrong {
+	border-color: var(--color-danger);
+}
+
+.stack {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.primaryButton,
+.secondaryButton {
+	min-height: 48px;
+	padding: 0 18px;
+	border-radius: 10px;
+	font: inherit;
+	font-size: 16px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.primaryButton {
+	border: 0;
+	background: var(--color-accent);
+	color: #fff;
+}
+
+.secondaryButton {
+	border: 1px solid var(--color-border);
+	background: var(--color-surface);
+	color: var(--color-text);
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.linkButton {
+	min-height: 44px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--color-accent);
+	font: inherit;
+	font-size: 15px;
+	font-weight: 600;
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+.linkButton:disabled {
+	color: var(--color-text-muted);
+	cursor: default;
+}
+
+/* The panel in the grid's place for an encrypted workspace without its keys here. */
+.locked {
+	max-width: 520px;
+	margin: 48px auto;
+	padding: 0 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	font-size: 16px;
+	line-height: 1.5;
+}
+
+.lockedLine {
+	margin: 0;
+	min-height: 24px;
+	font-size: 14px;
+	color: var(--color-text-muted);
+}
+
+.lockedGroup {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+/* A phone: the whole screen, so nothing resizes under the keyboard or a thumb. */
+@media (max-width: 640px) {
+	.overlay {
+		padding: 0;
+	}
+
+	.modal,
+	.narrow {
+		width: 100%;
+		height: 100dvh;
+		max-height: none;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+
+	.header {
+		padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+	}
+
+	.footer {
+		padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+	}
+
+	.pictures {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+
+	.words {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.locked {
+		margin: 28px auto;
+	}
+}

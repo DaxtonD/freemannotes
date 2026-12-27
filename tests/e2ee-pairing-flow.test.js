@@ -201,6 +201,24 @@ describe('checking two of your devices, start to finish', () => {
 		await first.start(request.sessionId);
 		await second.start(request.sessionId);
 		assert.equal(first.getSnapshot().state.stage, 'waiting');
-		assert.deepEqual(second.getSnapshot().state, { stage: 'ended', reason: 'ended-elsewhere' });
+		assert.deepEqual(second.getSnapshot().state, { stage: 'ended', reason: 'taken' });
+	});
+
+	it('leaves no request behind when cancelled while it was still being sent', async () => {
+		const world = await phoneWithWorkspace();
+		const laptop = new JoinerFlow({
+			userId: world.userId,
+			appDeviceId: 'laptop',
+			label: 'Laptop',
+			store: createMemoryKeyStore(),
+			becomeApi: createBecomeDeviceApi(),
+			workspaceIds: () => [world.workspaceId],
+			pollMs: 0,
+		});
+		const starting = laptop.start();
+		await laptop.cancel();
+		await starting;
+		assert.deepEqual(laptop.getSnapshot().state, { stage: 'ended', reason: 'cancelled' });
+		assert.deepEqual(await listPairingRequests(), [], 'nothing waits in the bell');
 	});
 });

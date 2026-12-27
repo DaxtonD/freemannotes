@@ -47,8 +47,10 @@ export type PairingEndReason =
 	| 'mismatch'
 	/** This device's person stopped it. */
 	| 'cancelled'
-	/** The other device stopped it, or another of your devices answered first. */
+	/** The other device stopped it (cancelled, or its person said it wasn't theirs). */
 	| 'ended-elsewhere'
+	/** Another of your devices answered first: this one has nothing to do. */
+	| 'taken'
 	/** It ran out of time, or the server no longer has it. */
 	| 'gone'
 	/** Anything else: the server refused something it shouldn't have, or becoming a device failed. */
@@ -64,9 +66,9 @@ export class PairingFlowError extends Error {
 
 export type JoinerState =
 	| { stage: 'asking' }
-	| { stage: 'waiting' }
+	| { stage: 'waiting'; expiresAt: string }
 	| { stage: 'pictures'; pictures: number[]; confirmed: boolean }
-	| { stage: 'receiving' }
+	| { stage: 'receiving'; pictures: number[] }
 	| { stage: 'done'; deviceKeyId: string; opened: string[]; failed: string[] }
 	| { stage: 'ended'; reason: PairingEndReason };
 
@@ -92,7 +94,7 @@ export function endReasonFor(error: unknown): PairingEndReason {
 	if (error instanceof PairingFlowError) return error.reason;
 	if (error instanceof CeremonyError) return error.code === 'confirmation-mismatch' || error.code === 'commitment-mismatch' ? 'mismatch' : 'failed';
 	if (error instanceof PairingRequestError) {
-		if (error.code === 'E2EE_PAIRING_TAKEN') return 'ended-elsewhere';
+		if (error.code === 'E2EE_PAIRING_TAKEN') return 'taken';
 		if (error.code === 'E2EE_PAIRING_GONE' || error.status === 404 || error.status === 410) return 'gone';
 	}
 	return 'failed';
@@ -195,7 +197,7 @@ abstract class Flow<State extends { stage: string }> {
 			if (status === 'aborted') reason = 'ended-elsewhere';
 		}
 		this.end(reason);
-		if (reason !== 'ended-elsewhere' && this.sessionId && this.token) await this.transport.abortPairing(this.sessionId, this.token).catch(() => undefined);
+		if (reason !== 'ended-elsewhere' && reason !== 'taken' && this.sessionId && this.token) await this.transport.abortPairing(this.sessionId, this.token).catch(() => undefined);
 	}
 
 	protected startPolling(): void {
@@ -313,9 +315,15 @@ export class JoinerFlow extends Flow<JoinerState> {
 			this.sessionId = sessionId;
 			const asked = await this.reach(() => this.transport.createPairing({ sessionId, appDeviceId: this.deps.appDeviceId, label: this.deps.label, commitment: toBase64Url(message.commitment) }));
 			if (!asked.ok) return;
+			// Cancelled while the request was on its way: end it on the server too, or it would sit in the
+			// other devices' bells for ten minutes asking to be answered.
+			if (!this.isOpen) {
+				await this.transport.abortPairing(sessionId, asked.value.token).catch(() => undefined);
+				return;
+			}
 			if (!sameSession(asked.value.session, session)) throw new PairingFlowError('failed', 'the server described a different check');
 			this.token = asked.value.token;
-			this.setState({ stage: 'waiting' });
+			this.setState({ stage: 'waiting', expiresAt: asked.value.expiresAt });
 			this.startPolling();
 		} catch (error) {
 			await this.fail(error);
@@ -343,7 +351,7 @@ export class JoinerFlow extends Flow<JoinerState> {
 	protected async afterSent(type: PairingMessageType): Promise<void> {
 		if (type === 'confirm') {
 			this.ownConfirmSent = true;
-			if (this.theirConfirmSeen && this.isOpen) this.setState({ stage: 'receiving' });
+			if (this.theirConfirmSeen && this.isOpen) this.setState({ stage: 'receiving', pictures: this.pictures });
 		}
 	}
 
@@ -365,7 +373,7 @@ export class JoinerFlow extends Flow<JoinerState> {
 		if (message.type === 'confirm') {
 			await ceremony.receiveConfirmation({ mac: body });
 			this.theirConfirmSeen = true;
-			if (this.ownConfirmSent) this.setState({ stage: 'receiving' });
+			if (this.ownConfirmSent) this.setState({ stage: 'receiving', pictures: this.pictures });
 			return;
 		}
 		if (message.type === 'handover') {
@@ -426,6 +434,11 @@ export class HolderFlow extends Flow<HolderState> {
 			this.sessionId = sessionId;
 			const answered = await this.reach(() => this.transport.acceptPairing(sessionId, this.deps.deviceKeyId));
 			if (!answered.ok) return;
+			// Cancelled while answering: let the asking device hear it's over.
+			if (!this.isOpen) {
+				await this.transport.abortPairing(sessionId, answered.value.token).catch(() => undefined);
+				return;
+			}
 			const { session, token, messages } = answered.value;
 			if (session.sessionId !== sessionId || session.purpose !== 'own-device' || session.keyHolderUserId !== this.deps.userId || session.joinerUserId !== this.deps.userId) {
 				throw new PairingFlowError('failed', 'the server described a different check');

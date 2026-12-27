@@ -917,21 +917,24 @@ if (DATABASE_URL.length > 0) {
 					broadcastWorkspaceMetadataChanged(normalized);
 					if (redis) void publishWorkspaceMetadataEvent(redis, normalized).catch(() => undefined);
 				},
-				// A request is something to answer: it pushes once to the person's other devices, never
-				// the one that asked (decision 47g).
+				// A request is something to answer: it pushes once to the person's devices that hold their
+				// keys, never the one that asked (decision 47g; 51: only the ones that can answer).
 				onPairingRequested: ({ userId, appDeviceId }) => {
 					const { sendPushToUser } = require('./server/pushService');
-					void sendPushToUser(
-						prisma,
-						userId,
-						{
-							type: 'e2ee-pairing',
-							title: 'Another of your devices wants your encrypted workspaces',
-							body: 'Open Freeman here to compare pictures with it, or say no if it isn\'t yours.',
-							data: { type: 'e2ee-pairing', url: '/' },
-						},
-						{ excludeDeviceId: appDeviceId || undefined }
-					).catch((error) => console.warn('[push] e2ee-pairing push failed:', error?.message || error));
+					const { answeringAppDeviceIds } = require('./server/e2eePairing');
+					void answeringAppDeviceIds(prisma, userId, appDeviceId)
+						.then((onlyDeviceIds) => sendPushToUser(
+							prisma,
+							userId,
+							{
+								type: 'e2ee-pairing',
+								title: 'Another of your devices wants your encrypted workspaces',
+								body: 'Open Freeman here to compare pictures with it, or say no if it isn\'t yours.',
+								data: { type: 'e2ee-pairing', url: '/' },
+							},
+							{ onlyDeviceIds, excludeDeviceId: appDeviceId || undefined }
+						))
+						.catch((error) => console.warn('[push] e2ee-pairing push failed:', error?.message || error));
 				},
 			});
 			console.info('[server] Encrypted workspaces keys router initialized');

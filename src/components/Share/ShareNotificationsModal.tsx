@@ -18,6 +18,7 @@ import { getWorkspaceMetadataChangedEventName } from '../../core/workspaceMetada
 import { getCachedAvatarUrl } from '../../core/userAvatarCache';
 import type { FailedNoteLinkRecord } from '../../core/noteLinkApi';
 import type { FiredReminder } from '../../core/pushApi';
+import type { PairingRequest } from '../../core/e2ee/pairingApi';
 import { useI18n } from '../../core/i18n';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import styles from './CollaborationModal.module.css';
@@ -47,6 +48,9 @@ type Props = {
 	onOpenFailedLink?: (failure: FailedNoteLinkRecord) => void;
 	inboxUnreadCount?: number;
 	onOpenInbox?: () => void;
+	/** Your other devices asking for your encrypted workspaces' keys; only a device holding them lists any. */
+	deviceRequests?: readonly PairingRequest[];
+	onAnswerDeviceRequest?: (request: PairingRequest) => void;
 };
 
 // 'shared-folder' is a new folder, typed in; `existing:<name>` is one of the folders already there.
@@ -201,6 +205,7 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 	const hasImportCompleted = Boolean(props.importCompletedNotification);
 	const hasAnyShareNotifications = hasWorkspaceInvites || hasNoteInvites || hasFailedLinks || hasFiredReminders || hasPendingReminderNotifications;
 	const hasAppNotification = hasAppUpdate || hasAppUpdated || hasImportCompleted;
+	const deviceRequests = props.deviceRequests ?? [];
 	const modalTitle = t('share.notifications');
 	const modalSubtitle = hasAppNotification ? t('prefs.notificationsSubtitle') : t('share.notificationsSubtitle');
 	const emptyStateLabel = t('share.noNotifications');
@@ -392,7 +397,38 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 				<div className={styles.modalBody}>
 					{error ? <div className={styles.error}>{error}</div> : null}
 					{notice ? <div className={styles.info}>{notice}</div> : null}
-				{visibleInvitations.length === 0 && workspaceInvites.length === 0 && failedLinkNotifications.length === 0 && firedReminders.length === 0 && !hasAppNotification ? <div className={styles.empty}>{emptyStateLabel}</div> : null}
+				{visibleInvitations.length === 0 && workspaceInvites.length === 0 && failedLinkNotifications.length === 0 && firedReminders.length === 0 && deviceRequests.length === 0 && !hasAppNotification ? <div className={styles.empty}>{emptyStateLabel}</div> : null}
+
+				{deviceRequests.length > 0 ? (
+					<div className={`${styles.section} ${styles.notificationList}`}>
+						{deviceRequests.map((request) => {
+							const name = request.label.trim();
+							const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+							return (
+								<div key={request.sessionId} className={`${styles.notificationCard} ${styles.notificationCardCompact}`}>
+									<div className={styles.notificationHeader}>
+										<div className={`${styles.notificationAvatarFallback} ${styles.notificationAvatarCompact}`} aria-hidden="true">
+											🔑
+										</div>
+										<div className={styles.notificationCopy}>
+											<div className={`${styles.rowMessage} ${styles.notificationMessageCompact}`}>
+												<strong>{name ? t('deviceCheck.requestTitle').split('{name}').join(name) : t('deviceCheck.requestTitleUnnamed')}</strong>
+											</div>
+											<div className={`${styles.rowMeta} ${styles.notificationMetaCompact}`}>
+												{t('deviceCheck.requestMeta').split('{asked}').join(clock(request.createdAt)).split('{ends}').join(clock(request.expiresAt))}
+											</div>
+										</div>
+									</div>
+									<div className={styles.actionRow}>
+										<button type="button" className={styles.primaryButton} onClick={() => props.onAnswerDeviceRequest?.(request)}>
+											{t('deviceCheck.answer')}
+										</button>
+									</div>
+								</div>
+							);
+						})}
+					</div>
+				) : null}
 
 				{hasFiredReminders ? (
 					<div className={`${styles.section} ${styles.notificationList}`}>

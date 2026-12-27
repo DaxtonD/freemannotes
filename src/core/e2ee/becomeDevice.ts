@@ -22,10 +22,12 @@
 import { type Bytes, equalBytes, toHex, wipe } from '../crypto/bytes';
 import { type KeyDescriptor, sealKeyForDevice, unwrapSecret } from '../crypto/contentKeys';
 import { generateDeviceKeys } from '../crypto/deviceKeys';
-import { CryptoFormatError, UntrustedKeyError } from '../crypto/errors';
+import { CryptoFormatError, DecryptionError, UntrustedKeyError } from '../crypto/errors';
 import { importIdentityKey, type IdentityKeyPair, signDeviceKeys } from '../crypto/identityKeys';
+import { openRecoveryKit } from '../crypto/recovery';
 import { fromBase64Url, toBase64Url } from './base64url';
 import type { KeyStore, StoredPerson } from './keyStore';
+import { phraseSecret } from './recoveryPhrase';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const RECOVERY_RECIPIENT = 'recovery';
@@ -138,6 +140,59 @@ export async function becomeDevice(args: {
 
 	const adopted = await adoptWorkspaceKeys({ store: args.store, api: args.api, userId: args.userId, workspaceIds: args.workspaceIds });
 	return { deviceKeyId, ...adopted };
+}
+
+/** The six words don't open this person's recovery kit (or the kit was changed: the two look alike). */
+export class WrongPhraseError extends Error {
+	constructor() {
+		super("those words don't open your keys");
+		this.name = 'WrongPhraseError';
+	}
+}
+
+/**
+ * Makes this device one of the person's devices with their recovery phrase instead of another device
+ * (decision 46: the same routine, a different source of the master key). The phrase is what makes it
+ * safe to take the identity from the server without a check: a kit the server swapped in wouldn't
+ * open with these words. Nothing is kept here, and nothing sent, unless the words open the kit.
+ */
+export async function becomeDeviceWithPhrase(args: {
+	store: KeyStore;
+	api: BecomeDeviceApi;
+	userId: string;
+	appDeviceId: string;
+	words: readonly string[];
+	workspaceIds: readonly string[];
+	onProgress?: (fraction: number) => void;
+}): Promise<{ deviceKeyId: string } & AdoptResult> {
+	if (await args.store.getPerson(args.userId)) throw new AlreadyHasKeysError();
+	const me = await args.api.readOwnKeys();
+	if (!me.identity) throw new NoIdentityError();
+	let recoveryMasterKey: Bytes;
+	try {
+		recoveryMasterKey = await openRecoveryKit({
+			kit: fromBase64Url(me.identity.recoveryKit),
+			passphrase: phraseSecret(args.words),
+			userId: args.userId,
+			onProgress: args.onProgress,
+		});
+	} catch (error) {
+		if (error instanceof DecryptionError) throw new WrongPhraseError();
+		throw error;
+	}
+	try {
+		return await becomeDevice({
+			store: args.store,
+			api: args.api,
+			userId: args.userId,
+			appDeviceId: args.appDeviceId,
+			recoveryMasterKey,
+			expectedIdentityPublicKey: null,
+			workspaceIds: args.workspaceIds,
+		});
+	} finally {
+		wipe(recoveryMasterKey);
+	}
 }
 
 /**

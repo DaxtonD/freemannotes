@@ -774,6 +774,9 @@ function shouldSendEmailFallback(subscriptions, platformHint) {
  */
 async function sendPushToUser(prisma, userId, payload, options = {}) {
 	if (!prisma || !userId) return { sent: 0, failed: 0 };
+	// onlyDeviceIds: just these devices. An empty list means nobody, never everybody.
+	const only = Array.isArray(options.onlyDeviceIds) ? options.onlyDeviceIds.filter(Boolean) : null;
+	if (only && only.length === 0) return { sent: 0, failed: 0 };
 
 	let subscriptions;
 	try {
@@ -781,6 +784,7 @@ async function sendPushToUser(prisma, userId, payload, options = {}) {
 			where: {
 				userId,
 				enabled: true,
+				...(only ? { deviceId: { in: only } } : {}),
 				...(options.excludeDeviceId ? { NOT: { deviceId: options.excludeDeviceId } } : {}),
 			},
 		});
