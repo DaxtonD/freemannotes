@@ -1,0 +1,207 @@
+// Becoming another device of a person who already has encrypted workspaces (plan decision 46).
+//
+// Two ways in, one routine. After the check between two of their devices (phase 4) this device holds
+// the recovery master key and the identity public key the other device sent; after recovery with the
+// phrase (phase 5) it holds the recovery master key alone. Everything else comes from what the server
+// already keeps, which it can't open: the identity private key wrapped under the master key, and a
+// recovery copy of every workspace key wrapped under it too.
+//
+//   becomeDevice:        unwrap the identity, make this device's keys, sign them, register them,
+//                        keep the person here, then adopt the workspaces' keys
+//   adoptWorkspaceKeys:  for each encrypted workspace this device has no key for, open the recovery
+//                        copy and seal the key to this device. Also what a device does for a workspace
+//                        one of the person's OTHER devices makes later.
+//
+// What makes it safe against the server:
+//   - the identity private key is authenticated by the master key (AES-GCM), so the server can't hand
+//     over a different one; and its public half is checked against the private half
+//     (importIdentityKey's probe), and against the one the other device sent when there is one;
+//   - workspace keys likewise open only with the master key, bound to their workspace and epoch;
+//   - the server works out this device's key id itself, and it has to match the one made here.
+
+import { type Bytes, equalBytes, toHex, wipe } from '../crypto/bytes';
+import { type KeyDescriptor, sealKeyForDevice, unwrapSecret } from '../crypto/contentKeys';
+import { generateDeviceKeys } from '../crypto/deviceKeys';
+import { CryptoFormatError, UntrustedKeyError } from '../crypto/errors';
+import { importIdentityKey, type IdentityKeyPair, signDeviceKeys } from '../crypto/identityKeys';
+import { fromBase64Url, toBase64Url } from './base64url';
+import type { KeyStore, StoredPerson } from './keyStore';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const RECOVERY_RECIPIENT = 'recovery';
+
+/** The server calls this needs. encryptedWorkspaceApi.ts supplies the real ones; tests supply the server's own code. */
+export interface BecomeDeviceApi {
+	/** GET /api/e2ee/me: this person's identity row (or null) as the server keeps it. */
+	readOwnKeys(): Promise<{ identity: { identityPublicKey: string; identityWrapped: string; recoveryKit: string } | null }>;
+	/** POST /api/e2ee/devices. Answers with the key id the server worked out. */
+	registerDevice(body: { devicePublicKeys: string; deviceSignature: string; appDeviceId: string }): Promise<{ deviceKeyId: string }>;
+	/** GET /api/workspaces/:id/e2ee-keys?device=: this person's copies for one workspace. */
+	readWorkspaceKeys(workspaceId: string, deviceKeyId: string): Promise<Array<{ recipient: string; epoch: number; wrapped: string; senderUserId: string }>>;
+	/** POST /api/workspaces/:id/e2ee-keys. */
+	addDeviceWrap(workspaceId: string, body: { deviceKeyId: string; epoch: number; wrapped: string }): Promise<void>;
+}
+
+/** This device already holds this person's keys: there's nothing to become. */
+export class AlreadyHasKeysError extends Error {
+	constructor() {
+		super('this device already has encrypted-workspace keys for this person');
+		this.name = 'AlreadyHasKeysError';
+	}
+}
+
+/** The person has no encrypted workspaces yet, so there's nothing to join. */
+export class NoIdentityError extends Error {
+	constructor() {
+		super('there are no encrypted workspaces to open yet');
+		this.name = 'NoIdentityError';
+	}
+}
+
+function workspaceKeyDescriptor(workspaceId: string, epoch: number): KeyDescriptor {
+	return { purpose: 'workspace-key', scopeId: workspaceId, epoch };
+}
+
+function identityOf(person: StoredPerson): IdentityKeyPair {
+	return { privateKey: person.identityPrivateKey, publicKey: person.identityPublicKey };
+}
+
+export interface AdoptResult {
+	/** Workspaces this device can now open (including ones it already could). */
+	opened: string[];
+	/** Workspaces whose key couldn't be adopted now; trying again later is safe. */
+	failed: string[];
+}
+
+/**
+ * Makes this device one of the person's devices. `expectedIdentityPublicKey` is what the other device
+ * sent in the check (phase 4); null after recovery with the phrase (phase 5), where the master key's
+ * authentication of the identity is the whole check. Nothing is kept here unless registration worked.
+ */
+export async function becomeDevice(args: {
+	store: KeyStore;
+	api: BecomeDeviceApi;
+	userId: string;
+	appDeviceId: string;
+	recoveryMasterKey: Uint8Array;
+	expectedIdentityPublicKey: Uint8Array | null;
+	/** The person's encrypted workspaces, from the workspace list. */
+	workspaceIds: readonly string[];
+}): Promise<{ deviceKeyId: string } & AdoptResult> {
+	if (await args.store.getPerson(args.userId)) throw new AlreadyHasKeysError();
+	if (args.recoveryMasterKey.length !== 32) throw new CryptoFormatError('recovery master key: must be 32 bytes');
+
+	const me = await args.api.readOwnKeys();
+	if (!me.identity) throw new NoIdentityError();
+	const identityPublicKey = fromBase64Url(me.identity.identityPublicKey);
+	if (args.expectedIdentityPublicKey && !equalBytes(identityPublicKey, args.expectedIdentityPublicKey)) {
+		throw new UntrustedKeyError("identity: the server's copy isn't the one your other device sent");
+	}
+
+	// Throws DecryptionError on a wrong master key or a changed row: nothing has been sent or kept yet.
+	const pkcs8 = await unwrapSecret(args.recoveryMasterKey, fromBase64Url(me.identity.identityWrapped), { purpose: 'identity-key', scopeId: args.userId, epoch: 0 });
+	let identity: IdentityKeyPair;
+	try {
+		// Extractable, as decision 39 keeps it: this device may hand it to the person's next one.
+		identity = await importIdentityKey(pkcs8, identityPublicKey, true);
+	} finally {
+		wipe(pkcs8);
+	}
+
+	const device = await generateDeviceKeys();
+	const signature = await signDeviceKeys(identity, args.userId, device.encoded);
+	const registered = await args.api.registerDevice({
+		devicePublicKeys: toBase64Url(device.encoded),
+		deviceSignature: toBase64Url(signature),
+		appDeviceId: String(args.appDeviceId || '').slice(0, 200),
+	});
+	const deviceKeyId = toHex(device.keyId);
+	if (registered.deviceKeyId !== deviceKeyId) throw new UntrustedKeyError('device: the server named a different key id for this device');
+
+	const person: StoredPerson = {
+		userId: args.userId,
+		identityPublicKey,
+		identityPrivateKey: identity.privateKey,
+		recoveryMasterKey: new Uint8Array(args.recoveryMasterKey),
+		device: {
+			keyId: device.keyId,
+			encoded: device.encoded,
+			x25519Private: device.x25519Private,
+			mlkemSecret: device.mlkemSecret,
+			signature,
+		},
+		// Registered already: later workspaces made here just name this device.
+		pendingSetup: null,
+		createdAt: new Date().toISOString(),
+	};
+	await args.store.putPerson(person);
+
+	const adopted = await adoptWorkspaceKeys({ store: args.store, api: args.api, userId: args.userId, workspaceIds: args.workspaceIds });
+	return { deviceKeyId, ...adopted };
+}
+
+/**
+ * Gives this device its own copy of each workspace's key, from the recovery copy. Skips workspaces it
+ * already has every epoch of. A workspace that fails (offline, removed from it, a bad row) is listed
+ * and the rest carry on.
+ */
+export async function adoptWorkspaceKeys(args: {
+	store: KeyStore;
+	api: BecomeDeviceApi;
+	userId: string;
+	workspaceIds: readonly string[];
+}): Promise<AdoptResult> {
+	const person = await args.store.getPerson(args.userId);
+	if (!person) throw new CryptoFormatError('adopt: this device has no keys for this person');
+	const deviceKeyId = toHex(person.device.keyId);
+	const opened: string[] = [];
+	const failed: string[] = [];
+	for (const raw of args.workspaceIds) {
+		const workspaceId = String(raw || '').trim().toLowerCase();
+		if (!UUID.test(workspaceId)) {
+			failed.push(String(raw));
+			continue;
+		}
+		try {
+			const haveEpochs = new Set((await args.store.getWorkspaceKeys(args.userId, workspaceId)).map((key) => key.epoch));
+			const rows = await args.api.readWorkspaceKeys(workspaceId, deviceKeyId);
+			const recoveryRows = rows.filter((row) => row.recipient === RECOVERY_RECIPIENT && !haveEpochs.has(row.epoch));
+			for (const row of recoveryRows) {
+				const descriptor = workspaceKeyDescriptor(workspaceId, row.epoch);
+				let workspaceKey: Bytes | null = null;
+				try {
+					workspaceKey = await unwrapSecret(person.recoveryMasterKey, fromBase64Url(row.wrapped), descriptor);
+					const sealed = await sealKeyForDevice({
+						secret: workspaceKey,
+						descriptor,
+						recipient: {
+							userId: args.userId,
+							identityPublicKey: person.identityPublicKey,
+							encodedDeviceKeys: person.device.encoded,
+							deviceSignature: person.device.signature,
+						},
+						sender: identityOf(person),
+					});
+					// Kept here first, so this device opens the workspace whatever happens next. The server's
+					// copy is bookkeeping (which devices hold which workspace, what removing a device
+					// deletes); this device reads its own key from here, so a failed upload costs it nothing.
+					await args.store.putWorkspaceKey({ userId: args.userId, workspaceId, epoch: row.epoch, sealed, senderUserId: args.userId });
+					try {
+						await args.api.addDeviceWrap(workspaceId, { deviceKeyId, epoch: row.epoch, wrapped: toBase64Url(sealed) });
+					} catch (error) {
+						console.warn(`[e2ee] kept the key for ${workspaceId} here, but could not tell the server`, error);
+					}
+				} finally {
+					if (workspaceKey) wipe(workspaceKey);
+				}
+			}
+			const nowHave = new Set((await args.store.getWorkspaceKeys(args.userId, workspaceId)).map((key) => key.epoch));
+			if (nowHave.has(0)) opened.push(workspaceId);
+			else failed.push(workspaceId);
+		} catch (error) {
+			console.warn(`[e2ee] could not adopt the key for ${workspaceId}; it can be tried again`, error);
+			failed.push(workspaceId);
+		}
+	}
+	return { opened, failed };
+}
