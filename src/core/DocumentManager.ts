@@ -2353,6 +2353,20 @@ export class DocumentManager {
 				this.emitConnectionStatus();
 				return;
 			}
+			if ((event as any)?.code === 1008 && encrypted && (event as any)?.reason === 'deleted' && !this.isRegistryRoom(roomName)) {
+				// The note was deleted: by someone's delete-forever, or the auto-delete after its time in
+				// the trash (plan decision 45d). The server can't edit an encrypted note list, so this
+				// device takes it out of the open workspace's list itself. Not while it holds unsent edits
+				// to it: those stay, visible, rather than vanish with the note.
+				const workspaceId = this.workspaceIdForRoom(roomName);
+				if (workspaceId && workspaceId === this.activeWorkspaceId && !hasRoomOfflineEdit(roomName)) {
+					const noteId = roomName.slice(workspaceId.length + 1);
+					setTimeout(() => {
+						void this.deleteNote(noteId, true).catch((err) => console.warn(`[e2ee] could not drop deleted note ${roomName}`, err));
+					}, 0);
+					return;
+				}
+			}
 			if ((event as any)?.code === 1008) {
 				// Server explicitly denied access (share revoked or note deleted).
 				// Stop retrying — schedule room destruction to unwind after this handler.

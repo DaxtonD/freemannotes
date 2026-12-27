@@ -218,6 +218,39 @@ describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DA
 		assert.equal(await prisma.deletedEncryptedRoom.count({ where: { docId: room } }), 0);
 	});
 
+	it('stamps trash with the server clock and auto-deletes by it (decisions 45b, 45d)', async () => {
+		const { setEncryptedNoteTrashed } = require('../server/encryptedNoteFacts');
+		const { purgeExpiredEncryptedTrash } = require('../server/trashCleanup');
+		const owner = await user();
+		const ws = await prisma.workspace.create({ data: { name: `e2ee-test-${randomUUID()}`, encrypted: true, ownerUserId: owner.id } });
+		created.push(ws.id);
+		await prisma.workspaceMember.create({ data: { userId: owner.id, workspaceId: ws.id, role: 'OWNER' } });
+		const session = { userId: owner.id, workspaceId: ws.id };
+		const oldNote = `${ws.id}:old`;
+		const newNote = `${ws.id}:new`;
+
+		// A note that never reached the relay still gets stamped (and its empty anchor row).
+		const stamped = await setEncryptedNoteTrashed({ prisma, session, room: oldNote, trashed: true });
+		assert.equal(stamped.status, 200);
+		assert.equal((await prisma.document.findUnique({ where: { docId: oldNote } })).state.length, 0);
+		await setEncryptedNoteTrashed({ prisma, session, room: newNote, trashed: true });
+		// Thirty-one days on, by the server's clock: only the first one is due.
+		await prisma.encryptedNoteTrash.update({ where: { docId: oldNote }, data: { trashedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000) } });
+
+		const closed = [];
+		assert.equal(await purgeExpiredEncryptedTrash({ prisma, onEncryptedRoomDeleted: (docId) => closed.push(docId) }), 1);
+		assert.deepEqual(closed, [oldNote]);
+		assert.equal(await prisma.document.count({ where: { docId: oldNote } }), 0);
+		assert.equal(await prisma.encryptedNoteTrash.count({ where: { docId: oldNote } }), 0, 'the trash row went with the note');
+		assert.equal(await prisma.deletedEncryptedRoom.count({ where: { docId: oldNote } }), 1);
+		assert.equal(await prisma.document.count({ where: { docId: newNote } }), 1);
+
+		// A deleted note can't be stamped again, and restoring clears the row.
+		assert.equal((await setEncryptedNoteTrashed({ prisma, session, room: oldNote, trashed: true })).status, 410);
+		await setEncryptedNoteTrashed({ prisma, session, room: newNote, trashed: false });
+		assert.equal(await prisma.encryptedNoteTrash.count({ where: { docId: newNote } }), 0);
+	});
+
 	it('carries a note between devices through the real database, which holds only ciphertext', async () => {
 		const ws = await workspace({ encrypted: true });
 		const room = `${ws.id}:shopping`;
