@@ -1332,7 +1332,8 @@
     "noNoteMatch": "No match in the note itself",
     "rowKindImage": "Image",
     "rowKindDocument": "Document",
-    "rowKindLink": "Link"
+    "rowKindLink": "Link",
+    "encryptedScope": "{name} is encrypted, so this searches the notes on this device. Text in photos isn't searched here."
   },
   "note": {
     "addReminder": "Add reminder",

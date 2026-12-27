@@ -3093,6 +3093,14 @@
 	border-radius: 999px;
 }
 
+/* "Family is encrypted, so this searches this device." A caveat like the one above, in words. */
+.global-search-results-scope {
+	margin: 6px 0 0;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--color-text-muted);
+}
+
 /*
  * The filter disclosure. Three labelled rows of chips above every result is a lot of furniture
  * for something most searches never touch, so they fold away behind this. The count badge is

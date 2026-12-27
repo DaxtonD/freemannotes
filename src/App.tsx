@@ -850,6 +850,11 @@ export function App(): React.JSX.Element {
 	React.useEffect(() => {
 		manager.markEncryptedWorkspaces(sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id));
 	}, [manager, sidebarWorkspaces]);
+	// The open workspace's name when it's encrypted: search says it covers only this device's notes.
+	const activeEncryptedWorkspaceName = React.useMemo(() => {
+		const active = sidebarWorkspaces.find((workspace) => workspace.id === authWorkspaceId);
+		return active?.encrypted ? active.name || null : null;
+	}, [authWorkspaceId, sidebarWorkspaces]);
 	React.useEffect(() => {
 		manager.setEncryptedRoomKeyResolver(authUserId ? createRoomKeyResolver(deviceKeyStore(), authUserId) : null);
 	}, [authUserId, manager]);
@@ -11190,6 +11195,7 @@ export function App(): React.JSX.Element {
 				variantClassName={variantClassName}
 				search={globalSearch}
 				themeId={themeId}
+				encryptedWorkspaceName={activeEncryptedWorkspaceName}
 				onSelectResult={(result, query) => void handleSearchResultSelect(result, query)}
 				onOpenDocumentMatch={openSearchDocumentMatch}
 				onOpenImageMatch={openSearchImageMatch}

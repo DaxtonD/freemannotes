@@ -1332,7 +1332,8 @@
     "noNoteMatch": "Sin coincidencias en la propia nota",
     "rowKindImage": "Imagen",
     "rowKindDocument": "Documento",
-    "rowKindLink": "Enlace"
+    "rowKindLink": "Enlace",
+    "encryptedScope": "{name} está cifrado, así que se buscan las notas de este dispositivo. Aquí no se busca el texto de las fotos."
   },
   "note": {
     "addReminder": "Añadir recordatorio",

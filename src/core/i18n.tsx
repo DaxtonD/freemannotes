@@ -1283,6 +1283,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		dragHandle: 'Drag to reorder',
 	},
 	search: {
+		encryptedScope: "{name} is encrypted, so this searches the notes on this device. Text in photos isn't searched here.",
 		title: 'Global search',
 		offlineUnavailable: 'Search is unavailable while offline',
 		failed: 'Search failed',
