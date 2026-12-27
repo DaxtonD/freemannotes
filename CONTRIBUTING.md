@@ -2083,6 +2083,27 @@ Three invariants to preserve if you touch this:
 
 Covered by `tests/workspace-offline-edit-markers.test.js`.
 
+**Encrypted workspaces flush through the relay**, not `/yjs` (which refuses their rooms), in
+`src/core/encryptedRelay/encryptedWorkspaceFlush.ts`. `flushPreviousWorkspaceEdits` hands them
+over, and so does leaving one: the relay needs no server session, so there's no reason to wait for
+the next start. The differences from the `/yjs` path, each on purpose:
+
+- **Only marked rooms**, not every room with local data. Every relay connection is its own socket,
+  and the room marks are written in the same place as the workspace's, so a workspace with no
+  marked rooms owes nothing.
+- **A mark clears on the relay's acknowledgement.** The relay acknowledges every update it stores,
+  so this is evidence, where `/yjs` has to ask. A copy connects only once it has loaded in full, so
+  the acknowledgement covers everything the device holds. A room still open in memory (leaving a
+  workspace keeps its copies) is flushed from that copy; any other gets a temporary one, paused
+  with every other room while the page is hidden.
+- **Leaving marks what the relay still owes.** An edit sent while connected and not yet
+  acknowledged was never marked, so `setActiveWorkspaceId` marks any encrypted room whose relay
+  has pending changes before it drops the connection.
+- **A refusal keeps the mark** (a deleted note, a removed member), so the note stays visible with
+  those edits when the workspace is opened again, instead of the device dropping it.
+
+Covered by `tests/encrypted-workspace-flush.test.js`, including a run against a real relay.
+
 ## Connections Are Staggered, and the Window Is Fixed on Purpose
 
 `setWebsocketEnabled(true)` and `reconnectAllProviders` both used to call `connect()` on every
