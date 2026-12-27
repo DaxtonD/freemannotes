@@ -35,8 +35,14 @@ async function waitFor(check, what, timeoutMs = 5000) {
 
 function memoryStore() {
 	const rooms = new Map();
+	const deleted = new Set();
 	return {
 		rooms,
+		deleted,
+		async isDeleted(docName) {
+			return deleted.has(docName);
+		},
+		forget() {},
 		async readRoom(docName) {
 			const room = rooms.get(docName);
 			return room ? { lastSeq: room.lastSeq, generation: room.generation, coversSeq: room.coversSeq, checkpoint: room.checkpoint } : null;

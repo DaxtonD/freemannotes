@@ -17,7 +17,7 @@ const { randomUUID } = require('node:crypto');
 const Y = require('yjs');
 const WebSocket = require('ws');
 const { Awareness } = require('y-protocols/awareness');
-const { createEncryptedRelay } = require('../server/encryptedRelay');
+const { createEncryptedRelay, RoomDeletedError } = require('../server/encryptedRelay');
 const { MESSAGE, decodeMessage, encodeMessage } = require('../server/encryptedRelayProtocol');
 const { resolveNoteRoomAccess } = require('../server/roomAccess');
 const { accessChanged, trackConnection } = require('../server/liveConnections');
@@ -39,9 +39,15 @@ async function waitFor(check, what, timeoutMs = 5000) {
 /** The relay's storage, in memory, with the same rules as the PostgreSQL store. */
 function memoryStore() {
 	const rooms = new Map();
+	const deleted = new Set();
 	return {
 		rooms,
+		deleted,
 		readUpdatesCalls: [],
+		async isDeleted(docName) {
+			return deleted.has(docName);
+		},
+		forget() {},
 		async readRoom(docName) {
 			const room = rooms.get(docName);
 			return room ? { lastSeq: room.lastSeq, generation: room.generation, coversSeq: room.coversSeq, checkpoint: room.checkpoint } : null;
@@ -51,6 +57,7 @@ function memoryStore() {
 			return (rooms.get(docName)?.updates ?? []).filter((entry) => entry.seq > afterSeq).map((entry) => ({ seq: entry.seq, frame: entry.frame }));
 		},
 		async appendUpdate(docName, workspaceId, entry) {
+			if (deleted.has(docName)) throw new RoomDeletedError(docName);
 			let room = rooms.get(docName);
 			if (!room) rooms.set(docName, (room = { workspaceId, lastSeq: 0, generation: 0, coversSeq: 0, checkpoint: null, updates: [] }));
 			room.lastSeq += 1;
@@ -392,5 +399,33 @@ describe('encrypted relay', () => {
 		accessChanged(bob.userId, world.encryptedWs);
 		assert.equal(await denied, 'forbidden');
 		assert.equal(provider.status, 'disconnected');
+	});
+
+	it('keeps a deleted note deleted: open copies are closed, and nothing can write it back', async () => {
+		const world = await makeWorld();
+		const alice = world.person();
+		const phone = world.client(alice);
+		const denied = new Promise((resolve) => phone.on('denied', resolve));
+		await waitFor(() => phone.synced, 'synced');
+		type(phone, 'Old shopping list');
+		await waitFor(() => !phone.hasPendingChanges, 'sent');
+
+		// What DELETE /api/notes/:id/document does for an encrypted note: tombstone and rows in one
+		// transaction, then tell the relay.
+		world.store.deleted.add(world.room);
+		world.store.rooms.delete(world.room);
+		world.relay.roomDeleted(world.room);
+		assert.equal(await denied, 'deleted');
+
+		// A copy that was offline when it happened, connecting later with edits of its own.
+		const laptop = world.client(alice, { doc: new Y.Doc() });
+		const laptopDenied = new Promise((resolve) => laptop.on('denied', resolve));
+		type(laptop, 'typed offline');
+		assert.equal(await laptopDenied, 'deleted');
+
+		// An app that skips the rules: its write is refused and stores nothing.
+		const raw = world.raw(alice);
+		assert.equal((await raw.closed).code, 1008);
+		assert.equal(world.store.rooms.has(world.room), false);
 	});
 });

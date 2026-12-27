@@ -689,6 +689,9 @@ if (DATABASE_URL.length > 0) {
 					// Lets a permanent delete stop the room being flushed back. Same
 					// dependency-injection shape as onWorkspaceMetadataChanged below.
 					onNoteDocumentDeleted: markNoteDocumentDeleted,
+					// An encrypted note's tombstone is written with the delete; this closes the copies that
+					// have its room open on the relay. Looked up when called: the relay is made further down.
+					onEncryptedRoomDeleted: (docName) => encryptedRelay?.roomDeleted(docName),
 					onWorkspaceMetadataChanged: async (event) => {
 						const normalized = normalizeWorkspaceMetadataEvent({
 							...event,

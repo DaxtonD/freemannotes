@@ -100,7 +100,7 @@ function readCardBannerDefinitions() {
  * @returns {(req: import('http').IncomingMessage, res: import('http').ServerResponse) => boolean}
  *   Returns true if the request was handled, false if it should fall through.
  */
-function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadataChanged = null, onNoteDocumentDeleted = null }) {
+function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadataChanged = null, onNoteDocumentDeleted = null, onEncryptedRoomDeleted = null }) {
 	// ── Timezone-aware formatter ─────────────────────────────────────────
 	// All timestamps in API responses go through this formatter so that
 	// Prisma Date objects (from timestamptz columns) and Yjs epoch-ms
@@ -1766,6 +1766,35 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 						where: { docId: storedDocId },
 						select: { id: true, workspaceId: true },
 					});
+					// An encrypted note: the relay would rebuild its rows on the next write from any copy still
+					// open, so a tombstone goes in with the delete (plan decision 45a), even when there were no
+					// rows yet (a note made and deleted before it ever reached the server). Then every copy that
+					// has the room open is closed.
+					if (await isWorkspaceEncrypted(prisma, workspaceId)) {
+						if (row && row.workspaceId !== workspaceId) {
+							jsonResponse(res, 403, { error: 'Forbidden' });
+							return;
+						}
+						await prisma.$transaction(async (tx) => {
+							await tx.deletedEncryptedRoom.upsert({
+								where: { docId: storedDocId },
+								create: { docId: storedDocId, workspaceId },
+								update: {},
+							});
+							await tx.shareAccessToken.deleteMany({ where: { entityType: 'NOTE', entityId: storedDocId } });
+							if (row) await tx.document.delete({ where: { id: row.id } });
+						});
+						if (typeof onEncryptedRoomDeleted === 'function') {
+							try {
+								onEncryptedRoomDeleted(storedDocId);
+							} catch (relayError) {
+								console.warn('[api] Failed to close the deleted room on the relay:', relayError.message);
+							}
+						}
+						console.info(`[api] deleted encrypted note ${storedDocId}`);
+						jsonResponse(res, 200, row ? { deleted: true } : { deleted: false, alreadyAbsent: true });
+						return;
+					}
 					if (!row) {
 						// Idempotent: the client may retry a queued delete after the row is
 						// already gone, and that is a success, not an error.

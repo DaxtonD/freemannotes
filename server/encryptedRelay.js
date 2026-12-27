@@ -19,6 +19,10 @@
 // database instead. (Freeman runs as one process.)
 //
 // Who may open a room is decided by server/roomAccess.js, the same check /yjs uses.
+//
+// A deleted note stays deleted: its room is tombstoned (deleted_encrypted_room, written in the same
+// transaction as the delete), and this refuses it with 1008 'deleted' at HELLO and whenever a write
+// would rebuild it. Without that, any copy still open would bring the note back on its next keystroke.
 
 const { WebSocketServer } = require('ws');
 const {
@@ -37,6 +41,15 @@ const OPEN = 1;
 const ROOM_PATH = /^\/e2ee\/(.+)$/;
 // Presence is a few hundred bytes; a lot more than that is somebody using the relay as a pipe.
 const MAX_AWARENESS_BYTES = 256 * 1024;
+
+/** A write or a connection for a note that was deleted. */
+class RoomDeletedError extends Error {
+	constructor(docName) {
+		super('this note was deleted');
+		this.name = 'RoomDeletedError';
+		this.docName = docName;
+	}
+}
 // What a device may send before its room is ready: HELLO, plus whatever it typed meanwhile.
 const MAX_HELD_MESSAGES = 64;
 
@@ -120,6 +133,10 @@ function createEncryptedRelay(deps) {
 	}
 
 	function fail(conn, error) {
+		if (error instanceof RoomDeletedError) {
+			close(conn, 1008, 'deleted');
+			return;
+		}
 		if (error instanceof RelayProtocolError) {
 			log('warn', 'closed a connection that broke the protocol', { reason: error.message });
 			close(conn, 1003, 'bad message');
@@ -150,6 +167,10 @@ function createEncryptedRelay(deps) {
 		// Ordinary rooms belong to /yjs. Storing one here would hide it from everything that reads notes.
 		if (!(await isEncryptedWorkspace(access.workspaceId))) {
 			close(conn, 1008, 'not-encrypted');
+			return null;
+		}
+		if (await store.isDeleted(access.docName)) {
+			close(conn, 1008, 'deleted');
 			return null;
 		}
 		if (conn.readyState !== OPEN) return null;
@@ -329,6 +350,16 @@ function createEncryptedRelay(deps) {
 		},
 		/** How many rooms are open; for tests and diagnostics. */
 		openRoomCount: () => rooms.size,
+		/**
+		 * A note was just deleted (its tombstone is already written): close every copy that has its
+		 * room open, so none of them writes it back, and forget that its rows exist.
+		 */
+		roomDeleted(docName) {
+			store.forget?.(docName);
+			const room = rooms.get(docName);
+			if (!room) return;
+			for (const conn of room.conns.keys()) close(conn, 1008, 'deleted');
+		},
 		close() {
 			clearInterval(pinger);
 			for (const conn of wss.clients) close(conn, 1001, 'server shutting down');
@@ -346,7 +377,14 @@ function createPrismaEncryptedRoomStore(prisma) {
 	// Rooms whose anchor rows are known to exist, so a stream of updates doesn't re-check every time.
 	const ensured = new Set();
 
+	async function isDeleted(client, docName) {
+		const tombstone = await client.deletedEncryptedRoom.findUnique({ where: { docId: docName }, select: { docId: true } });
+		return Boolean(tombstone);
+	}
+
 	async function ensureRoom(tx, docName, workspaceId) {
+		// Recreating a deleted note's rows is exactly what the tombstone exists to stop.
+		if (await isDeleted(tx, docName)) throw new RoomDeletedError(docName);
 		await tx.document.upsert({
 			where: { docId: docName },
 			create: { docId: docName, workspaceId, state: Buffer.alloc(0), stateVector: Buffer.alloc(0) },
@@ -355,6 +393,13 @@ function createPrismaEncryptedRoomStore(prisma) {
 	}
 
 	return {
+		isDeleted: (docName) => isDeleted(prisma, docName),
+
+		/** Its rows went (the note was deleted): check again before trusting they exist. */
+		forget(docName) {
+			ensured.delete(docName);
+		},
+
 		async readRoom(docName) {
 			const room = await prisma.encryptedRoom.findUnique({
 				where: { docId: docName },
@@ -406,6 +451,7 @@ function createPrismaEncryptedRoomStore(prisma) {
 			} catch (error) {
 				// The note may have been deleted under us; check again next time.
 				ensured.delete(docName);
+				if (!(error instanceof RoomDeletedError) && (await isDeleted(prisma, docName).catch(() => false))) throw new RoomDeletedError(docName);
 				throw error;
 			}
 		},
@@ -433,4 +479,4 @@ function createPrismaEncryptedRoomStore(prisma) {
 	};
 }
 
-module.exports = { createEncryptedRelay, createPrismaEncryptedRoomStore };
+module.exports = { createEncryptedRelay, createPrismaEncryptedRoomStore, RoomDeletedError };

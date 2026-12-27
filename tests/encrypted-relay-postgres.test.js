@@ -189,6 +189,35 @@ describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DA
 		assert.equal(await prisma.encryptedRoomUpdate.count({ where: { docId: room } }), 0);
 	});
 
+	it('keeps a deleted note deleted: a tombstoned room is never rebuilt (decision 45a)', async () => {
+		const { RoomDeletedError } = require('../server/encryptedRelay');
+		const ws = await workspace({ encrypted: true });
+		const store = createPrismaEncryptedRoomStore(prisma);
+		const room = `${ws.id}:note`;
+		const entry = () => ({ frame: Buffer.from('frame'), epoch: 0, writerKeyId: randomBytes(16), content: true, authorUserId: randomUUID() });
+		await store.appendUpdate(room, ws.id, entry());
+		assert.equal(await store.isDeleted(room), false);
+
+		// What DELETE /api/notes/:id/document does: tombstone and rows in one transaction, then the relay.
+		await prisma.$transaction(async (tx) => {
+			await tx.deletedEncryptedRoom.upsert({ where: { docId: room }, create: { docId: room, workspaceId: ws.id }, update: {} });
+			await tx.document.delete({ where: { docId: room } });
+		});
+		assert.equal(await store.isDeleted(room), true);
+
+		// A copy that still believes the room exists writes to it: refused, nothing comes back, even
+		// before the store has been told to forget (another process, say).
+		await assert.rejects(store.appendUpdate(room, ws.id, entry()), RoomDeletedError);
+		store.forget(room);
+		await assert.rejects(store.appendUpdate(room, ws.id, entry()), RoomDeletedError);
+		assert.equal(await prisma.document.count({ where: { docId: room } }), 0);
+		assert.equal(await prisma.encryptedRoom.count({ where: { docId: room } }), 0);
+
+		// Deleting the workspace takes its tombstones with it.
+		await prisma.workspace.delete({ where: { id: ws.id } });
+		assert.equal(await prisma.deletedEncryptedRoom.count({ where: { docId: room } }), 0);
+	});
+
 	it('carries a note between devices through the real database, which holds only ciphertext', async () => {
 		const ws = await workspace({ encrypted: true });
 		const room = `${ws.id}:shopping`;

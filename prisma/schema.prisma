@@ -84,6 +84,7 @@ model Workspace {
   accessKeys AccessKey[]
   /// An encrypted workspace's key, wrapped for each member's devices and recovery (server/e2eeKeys.js).
   e2eeKeys E2eeWorkspaceKey[]
+  deletedEncryptedRooms DeletedEncryptedRoom[]
 
   // Enforce unique workspace names to prevent accidental duplicates.
   @@unique([name])
@@ -662,6 +663,20 @@ model EncryptedRoom {
   updates EncryptedRoomUpdate[]
 
   @@map("encrypted_room")
+}
+
+/// An encrypted note that was deleted. The relay refuses its room from then on: otherwise the next
+/// write from any copy still open (another tab, another device) would rebuild the room and the note
+/// would come back. Ordinary notes get the same from the persistence adapter's tombstone.
+model DeletedEncryptedRoom {
+  docId       String   @id @map("doc_id")
+  workspaceId String   @map("workspace_id") @db.Uuid
+  deletedAt   DateTime @default(now()) @map("deleted_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@map("deleted_encrypted_room")
 }
 
 /// The encrypted updates since an encrypted room's last checkpoint, in order.
