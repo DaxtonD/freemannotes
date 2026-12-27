@@ -15,6 +15,7 @@ import { clearAllPendingSelfMentions } from '../../core/pendingSelfMentions';
 import { useBubbleMenuEnabled, setBubbleMenuEnabled } from '../../core/useBubbleMenuPreference';
 import { AccessKeysSection } from './AccessKeysSection';
 import { LockSection } from './LockSection';
+import { EncryptionSection } from './EncryptionSection';
 import { NotificationsSection } from './NotificationsSection';
 import { StorageSection } from './StorageSection';
 import { SupportSection } from './SupportSection';
@@ -35,6 +36,7 @@ type PreferencesSection =
 	| 'import'
 	| 'access-keys'
 	| 'lock'
+	| 'encryption'
 	| 'support';
 
 type SectionConfig = {
@@ -53,6 +55,7 @@ const sections: readonly SectionConfig[] = [
 	{ id: 'storage', labelKey: 'prefs.storage' },
 	{ id: 'import', labelKey: 'importExport.prefsTitle' },
 	{ id: 'lock', labelKey: 'prefs.lock' },
+	{ id: 'encryption', labelKey: 'prefs.encryption' },
 	{ id: 'access-keys', labelKey: 'prefs.accessKeys' },
 	{ id: 'support', labelKey: 'prefs.support' },
 ];
@@ -1001,6 +1004,8 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 						<AccessKeysSection t={props.t} connectionState={props.connectionState} />
 					) : props.section === 'lock' ? (
 						<LockSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
+					) : props.section === 'encryption' ? (
+						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
 					) : props.section === 'support' ? (
 						<SupportSection
 							t={props.t}

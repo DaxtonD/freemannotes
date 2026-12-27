@@ -93,6 +93,7 @@
     "emptyTrashOfflineUnavailable": "La papelera solo se puede vaciar con conexión"
   },
   "prefs": {
+    "encryption": "Cifrado",
     "passwordStrength": "Seguridad de la contraseña: {level}",
     "passwordStrengthWeak": "Débil",
     "passwordStrengthFair": "Aceptable",
@@ -2648,5 +2649,20 @@
     "answerDoneTitle": "{name} está configurado",
     "answerDoneTitleUnnamed": "El otro dispositivo está configurado",
     "answerDoneBody": "Coincidieron las siete imágenes y ya puede abrir tus espacios de trabajo cifrados."
+  },
+  "encryptionPrefs": {
+    "intro": "Estos dispositivos pueden abrir tus espacios de trabajo cifrados. Quita el que ya no uses.",
+    "setUpOn": "Configurado el {date}",
+    "thisDevice": "este dispositivo",
+    "remove": "Quitar",
+    "removeConfirm": "¿Quitar {device}? Se cerrará su sesión en Freeman y no recibirá más claves.",
+    "removed": "Se quitó {device} y se cerró su sesión.",
+    "removeFailed": "No se pudo conectar con el servidor, así que no cambió nada. Vuelve a intentarlo cuando tengas conexión.",
+    "needsConnection": "Mostrar tus dispositivos necesita conexión.",
+    "loadFailed": "No se pudieron cargar tus dispositivos.",
+    "none": "Ninguno todavía: no tienes espacios de trabajo cifrados.",
+    "notHere": "Este dispositivo no es uno de ellos. Abre aquí un espacio de trabajo cifrado para configurarlo.",
+    "removeLimits": "Un dispositivo quitado conserva lo que ya había abierto. Si se perdió o te lo robaron, cambia también tu contraseña.",
+    "unnamedDevice": "Un dispositivo"
   }
 }

@@ -93,6 +93,7 @@
     "emptyTrashOfflineUnavailable": "Trash can only be emptied while online"
   },
   "prefs": {
+    "encryption": "Encryption",
     "passwordStrength": "Password strength: {level}",
     "passwordStrengthWeak": "Weak",
     "passwordStrengthFair": "Fair",
@@ -2648,5 +2649,20 @@
     "answerDoneTitle": "{name} is set up",
     "answerDoneTitleUnnamed": "The other device is set up",
     "answerDoneBody": "All seven pictures matched, and it can open your encrypted workspaces now."
+  },
+  "encryptionPrefs": {
+    "intro": "These devices can open your encrypted workspaces. Remove one you don't use any more.",
+    "setUpOn": "Set up {date}",
+    "thisDevice": "this device",
+    "remove": "Remove",
+    "removeConfirm": "Remove {device}? It's signed out of Freeman and gets no more keys.",
+    "removed": "{device} was removed and signed out.",
+    "removeFailed": "Couldn't reach the server, so nothing changed. Try again when you're online.",
+    "needsConnection": "Showing your devices needs a connection.",
+    "loadFailed": "Couldn't load your devices.",
+    "none": "None yet: you have no encrypted workspaces.",
+    "notHere": "This device isn't one of them. Open an encrypted workspace here to set it up.",
+    "removeLimits": "A removed device keeps whatever it already opened. If it was lost or stolen, change your password too.",
+    "unnamedDevice": "A device"
   }
 }
