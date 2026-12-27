@@ -190,6 +190,9 @@ abstract class Flow<State extends { stage: string }> {
 		this.abortCeremony();
 		this.outbox = [];
 		let reason = endReasonFor(error);
+		// The expected endings (a mismatch, a cancel, a timeout) say so on screen; anything else is a bug
+		// somewhere, and the person only sees "something went wrong", so leave the why where it can be found.
+		if (reason === 'failed') console.warn('[e2ee] the check between your devices stopped:', error);
 		// "Gone" covers both "ran out of time" and "the other device stopped it", and the person should
 		// hear which. An ended check still reads, with its status, so ask.
 		if (reason === 'gone' && this.sessionId && this.token) {
@@ -229,6 +232,9 @@ abstract class Flow<State extends { stage: string }> {
 	/** Queue this side's next message and try to send everything queued. */
 	protected async send(type: PairingMessageType, body: string): Promise<void> {
 		this.outbox.push({ type, body });
+		// A flush already running sends it next, in order. It may be this very flush, sending from
+		// afterSent (the hand-over follows the confirm), so waiting for it here would wait for itself.
+		if (this.isFlushing) return;
 		await this.flush();
 	}
 
@@ -236,16 +242,34 @@ abstract class Flow<State extends { stage: string }> {
 		return this.outbox.length > 0;
 	}
 
+	// One flush at a time. Two at once (a send, and a wake from the server's nudge or the poll, both
+	// finding the same message first in the outbox) would post it twice, and the server refuses the
+	// second as out of order, ending the check. Seen in a real browser; the tests never overlapped them.
+	private isFlushing = false;
+	private flushing: Promise<boolean> = Promise.resolve(true);
+
 	/** Sends queued messages in order. False when the server couldn't be reached (they stay queued). */
-	private async flush(): Promise<boolean> {
-		while (this.outbox.length > 0) {
-			const next = this.outbox[0];
-			const sent = await this.reach(() => this.transport.postPairingMessage(this.sessionId, this.token, next.type, next.body));
-			if (!sent.ok) return false;
-			this.outbox.shift();
-			await this.afterSent(next.type);
+	private flush(): Promise<boolean> {
+		if (this.isFlushing) return this.flushing;
+		this.isFlushing = true;
+		this.flushing = this.flushQueued();
+		return this.flushing;
+	}
+
+	private async flushQueued(): Promise<boolean> {
+		try {
+			while (this.outbox.length > 0) {
+				const next = this.outbox[0];
+				const sent = await this.reach(() => this.transport.postPairingMessage(this.sessionId, this.token, next.type, next.body));
+				if (!sent.ok) return false;
+				this.outbox.shift();
+				await this.afterSent(next.type);
+			}
+			return true;
+		} finally {
+			// Cleared in the same turn the loop ends, so a send right after starts a new flush.
+			this.isFlushing = false;
 		}
-		return true;
 	}
 
 	private async readOnce(): Promise<void> {
@@ -302,8 +326,20 @@ export class JoinerFlow extends Flow<JoinerState> {
 		super({ stage: 'asking' }, deps.transport ?? defaultTransport, deps.timers ?? browserTimers, deps.pollMs ?? POLL_MS);
 	}
 
-	/** Ask. Resolves once the request is with the server, or couldn't be sent (call again), or the check ended. */
-	async start(): Promise<void> {
+	/**
+	 * Ask. Resolves once the request is with the server, or couldn't be sent (call again), or the check
+	 * ended. A call while a request is already on its way joins it: the server's nudge about this very
+	 * request reaches this device too, often before the server's answer does, and a second request then
+	 * would leave two sessions with their keys and tokens crossed.
+	 */
+	start(): Promise<void> {
+		if (!this.starting) this.starting = this.ask().finally(() => { this.starting = null; });
+		return this.starting;
+	}
+
+	private starting: Promise<void> | null = null;
+
+	private async ask(): Promise<void> {
 		if (this.token || !this.isOpen) return;
 		try {
 			// A new session and new keys each time: a request that never reached the server is simply forgotten.
@@ -428,7 +464,15 @@ export class HolderFlow extends Flow<HolderState> {
 	}
 
 	/** Answer one request (from listPairingRequests). The first device to answer gets it. Call again if it couldn't be sent. */
-	async start(sessionId: string): Promise<void> {
+	/** Answer. A second call while the first is on its way joins it. */
+	start(sessionId: string): Promise<void> {
+		if (!this.starting) this.starting = this.answerRequest(sessionId).finally(() => { this.starting = null; });
+		return this.starting;
+	}
+
+	private starting: Promise<void> | null = null;
+
+	private async answerRequest(sessionId: string): Promise<void> {
 		if (this.token || !this.isOpen) return;
 		try {
 			this.sessionId = sessionId;

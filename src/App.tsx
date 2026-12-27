@@ -11575,7 +11575,9 @@ export function App(): React.JSX.Element {
 
 	if (externalRoute?.kind === 'invite') return <>{appLockGate}{inviteRouteView}</>;
 
-	const canCreateNotesInActiveWorkspace = Boolean(authWorkspaceId && activeWorkspaceSystemKind !== 'SHARED_WITH_ME' && canEditActiveWorkspace);
+	// Not in an encrypted workspace this device has no keys for: a note made there could never be
+	// sent, and the panel in the grid's place is offering the way in.
+	const canCreateNotesInActiveWorkspace = Boolean(authWorkspaceId && activeWorkspaceSystemKind !== 'SHARED_WITH_ME' && canEditActiveWorkspace && !encryptedWorkspaceLockedHere);
 	const canCreateNotesInCurrentContext = viewMode === 'bubble'
 		? Boolean(bubbleSelectedWorkspace?.id && bubbleSelectedWorkspace.systemKind !== 'SHARED_WITH_ME' && canEditBubbleSelectedWorkspace)
 		: canCreateNotesInActiveWorkspace;

@@ -204,6 +204,61 @@ describe('checking two of your devices, start to finish', () => {
 		assert.deepEqual(second.getSnapshot().state, { stage: 'ended', reason: 'taken' });
 	});
 
+	it('sends each message once when woken while it is still sending one', async () => {
+		const world = await phoneWithWorkspace();
+		const laptop = new JoinerFlow({
+			userId: world.userId,
+			appDeviceId: 'laptop',
+			label: 'Laptop',
+			store: createMemoryKeyStore(),
+			becomeApi: createBecomeDeviceApi(),
+			workspaceIds: () => [world.workspaceId],
+			pollMs: 0,
+		});
+		await laptop.start();
+		const [request] = await listPairingRequests();
+		const api = require('../src/core/e2ee/pairingApi.ts');
+		let phone = null;
+		const posted = [];
+		// The server's nudge (or the poll) lands while the phone's "key" is still on its way.
+		const transport = {
+			createPairing: api.createPairing,
+			acceptPairing: api.acceptPairing,
+			readPairingMessages: api.readPairingMessages,
+			abortPairing: api.abortPairing,
+			postPairingMessage: async (...args) => {
+				posted.push(args[2]);
+				if (posted.length === 1) void phone.wake();
+				return api.postPairingMessage(...args);
+			},
+		};
+		phone = new HolderFlow({ userId: world.userId, deviceKeyId: world.phoneKeyId, store: world.phoneStore, pollMs: 0, transport });
+		await phone.start(request.sessionId);
+		await phone.wake();
+		assert.deepEqual(posted, ['key'], 'the key went once');
+		assert.equal(phone.getSnapshot().state.stage, 'waiting');
+		await laptop.wake();
+		await phone.wake();
+		await laptop.wake();
+		assert.equal(laptop.getSnapshot().state.stage, 'pictures', 'and the check carries on');
+	});
+
+	it('makes one request when asked twice at once (its own nudge arrives before the answer)', async () => {
+		const world = await phoneWithWorkspace();
+		const laptop = new JoinerFlow({
+			userId: world.userId,
+			appDeviceId: 'laptop',
+			label: 'Laptop',
+			store: createMemoryKeyStore(),
+			becomeApi: createBecomeDeviceApi(),
+			workspaceIds: () => [world.workspaceId],
+			pollMs: 0,
+		});
+		await Promise.all([laptop.start(), laptop.start()]);
+		assert.equal((await listPairingRequests()).length, 1);
+		assert.equal(laptop.getSnapshot().state.stage, 'waiting');
+	});
+
 	it('leaves no request behind when cancelled while it was still being sent', async () => {
 		const world = await phoneWithWorkspace();
 		const laptop = new JoinerFlow({
