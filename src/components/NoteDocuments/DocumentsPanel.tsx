@@ -7,6 +7,7 @@ import { renameAttachment } from '../../core/attachmentRenameQueue';
 import { RenameAttachmentDialog } from '../AttachmentRename/RenameAttachmentDialog';
 import type { NoteDocumentRecord } from '../../core/noteDocumentApi';
 import { useDocumentManager } from '../../core/DocumentManagerContext';
+import { useConnectionStatus } from '../../core/useConnectionStatus';
 import { useI18n } from '../../core/i18n';
 import { useIsInsideAttachmentBrowser } from '../NoteAttachments/attachmentBrowserContext';
 import { getDocumentConversionEnabled, getDocumentUploadMaxBytes } from '../../core/instanceConfig';
@@ -389,7 +390,14 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 	const canEdit = props.canEdit === true;
 	const websocketUrl = useDocumentManager().getWebsocketUrl();
 	const [documents, setDocuments] = React.useState<readonly NoteDocumentRecord[]>(() => getCachedNoteDocuments(docId));
-	const [isOnline, setIsOnline] = React.useState(readIsOnline);
+	const [browserOnline, setIsOnline] = React.useState(readIsOnline);
+	// The browser saying it's online only means some network is up, not that our server can be
+	// reached: wifi with no internet, a server that's down, a phone between towers. A row says
+	// Uploading only while the app's own connection to the server is up, Waiting to upload otherwise.
+	const connection = useConnectionStatus();
+	const isOnline = browserOnline && connection.state === 'connected';
+	const isOnlineRef = React.useRef(isOnline);
+	isOnlineRef.current = isOnline;
 	const [busyId, setBusyId] = React.useState<string | null>(null);
 	const [viewerDocument, setViewerDocument] = React.useState<NoteDocumentRecord | null>(null);
 	const [versionsDocument, setVersionsDocument] = React.useState<NoteDocumentRecord | null>(null);
@@ -482,7 +490,7 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 		if (accepted.length === 0) return;
 		// Confirm first, then queue: the queue write is fast, but the toast shouldn't wait on IndexedDB.
 		if (supported.length === picked.length && accepted.length === sized.length) {
-			onShowBriefDialog?.(readIsOnline() ? t('documents.uploadingToast') : t('documents.queuedOfflineToast'));
+			onShowBriefDialog?.(isOnlineRef.current ? t('documents.uploadingToast') : t('documents.queuedOfflineToast'));
 		}
 		void queueNoteDocumentsForUpload({ userId: authUserId, docId, files: accepted })
 			.then(() => {
@@ -496,7 +504,7 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 		try {
 			const blob = await resolveNoteDocumentBlob(document);
 			if (!blob) {
-				onShowBriefDialog?.(readIsOnline() ? t('documents.downloadFailed') : t('documents.downloadOffline'));
+				onShowBriefDialog?.(isOnlineRef.current ? t('documents.downloadFailed') : t('documents.downloadOffline'));
 				return;
 			}
 			saveBlobToDevice(blob, document.fileName);
@@ -787,7 +795,7 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 							if (!authUserId || !docId) return;
 							// Straight into the same upload queue as any other document, so a scan taken
 							// with no signal waits its turn like everything else.
-							onShowBriefDialog?.(readIsOnline() ? t('documents.uploadingToast') : t('documents.queuedOfflineToast'));
+							onShowBriefDialog?.(isOnlineRef.current ? t('documents.uploadingToast') : t('documents.queuedOfflineToast'));
 							await queueNoteDocumentsForUpload({ userId: authUserId, docId, files: [file] });
 							if (docIdRef.current === docId) setDocuments(getCachedNoteDocuments(docId));
 						}}
