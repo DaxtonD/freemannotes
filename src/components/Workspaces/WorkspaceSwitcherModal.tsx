@@ -1,5 +1,7 @@
 import React from 'react';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
+import { BackButtonTargetProvider, useBackButtonLayer, useBackButtonTarget } from '../../core/backButtonLayer';
+import { WORKSPACE_CREATE_HISTORY_KEY } from '../../core/overlayHistory';
 import { getDeviceId } from '../../core/deviceId';
 import { canManageWorkspace, getWorkspaceRoleLabelKey, normalizeWorkspaceRole, type WorkspaceRole } from '../../core/workspaceRoles';
 import {
@@ -362,6 +364,13 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 		setEncryptedStep(null);
 		setMaking(null);
 	}, []);
+
+	// The phone's Back button on New workspace goes back a screen instead of closing the whole window
+	// (core/backButtonLayer.ts): from the name to the list, as Cancel does, and through the encrypted
+	// workspace's screens one at a time, as their own Back buttons do (they say so themselves).
+	// Ignored while something is being sent or checked.
+	const createBack = useBackButtonLayer(WORKSPACE_CREATE_HISTORY_KEY, props.isOpen && creating, leaveCreate);
+	useBackButtonTarget(creating && !encryptedStep ? leaveCreate : null, busy || checkingEncryption, createBack.targetRef);
 
 	// Before anyone's first encrypted workspace, ask the server whether they already have keys made
 	// elsewhere (decision 41). The answer decides screen 2's state; nothing is made yet.
@@ -825,7 +834,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	const nameTyped = createName.trim().length > 0;
 
 	return (
-		<div className={styles.overlay} role="presentation" onClick={props.onClose}>
+		<div className={styles.overlay} role="presentation" onClick={() => createBack.leaveThen(props.onClose)}>
 			<section
 				className={styles.modal}
 				role="dialog"
@@ -857,20 +866,22 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 
 				{creating && encryptedStep ? (
 					<div className={styles.body}>
-						<EncryptedWorkspaceSteps
-							t={props.t}
-							name={createName}
-							hasKeysHere={encryptedStep.hasKeysHere}
-							coveredBy={coveredBy}
-							firstTime={encryptedStep.firstTime}
-							making={making}
-							onCancel={() => {
-								setEncryptedStep(null);
-								setError(null);
-							}}
-							onRetryCheck={() => void retryFirstTimeCheck()}
-							onMake={(words) => void makeEncryptedWorkspace(words)}
-						/>
+						<BackButtonTargetProvider value={createBack.targetRef}>
+							<EncryptedWorkspaceSteps
+								t={props.t}
+								name={createName}
+								hasKeysHere={encryptedStep.hasKeysHere}
+								coveredBy={coveredBy}
+								firstTime={encryptedStep.firstTime}
+								making={making}
+								onCancel={() => {
+									setEncryptedStep(null);
+									setError(null);
+								}}
+								onRetryCheck={() => void retryFirstTimeCheck()}
+								onMake={(words) => void makeEncryptedWorkspace(words)}
+							/>
+						</BackButtonTargetProvider>
 					</div>
 				) : creating ? (
 					<div className={styles.body}>
