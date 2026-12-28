@@ -3263,6 +3263,17 @@ export class DocumentManager {
 
 		const handler = (tx: Y.Transaction): void => {
 			if (!tx.local) return;
+			// An encrypted room's relay sends every local change whatever its origin, and until it says
+			// the server holds it the change exists only here. Signing out deletes encrypted rooms from the
+			// device, so it has to know: a connection that looks fine can be half dead, and a page can close
+			// before the acknowledgement comes back (attack review M1). Marked quietly, cleared on the
+			// relay's `confirmed`; the offline case below marks it the usual way. The workspace isn't marked
+			// here: that would cost an activate call on every startup, and the room's mark is enough to keep
+			// the edit (it earns the room a socket, and signing out lists it).
+			if (tx.changed.size > 0) {
+				const live = this.websocketProviders.get(roomName) as unknown;
+				if (live instanceof EncryptedRoomConnection && live.wsconnected && !live.readOnly) markRoomOfflineEdit(roomName, { quiet: true });
+			}
 			if (tx.origin === this.internalOrigin) return;
 			if (tx.origin === this.accessOrigin) return;
 			if (tx.origin === this.updatedAtOrigin) return;

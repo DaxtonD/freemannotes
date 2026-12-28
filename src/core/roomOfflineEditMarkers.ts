@@ -24,6 +24,14 @@
  * OUR request for ITS state, and says nothing about whether ours ever arrived. See
  * `syncConfirm.ts` — the clear now waits for a state vector that covers our own.
  *
+ * Encrypted rooms are marked on EVERY local edit, connected or not, and cleared when the relay
+ * acknowledges it (attack review M1, 2026-12-28). Signing out takes an encrypted workspace's notes
+ * off the device, and the server can't rebuild one, so "the socket looked connected" isn't good
+ * enough: an edit still in flight on a half-dead socket, or on a page closed before the
+ * acknowledgement came back, would otherwise be deleted by a sign-out that saw no marker. Those
+ * marks are QUIET (no breadcrumb): on a fast link it's one mark and one clear per keystroke, and the
+ * 80-entry breadcrumb ring is for the offline trail, which they would wash out in a minute of typing.
+ *
  * `initialised` is the upgrade guard, same reasoning as the workspace version. On the first
  * boot after this ships nobody has ever written a room marker, and "no markers" would be
  * indistinguishable from "nothing to send" — which would strand any edit made offline
@@ -52,6 +60,11 @@ const EMPTY: MarkerState = { initialised: false, roomNames: [] };
 // localStorage read per keystroke is not acceptable. Cache the parsed state and keep it in
 // step with our own writes; nothing else in the app touches this key.
 let cached: MarkerState | null = null;
+
+// Rooms marked quietly this page (an encrypted edit sent while connected): their clear isn't
+// recorded either. Memory only, on purpose: a quiet mark that survives a reload is no longer the
+// routine case, so clearing it then is worth a breadcrumb.
+const quietMarks = new Set<string>();
 
 function read(): MarkerState {
 	if (cached) return cached;
@@ -138,19 +151,27 @@ export function hasRoomOfflineEdit(roomName: string): boolean {
 }
 
 /**
- * A local edit landed on this room with no live connection to push it.
+ * A local edit landed on this room with no live connection to push it, or (`quiet`) on an
+ * encrypted room whose relay hasn't acknowledged it yet (see the note at the top).
  *
  * Called from DocumentManager's transaction handler, so it must stay cheap — it early-returns
  * on the common case of an already-marked room without touching storage at all.
  */
-export function markRoomOfflineEdit(roomName: string): void {
+export function markRoomOfflineEdit(roomName: string, options?: { quiet?: boolean }): void {
 	const name = String(roomName || '').trim();
 	if (!name) return;
+	const quiet = options?.quiet === true;
 	const state = read();
-	if (state.roomNames.includes(name)) return;
+	if (state.roomNames.includes(name)) {
+		// Marked quietly while connected, and now edited offline as well: that's the offline trail
+		// the breadcrumbs exist for, so from here on it's an ordinary mark.
+		if (!quiet && quietMarks.delete(name)) recordSyncBreadcrumb('marker-set', { room: name, owing: state.roomNames.length, wasQuiet: true });
+		return;
+	}
 	write({ initialised: state.initialised, roomNames: [...state.roomNames, name] });
+	if (quiet) quietMarks.add(name);
 	// Past the early-return, so this only fires on a real transition - never per keystroke.
-	recordSyncBreadcrumb('marker-set', { room: name, owing: state.roomNames.length + 1 });
+	else recordSyncBreadcrumb('marker-set', { room: name, owing: state.roomNames.length + 1 });
 	announceChange();
 }
 
@@ -179,14 +200,16 @@ export function clearRoomOfflineEdit(roomName: string, reason?: string): void {
 	const roomNames = state.roomNames.filter((candidate) => candidate !== name);
 	write({ initialised: state.initialised, roomNames });
 	// Only reached when a marker genuinely existed, so this records the interesting case -
-	// "we believed we owed the server this room, and then stopped believing it".
-	recordSyncBreadcrumb('marker-cleared', { room: name, by: reason ?? 'unlabelled', stillOwing: roomNames.length });
+	// "we believed we owed the server this room, and then stopped believing it". Not for a quiet
+	// mark's clear: the relay acknowledging an edit it was sent while connected is routine.
+	if (!quietMarks.delete(name)) recordSyncBreadcrumb('marker-cleared', { room: name, by: reason ?? 'unlabelled', stillOwing: roomNames.length });
 	announceChange();
 }
 
 /** Must be called on logout — the next user on this device has no business seeing these. */
 export function clearRoomOfflineEditMarkers(): void {
 	cached = null;
+	quietMarks.clear();
 	if (typeof localStorage === 'undefined') return;
 	try {
 		localStorage.removeItem(STORAGE_KEY);
@@ -198,4 +221,5 @@ export function clearRoomOfflineEditMarkers(): void {
 /** Test seam. Drops the in-memory cache so a fresh read hits storage again. */
 export function resetRoomOfflineEditMarkerCacheForTests(): void {
 	cached = null;
+	quietMarks.clear();
 }
