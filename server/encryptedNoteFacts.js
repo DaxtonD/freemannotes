@@ -8,13 +8,18 @@
 // make the auto-delete remove the note at once (the access-key review found exactly that hole).
 //
 // Who may: whoever may write to the note's room, decided by server/roomAccess.js, the same check
-// the relay and /yjs use. That's no new power: anyone who can write a note can trash it, and an
-// editor can delete one outright.
+// the relay and /yjs use. Putting it INTO the trash also takes being a member of the workspace who
+// can edit its notes, as for an ordinary note (server/noteTrashRecords.js): somebody a single note is
+// shared with leaves it instead (that's what trashing a shared note does in the app), and their
+// "trashed" would have started the owner's auto-delete, so 30 days later the note was gone for
+// everyone (found by the server review). Out of the trash, anyone who can write the note: keeping
+// it is always the safe direction.
 
 const { resolveNoteRoomAccess } = require('./roomAccess');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { canonicalUuid } = require('./canonicalUuid');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
+const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./workspaceRoles');
 
 const MAX_ROOM_LENGTH = 200;
 
@@ -43,6 +48,12 @@ async function setEncryptedNoteTrashed({ prisma, session, room, trashed }) {
 	if (!noteId || noteId.startsWith('__')) return answer(400, { error: 'Not a note' });
 	if (!(await isWorkspaceEncrypted(prisma, workspaceId))) {
 		return answer(409, { error: 'This workspace is not encrypted', code: 'WORKSPACE_NOT_ENCRYPTED' });
+	}
+	if (trashed) {
+		// More than the role asked for, so the 30 s membership cache is skipped: somebody removed a
+		// moment ago is out now (server/workspaceAccess.js).
+		const member = await findLiveWorkspaceMembership(prisma, session.userId, workspaceId, { role: true, workspaceId: true });
+		if (!member || !canEditWorkspaceContent(normalizeWorkspaceRole(member.role, 'VIEWER'))) return answer(403, { error: 'Forbidden' });
 	}
 
 	return prisma.$transaction(async (tx) => {

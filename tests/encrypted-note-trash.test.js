@@ -126,6 +126,63 @@ describe("an encrypted note's trash time", () => {
 	});
 });
 
+// Somebody one note is shared with can write it, but trashing a shared note in the app means leaving
+// it. Their "trashed" would start the owner's 30-day auto-delete, so it's refused; their "restored"
+// isn't, because keeping a note is always safe (server/noteTrashRecords.js has the same rule).
+describe('someone a single encrypted note is shared with', () => {
+	const HOME = randomUUID();
+	const room = `${WS_ENCRYPTED}:shared-note`;
+	const guest = { userId: USER, workspaceId: HOME };
+
+	function sharedPrisma({ collaboratorRole = 'EDITOR' } = {}) {
+		const prisma = makePrisma();
+		prisma.workspaceMember.findFirst = async ({ where }) => (where.userId === USER && where.workspaceId === HOME ? { role: 'OWNER' } : null);
+		prisma.noteCollaborator.findFirst = async ({ where }) => (
+			where.docId === room && where.userId === USER && where.revokedAt === null ? { id: 'c1', role: collaboratorRole } : null
+		);
+		return prisma;
+	}
+
+	beforeEach(() => invalidateMembershipCache(USER, HOME));
+
+	it("can't put it in the trash, so the owner's auto-delete never starts", async () => {
+		const prisma = sharedPrisma();
+		const answer = await setEncryptedNoteTrashed({ prisma, session: guest, room, trashed: true });
+		assert.equal(answer.status, 403);
+		assert.equal(prisma.trash.size, 0);
+		assert.equal(prisma.documents.size, 0, 'and no anchor row either');
+	});
+
+	it('can take it out of the trash', async () => {
+		const prisma = sharedPrisma();
+		prisma.trash.set(room, { docId: room, workspaceId: WS_ENCRYPTED, trashedAt: new Date() });
+		const answer = await setEncryptedNoteTrashed({ prisma, session: guest, room, trashed: false });
+		assert.equal(answer.status, 200);
+		assert.equal(prisma.trash.has(room), false);
+	});
+
+	it('a viewer of it can do neither', async () => {
+		const prisma = sharedPrisma({ collaboratorRole: 'VIEWER' });
+		for (const trashed of [true, false]) {
+			assert.equal((await setEncryptedNoteTrashed({ prisma, session: guest, room, trashed })).status, 403);
+		}
+	});
+
+	it('a member who can edit the workspace still can, and stops the moment they are removed', async () => {
+		let role = 'EDITOR';
+		const prisma = makePrisma();
+		prisma.workspaceMember.findFirst = async ({ where }) => (where.userId === USER && where.workspaceId === WS_ENCRYPTED && role ? { role } : null);
+		assert.equal((await setEncryptedNoteTrashed({ prisma, session, room: `${WS_ENCRYPTED}:a`, trashed: true })).status, 200);
+		// Made a viewer, then removed: the room check may still have them as an editor for half a
+		// minute (its cache), this doesn't.
+		role = 'VIEWER';
+		assert.equal((await setEncryptedNoteTrashed({ prisma, session, room: `${WS_ENCRYPTED}:c`, trashed: true })).status, 403);
+		role = null;
+		assert.equal((await setEncryptedNoteTrashed({ prisma, session, room: `${WS_ENCRYPTED}:b`, trashed: true })).status, 403);
+		assert.equal(prisma.trash.has(`${WS_ENCRYPTED}:b`), false);
+	});
+});
+
 describe("the server's list of trashed encrypted notes", () => {
 	const { listEncryptedTrash } = require('../server/encryptedNoteFacts');
 
