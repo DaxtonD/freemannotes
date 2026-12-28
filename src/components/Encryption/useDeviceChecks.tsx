@@ -7,8 +7,9 @@ import { createBecomeDeviceApi, createRecoveryChangeApi, listOwnKeyDevices, list
 import { readThisDeviceStanding } from '../../core/e2ee/deviceRemoval';
 import { pickUpRecoveryDelivery } from '../../core/e2ee/recoveryChange';
 import { onAppLockChanged, readCachedAppLock, rememberThisDevicePasskey, verifyFingerprintWithSecret } from '../../core/appLock';
-import { AlreadyHasKeysError } from '../../core/e2ee/becomeDevice';
+import { AlreadyHasKeysError, hasSupersededSetupHere } from '../../core/e2ee/becomeDevice';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
+import { readPendingWorkspaceMutations } from '../../core/workspaceMetadataStore';
 import { becomeDeviceWithPasskey } from '../../core/e2ee/passkeyCopy';
 import { onPasskeyCopiesChanged, passkeyCopyApiFor, readCachedPasskeyCopies, refreshPasskeyCopies, type KnownPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
 import { removeEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
@@ -38,6 +39,11 @@ type Args = {
 	onSignOutOthers: () => Promise<boolean>;
 	/** Opens the account window (Change password lives there). */
 	onOpenAccount: () => void;
+	/**
+	 * The fingerprint set this device up over keys it had made offline, and brought the workspaces made
+	 * under them along (the other two ways say so on their own done screen).
+	 */
+	onCarriedOver: (workspaceIds: string[]) => void;
 };
 
 type Dialog =
@@ -53,7 +59,15 @@ export function useDeviceChecks(args: Args) {
 	const argsRef = React.useRef(args);
 	argsRef.current = args;
 
-	const canAnswer = Boolean(args.userId) && keysHere === true;
+	// Keys this device made itself offline, for a first encrypted workspace, that lost to another device's
+	// (workspaceKeys.ts isSupersededSetup): it holds keys, but not the person's. The names are the
+	// workspaces made under them, waiting to be sent; null when that isn't so (or isn't known yet).
+	const [superseded, setSuperseded] = React.useState<string[] | null>(null);
+	React.useEffect(() => setSuperseded(null), [args.userId]);
+
+	// A device holding keys that aren't the person's must not answer another device's request: what it
+	// would hand over isn't theirs (the other device would refuse it, but it shouldn't be offered).
+	const canAnswer = Boolean(args.userId) && keysHere === true && superseded === null;
 	const refreshRequests = React.useCallback(() => {
 		if (!canAnswer) return;
 		void listPairingRequests().then(setRequests, () => undefined);
@@ -87,9 +101,21 @@ export function useDeviceChecks(args: Args) {
 	const [unsignedRemoval, setUnsignedRemoval] = React.useState(false);
 	React.useEffect(() => {
 		const userId = args.userId;
+		if (!userId || keysHere !== true) setSuperseded(null);
 		if (!userId || keysHere !== true || !args.online) return;
 		let alive = true;
 		const check = async () => {
+			// Its own keys, which lost: none of the checks below mean anything for them. Set up again, it
+			// carries over what was made under them, and this asks again on the keys' announcement.
+			const lost = await hasSupersededSetupHere({ store: deviceKeyStore(), api: createBecomeDeviceApi(), userId }).catch(() => false);
+			if (!alive) return;
+			if (lost) {
+				const queued = await readPendingWorkspaceMutations(userId, argsRef.current.appDeviceId).catch(() => []);
+				if (!alive) return;
+				setSuperseded(queued.filter((mutation) => mutation.kind === 'create' && mutation.encrypted).map((mutation) => mutation.workspaceName || ''));
+				return;
+			}
+			setSuperseded(null);
 			const standing = await readThisDeviceStanding({ store: deviceKeyStore(), userId, listDevices: readOwnDevices }).catch(() => 'unknown' as const);
 			if (!alive) return;
 			setUnsignedRemoval(standing === 'removed-unsigned');
@@ -145,8 +171,11 @@ export function useDeviceChecks(args: Args) {
 		};
 	}, [args.userId, args.encryptedWorkspaceOnScreen, keysHere]);
 
+	// No keys of the person's here: none at all, or only this device's own that lost.
+	const needsSetUp = keysHere === false || superseded !== null;
+
 	// Who could send the keys, for the locked panel's line. Asked when it shows and when back online.
-	const wantDevices = Boolean(args.userId) && keysHere === false && args.lockedWorkspaceOpen && args.online;
+	const wantDevices = Boolean(args.userId) && needsSetUp && args.lockedWorkspaceOpen && args.online;
 	React.useEffect(() => {
 		if (!wantDevices) return;
 		let alive = true;
@@ -176,7 +205,7 @@ export function useDeviceChecks(args: Args) {
 			offLock();
 		};
 	}, [args.userId]);
-	const wantCopies = Boolean(args.userId) && keysHere === false && args.lockedWorkspaceOpen && args.online;
+	const wantCopies = Boolean(args.userId) && needsSetUp && args.lockedWorkspaceOpen && args.online;
 	React.useEffect(() => {
 		const userId = args.userId;
 		if (!wantCopies || !userId) return;
@@ -222,7 +251,7 @@ export function useDeviceChecks(args: Args) {
 			}
 			setFingerprintPhase('opening');
 			try {
-				await becomeDeviceWithPasskey({
+				const result = await becomeDeviceWithPasskey({
 					store: deviceKeyStore(),
 					api: { ...createBecomeDeviceApi(), ...passkeyCopyApiFor(userId) },
 					userId,
@@ -234,6 +263,7 @@ export function useDeviceChecks(args: Args) {
 				setFingerprintPhase('idle');
 				announceKeysChanged();
 				argsRef.current.onKeysArrived();
+				if (result.carriedOver.length > 0) argsRef.current.onCarriedOver(result.carriedOver);
 			} catch (error) {
 				if (error instanceof AlreadyHasKeysError) {
 					setFingerprintPhase('idle');
@@ -323,6 +353,13 @@ export function useDeviceChecks(args: Args) {
 		unsignedRemoval,
 		/** This device is out of date and the encrypted workspace on screen was made since: it can't open it until the new phrase is typed. */
 		outOfDateHere: recoveryOutOfDate && screenWorkspaceOpensHere === false,
+		/**
+		 * This device's keys are its own, made offline, and another device's came first: the names of the
+		 * workspaces made under them, waiting to be sent. Null otherwise. Setting the device up carries them over.
+		 */
+		superseded,
+		/** That, and the encrypted workspace on screen isn't one of them: the locked panel shows for it. */
+		supersededHere: superseded !== null && screenWorkspaceOpensHere === false,
 		/** The locked panel's first way in, and the touch that uses it. */
 		fingerprint,
 		unlockWithFingerprint,

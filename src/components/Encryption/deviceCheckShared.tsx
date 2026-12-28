@@ -13,6 +13,20 @@ export function fill(text: string, values: Record<string, string>): string {
 	return Object.entries(values).reduce((out, [key, value]) => out.split(`{${key}}`).join(value), text);
 }
 
+/** Workspace names in quotes, as a list in the page's language: “Family”, or “Family” and “Trip”. */
+export function listNames(names: readonly string[]): string {
+	const quoted = names.map((name) => `\u201c${name}\u201d`);
+	// Not in this project's TypeScript lib yet; every browser the app supports has it.
+	const ListFormat = (Intl as unknown as { ListFormat?: new (locale?: string, options?: { type: 'conjunction' }) => { format(list: string[]): string } }).ListFormat;
+	if (!ListFormat) return quoted.join(', ');
+	try {
+		const lang = typeof document !== 'undefined' ? document.documentElement.lang : '';
+		return new ListFormat(lang || undefined, { type: 'conjunction' }).format(quoted);
+	} catch {
+		return quoted.join(', ');
+	}
+}
+
 /** `text` with `{key}` replaced by a node (a name in bold), the rest as plain text. */
 export function fillNode(text: string, key: string, node: React.ReactNode): React.ReactNode {
 	const [before, ...rest] = text.split(`{${key}}`);

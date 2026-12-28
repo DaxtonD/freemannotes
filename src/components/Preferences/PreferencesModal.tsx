@@ -122,6 +122,9 @@ export type PreferencesModalProps = {
 	recoveryOutOfDate?: boolean;
 	/** The server says this device was removed, unsigned (decision 55): Encryption warns. */
 	unsignedRemoval?: boolean;
+	/** This device's keys are its own and lost to another device's: the workspaces made under them (Encryption offers the set-up). */
+	superseded?: readonly string[] | null;
+	onSetUpThisDevice?: (startWith: 'device' | 'phrase') => void;
 	onTypeNewPhrase?: () => void;
 	isSupporter?: boolean;
 	supporterShowPublic?: boolean;
@@ -136,6 +139,8 @@ type SectionModalProps = {
 	encryptedWorkspaceIds?: readonly string[];
 	recoveryOutOfDate?: boolean;
 	unsignedRemoval?: boolean;
+	superseded?: readonly string[] | null;
+	onSetUpThisDevice?: (startWith: 'device' | 'phrase') => void;
 	onTypeNewPhrase?: () => void;
 	/**
 	 * The workspace the USER is looking at, for the maintenance tools.
@@ -1019,7 +1024,7 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 					) : props.section === 'lock' ? (
 						<LockSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
 					) : props.section === 'encryption' ? (
-						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} recoveryOutOfDate={props.recoveryOutOfDate} onTypeNewPhrase={props.onTypeNewPhrase} unsignedRemoval={props.unsignedRemoval} />
+						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} recoveryOutOfDate={props.recoveryOutOfDate} onTypeNewPhrase={props.onTypeNewPhrase} unsignedRemoval={props.unsignedRemoval} superseded={props.superseded} onSetUp={props.onSetUpThisDevice} />
 					) : props.section === 'support' ? (
 						<SupportSection
 							t={props.t}
@@ -1167,6 +1172,8 @@ export function PreferencesModal(props: PreferencesModalProps): React.JSX.Elemen
 					encryptedWorkspaceIds={props.encryptedWorkspaceIds}
 					recoveryOutOfDate={props.recoveryOutOfDate}
 					unsignedRemoval={props.unsignedRemoval}
+					superseded={props.superseded}
+					onSetUpThisDevice={props.onSetUpThisDevice}
 					onTypeNewPhrase={props.onTypeNewPhrase}
 					activeWorkspaceId={props.activeWorkspaceId}
 					isGlobalAdmin={props.isGlobalAdmin === true}

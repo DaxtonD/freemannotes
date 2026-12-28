@@ -28,6 +28,7 @@ import { openRecoveryKit } from '../crypto/recovery';
 import { fromBase64Url, toBase64Url } from './base64url';
 import type { KeyStore, StoredPerson } from './keyStore';
 import { phraseSecret } from './recoveryPhrase';
+import { type CarriedKey, isSupersededSetup, openKeysToCarryOver, sealCarriedKeys } from './workspaceKeys';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const RECOVERY_RECIPIENT = 'recovery';
@@ -82,10 +83,24 @@ export interface AdoptResult {
 	failed: string[];
 }
 
+export interface BecomeDeviceResult extends AdoptResult {
+	deviceKeyId: string;
+	/**
+	 * Workspaces made on this device while offline under keys of its own, which lost to another
+	 * device's: now under the person's real keys, and waiting in the queue to be sent (also in `opened`).
+	 */
+	carriedOver: string[];
+}
+
 /**
  * Makes this device one of the person's devices. `expectedIdentityPublicKey` is what the other device
  * sent in the check (phase 4); null after recovery with the phrase (phase 5), where the master key's
  * authentication of the identity is the whole check. Nothing is kept here unless registration worked.
+ *
+ * A device already holding keys is refused, with one exception: keys it made itself, offline, for a
+ * first encrypted workspace, when another device set up first (workspaceKeys.ts isSupersededSetup).
+ * Workspaces made under those have notes only this device holds, so their keys are opened before
+ * anything is sent and sealed again to this device's new keys, in the same write that stores them.
  */
 export async function becomeDevice(args: {
 	store: KeyStore;
@@ -96,11 +111,13 @@ export async function becomeDevice(args: {
 	expectedIdentityPublicKey: Uint8Array | null;
 	/** The person's encrypted workspaces, from the workspace list. */
 	workspaceIds: readonly string[];
-}): Promise<{ deviceKeyId: string } & AdoptResult> {
-	if (await args.store.getPerson(args.userId)) throw new AlreadyHasKeysError();
+}): Promise<BecomeDeviceResult> {
+	const existing = await args.store.getPerson(args.userId);
+	if (existing && !existing.pendingSetup) throw new AlreadyHasKeysError();
 	if (args.recoveryMasterKey.length !== 32) throw new CryptoFormatError('recovery master key: must be 32 bytes');
 
 	const me = await args.api.readOwnKeys();
+	if (existing && (!me.identity || !isSupersededSetup(existing, fromBase64Url(me.identity.identityPublicKey)))) throw new AlreadyHasKeysError();
 	if (!me.identity) throw new NoIdentityError();
 	const identityPublicKey = fromBase64Url(me.identity.identityPublicKey);
 	const recoveryGeneration = generationOf(me.identity.recoveryGeneration);
@@ -118,24 +135,73 @@ export async function becomeDevice(args: {
 		wipe(pkcs8);
 	}
 
-	const device = await generateDeviceKeys();
-	const signature = await signDeviceKeys(identity, args.userId, device.encoded);
-	const registered = await args.api.registerDevice({
-		devicePublicKeys: toBase64Url(device.encoded),
-		deviceSignature: toBase64Url(signature),
-		appDeviceId: String(args.appDeviceId || '').slice(0, 200),
-	});
-	const deviceKeyId = toHex(device.keyId);
-	if (registered.deviceKeyId !== deviceKeyId) throw new UntrustedKeyError('device: the server named a different key id for this device');
+	// Opened before anything is sent, so a key that won't open stops here with nothing registered.
+	let carried: CarriedKey[] = existing ? await openKeysToCarryOver(args.store, existing) : [];
+	const carriedOver = [...new Set(carried.map((key) => key.workspaceId))];
+	try {
+		const device = await generateDeviceKeys();
+		const signature = await signDeviceKeys(identity, args.userId, device.encoded);
+		const registered = await args.api.registerDevice({
+			devicePublicKeys: toBase64Url(device.encoded),
+			deviceSignature: toBase64Url(signature),
+			appDeviceId: String(args.appDeviceId || '').slice(0, 200),
+		});
+		const deviceKeyId = toHex(device.keyId);
+		if (registered.deviceKeyId !== deviceKeyId) throw new UntrustedKeyError('device: the server named a different key id for this device');
 
-	const person: StoredPerson = {
+		const person = personFrom({ userId: args.userId, identityPublicKey, identity, recoveryMasterKey: args.recoveryMasterKey, recoveryGeneration, device, signature });
+		if (existing) {
+			// The superseded setup goes in the same write that brings the new keys and its workspaces' keys.
+			const rows = await sealCarriedKeys(person, carried);
+			carried = [];
+			await args.store.replacePerson(person, rows);
+		} else {
+			await args.store.putPerson(person);
+		}
+
+		// The carried-over workspaces aren't on the server yet: nothing there to adopt.
+		const adopted = await adoptWorkspaceKeys({
+			store: args.store,
+			api: args.api,
+			userId: args.userId,
+			workspaceIds: args.workspaceIds.filter((id) => !carriedOver.includes(String(id || '').trim().toLowerCase())),
+		});
+		return { deviceKeyId, opened: [...carriedOver, ...adopted.opened], failed: adopted.failed, carriedOver };
+	} finally {
+		for (const { key } of carried) wipe(key);
+	}
+}
+
+/**
+ * Whether this device holds keys it made itself, offline, that lost to another device's (workspaceKeys.ts
+ * isSupersededSetup). Asks the server only when the device's setup is unconfirmed, which it almost
+ * never is. Throws when the server can't be asked.
+ */
+export async function hasSupersededSetupHere(args: { store: KeyStore; api: Pick<BecomeDeviceApi, 'readOwnKeys'>; userId: string }): Promise<boolean> {
+	const person = await args.store.getPerson(args.userId);
+	if (!person?.pendingSetup) return false;
+	const me = await args.api.readOwnKeys();
+	return isSupersededSetup(person, me.identity ? fromBase64Url(me.identity.identityPublicKey) : null);
+}
+
+function personFrom(args: {
+	userId: string;
+	identityPublicKey: Bytes;
+	identity: IdentityKeyPair;
+	recoveryMasterKey: Uint8Array;
+	recoveryGeneration: number;
+	device: Awaited<ReturnType<typeof generateDeviceKeys>>;
+	signature: Bytes;
+}): StoredPerson {
+	const { device, signature } = args;
+	return {
 		userId: args.userId,
-		identityPublicKey,
-		identityPrivateKey: identity.privateKey,
+		identityPublicKey: args.identityPublicKey,
+		identityPrivateKey: args.identity.privateKey,
 		recoveryMasterKey: new Uint8Array(args.recoveryMasterKey),
 		// The master key just opened this row's wrapped identity, which a new phrase replaces, so it
 		// belongs to this row's generation.
-		recoveryGeneration,
+		recoveryGeneration: args.recoveryGeneration,
 		device: {
 			keyId: device.keyId,
 			encoded: device.encoded,
@@ -147,10 +213,6 @@ export async function becomeDevice(args: {
 		pendingSetup: null,
 		createdAt: new Date().toISOString(),
 	};
-	await args.store.putPerson(person);
-
-	const adopted = await adoptWorkspaceKeys({ store: args.store, api: args.api, userId: args.userId, workspaceIds: args.workspaceIds });
-	return { deviceKeyId, ...adopted };
 }
 
 /** The six words don't open this person's recovery kit (or the kit was changed: the two look alike). */
@@ -175,9 +237,12 @@ export async function becomeDeviceWithPhrase(args: {
 	words: readonly string[];
 	workspaceIds: readonly string[];
 	onProgress?: (fraction: number) => void;
-}): Promise<{ deviceKeyId: string } & AdoptResult> {
-	if (await args.store.getPerson(args.userId)) throw new AlreadyHasKeysError();
+}): Promise<BecomeDeviceResult> {
+	// Asked before the words are stretched (a second or two on a phone): the same rule as becomeDevice's.
+	const existing = await args.store.getPerson(args.userId);
+	if (existing && !existing.pendingSetup) throw new AlreadyHasKeysError();
 	const me = await args.api.readOwnKeys();
+	if (existing && (!me.identity || !isSupersededSetup(existing, fromBase64Url(me.identity.identityPublicKey)))) throw new AlreadyHasKeysError();
 	if (!me.identity) throw new NoIdentityError();
 	let recoveryMasterKey: Bytes;
 	try {

@@ -16,7 +16,7 @@
 // Rotation (phase 8) makes later epochs' keys at random and wraps them; epoch 0 stays derived.
 
 import { label } from '../crypto/algorithms';
-import { type Bytes, encodeFields, toHex, u32be, utf8, wipe } from '../crypto/bytes';
+import { type Bytes, encodeFields, equalBytes, toHex, u32be, utf8, wipe } from '../crypto/bytes';
 import { type KeyDescriptor, generateContentKey, openSealedKey, sealKeyForDevice, wrapSecret } from '../crypto/contentKeys';
 import { type DeviceKeys, decodeDevicePublicKeys, generateDeviceKeys } from '../crypto/deviceKeys';
 import { CryptoFormatError, UntrustedKeyError } from '../crypto/errors';
@@ -24,7 +24,7 @@ import { exportIdentityPrivateKey, generateIdentityKey, type IdentityKeyPair, si
 import { AES_KEY_LENGTH, hkdf } from '../crypto/primitives';
 import { createRecoveryMasterKey, wrapRecoveryMasterKey } from '../crypto/recovery';
 import { toBase64Url } from './base64url';
-import type { KeyStore, SetupPayload, StoredPerson } from './keyStore';
+import type { KeyStore, SetupPayload, StoredPerson, StoredWorkspaceKey } from './keyStore';
 import { phraseSecret } from './recoveryPhrase';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -193,14 +193,83 @@ export async function confirmSetup(store: KeyStore, userId: string): Promise<voi
 /**
  * The server already holds a different identity for this person (409 E2EE_IDENTITY_EXISTS), so
  * the one made here never counted. Only an UNCONFIRMED setup is ever thrown away: one the server
- * accepted is the real identity. Returns whether anything was removed.
+ * accepted is the real identity. And only one that nothing uses yet: a workspace made offline under
+ * it has notes encrypted with its key, which would be unreadable for good (attack review, 2026-12-28).
+ * That setup stays, and is carried over when this device is set up (becomeDevice.ts). Returns whether
+ * anything was removed.
  */
 export async function discardUnconfirmedSetup(store: KeyStore, userId: string): Promise<boolean> {
 	const person = await store.getPerson(userId);
 	if (!person || !person.pendingSetup) return false;
+	if ((await store.listWorkspaceIds(userId)).length > 0) return false;
 	await store.deletePerson(userId);
 	forgetOpenedKeys(userId);
 	return true;
+}
+
+/**
+ * Keys this device made itself, offline, for a setup the server never took because another of the
+ * person's devices set up first: the server holds a different identity. Workspaces made here under it
+ * still open here, but nothing made under it can be sent until this device is set up with the
+ * person's real keys, which carries those workspaces over (becomeDevice.ts).
+ */
+export function isSupersededSetup(person: StoredPerson | null, serverIdentityPublicKey: Bytes | null): boolean {
+	return Boolean(person?.pendingSetup && serverIdentityPublicKey && !equalBytes(person.identityPublicKey, serverIdentityPublicKey));
+}
+
+/** A workspace key opened to be sealed again to this device's new keys. */
+export type CarriedKey = { workspaceId: string; epoch: number; key: Bytes };
+
+/**
+ * Every workspace key of a superseded setup, opened, before anything is sent: one that won't open
+ * stops the set-up with nothing changed, rather than losing that workspace's notes. The caller wipes
+ * them (sealCarriedKeys does).
+ */
+export async function openKeysToCarryOver(store: KeyStore, person: StoredPerson): Promise<CarriedKey[]> {
+	const opened: CarriedKey[] = [];
+	try {
+		for (const workspaceId of await store.listWorkspaceIds(person.userId)) {
+			for (const row of await store.getWorkspaceKeys(person.userId, workspaceId)) {
+				// A setup the server never took was never shared: every key in it is this person's own.
+				if (row.senderUserId !== person.userId) throw new UntrustedKeyError('carry over: a key sealed by someone else');
+				const key = await openSealedKey({
+					sealed: row.sealed,
+					descriptor: workspaceKeyDescriptor(workspaceId, row.epoch),
+					recipient: deviceKeysOf(person),
+					senderIdentity: person.identityPublicKey,
+				});
+				opened.push({ workspaceId, epoch: row.epoch, key });
+			}
+		}
+	} catch (error) {
+		for (const carried of opened) wipe(carried.key);
+		throw error;
+	}
+	return opened;
+}
+
+/** Those keys sealed to `person`, the device's new keys, ready for KeyStore.replacePerson. Wipes them. */
+export async function sealCarriedKeys(person: StoredPerson, carried: readonly CarriedKey[]): Promise<StoredWorkspaceKey[]> {
+	const rows: StoredWorkspaceKey[] = [];
+	try {
+		for (const { workspaceId, epoch, key } of carried) {
+			const sealed = await sealKeyForDevice({
+				secret: key,
+				descriptor: workspaceKeyDescriptor(workspaceId, epoch),
+				recipient: {
+					userId: person.userId,
+					identityPublicKey: person.identityPublicKey,
+					encodedDeviceKeys: person.device.encoded,
+					deviceSignature: person.device.signature,
+				},
+				sender: identityOf(person),
+			});
+			rows.push({ userId: person.userId, workspaceId, epoch, sealed, senderUserId: person.userId });
+		}
+	} finally {
+		for (const { key } of carried) wipe(key);
+	}
+	return rows;
 }
 
 // ---- opening keys -------------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import { onPasskeyCopiesChanged, readCachedPasskeyCopies, refreshPasskeyCopies, 
 import { deviceKeyIdHere } from '../../core/e2ee/workspaceKeys';
 import { NEW_RECOVERY_PHRASE_HISTORY_KEY } from '../../core/overlayHistory';
 import { NewRecoveryPhraseSteps } from '../Encryption/NewRecoveryPhraseSteps';
+import { listNames } from '../Encryption/deviceCheckShared';
 import styles from './EncryptionSection.module.css';
 
 // Preferences > Encryption (canvas board 7, decided 2026-12-27), three parts:
@@ -37,6 +38,14 @@ type Props = {
 	onTypeNewPhrase?: () => void;
 	/** The server says this device was removed, but no device of the person's signed it (decision 55). */
 	unsignedRemoval?: boolean;
+	/**
+	 * This device's keys are its own, made offline, and another device's came first: the names of the
+	 * workspaces made under them (useDeviceChecks). The section says so first and offers the set-up,
+	 * and treats this device as holding none of the person's keys.
+	 */
+	superseded?: readonly string[] | null;
+	/** Opens setting up this device, from another device or with the phrase, over Preferences. */
+	onSetUp?: (startWith: 'device' | 'phrase') => void;
 };
 
 /** Whether a lock passkey also opens the encrypted workspaces. */
@@ -53,7 +62,7 @@ function fill(text: string, values: Record<string, string>): string {
 	return Object.entries(values).reduce((out, [key, value]) => out.split(`{${key}}`).join(value), text);
 }
 
-export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds, recoveryOutOfDate, onTypeNewPhrase, unsignedRemoval }: Props): React.JSX.Element {
+export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds, recoveryOutOfDate, onTypeNewPhrase, unsignedRemoval, superseded, onSetUp }: Props): React.JSX.Element {
 	const online = connectionState !== 'offline';
 	const [devices, setDevices] = React.useState<OwnKeyDevice[] | null>(() => (authUserId ? readCachedOwnDevices(authUserId) : null));
 	const [devicesState, setDevicesState] = React.useState<'loading' | 'ready' | 'failed'>('loading');
@@ -134,7 +143,9 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 		);
 	}
 
-	const holdsKeysHere = here !== null;
+	// Keys of this device's own that lost aren't the person's: removing a device or making a new phrase
+	// would be signed with the wrong identity, and the server would refuse it.
+	const holdsKeysHere = here !== null && !superseded;
 	const others = (devices ?? []).filter((device) => device.keyId !== here);
 
 	if (makingPhrase) {
@@ -208,6 +219,29 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 	return (
 		<div className={styles.section}>
 			{unsignedRemoval ? <p className={styles.error} role="alert">{t('encryptionPrefs.unsignedRemoval')}</p> : null}
+			{superseded ? (
+				<section className={styles.group}>
+					<p className={styles.text}>
+						{superseded.length === 0
+							? t('encryptionPrefs.supersededNone')
+							: fill(t(superseded.length > 1 ? 'encryptionPrefs.supersededMany' : 'encryptionPrefs.superseded'), {
+								names: listNames(superseded.map((name) => name || t('workspace.unnamed'))),
+							})}
+					</p>
+					{onSetUp ? (
+						<>
+							<button type="button" className={styles.actionButton} onClick={() => onSetUp('device')} disabled={!online}>
+								{t('deviceCheck.fromDevice')}
+							</button>
+							<button type="button" className={styles.actionButton} onClick={() => onSetUp('phrase')} disabled={!online}>
+								{t('deviceCheck.usePhrase')}
+							</button>
+							{/* Kept in place, so the buttons don't move when the connection comes and goes. */}
+							<p className={styles.statusLine} role="status">{online ? '' : t('deviceCheck.needsConnection')}</p>
+						</>
+					) : null}
+				</section>
+			) : null}
 			<section className={styles.group}>
 				<h3 className={styles.groupTitle}>{t('encryptionPrefs.devicesTitle')}</h3>
 				<p className={styles.text}>{t('encryptionPrefs.intro')}</p>

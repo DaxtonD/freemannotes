@@ -303,7 +303,10 @@ describe('throwing keys away', () => {
 	it('drops a setup the server never accepted, and never one it did', async () => {
 		const store = createMemoryKeyStore();
 		const userId = randomUUID();
-		await keys.prepareEncryptedWorkspace({ store, userId, workspaceId: randomUUID(), appDeviceId: 'p', phraseWords: WORDS });
+		const workspaceId = randomUUID();
+		await keys.prepareEncryptedWorkspace({ store, userId, workspaceId, appDeviceId: 'p', phraseWords: WORDS });
+		// The refused workspace's own key goes first (sendEncryptedCreate does), then the setup can.
+		await store.deleteWorkspaceKeys(userId, workspaceId);
 		assert.equal(await keys.discardUnconfirmedSetup(store, userId), true);
 		assert.equal(await keys.hasEncryptionKeysHere(store, userId), false);
 
@@ -311,6 +314,16 @@ describe('throwing keys away', () => {
 		await keys.confirmSetup(store, userId);
 		assert.equal(await keys.discardUnconfirmedSetup(store, userId), false);
 		assert.equal(await keys.hasEncryptionKeysHere(store, userId), true);
+	});
+
+	it('never drops a setup a workspace made here still uses: its notes are under that key', async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		const workspaceId = randomUUID();
+		await keys.prepareEncryptedWorkspace({ store, userId, workspaceId, appDeviceId: 'p', phraseWords: WORDS });
+		assert.equal(await keys.discardUnconfirmedSetup(store, userId), false);
+		assert.equal(await keys.hasEncryptionKeysHere(store, userId), true);
+		assert.ok(await keys.openWorkspaceKey(store, userId, workspaceId), 'its notes still open here');
 	});
 
 	it('removes everything of one person on signing out, opened keys included', async () => {

@@ -98,8 +98,35 @@ describe('sending an encrypted create', () => {
 		const userId = randomUUID();
 		answer(409, { error: 'you already have an encrypted-workspaces identity', code: 'E2EE_IDENTITY_EXISTS' });
 		const outcome = await sendEncryptedCreate({ store, userId, workspaceId: randomUUID(), name: 'F', appDeviceId: 'p', phraseWords: WORDS });
-		assert.equal(outcome.kind, 'identity-exists');
+		assert.deepEqual(outcome, { kind: 'identity-exists', kept: false });
 		assert.equal(await keys.hasEncryptionKeysHere(store, userId), false);
+	});
+
+	// Another device set up first while this one was offline (attack review, 2026-12-28). The workspace
+	// made here offline has notes under its key: throwing the keys away left them unreadable for good.
+	it('a queued create answered "identity exists" keeps every key: its notes are under them', async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		const family = randomUUID();
+		await keys.prepareEncryptedWorkspace({ store, userId, workspaceId: family, appDeviceId: 'p', phraseWords: WORDS });
+		answer(409, { error: 'you already have an encrypted-workspaces identity', code: 'E2EE_IDENTITY_EXISTS' });
+		const outcome = await sendEncryptedCreate({ store, userId, workspaceId: family, name: 'Family', appDeviceId: 'p', queued: true });
+		assert.deepEqual(outcome, { kind: 'identity-exists', kept: true });
+		assert.ok(await keys.openWorkspaceKey(store, userId, family), 'Family still opens here');
+		assert.ok((await store.getPerson(userId)).pendingSetup, 'the setup stays, to be carried over');
+	});
+
+	it('a new create answered "identity exists" drops its own key, but not a setup a queued workspace uses', async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		const family = randomUUID();
+		const trip = randomUUID();
+		await keys.prepareEncryptedWorkspace({ store, userId, workspaceId: family, appDeviceId: 'p', phraseWords: WORDS });
+		answer(409, { error: 'you already have an encrypted-workspaces identity', code: 'E2EE_IDENTITY_EXISTS' });
+		const outcome = await sendEncryptedCreate({ store, userId, workspaceId: trip, name: 'Trip', appDeviceId: 'p' });
+		assert.deepEqual(outcome, { kind: 'identity-exists', kept: true });
+		assert.equal(await keys.openWorkspaceKey(store, userId, trip), null, 'made just now and never used');
+		assert.ok(await keys.openWorkspaceKey(store, userId, family), 'Family, made offline, still opens');
 	});
 
 	it("drops a refused workspace's key, but keeps the person", async () => {

@@ -7,6 +7,7 @@
 
 import { fetchWithTimeout } from '../network';
 import type { KeyStore } from './keyStore';
+import { announceKeysChanged } from './keysHere';
 import { createRecoveryChangeApi } from './pairingApi';
 import { pickUpRecoveryDelivery, type RecoveryChangeApi } from './recoveryChange';
 import { confirmSetup, discardUnconfirmedSetup, PhraseRequiredError, prepareEncryptedWorkspace } from './workspaceKeys';
@@ -36,8 +37,12 @@ export type EncryptedCreateOutcome =
 	| { kind: 'created'; workspace: Record<string, unknown> }
 	/** Offline, or the server can't be reached: the caller queues it; the keys are already here. */
 	| { kind: 'unreachable' }
-	/** The server holds a different identity for this person; the one made here was thrown away. */
-	| { kind: 'identity-exists' }
+	/**
+	 * The server holds a different identity for this person: another device set up first. `kept`: this
+	 * device's own keys stay, because a workspace made here offline uses them (this one, when queued,
+	 * or another); setting the device up carries those over. Otherwise they were thrown away.
+	 */
+	| { kind: 'identity-exists'; kept: boolean }
 	/** This device has no keys for this person any more (signed out since it was queued). */
 	| { kind: 'no-keys' }
 	/**
@@ -107,8 +112,14 @@ export async function sendEncryptedCreate(args: {
 	}
 	if (response.status === 502 || response.status === 503 || response.status === 504) return { kind: 'unreachable' };
 	if (response.status === 409 && body?.code === 'E2EE_IDENTITY_EXISTS') {
-		await discardUnconfirmedSetup(args.store, args.userId);
-		return { kind: 'identity-exists' };
+		// Another device set up first. A queued workspace is in use here: its notes are under this key,
+		// and throwing the keys away would leave them unreadable for good. One made just now isn't: its
+		// key goes, and the setup with it unless another workspace made here offline still uses it.
+		if (args.queued) return { kind: 'identity-exists', kept: true };
+		await args.store.deleteWorkspaceKeys(args.userId, args.workspaceId.toLowerCase());
+		const discarded = await discardUnconfirmedSetup(args.store, args.userId);
+		if (discarded) announceKeysChanged();
+		return { kind: 'identity-exists', kept: !discarded };
 	}
 	if (response.status === 409 && body?.code === 'E2EE_RECOVERY_CHANGED') {
 		// A new phrase was made on another device: its key is waiting for this one. Pick it up and send

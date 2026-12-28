@@ -111,7 +111,7 @@ import { EncryptedWorkspaceLocked } from './components/Encryption/EncryptedWorks
 import { forgetPasskeyCopies } from './core/e2ee/passkeyCopiesHere';
 import { forgetCachedOwnDevices } from './core/e2ee/ownDevicesHere';
 import { useEncryptedSignOut } from './components/Encryption/useEncryptedSignOut';
-import { PAIRING_NEWS_EVENT } from './components/Encryption/deviceCheckShared';
+import { listNames, PAIRING_NEWS_EVENT } from './components/Encryption/deviceCheckShared';
 import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
 import { reconcileEncryptedTrash } from './core/e2ee/encryptedTrashReconcile';
 import { type LocaleCode, useI18n } from './core/i18n';
@@ -1408,13 +1408,21 @@ export function App(): React.JSX.Element {
 		onKeysArrived: () => {
 			// Rooms that were waiting for a key get another go.
 			if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()));
+			// And the queue: a set-up over keys this device made offline, which lost to another device's,
+			// carries the workspaces made under them over, and they're sent now rather than at the next reconnect.
+			void syncPendingWorkspaceMutationsRef.current().catch(() => undefined);
+		},
+		onCarriedOver: (workspaceIds) => {
+			const names = workspaceIds.map((id) => encryptedWorkspaceChoices.find((workspace) => workspace.id === id)?.name || t('workspace.unnamed'));
+			showBriefDialog(t(names.length > 1 ? 'encryptionPrefs.carriedOverMany' : 'encryptionPrefs.carriedOver').split('{names}').join(listNames(names)), 12000);
 		},
 		onOpenWorkspace: (workspaceId) => openWorkspaceFromDeviceCheckRef.current(workspaceId),
 		onSignOutOthers: () => signOutOthersFromDeviceCheckRef.current(),
 		onOpenAccount: () => openAccountFromDeviceCheckRef.current(),
 	});
 	// No keys here at all, or keys from before a phrase changed elsewhere and this workspace made since.
-	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && (deviceChecks.keysHere === false || deviceChecks.outOfDateHere);
+	// Or keys this device made itself offline that lost to another device's, and this workspace isn't one made under them.
+	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && (deviceChecks.keysHere === false || deviceChecks.outOfDateHere || deviceChecks.supersededHere);
 	// The server says this device was removed, but no device of the person's signed it, so the keys
 	// stayed (decision 55). Preferences > Encryption keeps saying so; this says it once a session too.
 	const unsignedRemovalHere = deviceChecks.unsignedRemoval;
@@ -5601,6 +5609,21 @@ export function App(): React.JSX.Element {
 						appDeviceId: deviceId,
 						queued: true,
 					});
+					if (outcome.kind === 'identity-exists') {
+						// Another device set up first, while this one was offline. Its notes are under keys only this
+						// device has, so it stays, queued and readable here, until the device is set up, which carries
+						// it over (Preferences > Encryption says so too). Said once a session, not on every reconnect.
+						const noticeKey = `freemannotes.queuedSupersededNotice.v1:${authUserId}:${mutation.workspaceId}`;
+						let said = true;
+						try {
+							said = Boolean(sessionStorage.getItem(noticeKey));
+							if (!said) sessionStorage.setItem(noticeKey, '1');
+						} catch {
+							said = false;
+						}
+						if (!said) showBriefDialog(t('encrypt.queuedSuperseded').split('{name}').join(listNames([mutation.workspaceName || t('workspace.unnamed')])), 12000);
+						throw new Error(outcome.kind);
+					}
 					// Not made yet, but in use here: it stays queued, keys and notes with it.
 					if (outcome.kind === 'unreachable' || outcome.kind === 'refused' || outcome.kind === 'recovery-changed') {
 						throw new Error(outcome.kind === 'refused' ? outcome.message : outcome.kind);
@@ -5619,8 +5642,8 @@ export function App(): React.JSX.Element {
 							role: 'OWNER',
 						});
 					} else {
-						// This device can't make it any more (its keys are gone, or the person's keys were
-						// made on another device first). It never reached the server, so it leaves the list.
+						// This device can't make it any more: its keys are gone (signed out since). It never reached
+						// the server, so it leaves the list.
 						console.warn('[workspace] queued encrypted workspace dropped:', outcome.kind);
 						await removeCachedWorkspace({ workspaceId: mutation.workspaceId, userId: authUserId, deviceId });
 						// Said, not just done: a workspace vanishing from the list with no word is exactly
@@ -13405,6 +13428,8 @@ export function App(): React.JSX.Element {
 				encryptedWorkspaceIds={encryptedWorkspaceIds}
 				recoveryOutOfDate={deviceChecks.recoveryOutOfDate}
 				unsignedRemoval={deviceChecks.unsignedRemoval}
+				superseded={deviceChecks.superseded}
+				onSetUpThisDevice={(startWith) => deviceChecks.setUp(startWith, null)}
 				onTypeNewPhrase={() => deviceChecks.setUp('phrase', null)}
 			/>
 

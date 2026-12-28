@@ -30,7 +30,7 @@ import type { IdentityKeyPair } from '../crypto/identityKeys';
 import { AES_KEY_LENGTH, hkdf, sha256 } from '../crypto/primitives';
 import { signPasskeyWrap } from '../crypto/recoverySignatures';
 import { fromBase64Url, toBase64Url } from './base64url';
-import { type AdoptResult, type BecomeDeviceApi, becomeDevice } from './becomeDevice';
+import { type BecomeDeviceApi, type BecomeDeviceResult, becomeDevice } from './becomeDevice';
 import type { KeyStore, StoredPerson } from './keyStore';
 
 /** The server calls this needs. pairingApi.ts supplies the real ones; tests supply the server's own code. */
@@ -167,7 +167,7 @@ export async function becomeDeviceWithPasskey(args: {
 	credentialId: string;
 	prfSecret: Uint8Array;
 	workspaceIds: readonly string[];
-}): Promise<{ deviceKeyId: string } & AdoptResult> {
+}): Promise<BecomeDeviceResult> {
 	const listed = await args.api.listCopies();
 	const copy = listed.generation === null ? undefined : listed.copies.find((row) => row.credentialId === args.credentialId);
 	if (!copy || listed.generation === null) throw new NoPasskeyCopyError();

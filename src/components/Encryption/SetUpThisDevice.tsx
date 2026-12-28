@@ -8,8 +8,11 @@ import { createBecomeDeviceApi, createRecoveryChangeApi, PairingUnreachableError
 import { JoinerFlow, type JoinerState } from '../../core/e2ee/pairingFlow';
 import { isPhraseWord, normalizeTypedWord, PHRASE_WORD_COUNT } from '../../core/e2ee/recoveryPhrase';
 import { SasPicture, sasPictureNameKey } from './sasPictures';
-import { DeviceCheckShell, fill, fillNode, timeOf, useFlowSnapshot, useWakeOnPairingNews } from './deviceCheckShared';
+import { DeviceCheckShell, fill, fillNode, listNames, timeOf, useFlowSnapshot, useWakeOnPairingNews } from './deviceCheckShared';
 import styles from './DeviceCheck.module.css';
+
+/** What setting up brought: `carriedOver`, workspaces made here offline under keys that lost, now under the real ones. */
+type SetUpResult = AdoptResult & { carriedOver: string[] };
 
 // Setting up this device to open encrypted workspaces, from another of your devices or with the
 // recovery phrase (canvas boards "Starting on a device that can't open it yet" and "How it ends";
@@ -51,7 +54,7 @@ export function SetUpThisDevice(props: Props): React.JSX.Element {
 	const [mode, setMode] = React.useState<'device' | 'phrase'>(props.startWith);
 	const [attempt, setAttempt] = React.useState(0);
 	const [flow, setFlow] = React.useState<JoinerFlow | null>(null);
-	const [finished, setFinished] = React.useState<AdoptResult | null>(null);
+	const [finished, setFinished] = React.useState<SetUpResult | null>(null);
 	const snapshot = useFlowSnapshot<JoinerState>(flow);
 	const propsRef = React.useRef(props);
 	propsRef.current = props;
@@ -78,7 +81,7 @@ export function SetUpThisDevice(props: Props): React.JSX.Element {
 	}, [mode, attempt, finished, props.userId, props.appDeviceId]);
 
 	const finishedRef = React.useRef(false);
-	const finish = React.useCallback((result: AdoptResult) => {
+	const finish = React.useCallback((result: SetUpResult) => {
 		if (finishedRef.current) return;
 		finishedRef.current = true;
 		setFinished(result);
@@ -88,7 +91,7 @@ export function SetUpThisDevice(props: Props): React.JSX.Element {
 	const state = snapshot?.state ?? null;
 	const unreachable = Boolean(snapshot?.unreachable);
 	React.useEffect(() => {
-		if (state?.stage === 'done') finish({ opened: state.opened, failed: state.failed });
+		if (state?.stage === 'done') finish({ opened: state.opened, failed: state.failed, carriedOver: state.carriedOver });
 	}, [state, finish]);
 
 	// The other device's moves arrive as a nudge; coming back online or to the tab asks too. A
@@ -223,8 +226,9 @@ export function SetUpThisDevice(props: Props): React.JSX.Element {
 	);
 }
 
-function DoneScreen(props: { t: (key: string) => string; result: AdoptResult; names: Readonly<Record<string, string>> }): React.JSX.Element {
+function DoneScreen(props: { t: (key: string) => string; result: SetUpResult; names: Readonly<Record<string, string>> }): React.JSX.Element {
 	const { t } = props;
+	const carried = props.result.carriedOver.map((id) => props.names[id] || t('workspace.unnamed'));
 	const rows = [
 		...props.result.opened.map((id) => ({ id, ready: true })),
 		...props.result.failed.map((id) => ({ id, ready: false })),
@@ -242,6 +246,11 @@ function DoneScreen(props: { t: (key: string) => string; result: AdoptResult; na
 					))}
 				</ul>
 			) : null}
+			{carried.length > 0 ? (
+				<p className={styles.lead} role="status">
+					{fill(t(carried.length > 1 ? 'encryptionPrefs.carriedOverMany' : 'encryptionPrefs.carriedOver'), { names: listNames(carried) })}
+				</p>
+			) : null}
 			<p className={styles.lead}>{t('deviceCheck.doneLater')}</p>
 		</>
 	);
@@ -256,7 +265,7 @@ function PhraseEntry(props: {
 	online: boolean;
 	workspaceIds: () => readonly string[];
 	onClose: () => void;
-	onDone: (result: AdoptResult) => void;
+	onDone: (result: SetUpResult) => void;
 }): React.JSX.Element {
 	const { t } = props;
 	const [words, setWords] = React.useState<string[]>(() => Array.from({ length: PHRASE_WORD_COUNT }, () => ''));
@@ -301,7 +310,7 @@ function PhraseEntry(props: {
 				workspaceIds: props.workspaceIds(),
 			});
 			setWords([]);
-			props.onDone({ opened: result.opened, failed: result.failed });
+			props.onDone({ opened: result.opened, failed: result.failed, carriedOver: result.carriedOver });
 		} catch (error) {
 			if (error instanceof WrongPhraseError) setProblem('wrong');
 			else if (error instanceof PairingUnreachableError) setProblem('offline');

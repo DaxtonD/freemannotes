@@ -481,10 +481,11 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					return;
 				}
 				if (outcome.kind === 'identity-exists') {
-					// Made on another device since the check: nothing was made, and the keys made here
-					// are already gone. Back to the name, saying why.
+					// Made on another device since the check: nothing was made. The keys made here are gone,
+					// unless a workspace made offline still uses them (kept: setting the device up carries it
+					// over, so that's where this points). Back to the name, saying why.
 					setEncryptedStep(null);
-					setError(props.t('encrypt.identityExists'));
+					setError(props.t(outcome.kept ? 'encrypt.identityExistsKept' : 'encrypt.identityExists'));
 					return;
 				}
 				setError(

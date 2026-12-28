@@ -91,6 +91,13 @@ export interface KeyStore {
 	listWorkspaceIds(userId: string): Promise<string[]>;
 	/** Everything of one person's, for signing out. */
 	deletePerson(userId: string): Promise<void>;
+	/**
+	 * One person's keys replaced in one step: the person, and every workspace key of theirs swapped for
+	 * `workspaceKeys`. For setting this device up over keys it made offline that lost to another
+	 * device's (becomeDevice.ts): the workspace keys are re-sealed to the new device keys, and a page
+	 * that died between the two writes would leave them sealed to keys that no longer exist.
+	 */
+	replacePerson(person: StoredPerson, workspaceKeys: readonly StoredWorkspaceKey[]): Promise<void>;
 }
 
 const wkId = (userId: string, workspaceId: string, epoch: number) => `${userId}|${workspaceId}|${epoch}`;
@@ -120,6 +127,11 @@ export function createMemoryKeyStore(): KeyStore {
 		async deletePerson(userId) {
 			people.delete(userId);
 			for (const [id, key] of keys) if (key.userId === userId) keys.delete(id);
+		},
+		async replacePerson(person, workspaceKeys) {
+			for (const [id, key] of keys) if (key.userId === person.userId) keys.delete(id);
+			people.set(person.userId, person);
+			for (const key of workspaceKeys) keys.set(wkId(key.userId, key.workspaceId, key.epoch), key);
 		},
 	};
 }
@@ -226,6 +238,16 @@ export function createIndexedDbKeyStore(factory: IDBFactory = indexedDB): KeySto
 			const store = tx.objectStore(WORKSPACE_KEY_STORE);
 			const ids = await promised(store.index('userId').getAllKeys(userId));
 			for (const id of ids) store.delete(id);
+			await finished(tx);
+		},
+		async replacePerson(person, workspaceKeys) {
+			const db = await open();
+			const tx = db.transaction([PERSON_STORE, WORKSPACE_KEY_STORE], 'readwrite');
+			const store = tx.objectStore(WORKSPACE_KEY_STORE);
+			const ids = await promised(store.index('userId').getAllKeys(person.userId));
+			for (const id of ids) store.delete(id);
+			tx.objectStore(PERSON_STORE).put(person);
+			for (const key of workspaceKeys) store.put({ ...key, id: wkId(key.userId, key.workspaceId, key.epoch) });
 			await finished(tx);
 		},
 	};

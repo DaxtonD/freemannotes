@@ -71,7 +71,7 @@ export type JoinerState =
 	| { stage: 'waiting'; expiresAt: string }
 	| { stage: 'pictures'; pictures: number[]; confirmed: boolean }
 	| { stage: 'receiving'; pictures: number[] }
-	| { stage: 'done'; deviceKeyId: string; opened: string[]; failed: string[] }
+	| { stage: 'done'; deviceKeyId: string; opened: string[]; failed: string[]; carriedOver: string[] }
 	| { stage: 'ended'; reason: PairingEndReason };
 
 export type HolderState =
@@ -438,7 +438,7 @@ export class JoinerFlow extends Flow<JoinerState> {
 				});
 				// The keys are here and stored: done, whatever happens to the courtesy below. "done" stays
 				// queued until it's sent, so the other device hears of it even after a dropped connection.
-				this.setState({ stage: 'done', deviceKeyId: result.deviceKeyId, opened: [...result.opened], failed: [...result.failed] });
+				this.setState({ stage: 'done', deviceKeyId: result.deviceKeyId, opened: [...result.opened], failed: [...result.failed], carriedOver: [...result.carriedOver] });
 				await this.send('done', '');
 			} finally {
 				payload.fill(0);
