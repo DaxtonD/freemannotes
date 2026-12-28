@@ -1031,6 +1031,26 @@ differently can pass the database check and then slip past the text one.
 
 ---
 
+## Taking Access Away Reaches Sockets Still Being Let In
+
+Removing somebody, changing their role or taking a note off them closes their open note sockets
+(`server/liveConnections.js`), and the app reconnects each one through the access check. Two things
+make that hold for a socket that was still connecting when the change landed:
+
+- **A socket is tracked as soon as we know whose it is**, as `pending`, before its access check and
+  its room's load wait on the database (both doors: `server.js`'s /yjs handler and
+  `server/encryptedRelay.js`). Tracked only once its room was ready, it opened on the answer from
+  before the change. A pending socket is closed by an access change in any workspace: it hasn't
+  been let in anywhere yet, so that costs only a reconnect.
+- **A membership lookup that overlapped an invalidation isn't cached** (`server/workspaceAccess.js`).
+  One that read "member" before a removal and answered after it would otherwise put that answer back
+  for 30 seconds, and the reconnect would go straight through it.
+
+`tests/live-connections.test.js`, the mid-admit test in `tests/encrypted-relay.test.js` and
+`tests/workspace-access-cache.test.js` cover it.
+
+---
+
 ## A Room Always Names Its Workspace
 
 One Yjs room is one IndexedDB database on the device and one room on the server, all under one

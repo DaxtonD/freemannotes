@@ -152,6 +152,9 @@ function createEncryptedRelay(deps) {
 			close(conn, 1008, 'unauthorized');
 			return null;
 		}
+		// Before anything waits: a change to this person's access while the checks below wait on the
+		// database closes this socket too, and the app reconnects through them (server/liveConnections.js).
+		trackConnection(conn, { userId: session.userId, kind: 'yjs', room: null, pending: true });
 		const endedBecause = await checkSessionEnded(session).catch(() => null);
 		if (endedBecause) {
 			close(conn, sessionEndedCode, 'session-ended');
@@ -176,6 +179,8 @@ function createEncryptedRelay(deps) {
 		// The note's row, as soon as someone who can write opens it, as /yjs does: sharing, collaborators
 		// and attachments all look a note up by that row, and a brand-new note used to have none until
 		// its first edit was stored (its own owner got 403 from the collaborator list meanwhile).
+		// Closed while the checks waited (an access change, say): nothing more to do for it.
+		if (conn.readyState !== OPEN) return null;
 		if (!access.readOnly && typeof store.ensureRoomExists === 'function') await store.ensureRoomExists(access.docName, access.workspaceId);
 		if (conn.readyState !== OPEN) return null;
 		const peer = {

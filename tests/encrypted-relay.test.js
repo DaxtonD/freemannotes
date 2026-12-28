@@ -98,11 +98,19 @@ async function makeWorld() {
 	const people = new Map();
 	const memberships = [];
 	const store = memoryStore();
+	// pauseAccessChecks(): a membership lookup reads its answer, then waits to hand it over, the way a
+	// database query that started before a change answers after it.
+	let accessGate = null;
 	const prisma = {
 		workspaceMember: {
 			findFirst: async ({ where }) => {
 				const hit = memberships.find((m) => m.userId === where.userId && m.workspaceId === where.workspaceId);
-				return hit ? { role: hit.role } : null;
+				const answer = hit ? { role: hit.role } : null;
+				if (accessGate) {
+					accessGate.waiting += 1;
+					await accessGate.released;
+				}
+				return answer;
 			},
 		},
 		noteCollaborator: { findFirst: async () => null },
@@ -135,6 +143,16 @@ async function makeWorld() {
 			memberships.push({ userId, workspaceId, role });
 			return { userId, cookie };
 		},
+		/** @returns {() => void} lets the lookups that were held answer. */
+		pauseAccessChecks() {
+			let release;
+			accessGate = { waiting: 0, released: new Promise((resolve) => { release = resolve; }) };
+			return () => {
+				accessGate = null;
+				release();
+			};
+		},
+		accessChecksWaiting: () => (accessGate ? accessGate.waiting : 0),
 		setRole(person, role) {
 			const membership = memberships.find((m) => m.userId === person.userId);
 			if (role) membership.role = role;
@@ -455,6 +473,26 @@ describe('encrypted relay', () => {
 		accessChanged(bob.userId, world.encryptedWs);
 		assert.equal(await denied, 'forbidden');
 		assert.equal(provider.status, 'disconnected');
+	});
+
+	// A time limit: if the socket were left open on the old answer, nothing would ever close it.
+	it('closes a socket still being let in when the person is removed meanwhile, and keeps them out after', { timeout: 10_000 }, async () => {
+		const world = await makeWorld();
+		const bob = world.person();
+		const release = world.pauseAccessChecks();
+		const socket = world.raw(bob);
+		await socket.opened;
+		// The check has read "Bob is a member", and is about to say so.
+		await waitFor(() => world.accessChecksWaiting() > 0, 'the access check to be under way');
+		world.setRole(bob, null);
+		accessChanged(bob.userId, world.encryptedWs);
+		release();
+		assert.equal((await socket.closed).code, 4000, 'closed to be checked again, not left open on the old answer');
+		assert.equal(world.store.anchored.length, 0, 'and the room it was let into was never touched');
+
+		// The late answer wasn't cached either, so the reconnect is checked against the removal.
+		const again = world.raw(bob);
+		assert.deepEqual(await again.closed, { code: 1008, reason: 'forbidden' });
 	});
 
 	it("gives a note its row as soon as someone who can write opens it, and a viewer doesn't", async () => {
