@@ -1017,8 +1017,16 @@ differently can pass the database check and then slip past the text one.
   (`server/workspaceAccess.js`).
 - **A live room must spell its workspace the standard way**, or it isn't opened
   (`server/roomAccess.js`, which is also the one place that decides who may open a room).
+- **Anything that reads a note for someone later asks again at that moment.** A reminder reads the
+  note when it goes off, hours or days after it was set. `findNoteRoomReader` (same file) needs only
+  the person and the room name, so the scheduler can ask it then; someone taken off the note in
+  between gets the reminder, but nothing from the note.
+- **A refusal that will never change carries a code the app knows** (`REMINDER_REFUSED`), so an
+  offline retry queue drops that request instead of keeping it at the front for ever, with
+  everything queued behind it waiting.
 
-`tests/workspace-access-cache.test.js` and `tests/room-access.test.js` try the other spellings.
+`tests/workspace-access-cache.test.js` and `tests/room-access.test.js` try the other spellings;
+`tests/reminder-access.test.js` covers reminders.
 
 ---
 
