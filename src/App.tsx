@@ -251,7 +251,7 @@ import { acknowledgePwaUpdated, applyPwaUpdate, clearPrivateServiceWorkerCaches,
 import { createSocketLiveness } from './core/socketLiveness';
 import { clearSessionRestoreNote, pageWasRestored, readSessionRestoreNote, setSessionRestoreNote } from './core/sessionRestore';
 import { onPushReceived } from './core/pushManager';
-import { acknowledgeReminderNotifications, fetchFiredReminders, fetchNoteReminderStates, fetchPendingReminderCount, syncNoteReminder, type FiredReminder, type NoteReminderState } from './core/pushApi';
+import { acknowledgeReminderNotifications, fetchFiredReminders, fetchNoteReminderStates, fetchPendingReminderCount, ReminderRefusedError, syncNoteReminder, type FiredReminder, type NoteReminderState } from './core/pushApi';
 import {
 	buildReminderFiredLookup,
 	buildReminderLookup,
@@ -1569,7 +1569,10 @@ export function App(): React.JSX.Element {
 			noteTitle: entry.noteTitle,
 		}).then(() => {
 			removePendingReminderMutation(entry.docId, entry.noteId);
-		}).catch(() => {
+		}).catch((error: unknown) => {
+			// Refused for good (a note this person can't open any more): not queued for a retry.
+			// The server's list below then takes the reminder off this device too.
+			if (error instanceof ReminderRefusedError) removePendingReminderMutation(entry.docId, entry.noteId);
 			void fetchNoteReminderStates()
 				.then((data) => {
 					writeCachedReminderStates(authUserId ?? '', data.reminders);
@@ -1596,7 +1599,10 @@ export function App(): React.JSX.Element {
 					reminderAt: entry.reminderAt,
 					noteTitle: entry.noteTitle,
 				});
-			} catch {
+			} catch (error) {
+				// Refused for good: dropped, and the rest go on. Anything else (offline, a timeout,
+				// the server down) keeps this one and everything after it for the next try, in order.
+				if (error instanceof ReminderRefusedError) continue;
 				remaining.push(...pending.slice(index));
 				break;
 			}

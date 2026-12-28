@@ -22,6 +22,40 @@ const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 const { canEditWorkspaceContent, normalizeWorkspaceRole } = require('./workspaceRoles');
 
 /**
+ * The rule for a room outside the session's workspace, in one place: a live member of the workspace
+ * the room names, with their role there; otherwise someone the note itself is shared with (not
+ * revoked), with that role. Null for anyone else.
+ * @returns {Promise<{ via: 'member' | 'collaborator', readOnly: boolean } | null>}
+ */
+async function findRoomReader(prisma, userId, workspaceId, docId) {
+	const member = await findLiveWorkspaceMembership(prisma, userId, workspaceId, { role: true });
+	if (member) {
+		return { via: 'member', readOnly: !canEditWorkspaceContent(normalizeWorkspaceRole(member.role, 'VIEWER')) };
+	}
+	const collaborator = await prisma.noteCollaborator.findFirst({
+		where: { docId, userId, revokedAt: null },
+		select: { id: true, role: true },
+	});
+	if (collaborator) return { via: 'collaborator', readOnly: collaborator.role === 'VIEWER' };
+	return null;
+}
+
+/**
+ * Whether this person can read a note, from its room name alone ("<workspaceId>:<noteId>"), by the
+ * same rule as a live room outside their session's workspace. Needs no session, so code that acts
+ * for someone later (a reminder going off hours after it was set) can ask again at that moment:
+ * access taken away in between counts. A room that doesn't spell its workspace the standard way is
+ * refused, as resolveNoteRoomAccess refuses it.
+ * @returns {Promise<{ via: 'member' | 'collaborator', readOnly: boolean } | null>}
+ */
+async function findNoteRoomReader(prisma, userId, docId) {
+	const room = splitDocRoomId(docId);
+	if (!userId || !room) return null;
+	if (canonicalUuid(room.sourceWorkspaceId) !== room.sourceWorkspaceId) return null;
+	return findRoomReader(prisma, userId, room.sourceWorkspaceId, room.docId);
+}
+
+/**
  * @param {{ prisma: any, session: { userId: string, workspaceId: string }, raw: string }} args
  *   raw: the room as the client asked for it, without the path prefix.
  * @returns {Promise<
@@ -55,41 +89,31 @@ async function resolveNoteRoomAccess({ prisma, session, raw }) {
 			// Someone with tabs open on two workspaces: switching in one tab moves the session cookie,
 			// and the other tab reconnects with the new cookie but its old room. Membership of the
 			// room's workspace is the boundary, not which workspace the cookie happens to name.
-			const foreignWorkspaceMember = foreignRoom
-				? await findLiveWorkspaceMembership(prisma, session.userId, foreignRoom.sourceWorkspaceId, { role: true })
+			// A member of the room's workspace with their role there, else someone the note itself is
+			// shared with (findRoomReader, the one copy of this rule).
+			const reader = foreignRoom
+				? await findRoomReader(prisma, session.userId, foreignRoom.sourceWorkspaceId, raw)
 				: null;
-
-			if (foreignWorkspaceMember) {
-				readOnly = !canEditWorkspaceContent(normalizeWorkspaceRole(foreignWorkspaceMember.role, 'VIEWER'));
-			} else {
-				// Not a member there: only a note explicitly shared with them.
-				const foreignCollaborator = foreignRoom
-					? await prisma.noteCollaborator.findFirst({
-						where: { docId: raw, userId: session.userId, revokedAt: null },
-						select: { id: true, role: true },
-					})
-					: null;
-				if (!foreignCollaborator) {
-					// For the log only: a share row for the same note under another room id is the
-					// usual cause of a refusal that "should" have worked.
-					const noteIdPart = raw.slice(raw.indexOf(':') + 1);
-					const anyCollaborator = await prisma.noteCollaborator.findFirst({
-						where: { userId: session.userId, docId: { contains: noteIdPart } },
-						select: { docId: true, revokedAt: true },
-					});
-					return {
-						ok: false,
-						reason: 'forbidden namespace',
-						debug: {
-							debugExactDocIdFound: false,
-							debugCollaboratorWithSameNoteId: anyCollaborator
-								? { docId: anyCollaborator.docId, revokedAt: anyCollaborator.revokedAt }
-								: null,
-						},
-					};
-				}
-				readOnly = foreignCollaborator.role === 'VIEWER';
+			if (!reader) {
+				// For the log only: a share row for the same note under another room id is the
+				// usual cause of a refusal that "should" have worked.
+				const noteIdPart = raw.slice(raw.indexOf(':') + 1);
+				const anyCollaborator = await prisma.noteCollaborator.findFirst({
+					where: { userId: session.userId, docId: { contains: noteIdPart } },
+					select: { docId: true, revokedAt: true },
+				});
+				return {
+					ok: false,
+					reason: 'forbidden namespace',
+					debug: {
+						debugExactDocIdFound: false,
+						debugCollaboratorWithSameNoteId: anyCollaborator
+							? { docId: anyCollaborator.docId, revokedAt: anyCollaborator.revokedAt }
+							: null,
+					},
+				};
 			}
+			readOnly = reader.readOnly;
 		}
 	} else {
 		docName = `${session.workspaceId}:${raw}`;
@@ -99,4 +123,4 @@ async function resolveNoteRoomAccess({ prisma, session, raw }) {
 	return { ok: true, docName, workspaceId: room ? room.sourceWorkspaceId : session.workspaceId, readOnly };
 }
 
-module.exports = { resolveNoteRoomAccess };
+module.exports = { resolveNoteRoomAccess, findNoteRoomReader };

@@ -31,6 +31,9 @@ const webpush = require('web-push');
 const { canPushTo, getPushChannel, isKnownPushService, isPushConfigured } = require('./pushChannel');
 const { isSmtpConfigured, sendNotificationEmail } = require('./mailer');
 const { decodeDocumentState, normalizeText } = require('./noteSnapshot');
+const { findNoteRoomReader } = require('./roomAccess');
+const { findLiveWorkspaceMembership } = require('./workspaceAccess');
+const { canonicalUuid } = require('./canonicalUuid');
 
 // ── Environment configuration ─────────────────────────────────────────────────
 const VAPID_SUBJECT = String(process.env.VAPID_SUBJECT || 'mailto:admin@example.com').trim();
@@ -251,20 +254,36 @@ async function isReminderNoteTrashed(prisma, reminder) {
 }
 
 async function loadReminderMetadata(prisma, reminder) {
-	const [workspace, user, document] = await Promise.all([
-		prisma.workspace.findUnique({
-			where: { id: reminder.workspaceId },
-			select: { name: true, systemKind: true },
-		}).catch(() => null),
+	// Asked again now, not trusted from when the reminder was set: someone taken off the note (or
+	// out of the workspace) since then gets the reminder they asked for, but nothing read from a
+	// note they can no longer open. A lookup that fails counts as no access.
+	const [user, reader, filedUnderMember] = await Promise.all([
 		prisma.user.findUnique({
 			where: { id: reminder.userId },
-			select: { name: true, email: true },
+			select: { name: true, email: true, disabled: true },
 		}).catch(() => null),
-		prisma.document.findUnique({
-			where: { docId: reminder.docId },
-			select: { state: true },
-		}).catch(() => null),
+		findNoteRoomReader(prisma, reminder.userId, reminder.docId).catch(() => null),
+		canonicalUuid(reminder.workspaceId) === reminder.workspaceId
+			? findLiveWorkspaceMembership(prisma, reminder.userId, reminder.workspaceId, { role: true }).catch(() => null)
+			: null,
 	]);
+	const canRead = Boolean(reader) && Boolean(user) && !user.disabled;
+	const [workspace, document] = canRead
+		? await Promise.all([
+			// Named only if it's still theirs: reminders set before this check could be filed
+			// under any workspace id the app was sent.
+			filedUnderMember
+				? prisma.workspace.findUnique({
+					where: { id: reminder.workspaceId },
+					select: { name: true, systemKind: true },
+				}).catch(() => null)
+				: null,
+			prisma.document.findUnique({
+				where: { docId: reminder.docId },
+				select: { state: true },
+			}).catch(() => null),
+		])
+		: [null, null];
 	let notePreviewText = '';
 	if (document?.state) {
 		try {
@@ -285,7 +304,8 @@ async function loadReminderMetadata(prisma, reminder) {
 		}
 	}
 	return {
-		workspaceName: getWorkspaceDisplayName(workspace?.name, workspace?.systemKind),
+		accessGone: !canRead,
+		workspaceName: workspace ? getWorkspaceDisplayName(workspace.name, workspace.systemKind) : '',
 		userName: user?.name ? String(user.name) : '',
 		userEmail: user?.email ? String(user.email) : '',
 		notePreviewText,
@@ -294,15 +314,21 @@ async function loadReminderMetadata(prisma, reminder) {
 
 function createReminderNotificationPayload(reminder, metadata) {
 	const noteTitle = String(reminder.noteTitle || 'Untitled note').trim() || 'Untitled note';
-	const workspaceName = String(metadata.workspaceName || 'Workspace').trim() || 'Workspace';
+	// Empty when the workspace is no longer theirs to name (loadReminderMetadata): the line goes,
+	// rather than reading "Workspace: Workspace".
+	const workspaceName = String(metadata.workspaceName || '').trim();
 	const reminderAtLabel = formatReminderDateTime(reminder.reminderAt);
 	const noteUrl = buildReminderTargetUrl(reminder);
-	const previewText = normalizeText(metadata.notePreviewText || '');
+	const accessGone = metadata.accessGone === true;
+	const previewText = accessGone ? '' : normalizeText(metadata.notePreviewText || '');
+	// Said, so the person isn't left wondering why the note won't open from the link.
+	const accessGoneLine = accessGone ? 'You no longer have access to this note.' : '';
 	const title = noteTitle;
 	const bodyLines = [
 		reminderAtLabel ? `Due ${reminderAtLabel}` : 'Reminder due',
-		`Workspace: ${workspaceName}`,
+		workspaceName ? `Workspace: ${workspaceName}` : '',
 		previewText,
+		accessGoneLine,
 	].filter(Boolean);
 	const body = bodyLines.join('\n');
 	const richLines = [
@@ -310,8 +336,9 @@ function createReminderNotificationPayload(reminder, metadata) {
 		'',
 		`Note: ${noteTitle}`,
 		reminderAtLabel ? `Scheduled for: ${reminderAtLabel}` : '',
-		`Workspace: ${workspaceName}`,
+		workspaceName ? `Workspace: ${workspaceName}` : '',
 		previewText ? `Preview: ${previewText}` : '',
+		accessGoneLine,
 	].filter(Boolean);
 	const iconUrl = toAbsoluteAppUrl(DEFAULT_NOTIFICATION_ICON);
 	const badgeUrl = toAbsoluteAppUrl(DEFAULT_NOTIFICATION_BADGE);
@@ -332,6 +359,7 @@ function createReminderNotificationPayload(reminder, metadata) {
 			workspaceName,
 			reminderAtLabel,
 			previewText,
+			accessGoneLine,
 			noteUrl: toAbsoluteAppUrl(noteUrl),
 			userName: metadata.userName,
 		}),
@@ -355,7 +383,16 @@ function createReminderNotificationPayload(reminder, metadata) {
 	};
 }
 
-function buildReminderEmailHtml({ noteTitle, workspaceName, reminderAtLabel, previewText, noteUrl, userName }) {
+function buildReminderEmailHtml({ noteTitle, workspaceName, reminderAtLabel, previewText, accessGoneLine = '', noteUrl, userName }) {
+	const workspaceMarkup = workspaceName
+		? `<tr><td style="padding:0 0 12px;color:#5b6677;font-size:13px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;">Workspace</td><td style="padding:0 0 12px;color:#152033;font-size:15px;font-weight:600;text-align:right;">${escapeHtml(workspaceName)}</td></tr>`
+		: '';
+	const readyLine = workspaceName
+		? `${escapeHtml(noteTitle)} is ready for your attention in ${escapeHtml(workspaceName)}.`
+		: `${escapeHtml(noteTitle)} is ready for your attention.`;
+	const accessGoneMarkup = accessGoneLine
+		? `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#334155;">${escapeHtml(accessGoneLine)}</p>`
+		: '';
 	const greeting = userName ? `Hello ${escapeHtml(userName)},` : 'Hello,';
 	const whenMarkup = reminderAtLabel
 		? `<tr><td style="padding:0 0 12px;color:#5b6677;font-size:13px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;">Scheduled for</td><td style="padding:0 0 12px;color:#152033;font-size:15px;font-weight:600;text-align:right;">${escapeHtml(reminderAtLabel)}</td></tr>`
@@ -371,16 +408,17 @@ function buildReminderEmailHtml({ noteTitle, workspaceName, reminderAtLabel, pre
         <td style="padding:28px 32px;background:linear-gradient(135deg,#18253f 0%,#284a77 55%,#5e8bc2 100%);color:#ffffff;">
           <div style="font-size:12px;font-weight:700;letter-spacing:0.22em;text-transform:uppercase;opacity:0.84;">${BRAND_NAME}</div>
           <h1 style="margin:12px 0 0;font-size:28px;line-height:1.15;">Reminder ready</h1>
-          <p style="margin:12px 0 0;font-size:15px;line-height:1.55;max-width:460px;opacity:0.92;">${escapeHtml(noteTitle)} is ready for your attention in ${escapeHtml(workspaceName)}.</p>
+          <p style="margin:12px 0 0;font-size:15px;line-height:1.55;max-width:460px;opacity:0.92;">${readyLine}</p>
         </td>
       </tr>
       <tr>
         <td style="padding:28px 32px 8px;">
           <p style="margin:0 0 18px;font-size:15px;line-height:1.6;">${greeting}</p>
 	          <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#334155;">${BRAND_NAME} fired a scheduled reminder for one of your notes. The summary below includes the key details and a direct link back into the note.</p>
+          ${accessGoneMarkup}
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:16px;padding:18px 20px;">
             <tr><td style="padding:0 0 12px;color:#5b6677;font-size:13px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;">Note</td><td style="padding:0 0 12px;color:#152033;font-size:15px;font-weight:700;text-align:right;">${escapeHtml(noteTitle)}</td></tr>
-            <tr><td style="padding:0 0 12px;color:#5b6677;font-size:13px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;">Workspace</td><td style="padding:0 0 12px;color:#152033;font-size:15px;font-weight:600;text-align:right;">${escapeHtml(workspaceName)}</td></tr>
+            ${workspaceMarkup}
             ${whenMarkup}
 	            ${previewMarkup}
           </table>
@@ -984,4 +1022,7 @@ module.exports = {
 	getVapidPublicKey,
 	isVapidConfigured,
 	isFcmConfigured,
+	// What a reminder says, apart from sending it, for tests.
+	loadReminderMetadata,
+	createReminderNotificationPayload,
 };
