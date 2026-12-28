@@ -27,11 +27,11 @@ import { type Bytes, equalBytes, toHex, wipe } from '../crypto/bytes';
 import { type KeyDescriptor, openSealedKey, sealKeyForDevice, unwrapSecret, wrapSecret } from '../crypto/contentKeys';
 import { decodeDevicePublicKeys, type DeviceKeys } from '../crypto/deviceKeys';
 import { CryptoFormatError, DecryptionError } from '../crypto/errors';
-import { exportIdentityPrivateKey, type IdentityKeyPair } from '../crypto/identityKeys';
+import { exportIdentityPrivateKey, type IdentityKeyPair, importIdentityKey } from '../crypto/identityKeys';
 import { createRecoveryMasterKey, openRecoveryKit, wrapRecoveryMasterKey } from '../crypto/recovery';
 import { type RecoveryChange, signRecoveryChange } from '../crypto/recoverySignatures';
 import { fromBase64Url, toBase64Url } from './base64url';
-import { generationOf, NoIdentityError } from './becomeDevice';
+import { generationOf, NoIdentityError, WrongPhraseError } from './becomeDevice';
 import type { KeyStore, StoredPerson } from './keyStore';
 import { sealForPasskey } from './passkeyCopy';
 import { phraseSecret } from './recoveryPhrase';
@@ -306,6 +306,58 @@ export async function makeNewRecoveryPhrase(args: {
 		return { generation: next };
 	} finally {
 		wipe(newRmk);
+	}
+}
+
+export type AdoptOutcome =
+	/** The new phrase's key is this device's now. */
+	| 'adopted'
+	/** Nothing to do: the server hasn't moved on past what this device holds. */
+	| 'current';
+
+/**
+ * A device holding a key from before a phrase changed elsewhere, with nothing waiting for it
+ * (pickUpRecoveryDelivery said 'no-delivery'), takes the new key from the new phrase, typed once.
+ * The words are the proof, as for a new device: the kit opens only with them. And the key they open
+ * must unlock this person's own identity, the one this device already holds, so a kit and identity
+ * the server made up between them can't pass. WrongPhraseError when the words don't open it; nothing
+ * changes here unless everything checks out.
+ */
+export async function adoptNewPhrase(args: {
+	store: KeyStore;
+	api: RecoveryChangeApi;
+	userId: string;
+	words: readonly string[];
+	onProgress?: (fraction: number) => void;
+}): Promise<AdoptOutcome> {
+	const person = await args.store.getPerson(args.userId);
+	if (!person) throw new CryptoFormatError('new phrase: this device has no keys for this person');
+	const me = await args.api.readOwnKeysAndDevices();
+	if (!me.identity) throw new NoIdentityError();
+	const generation = generationOf(me.identity.recoveryGeneration);
+	// Never backwards: a server claiming an older (or the same) phrase gets nothing from the words.
+	if (generation <= (person.recoveryGeneration ?? 0)) return 'current';
+
+	let rmk: Bytes;
+	try {
+		rmk = await openRecoveryKit({ kit: fromBase64Url(me.identity.recoveryKit), passphrase: phraseSecret(args.words), userId: args.userId, onProgress: args.onProgress });
+	} catch (error) {
+		if (error instanceof DecryptionError) throw new WrongPhraseError();
+		throw error;
+	}
+	try {
+		if (rmk.length !== 32) throw new CryptoFormatError('new phrase: not a master key');
+		const pkcs8 = await unwrapSecret(rmk, fromBase64Url(me.identity.identityWrapped), { purpose: 'identity-key', scopeId: args.userId, epoch: 0 });
+		try {
+			// Signs and verifies against the public key this device already trusts: throws if they differ.
+			await importIdentityKey(pkcs8, person.identityPublicKey, false);
+		} finally {
+			wipe(pkcs8);
+		}
+		await promote(args.store, args.userId, rmk, generation);
+		return 'adopted';
+	} finally {
+		wipe(rmk);
 	}
 }
 

@@ -24,6 +24,10 @@ const { becomeDeviceWithPhrase, WrongPhraseError } = require('../src/core/e2ee/b
 const { createBecomeDeviceApi, createPasskeyCopyApi, createRecoveryChangeApi, PairingRequestError, PairingUnreachableError } = require('../src/core/e2ee/pairingApi.ts');
 const { openPasskeyCopy, keepPasskeyCopy } = require('../src/core/e2ee/passkeyCopy.ts');
 const recovery = require('../src/core/e2ee/recoveryChange.ts');
+const { createRecoveryMasterKey, wrapRecoveryMasterKey } = require('../src/core/crypto/recovery.ts');
+const { wrapSecret } = require('../src/core/crypto/contentKeys.ts');
+const { exportIdentityPrivateKey, generateIdentityKey } = require('../src/core/crypto/identityKeys.ts');
+const { phraseSecret } = require('../src/core/e2ee/recoveryPhrase.ts');
 
 const OLD = ['anchor', 'velvet', 'orbit', 'harvest', 'pigeon', 'timber'];
 const NEW = ['cactus', 'ribbon', 'meadow', 'lantern', 'walnut', 'glacier'];
@@ -278,6 +282,58 @@ describe('when things go wrong', () => {
 		await bridge.db.e2eeIdentity.update({ where: { userId }, data: { recoveryGeneration: 2 } });
 		for (const row of bridge.db.e2eeRecoveryDelivery.rows.values()) row.generation = 2;
 		await assert.rejects(recovery.pickUpRecoveryDelivery({ store: laptopStore, api: api(), userId }));
+		assert.equal((await laptopStore.getPerson(userId)).recoveryGeneration, 0);
+	});
+});
+
+describe('a device that missed a new phrase takes it from the words, typed once', () => {
+	async function laptopLeftBehind() {
+		const world = await phoneAndLaptop();
+		await recovery.makeNewRecoveryPhrase({ store: world.phoneStore, api: api(), userId: world.userId, words: NEW, workspaceIds: world.workspaceIds });
+		await bridge.db.e2eeRecoveryDelivery.deleteMany({ where: { userId: world.userId } });
+		assert.equal(await recovery.pickUpRecoveryDelivery({ store: world.laptopStore, api: api(), userId: world.userId }), 'no-delivery');
+		return world;
+	}
+
+	it('the new words give it the new key, and it can make the next phrase itself', async () => {
+		const { userId, workspaceIds, phoneStore, laptopStore } = await laptopLeftBehind();
+		assert.equal(await recovery.adoptNewPhrase({ store: laptopStore, api: api(), userId, words: NEW }), 'adopted');
+		const laptop = await laptopStore.getPerson(userId);
+		assert.equal(laptop.recoveryGeneration, 1);
+		assert.ok(equalBytes(laptop.recoveryMasterKey, (await phoneStore.getPerson(userId)).recoveryMasterKey));
+		assert.equal(await recovery.pickUpRecoveryDelivery({ store: laptopStore, api: api(), userId }), 'current');
+		assert.equal((await recovery.makeNewRecoveryPhrase({ store: laptopStore, api: api(), userId, words: OLD, workspaceIds })).generation, 2);
+	});
+
+	it('the old words, or wrong ones, change nothing', async () => {
+		const { userId, laptopStore } = await laptopLeftBehind();
+		const before = await laptopStore.getPerson(userId);
+		await assert.rejects(recovery.adoptNewPhrase({ store: laptopStore, api: api(), userId, words: OLD }), WrongPhraseError);
+		const after = await laptopStore.getPerson(userId);
+		assert.equal(after.recoveryGeneration, 0);
+		assert.ok(equalBytes(after.recoveryMasterKey, before.recoveryMasterKey));
+	});
+
+	it('a device already up to date has nothing to take', async () => {
+		const { userId, phoneStore } = await laptopLeftBehind();
+		assert.equal(await recovery.adoptNewPhrase({ store: phoneStore, api: api(), userId, words: NEW }), 'current');
+	});
+
+	it('a kit and identity the server made up between them do not pass, even with the right words', async () => {
+		const { userId, laptopStore } = await laptopLeftBehind();
+		// Say the server (or a mixed-up row) holds a kit for these very words, around an identity that
+		// isn't this person's: the words open it, but it must unlock the identity this device holds.
+		const fakeRmk = createRecoveryMasterKey();
+		const fakeIdentity = await generateIdentityKey();
+		const pkcs8 = await exportIdentityPrivateKey(fakeIdentity);
+		await bridge.db.e2eeIdentity.update({
+			where: { userId },
+			data: {
+				recoveryKit: Buffer.from(await wrapRecoveryMasterKey({ masterKey: fakeRmk, passphrase: phraseSecret(NEW), userId })),
+				identityWrapped: Buffer.from(await wrapSecret(fakeRmk, pkcs8, { purpose: 'identity-key', scopeId: userId, epoch: 0 })),
+			},
+		});
+		await assert.rejects(recovery.adoptNewPhrase({ store: laptopStore, api: api(), userId, words: NEW }));
 		assert.equal((await laptopStore.getPerson(userId)).recoveryGeneration, 0);
 	});
 });
