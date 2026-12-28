@@ -32,6 +32,18 @@ const {
 	isFcmConfigured,
 } = require('./pushService');
 const { isKnownPushService, readPushAddress } = require('./pushChannel');
+const { findNoteRoomReader } = require('./roomAccess');
+const { findLiveWorkspaceMembership } = require('./workspaceAccess');
+const { canonicalUuid } = require('./canonicalUuid');
+
+// A reminder the server won't take, ever, as asked: the app drops it from its retry queue instead of
+// sending it again on every reconnect (and holding up the reminders queued behind it).
+const REMINDER_REFUSED = 'REMINDER_REFUSED';
+
+async function isLiveMemberOf(prisma, userId, workspaceId) {
+	if (!workspaceId || canonicalUuid(workspaceId) !== workspaceId) return false;
+	return Boolean(await findLiveWorkspaceMembership(prisma, userId, workspaceId, { role: true }));
+}
 
 const subscribeLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
 const testLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
@@ -364,9 +376,10 @@ function createPushRouter({ prisma, redis = null }) {
 				}
 
 				if (!reminderAt) {
-					// Clear reminder — delete the row
+					// Clear reminder — delete the row. Always allowed: it's the caller's own row, and
+					// someone who has lost access to the note must still be able to drop the reminder.
 					await prisma.noteReminder.deleteMany({ where: { userId, docId } });
-					if (redis && workspaceId) {
+					if (redis && (await isLiveMemberOf(prisma, userId, workspaceId))) {
 						const event = normalizeWorkspaceMetadataEvent({
 							workspaceId,
 							reason: 'reminder-state-changed',
@@ -380,21 +393,44 @@ function createPushRouter({ prisma, redis = null }) {
 					return true;
 				}
 
+				// Only on a note the caller can read now: a member of its workspace, or someone it's
+				// shared with. A reminder reads the note when it goes off (a preview in the push and
+				// the email), so one set on any other note would read that note out to them.
+				const reader = await findNoteRoomReader(prisma, userId, docId);
+				if (!reader) {
+					jsonResponse(res, 404, { error: 'Note not found', code: REMINDER_REFUSED });
+					return true;
+				}
+				// Filed under the caller's own workspace: the app sends the one they're in (for a note
+				// shared with them, theirs, not the owner's), and the notification names it. One they
+				// aren't in isn't taken. Nothing sent: the note's own, if they're a member there.
+				const roomWorkspaceId = docId.slice(0, docId.indexOf(':'));
+				let filedUnder = null;
+				if (workspaceId) {
+					if (await isLiveMemberOf(prisma, userId, workspaceId)) filedUnder = workspaceId;
+				} else if (reader.via === 'member') {
+					filedUnder = roomWorkspaceId;
+				}
+				if (!filedUnder) {
+					jsonResponse(res, 400, { error: 'Not a workspace you are in', code: REMINDER_REFUSED });
+					return true;
+				}
+
 				const deviceId = normalizeDeviceId(body.deviceId ?? '');
 				const noteTitle = body.noteTitle ? String(body.noteTitle).slice(0, 200) : null;
 
 				await prisma.noteReminder.upsert({
 					where: { userId_docId: { userId, docId } },
-					create: { userId, deviceId, docId, noteId, workspaceId, reminderAt, noteTitle, fired: false },
+					create: { userId, deviceId, docId, noteId, workspaceId: filedUnder, reminderAt, noteTitle, fired: false },
 					// Reset fired, firedAt, and notificationAcknowledgedAt so the new
 					// reminder cycle starts fresh. Without clearing notificationAcknowledgedAt,
 					// a reminder that was previously fired and acknowledged would never show
 					// a bell badge again when re-scheduled on the same note.
-					update: { deviceId, noteId, workspaceId, reminderAt, noteTitle, fired: false, firedAt: null, notificationAcknowledgedAt: null },
+					update: { deviceId, noteId, workspaceId: filedUnder, reminderAt, noteTitle, fired: false, firedAt: null, notificationAcknowledgedAt: null },
 				});
-				if (redis && workspaceId) {
+				if (redis) {
 					const event = normalizeWorkspaceMetadataEvent({
-						workspaceId,
+						workspaceId: filedUnder,
 						reason: 'reminder-state-changed',
 						userIds: [userId],
 						docIds: [docId],
