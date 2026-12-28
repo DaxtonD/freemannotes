@@ -97,7 +97,9 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 
 	if (step === 'details') {
 		const serverSees = [1, 2, 3, 4, 5, 6].map((n) => t(`encrypt.detailsServer${n}`));
-		const different = [1, 2, 3, 4].map((n) => t(`encrypt.detailsDifferent${n}`));
+		// 2 to 4 say how photos, documents and link previews work once they're encrypted (plan phase
+		// 7). Until then they can't be added at all, which Not here yet says, so only search is listed.
+		const different = [1].map((n) => t(`encrypt.detailsDifferent${n}`));
 		return (
 			<div className={styles.screen}>
 				<h3 className={styles.title}>{t('encrypt.detailsTitle')}</h3>

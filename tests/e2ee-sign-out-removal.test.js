@@ -48,6 +48,7 @@ const { findUnsentEncryptedChanges, removeEncryptedWorkspacesHere } = require('.
 const { rememberShareDestination, readShareDestinations } = require('../src/core/shareDestinations.ts');
 const { readNoteOrderSnapshot, writeNoteOrderSnapshot } = require('../src/core/noteOrderSnapshot.ts');
 const { readWorkspaceRenderSnapshot } = require('../src/core/workspaceRenderSnapshot.ts');
+const workspaceSet = require('../src/core/e2ee/encryptedWorkspaceSet.ts');
 
 const USER = '11111111-1111-4111-8111-111111111111';
 const FAMILY = '22222222-2222-4222-8222-222222222222';
@@ -85,6 +86,7 @@ function fakeRooms({ fail = false } = {}) {
 beforeEach(() => {
 	backing.clear();
 	markers.resetRoomOfflineEditMarkerCacheForTests();
+	workspaceSet.resetEncryptedWorkspaceSetForTests();
 });
 
 describe('what signing out would lose', () => {
@@ -142,7 +144,7 @@ describe('taking encrypted workspaces off this device', () => {
 			relayPositions: { clear: async () => { cleared += 1; } },
 		});
 
-		assert.deepEqual(result, { removedOnServer: true });
+		assert.deepEqual(result, { removedOnServer: true, removedWorkspaceIds: [FAMILY] });
 		assert.deepEqual(removedOnServer, [keyId], "this device's own key id, removed on the server");
 		assert.equal(rooms.calls.length, 1);
 		assert.deepEqual(rooms.calls[0].workspaceIds, [FAMILY]);
@@ -174,7 +176,7 @@ describe('taking encrypted workspaces off this device', () => {
 	it('offline: nothing is asked of the server, and everything here still goes', async () => {
 		const store = await personWithKeys();
 		const result = await removeEncryptedWorkspacesHere({ store, rooms: fakeRooms(), userId: USER, deviceId: 'phone', encryptedWorkspaceIds: [FAMILY], removeDeviceOnServer: null, relayPositions: { clear: async () => {} } });
-		assert.deepEqual(result, { removedOnServer: false });
+		assert.equal(result.removedOnServer, false);
 		assert.equal(await store.getPerson(USER), null);
 	});
 
@@ -190,8 +192,47 @@ describe('taking encrypted workspaces off this device', () => {
 			removeDeviceOnServer: async () => { throw new Error('offline after all'); },
 			relayPositions: { clear: async () => { throw new Error('blocked'); } },
 		});
-		assert.deepEqual(result, { removedOnServer: false });
+		assert.equal(result.removedOnServer, false);
 		assert.equal(readWorkspaceRenderSnapshot(FAMILY), null);
 		assert.equal(await store.getPerson(USER), null);
+	});
+
+	it('takes what the device knows too, not only the server’s list (attack review M3), then forgets it', async () => {
+		// Family has keys here; Work is only on the device's list (the person was taken out of it, so
+		// the server's list no longer has it), with a title and an unsent change still here.
+		const store = await personWithKeys();
+		workspaceSet.rememberEncryptedWorkspaces([WORK, FAMILY], USER);
+		saveSnapshot(WORK, [{ id: 'w1', title: 'Budget' }]);
+		markers.markRoomOfflineEdit(`${WORK}:w1`);
+		const unsent = await findUnsentEncryptedChanges({ userId: USER, deviceId: 'phone', encryptedWorkspaceIds: [] });
+		assert.deepEqual(unsent, [{ kind: 'note', workspaceId: WORK, roomName: `${WORK}:w1`, title: 'Budget' }], 'the screen lists it before anything goes');
+		const rooms = fakeRooms();
+		const result = await removeEncryptedWorkspacesHere({
+			store,
+			rooms,
+			userId: USER,
+			deviceId: 'phone',
+			encryptedWorkspaceIds: [],
+			removeDeviceOnServer: null,
+		});
+		assert.deepEqual(result.removedWorkspaceIds.sort(), [FAMILY, WORK].sort());
+		assert.deepEqual(rooms.calls[0].workspaceIds, [FAMILY, WORK].sort());
+		assert.equal(readWorkspaceRenderSnapshot(WORK), null, 'its titles are gone too');
+		assert.deepEqual(workspaceSet.encryptedWorkspacesHere(USER), [], 'and the device no longer lists them');
+	});
+
+	it('keys that could not be removed keep the workspaces on the device’s list', async () => {
+		const store = await personWithKeys();
+		workspaceSet.rememberEncryptedWorkspaces([FAMILY], USER);
+		const stuck = { ...store, deletePerson: async () => { throw new Error('the key store is held open'); } };
+		await removeEncryptedWorkspacesHere({
+			store: stuck,
+			rooms: fakeRooms(),
+			userId: USER,
+			deviceId: 'phone',
+			encryptedWorkspaceIds: [FAMILY],
+			removeDeviceOnServer: null,
+		});
+		assert.deepEqual(workspaceSet.encryptedWorkspacesHere(USER), [FAMILY], 'keys still here: still encrypted here');
 	});
 });

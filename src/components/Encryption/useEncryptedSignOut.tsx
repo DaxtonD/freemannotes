@@ -9,6 +9,7 @@ import { readCachedOwnDevices } from '../../core/e2ee/ownDevicesHere';
 import { revokeOwnDevice } from '../../core/e2ee/pairingApi';
 import { readCachedPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
 import { findUnsentEncryptedChanges, removeEncryptedWorkspacesHere, sweepWorkspaceEntries, type LocalRoomRemover, type UnsentEncryptedChange } from '../../core/e2ee/signOutHere';
+import { encryptedWorkspacesHere } from '../../core/e2ee/encryptedWorkspaceSet';
 import { deviceKeyIdHere } from '../../core/e2ee/workspaceKeys';
 import { ENCRYPTED_SIGN_OUT_HISTORY_KEY } from '../../core/overlayHistory';
 import { onRoomOfflineEditsChanged } from '../../core/roomOfflineEditMarkers';
@@ -67,7 +68,9 @@ export function useEncryptedSignOut(args: Args) {
 	const remove = React.useCallback(async (): Promise<boolean> => {
 		const { userId, deviceId, online, rooms } = argsRef.current;
 		if (!userId) return false;
-		afterSignOutRef.current = [...idsRef.current];
+		// The removal's own list is wider (the device's too), and this one is only a first guess for
+		// the sweep once signed out; it's replaced by what was really removed.
+		afterSignOutRef.current = [...idsRef.current, ...encryptedWorkspacesHere(userId)];
 		const result = await removeEncryptedWorkspacesHere({
 			store: deviceKeyStore(),
 			rooms,
@@ -76,6 +79,7 @@ export function useEncryptedSignOut(args: Args) {
 			encryptedWorkspaceIds: idsRef.current,
 			removeDeviceOnServer: online ? revokeOwnDevice : null,
 		});
+		afterSignOutRef.current = [...result.removedWorkspaceIds];
 		announceKeysChanged();
 		return result.removedOnServer;
 	}, []);
@@ -83,17 +87,21 @@ export function useEncryptedSignOut(args: Args) {
 	/** Instead of App's signOut(), on a sign-out the person chose. */
 	const start = React.useCallback(async (options: { fromLock: boolean }) => {
 		const { userId, keysHere, encryptedWorkspaces, t } = argsRef.current;
-		if (!userId || (keysHere !== true && encryptedWorkspaces.length === 0)) {
+		// What the device knows counts, not only the server's list: a workspace that's left that list
+		// can still have notes, titles or unsent changes here.
+		const knownHere = userId ? encryptedWorkspacesHere(userId) : [];
+		if (!userId || (keysHere !== true && encryptedWorkspaces.length === 0 && knownHere.length === 0)) {
 			await argsRef.current.signOut({ alreadySignedOutOnServer: false });
 			return;
 		}
-		if (keysHere !== true || encryptedWorkspaces.length === 0) {
-			// Nothing to say (no keys to lose here, or keys with no workspace left): just leave nothing behind.
+		const [unsent, hereKey] = await Promise.all([unsentNow().catch(() => []), deviceKeyIdHere(deviceKeyStore(), userId).catch(() => null)]);
+		if (unsent.length === 0 && (keysHere !== true || (encryptedWorkspaces.length === 0 && knownHere.length === 0))) {
+			// Nothing to say (no keys to lose here, or keys with no workspace left, and nothing unsent):
+			// just leave nothing behind. Anything unsent always gets the screen.
 			const removedOnServer = await remove().catch(() => false);
 			await argsRef.current.signOut({ alreadySignedOutOnServer: removedOnServer });
 			return;
 		}
-		const [unsent, hereKey] = await Promise.all([unsentNow().catch(() => []), deviceKeyIdHere(deviceKeyStore(), userId).catch(() => null)]);
 		const copied = readCachedPasskeyCopies(userId)?.credentialIds ?? [];
 		const passkeys = readCachedAppLock(userId).passkeys.filter((passkey) => copied.includes(passkey.credentialId)).map((passkey) => passkey.label || t('appLock.deviceOther'));
 		const here = hereKey ? toHex(hereKey) : null;

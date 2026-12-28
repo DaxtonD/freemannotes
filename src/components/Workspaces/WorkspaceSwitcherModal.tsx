@@ -21,6 +21,8 @@ import { checkCryptoSupport } from '../../core/crypto/primitives';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
 import { hasEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
 import { fetchOwnEncryptionStatus, sendEncryptedCreate } from '../../core/e2ee/encryptedWorkspaceApi';
+import { rememberEncryptedWorkspaces } from '../../core/e2ee/encryptedWorkspaceSet';
+import { announceKeysChanged } from '../../core/e2ee/keysHere';
 import { EncryptedWorkspaceSteps, type FirstTimeState } from '../Encryption/EncryptedWorkspaceSteps';
 import { WorkspaceRow } from './WorkspaceRow';
 import styles from './WorkspaceSwitcherModal.module.css';
@@ -435,6 +437,9 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 			const name = createName.trim();
 			// The id is chosen here, not by the server: every key is bound to it before anything is sent.
 			const workspaceId = createWorkspaceId();
+			// On the device's list before anything else, so none of its rooms could ever open over /yjs.
+			// A create that's refused leaves an id nothing uses, which is harmless.
+			rememberEncryptedWorkspaces([workspaceId], userId);
 			setBusy(true);
 			setError(null);
 			setMaking(phraseWords ? 'keys' : 'workspace');
@@ -447,6 +452,10 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					appDeviceId: deviceId,
 					phraseWords,
 				});
+				// Keys were made here (or, refused, taken away again): every screen that depends on
+				// them asks afresh. Without this a device's first encrypted workspace showed as locked,
+				// "this device doesn't have its keys", until the page was reloaded (browser run 2026-12-27).
+				announceKeysChanged();
 				if (outcome.kind === 'created' || outcome.kind === 'unreachable') props.onEncryptedWorkspaceCreated?.(workspaceId);
 				if (outcome.kind === 'created') {
 					const [created] = mapWorkspaces([outcome.workspace]);

@@ -34,6 +34,7 @@ import {
 } from '../../core/noteMediaStore';
 import { useResolvedNoteImageSource } from './useResolvedNoteImageSource';
 import { NoteImageViewer } from './NoteImageViewer';
+import { useIsEncryptedDoc } from '../../core/e2ee/useEncryptedDoc';
 import styles from './NoteMediaPanel.module.css';
 
 type NoteMediaPanelProps = {
@@ -154,6 +155,9 @@ function getDisplayImageTitle(fileName: string | null | undefined, createdAt: st
 }
 
 export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
+	// An encrypted workspace's note can't have these yet: the panel keeps its place, says why, and
+	// offers no Add (e2ee/encryptedWorkspaceSet.ts).
+	const encryptedNote = useIsEncryptedDoc(props.docId);
 	const insideAttachmentBrowser = useIsInsideAttachmentBrowser();
 	const { t, locale } = useI18n();
 	// The browser modal's subtitle already says "Images"; see attachmentBrowserContext.
@@ -590,7 +594,7 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 						>
 							<FontAwesomeIcon icon={viewMode === 'card' ? faListUl : faTableCellsLarge} />
 						</button>
-						{props.canEdit && props.onAddImage ? (
+						{props.canEdit && props.onAddImage && !encryptedNote ? (
 							<button
 								type="button"
 								className={styles.addButton}
@@ -612,6 +616,8 @@ export function NoteMediaPanel(props: NoteMediaPanelProps): React.JSX.Element {
 						) : null}
 					</div>
 				</div>
+
+				{encryptedNote ? <p className={styles.emptyBody}>{t('encrypt.noPhotosYet')}</p> : null}
 
 				{statusLabel || error ? (
 					<div className={styles.statusRow}>

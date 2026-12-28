@@ -101,6 +101,8 @@ import {
 import { useDocumentManager } from './core/DocumentManagerContext';
 import { fetchWithTimeout } from './core/network';
 import { deviceKeyStore } from './core/e2ee/keyStore';
+import { onKeysChanged } from './core/e2ee/keysHere';
+import { encryptedWorkspacesHere, isEncryptedDocHere, rememberEncryptedWorkspaces, setEncryptedWorkspaceOwner } from './core/e2ee/encryptedWorkspaceSet';
 import { sendEncryptedCreate } from './core/e2ee/encryptedWorkspaceApi';
 import { createRoomKeyResolver } from './core/e2ee/roomKeys';
 import { createBecomeDeviceApi } from './core/e2ee/pairingApi';
@@ -850,9 +852,33 @@ export function App(): React.JSX.Element {
 	const encryptionSeededRef = React.useRef(false);
 	if (!encryptionSeededRef.current) {
 		encryptionSeededRef.current = true;
-		manager.markEncryptedWorkspaces(sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id));
+		// The device's own list first (e2ee/encryptedWorkspaceSet.ts): what it knows is encrypted never
+		// waits for, or depends on, the server's list.
+		setEncryptedWorkspaceOwner(authUserId);
+		manager.markEncryptedWorkspaces([
+			...encryptedWorkspacesHere(),
+			...sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id),
+		]);
 		if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()));
 	}
+	// Whose list is loaded follows who's signed in, and every workspace this device holds a key for
+	// is on it. Before the effect below, so a list arriving with the sign-in is kept as theirs.
+	React.useEffect(() => {
+		setEncryptedWorkspaceOwner(authUserId);
+		if (!authUserId) return;
+		let alive = true;
+		const fromKeys = () => {
+			void deviceKeyStore().listWorkspaceIds(authUserId)
+				.then((workspaceIds) => { if (alive) rememberEncryptedWorkspaces(workspaceIds, authUserId); })
+				.catch(() => undefined);
+		};
+		fromKeys();
+		const stopKeys = onKeysChanged(fromKeys);
+		return () => {
+			alive = false;
+			stopKeys();
+		};
+	}, [authUserId]);
 	React.useEffect(() => {
 		manager.markEncryptedWorkspaces(sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id));
 	}, [manager, sidebarWorkspaces]);
@@ -2509,8 +2535,14 @@ export function App(): React.JSX.Element {
 	}, [authUserId, finishLeavingSharedNote, showBriefDialog, t]);
 
 	const openNoteImageModal = React.useCallback((noteId: string, docId: string, title?: string, noteType?: 'text' | 'checklist' | 'drawing') => {
+		// Every Add image goes through here (card menu, editor, attachment window). An encrypted
+		// workspace's note can't have photos yet, and saying why beats a window that can't upload.
+		if (isEncryptedDocHere(docId)) {
+			showBriefDialog(t('encrypt.noPhotosYet'));
+			return;
+		}
 		setNoteImageModalState({ noteId, docId, title: title || '', noteType });
-	}, []);
+	}, [showBriefDialog, t]);
 
 	const closeNoteImageModal = React.useCallback(() => {
 		setNoteImageModalState(null);
@@ -5529,6 +5561,8 @@ export function App(): React.JSX.Element {
 		for (const mutation of pending) {
 			try {
 				if (mutation.kind === 'create' && mutation.encrypted) {
+					// The device's own queue says encrypted, which settles it (encryptedWorkspaceSet.ts).
+					rememberEncryptedWorkspaces([mutation.workspaceId], authUserId);
 					// Rebuilt from this device's keys, which give the same workspace key every time
 					// (encrypted-workspaces-plan.md, decision 40), so the server gets the key the notes use.
 					const outcome = await sendEncryptedCreate({
@@ -8656,9 +8690,12 @@ export function App(): React.JSX.Element {
 				pendingNewNoteCollectionSeedRef.current.delete(noteId);
 			}
 			if (opts?.prefill && authUserId && authWorkspaceId) {
-				await queueShareDraftFiles({ userId: authUserId, docId: `${authWorkspaceId}:${noteId}`, draft: opts.prefill }).catch((error) => {
+				const files = await queueShareDraftFiles({ userId: authUserId, docId: `${authWorkspaceId}:${noteId}`, draft: opts.prefill }).catch((error) => {
 					console.warn('[share] could not keep the shared files', error);
+					return null;
 				});
+				// A new note in an encrypted workspace: its photos and documents weren't kept.
+				if (files?.filesRefused) showBriefDialog(t('encrypt.noFilesFromShare'));
 			}
 			openNoteEditor(noteId, opts?.replaceTop ? { replaceTop: true } : undefined);
 		},

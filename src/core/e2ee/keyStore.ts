@@ -87,6 +87,8 @@ export interface KeyStore {
 	getWorkspaceKeys(userId: string, workspaceId: string): Promise<StoredWorkspaceKey[]>;
 	putWorkspaceKey(key: StoredWorkspaceKey): Promise<void>;
 	deleteWorkspaceKeys(userId: string, workspaceId: string): Promise<void>;
+	/** The workspaces this device holds a key for, of one person's: each of them is encrypted. */
+	listWorkspaceIds(userId: string): Promise<string[]>;
 	/** Everything of one person's, for signing out. */
 	deletePerson(userId: string): Promise<void>;
 }
@@ -111,6 +113,9 @@ export function createMemoryKeyStore(): KeyStore {
 		},
 		async deleteWorkspaceKeys(userId, workspaceId) {
 			for (const [id, key] of keys) if (key.userId === userId && key.workspaceId === workspaceId) keys.delete(id);
+		},
+		async listWorkspaceIds(userId) {
+			return [...new Set([...keys.values()].filter((key) => key.userId === userId).map((key) => key.workspaceId))].sort();
 		},
 		async deletePerson(userId) {
 			people.delete(userId);
@@ -205,6 +210,14 @@ export function createIndexedDbKeyStore(factory: IDBFactory = indexedDB): KeySto
 			const ids = await promised(store.index('userWorkspace').getAllKeys([userId, workspaceId]));
 			for (const id of ids) store.delete(id);
 			await finished(tx);
+		},
+		async listWorkspaceIds(userId) {
+			const db = await open();
+			const index = db.transaction(WORKSPACE_KEY_STORE, 'readonly').objectStore(WORKSPACE_KEY_STORE).index('userId');
+			// The row ids only (wkId: user|workspace|epoch), so the sealed keys aren't read out.
+			const ids = (await promised(index.getAllKeys(userId))) as IDBValidKey[];
+			const workspaceIds = ids.map((id) => String(id).split('|')[1] || '').filter(Boolean);
+			return [...new Set(workspaceIds)].sort();
 		},
 		async deletePerson(userId) {
 			const db = await open();

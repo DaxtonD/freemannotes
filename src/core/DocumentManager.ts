@@ -4,6 +4,7 @@ import { WebsocketProvider } from 'y-websocket';
 import { EncryptedRoomConnection, type EncryptedRoomKeys } from './encryptedRelay/EncryptedRoomConnection';
 import { deviceRelaySyncStateStore } from './encryptedRelay/relaySyncStateStore';
 import { flushEncryptedWorkspace, whenStorageLoaded } from './encryptedRelay/encryptedWorkspaceFlush';
+import { encryptedWorkspacesHere, isEncryptedWorkspaceHere, onEncryptedWorkspacesChanged, rememberEncryptedWorkspaces } from './e2ee/encryptedWorkspaceSet';
 import { touchUpdatedAt, setNoteArchived, setNoteTrashed, readTrashState, setNoteCollection, setNoteLabelIds, readCollectionState, readDrawingLinkState, readLabelState } from './noteModel';
 import { RICHTEXT_INTERNAL_ORIGIN } from './richText';
 import { NOTE_ORDER_RECONCILE_ORIGIN } from './pendingNoteChanges';
@@ -420,6 +421,10 @@ export class DocumentManager {
 
 		initIndexedDbDebugLogging();
 
+		// The device's list of encrypted workspaces grew (another tab, the key store, a create): any
+		// of their rooms already on /yjs move across now. One manager per page, so never unsubscribed.
+		onEncryptedWorkspacesChanged(() => this.markEncryptedWorkspaces(encryptedWorkspacesHere()));
+
 		// Pre-seed workspace so room names use the correct prefix from the start.
 		const initialWs = typeof options?.initialWorkspaceId === 'string' ? options.initialWorkspaceId.trim() : '';
 		if (initialWs.length > 0) {
@@ -677,7 +682,7 @@ export class DocumentManager {
 		// Leaving an encrypted workspace with edits the server doesn't have yet: send them now rather
 		// than at the next start or reconnect. The relay needs no server session for it, unlike /yjs,
 		// which is why other workspaces wait for flushPreviousWorkspaceEdits. Nothing waits on this.
-		if (next && previousWorkspaceId && this.browserOnline && this.encryptedWorkspaceIds.has(previousWorkspaceId.toLowerCase())) {
+		if (next && previousWorkspaceId && this.browserOnline && this.isEncryptedWorkspace(previousWorkspaceId)) {
 			void this.flushEncryptedWorkspaceEdits(previousWorkspaceId, ENCRYPTED_BACKGROUND_FLUSH_MS);
 		}
 	}
@@ -789,12 +794,18 @@ export class DocumentManager {
 	 */
 	public markEncryptedWorkspaces(workspaceIds: Iterable<string>): void {
 		let added = false;
+		const learned: string[] = [];
 		for (const id of workspaceIds) {
 			const normalized = String(id || '').trim().toLowerCase();
-			if (!normalized || this.encryptedWorkspaceIds.has(normalized)) continue;
+			if (!normalized) continue;
+			learned.push(normalized);
+			if (this.encryptedWorkspaceIds.has(normalized)) continue;
 			this.encryptedWorkspaceIds.add(normalized);
 			added = true;
 		}
+		// The device's own list, which outlives this page and any later "not encrypted" from the
+		// server (e2ee/encryptedWorkspaceSet.ts). Its change announcement lands back here, harmlessly.
+		rememberEncryptedWorkspaces(learned);
 		if (!added) return;
 		let moved = false;
 		for (const [roomName, provider] of [...this.websocketProviders]) {
@@ -830,8 +841,18 @@ export class DocumentManager {
 	}
 
 	private isEncryptedRoom(roomName: string): boolean {
-		const workspaceId = this.workspaceIdForRoom(roomName);
-		return Boolean(workspaceId && this.encryptedWorkspaceIds.has(workspaceId.toLowerCase()));
+		return this.isEncryptedWorkspace(this.workspaceIdForRoom(roomName));
+	}
+
+	/**
+	 * Told by the app this page, or on the device's own list from before (encryptedWorkspaceSet.ts).
+	 * Either is enough: a room that belongs on the relay must never go to /yjs, which hands the
+	 * server the whole note on connecting.
+	 */
+	private isEncryptedWorkspace(workspaceId: string | null | undefined): boolean {
+		const normalized = String(workspaceId || '').trim().toLowerCase();
+		if (!normalized) return false;
+		return this.encryptedWorkspaceIds.has(normalized) || isEncryptedWorkspaceHere(normalized);
 	}
 
 	/** `wss://host/e2ee/<room>`: the relay lives beside /yjs on the same server. */
@@ -3383,7 +3404,7 @@ export class DocumentManager {
 		if (previousWorkspaceId === this.activeWorkspaceId) return;
 		// An encrypted workspace's rooms only go through the relay; /yjs, which the rest of this drives,
 		// refuses them.
-		if (this.encryptedWorkspaceIds.has(previousWorkspaceId.toLowerCase())) {
+		if (this.isEncryptedWorkspace(previousWorkspaceId)) {
 			return this.flushEncryptedWorkspaceEdits(previousWorkspaceId, timeoutMs);
 		}
 
@@ -3575,7 +3596,7 @@ export class DocumentManager {
 		if (!workspaceId || !this.websocketUrl) return;
 		if (workspaceId === this.activeWorkspaceId) return;
 		// Same as flushPreviousWorkspaceEdits: /yjs can't carry an encrypted workspace's rooms.
-		if (this.encryptedWorkspaceIds.has(workspaceId.toLowerCase())) return;
+		if (this.isEncryptedWorkspace(workspaceId)) return;
 
 		const tempDocs: Y.Doc[] = [];
 		const tempIdbProviders: IndexeddbPersistence[] = [];

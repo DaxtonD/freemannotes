@@ -1,4 +1,5 @@
 import { normalizeWorkspaceRole, type WorkspaceRole } from './workspaceRoles';
+import { isEncryptedWorkspaceHere } from './e2ee/encryptedWorkspaceSet';
 type WorkspaceMutationKind = 'create' | 'delete' | 'rename';
 
 const WORKSPACE_METADATA_CHANGED_EVENT = 'freemannotes:workspace-metadata-local-changed';
@@ -337,7 +338,8 @@ export async function readCachedWorkspaceSnapshot(userId: string, deviceId: stri
 						ownerEmail: workspace.ownerEmail ?? null,
 						ownerProfileImage: workspace.ownerProfileImage ?? null,
 						systemKind: workspace.systemKind ?? null,
-						encrypted: workspace.encrypted === true,
+						// Or the device's own list says so: a server "no" never makes it out of here.
+						encrypted: workspace.encrypted === true || isEncryptedWorkspaceHere(workspace.id, userId),
 						createdAt: asIsoString(workspace.createdAt),
 						updatedAt: asIsoString(workspace.updatedAt, asIsoString(workspace.createdAt)),
 						pendingSync: false,
@@ -385,7 +387,7 @@ export async function cacheWorkspaceSnapshot(args: {
 				ownerEmail: workspace.ownerEmail ?? null,
 				ownerProfileImage: workspace.ownerProfileImage ?? null,
 				systemKind: typeof workspace.systemKind === 'string' ? workspace.systemKind : null,
-				encrypted: workspace.encrypted === true,
+				encrypted: workspace.encrypted === true || isEncryptedWorkspaceHere(workspace.id, args.userId),
 				createdAt: asIsoString(workspace.createdAt, now),
 				updatedAt: asIsoString(workspace.updatedAt, asIsoString(workspace.createdAt, now)),
 			};
@@ -461,7 +463,10 @@ export async function cacheWorkspaceDetails(args: {
 					? existingWorkspace?.ownerProfileImage ?? null
 					: args.workspace.ownerProfileImage ?? null,
 			systemKind: args.workspace.systemKind ?? existingWorkspace?.systemKind ?? null,
-			encrypted: args.workspace.encrypted ?? existingWorkspace?.encrypted ?? false,
+			// A workspace can't stop being encrypted, so a cached yes is never turned into a no.
+			encrypted: args.workspace.encrypted === true
+				|| existingWorkspace?.encrypted === true
+				|| isEncryptedWorkspaceHere(args.workspace.id, args.userId),
 			createdAt: asIsoString(args.workspace.createdAt ?? existingWorkspace?.createdAt ?? now, now),
 			updatedAt: asIsoString(args.workspace.updatedAt ?? existingWorkspace?.updatedAt ?? now, now),
 		};

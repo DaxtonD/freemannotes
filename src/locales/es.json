@@ -2466,7 +2466,7 @@
     "detailsDifferent3": "Los archivos de Word y Excel no tienen vista previa; se abren en tus propias aplicaciones.",
     "detailsDifferent4": "Vistas previas de enlaces solo al tocar Añadir vista previa, porque crearla significa que el servidor visita esa página.",
     "detailsNotYetTitle": "Todavía no disponible",
-    "detailsNotYetBody": "Importar desde otras aplicaciones, claves de acceso y enlaces para compartir. Todo lo demás funciona como ahora, incluido compartir una sola nota.",
+    "detailsNotYetBody": "Fotos, documentos y vistas previas de enlaces: hasta que también puedan cifrarse, no se pueden añadir. Tampoco importar desde otras aplicaciones, claves de acceso ni enlaces para compartir. Todo lo demás funciona como ahora, incluido compartir una sola nota.",
     "detailsMoveInTitle": "Notas que traigas",
     "detailsMoveInBody": "Cifradas desde el momento en que llegan. Las copias de seguridad antiguas del servidor pueden conservar copias legibles hasta que caduquen.",
     "detailsForGoodBody": "Un espacio de trabajo cifrado no puede volver a ser normal, y uno normal no puede cifrarse más tarde.",
@@ -2495,7 +2495,11 @@
     "nextTitle": "Qué pasa después",
     "nextBody": "Este dispositivo crea las claves de {name} y las protege con tu frase. También funciona sin conexión: {name} aparece al momento y llega al servidor cuando vuelvas a tener conexión.",
     "queuedDropped": "No se pudo crear {name}: las claves de cifrado con las que este dispositivo lo creó ya no están (se cerró la sesión desde entonces, o se crearon claves en otro dispositivo antes). Nada de su contenido llegó al servidor; créalo de nuevo para seguir usándolo.",
-    "lockTip": "Con el bloqueo por huella activado (Preferencias › Bloqueo), tu huella también lo abre después de borrar el navegador."
+    "lockTip": "Con el bloqueo por huella activado (Preferencias › Bloqueo), tu huella también lo abre después de borrar el navegador.",
+    "noPhotosYet": "Todavía no se pueden añadir fotos a un espacio de trabajo cifrado: llegarían al servidor sin cifrar.",
+    "noDocumentsYet": "Todavía no se pueden añadir documentos a un espacio de trabajo cifrado: llegarían al servidor sin cifrar.",
+    "noLinkPreviewsYet": "Todavía no hay vistas previas de enlaces en un espacio de trabajo cifrado: el servidor tendría que visitar los enlaces. Los enlaces de la nota siguen funcionando.",
+    "noFilesFromShare": "Las fotos y los documentos todavía no pueden ir a un espacio de trabajo cifrado, así que no se añadieron."
   },
   "sasPicture": {
     "sun": "Sol",

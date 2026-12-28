@@ -19,6 +19,7 @@ import {
 } from '../../core/noteLinkStore';
 import type { NoteLinkRecord } from '../../core/noteLinkApi';
 import type { ExtractedNoteLink } from '../../core/noteLinks';
+import { useIsEncryptedDoc } from '../../core/e2ee/useEncryptedDoc';
 import styles from './NoteLinkPanel.module.css';
 
 type NoteLinkPanelProps = {
@@ -159,6 +160,9 @@ function mergeResolvedLinks(
 }
 
 export function NoteLinkPanel(props: NoteLinkPanelProps): React.JSX.Element | null {
+	// An encrypted workspace's note: no previews yet (the server would visit the links). Its links
+	// are still listed from the note itself, and still open (e2ee/encryptedWorkspaceSet.ts).
+	const encryptedNote = useIsEncryptedDoc(props.docId);
 	const insideAttachmentBrowser = useIsInsideAttachmentBrowser();
 	const { t } = useI18n();
 	const variant = props.variant || 'panel';
@@ -434,7 +438,7 @@ export function NoteLinkPanel(props: NoteLinkPanelProps): React.JSX.Element | nu
 								showListViewHint={viewMode === 'card'}
 							/>
 						) : null}
-						{props.canEdit && props.onCleanUpUrlPreviews ? (
+						{props.canEdit && props.onCleanUpUrlPreviews && !encryptedNote ? (
 							<button
 								type="button"
 								className={styles.iconButton}
@@ -458,7 +462,7 @@ export function NoteLinkPanel(props: NoteLinkPanelProps): React.JSX.Element | nu
 						>
 							<FontAwesomeIcon icon={viewMode === 'card' ? faListUl : faTableCellsLarge} />
 						</button>
-						{props.canEdit && props.onAddUrlPreview ? (
+						{props.canEdit && props.onAddUrlPreview && !encryptedNote ? (
 							<button type="button" className={styles.addButton} onClick={props.onAddUrlPreview}>
 								<FontAwesomeIcon icon={faPlus} />
 								<span>{t('links.addButton')}</span>
@@ -467,6 +471,7 @@ export function NoteLinkPanel(props: NoteLinkPanelProps): React.JSX.Element | nu
 					</div>
 				</div>
 			) : null}
+			{encryptedNote && variant === 'panel' ? <p className={styles.emptyBody}>{t('encrypt.noLinkPreviewsYet')}</p> : null}
 			{error && variant === 'panel' ? <p className={styles.error}>{error}</p> : null}
 			{visibleLinks.length === 0 ? null : (
 				<ReorderableAttachmentList

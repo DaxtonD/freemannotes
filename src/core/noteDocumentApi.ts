@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from './network';
+import { refuseIfEncryptedDoc } from './e2ee/encryptedWorkspaceSet';
 
 /** Carries the HTTP status so callers can tell "the server said no" from "the network fell over". */
 export class NoteDocumentApiError extends Error {
@@ -179,6 +180,8 @@ function uploadTimeoutMs(files: readonly File[]): number {
 }
 
 export async function uploadNoteDocuments(docId: string, files: readonly File[]): Promise<NoteDocumentListResponse> {
+	// Never for an encrypted workspace's note: it would reach the server readable (encryptedWorkspaceSet.ts).
+	refuseIfEncryptedDoc(docId);
 	const formData = new FormData();
 	formData.append('docId', docId);
 	for (const file of files) {

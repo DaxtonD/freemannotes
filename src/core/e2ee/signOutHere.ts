@@ -21,6 +21,7 @@ import { readPendingWorkspaceMutations, removePendingWorkspaceMutation } from '.
 import { toHex } from '../crypto/bytes';
 import type { KeyStore } from './keyStore';
 import { removeEncryptionKeysHere, deviceKeyIdHere } from './workspaceKeys';
+import { encryptedWorkspacesHere, forgetEncryptedWorkspacesHere } from './encryptedWorkspaceSet';
 
 /** A note list, a collection list and a label list per workspace: the rooms that aren't notes. */
 const REGISTRY_ROOMS = ['__notes_registry__', '__collections_registry__', '__labels_registry__'];
@@ -51,7 +52,8 @@ async function queuedEncryptedCreates(userId: string, deviceId: string) {
 
 /** What signing out now would lose, encrypted workspaces only. Empty: everything is on the server. */
 export async function findUnsentEncryptedChanges(args: { userId: string; deviceId: string; encryptedWorkspaceIds: readonly string[] }): Promise<UnsentEncryptedChange[]> {
-	const encrypted = canonical(args.encryptedWorkspaceIds);
+	// The same workspaces the removal takes: the device's list counts as well as the server's.
+	const encrypted = canonical([...args.encryptedWorkspaceIds, ...encryptedWorkspacesHere(args.userId)]);
 	const changes: UnsentEncryptedChange[] = [];
 	const queued = await queuedEncryptedCreates(args.userId, args.deviceId);
 	for (const mutation of queued) {
@@ -122,7 +124,7 @@ export async function removeEncryptedWorkspacesHere(args: {
 	removeDeviceOnServer: ((deviceKeyId: string) => Promise<unknown>) | null;
 	/** Every room's place in the relay log (one database); the device's own unless a test passes one. */
 	relayPositions?: { clear(): Promise<void> };
-}): Promise<{ removedOnServer: boolean }> {
+}): Promise<{ removedOnServer: boolean; removedWorkspaceIds: string[] }> {
 	const failures: unknown[] = [];
 	const attempt = async (work: () => Promise<unknown> | unknown) => {
 		try {
@@ -143,7 +145,13 @@ export async function removeEncryptedWorkspacesHere(args: {
 		}
 	}
 
+	// What the device knows, not only what the server's list says: a workspace the person was
+	// taken out of, or one deleted elsewhere, is gone from that list but its notes and titles are
+	// still here. So the device's own list and every workspace it holds a key for come off too.
 	const workspaceIds = canonical(args.encryptedWorkspaceIds);
+	for (const workspaceId of encryptedWorkspacesHere(args.userId)) workspaceIds.add(workspaceId);
+	const withKeys = await args.store.listWorkspaceIds(args.userId).catch(() => [] as string[]);
+	for (const workspaceId of withKeys) workspaceIds.add(workspaceId.toLowerCase());
 	const queued = await queuedEncryptedCreates(args.userId, args.deviceId);
 	for (const mutation of queued) workspaceIds.add(mutation.workspaceId.toLowerCase());
 	const ids = [...workspaceIds];
@@ -171,7 +179,11 @@ export async function removeEncryptedWorkspacesHere(args: {
 		await attempt(() => removePendingWorkspaceMutation({ userId: args.userId, deviceId: args.deviceId, workspaceId: mutation.workspaceId, kind: 'create' }));
 	}
 	await attempt(() => sweepWorkspaceEntries(ids));
+	const failuresBeforeKeys = failures.length;
 	await attempt(() => removeEncryptionKeysHere(args.store, args.userId));
+	// Off the device's list of encrypted workspaces only once their keys are gone. If that failed,
+	// the list still says encrypted, which is the right thing to say about keys still here.
+	if (failures.length === failuresBeforeKeys) await attempt(() => forgetEncryptedWorkspacesHere(args.userId, ids));
 	if (failures.length > 0) console.warn('[e2ee] signing out: some of the encrypted workspaces\u2019 data could not be removed', failures);
-	return { removedOnServer };
+	return { removedOnServer, removedWorkspaceIds: ids };
 }
