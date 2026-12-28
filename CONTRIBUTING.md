@@ -1169,6 +1169,14 @@ changes". The rules:
 
 Covered by `tests/e2ee-sign-out-removal.test.js` and `tests/encrypted-sign-out-screen.test.js`.
 
+**The recovery phrase's Argon2id runs in a worker** (`src/core/crypto/argon2OffThread.ts`). It takes
+64 MiB and a second or two on a phone, every time a phrase is made or typed. `main.tsx` registers the
+worker through `setPassphraseKdfRunner` in `src/core/crypto/recovery.ts`. The crypto code never names
+the worker itself, because only Vite understands `new Worker(new URL(..., import.meta.url))` and the
+tests load that code under ts-node. Without a worker (tests, an old browser, a script that won't
+load) it runs on the page's own thread, as before. The kit's settings are checked before either runs.
+Covered by `tests/argon2-worker.test.js`.
+
 ---
 
 ## The Fingerprint Lock

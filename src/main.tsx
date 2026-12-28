@@ -25,6 +25,8 @@ import { installHeadingCollapseDebugConsole } from './core/collapsibleHeadingCol
 import { registerReferenceProvider } from './core/references/ReferenceProvider';
 import { UserReferenceProvider } from './core/references/providers/UserReferenceProvider';
 import { NoteReferenceProvider, setNoteReferenceSource } from './core/references/providers/NoteReferenceProvider';
+import { setPassphraseKdfRunner } from './core/crypto/recovery';
+import { createWorkerKdfRunner } from './core/crypto/argon2OffThread';
 import './styles/variables.css';
 import './styles/globals.css';
 import './styles/layout.css';
@@ -36,6 +38,13 @@ import './styles/layout.css';
 // doesn't match what you expect from your last build, the code you're looking at is
 // stale — go look at the cache/SW, not the bug you think you're seeing.
 console.info(`[Freeman Notes] v${__APP_VERSION__} · build ${__BUILD_TAG__}${__IS_DEV_BUILD__ ? ' (dev)' : ''}`);
+
+// A recovery phrase's Argon2id (64 MiB, a second or two on a phone) runs in a worker, so the page
+// keeps moving meanwhile (core/crypto/argon2OffThread.ts). Registered here, not in the crypto code,
+// because only the app's bundler understands this way of naming a worker; tests run it in-thread.
+if (typeof Worker !== 'undefined') {
+	setPassphraseKdfRunner(createWorkerKdfRunner(() => new Worker(new URL('./core/crypto/argon2.worker.ts', import.meta.url), { type: 'module' })));
+}
 
 // Resolves default WS endpoint from current origin so desktop/mobile behave consistently
 // in local and proxied environments.

@@ -14,8 +14,9 @@
 // cards bad at that; PBKDF2 has none. It comes from @noble/hashes in plain JavaScript (no
 // WebAssembly, so the page's Content-Security-Policy needs no new allowance). Settings: RFC
 // 9106's second recommendation, 64 MiB and 3 passes over 4 lanes. Measured 0.4 s on a desktop
-// in Node; expect a second or two on a phone, run off the main thread (phase 5 puts it in a
-// worker). This is still the weakest link by design: a weak passphrase falls to an offline guess
+// in Node; expect a second or two on a phone, off the main thread: the app registers a worker
+// (setPassphraseKdfRunner, from main.tsx; argon2OffThread.ts) so the page keeps moving meanwhile.
+// Without one (tests, Node) it runs here, yielding every 10 ms. This is still the weakest link by design: a weak passphrase falls to an offline guess
 // however slow each guess is, so phase 3 has to insist on a strong one.
 
 import { argon2idAsync } from '@noble/hashes/argon2.js';
@@ -60,25 +61,51 @@ export function normalizePassphrase(passphrase: string): string {
 	return passphrase.normalize('NFKC').trim();
 }
 
+/** Exactly what Argon2id is run with: every input, already checked. */
+export type PassphraseKdfInput = {
+	password: Uint8Array;
+	salt: Uint8Array;
+	t: number;
+	m: number;
+	p: number;
+	dkLen: number;
+	personalization: Uint8Array;
+	maxmem: number;
+};
+
+/** Where Argon2id runs. The default is this thread; the app puts it in a worker. */
+export type PassphraseKdfRunner = (input: PassphraseKdfInput, onProgress?: (fraction: number) => void) => Promise<Bytes>;
+
+/** In this thread, yielding to the event loop every 10 ms so a page that runs it isn't frozen solid. */
+export const runPassphraseKdfHere: PassphraseKdfRunner = (input, onProgress) =>
+	argon2idAsync(input.password, input.salt, { t: input.t, m: input.m, p: input.p, dkLen: input.dkLen, personalization: input.personalization, maxmem: input.maxmem, asyncTick: 10, onProgress });
+
+let kdfRunner: PassphraseKdfRunner = runPassphraseKdfHere;
+
+/** The app's worker (argon2OffThread.ts), or null to run it here again. */
+export function setPassphraseKdfRunner(runner: PassphraseKdfRunner | null): void {
+	kdfRunner = runner ?? runPassphraseKdfHere;
+}
+
 export async function derivePassphraseKey(
 	passphrase: string,
 	salt: Uint8Array,
 	params: PassphraseKdfParams,
 	onProgress?: (fraction: number) => void,
 ): Promise<Bytes> {
+	// Checked here, whatever runs it: a forged kit's settings never reach a worker either.
 	checkParams(params);
 	if (salt.length !== SALT_LENGTH) throw new CryptoFormatError('recovery: salt must be 16 bytes');
 	const normalized = normalizePassphrase(passphrase);
 	if (!normalized) throw new CryptoFormatError('recovery: empty passphrase');
-	return argon2idAsync(utf8(normalized), salt, {
-		...params,
-		dkLen: AES_KEY_LENGTH,
-		personalization: label('recovery'),
-		// Yields to the event loop this often (ms), so a page that runs it isn't frozen solid.
-		asyncTick: 10,
-		maxmem: LIMITS.m[1] * 1024 + 1024 * 1024,
-		onProgress,
-	});
+	const password = utf8(normalized);
+	try {
+		const key = await kdfRunner({ password, salt, t: params.t, m: params.m, p: params.p, dkLen: AES_KEY_LENGTH, personalization: label('recovery'), maxmem: LIMITS.m[1] * 1024 + 1024 * 1024 }, onProgress);
+		if (key.length !== AES_KEY_LENGTH) throw new CryptoFormatError('recovery: the passphrase key came back the wrong length');
+		return key;
+	} finally {
+		password.fill(0);
+	}
 }
 
 /** A fresh recovery master key. Kept in memory only while needed; at rest it is always wrapped. */
