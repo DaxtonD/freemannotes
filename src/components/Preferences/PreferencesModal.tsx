@@ -116,6 +116,8 @@ export type PreferencesModalProps = {
 	onSignOut?: () => void;
 	/** Scopes per-login device settings (document storage mode). */
 	authUserId?: string | null;
+	/** The person's encrypted workspaces, for a new recovery phrase (Encryption). */
+	encryptedWorkspaceIds?: readonly string[];
 	isSupporter?: boolean;
 	supporterShowPublic?: boolean;
 	onSupporterVisibilityChange?: (showPublic: boolean) => void;
@@ -126,6 +128,7 @@ export type PreferencesModalProps = {
 type SectionModalProps = {
 	section: PreferencesSection;
 	authUserId?: string | null;
+	encryptedWorkspaceIds?: readonly string[];
 	/**
 	 * The workspace the USER is looking at, for the maintenance tools.
 	 *
@@ -1008,7 +1011,7 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 					) : props.section === 'lock' ? (
 						<LockSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
 					) : props.section === 'encryption' ? (
-						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
+						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} />
 					) : props.section === 'support' ? (
 						<SupportSection
 							t={props.t}
@@ -1153,6 +1156,7 @@ export function PreferencesModal(props: PreferencesModalProps): React.JSX.Elemen
 				<SectionModal
 					section={activeSection}
 					authUserId={props.authUserId}
+					encryptedWorkspaceIds={props.encryptedWorkspaceIds}
 					activeWorkspaceId={props.activeWorkspaceId}
 					isGlobalAdmin={props.isGlobalAdmin === true}
 					onClose={() => setActiveSection(null)}

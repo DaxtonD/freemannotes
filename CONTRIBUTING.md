@@ -1126,9 +1126,23 @@ The rules that hold it together:
   which generation its key belongs to, so it never seals an old key as the current one.
 - Removing a passkey from the lock deletes its copy: a foreign key with `ON DELETE CASCADE`, so no
   code path can forget.
+- A new phrase must cover every recovery copy the person has, but a deleted workspace's copy isn't
+  counted: the key routes already refuse a deleted workspace, so no device could send it, and the
+  cleanup that removes it runs a day later. The change deletes that copy instead, so the old phrase
+  opens nothing, deleted workspaces included.
+
+Preferences → Encryption (`src/components/Preferences/EncryptionSection.tsx`) says which passkeys
+open the keys and makes a new phrase (`src/components/Encryption/NewRecoveryPhraseSteps.tsx`). That
+flow asks for the fingerprint (or the password, with the lock off) before any words appear, then checks
+this device holds the current key: words shown on a device that can't make them the phrase would be
+saved and then mean nothing. The fingerprint's secret is held until the request is sent, so the
+passkey just touched gets its copy under the new key in the same request. The six words and the
+two-word check are shared with the first encrypted workspace (`recoveryPhraseParts.tsx`): change them
+there, once.
 
 Covered by `tests/e2ee-recovery.test.js`, `tests/e2ee-recovery-postgres.test.js` (the races, on a real
-database) and `tests/e2ee-passkey-copy.test.js`.
+database), `tests/e2ee-passkey-copy.test.js`, `tests/e2ee-recovery-change.test.js` and
+`tests/new-recovery-phrase-screens.test.js`.
 
 ---
 

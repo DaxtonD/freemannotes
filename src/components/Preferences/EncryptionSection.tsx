@@ -1,49 +1,105 @@
 import React from 'react';
+import { onAppLockChanged, readCachedAppLock, type AppLockPasskey } from '../../core/appLock';
+import { BackButtonTargetProvider, useBackButtonLayer } from '../../core/backButtonLayer';
 import { toHex } from '../../core/crypto/bytes';
 import { describeDevice } from '../../core/e2ee/deviceNames';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
+import { forgetCachedOwnDevices, readCachedOwnDevices, writeCachedOwnDevices } from '../../core/e2ee/ownDevicesHere';
 import { listOwnKeyDevices, revokeOwnDevice, type OwnKeyDevice } from '../../core/e2ee/pairingApi';
+import { onPasskeyCopiesChanged, readCachedPasskeyCopies, refreshPasskeyCopies, type KnownPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
 import { deviceKeyIdHere } from '../../core/e2ee/workspaceKeys';
+import { NEW_RECOVERY_PHRASE_HISTORY_KEY } from '../../core/overlayHistory';
+import { NewRecoveryPhraseSteps } from '../Encryption/NewRecoveryPhraseSteps';
 import styles from './EncryptionSection.module.css';
 
-// Preferences > Encryption: the devices that can open your encrypted workspaces, and removing one
-// (encrypted-workspaces-plan.md, decisions 49 and 49a). Removing stops it being sent keys and signs it
-// out of Freeman. What it already opened stays on it, and the words say so: taking a key back from a
-// device is what rotation is for (phase 8), not something a list can promise.
+// Preferences > Encryption (canvas board 7, decided 2026-12-27), three parts:
+//   - Your devices: the ones that can open your encrypted workspaces, and removing one (decisions 49
+//     and 49a). Removing stops it being sent keys and signs it out of Freeman. What it already opened
+//     stays on it, and the words say so: taking a key back is what rotation is for (phase 8).
+//   - Your fingerprint: which of the lock's passkeys also open them (a sealed copy of the keys, made
+//     after an unlock with it on a device that has them; e2ee/passkeyCopy.ts), and which can't.
+//   - Recovery phrase: making a new one (NewRecoveryPhraseSteps), which takes over the section.
+//
+// Everything is drawn from what was last known (the device list, the lock's passkeys and the copies
+// are all kept on this device), so it shows offline and nothing jumps down when the server answers.
+// Remove and Make a new recovery phrase stay in place offline, greyed, with a line saying why.
 
 type Props = {
 	t: (key: string) => string;
 	authUserId: string | null;
 	connectionState: 'connected' | 'connecting' | 'offline';
+	/** The person's encrypted workspaces, from the workspace list: a new phrase must cover every one. */
+	encryptedWorkspaceIds?: readonly string[];
 };
 
-type Listing = { state: 'loading' } | { state: 'offline' } | { state: 'failed' } | { state: 'ready'; devices: OwnKeyDevice[]; here: string | null };
+/** Whether a lock passkey also opens the encrypted workspaces. */
+export type PasskeyKeysStatus = 'opens' | 'freeman-only' | 'not-yet' | 'unknown';
+
+export function passkeyKeysStatus(passkey: Pick<AppLockPasskey, 'credentialId' | 'prfEnabled'>, copies: KnownPasskeyCopies | null): PasskeyKeysStatus {
+	// A copy is the proof, whatever the passkey said when it was made (some report PRF late).
+	if (copies?.credentialIds.includes(passkey.credentialId)) return 'opens';
+	if (!passkey.prfEnabled) return 'freeman-only';
+	return copies ? 'not-yet' : 'unknown';
+}
 
 function fill(text: string, values: Record<string, string>): string {
 	return Object.entries(values).reduce((out, [key, value]) => out.split(`{${key}}`).join(value), text);
 }
 
-export function EncryptionSection({ t, authUserId, connectionState }: Props): React.JSX.Element {
-	const [listing, setListing] = React.useState<Listing>({ state: 'loading' });
+export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds }: Props): React.JSX.Element {
+	const online = connectionState !== 'offline';
+	const [devices, setDevices] = React.useState<OwnKeyDevice[] | null>(() => (authUserId ? readCachedOwnDevices(authUserId) : null));
+	const [devicesState, setDevicesState] = React.useState<'loading' | 'ready' | 'failed'>('loading');
+	// This device's key id; undefined until looked up (a moment, in IndexedDB).
+	const [here, setHere] = React.useState<string | null | undefined>(undefined);
+	const [lock, setLock] = React.useState(() => readCachedAppLock(authUserId || ''));
+	const [copies, setCopies] = React.useState(() => (authUserId ? readCachedPasskeyCopies(authUserId) : null));
 	const [removing, setRemoving] = React.useState<string | null>(null);
 	const [note, setNote] = React.useState<{ kind: 'done' | 'failed'; text: string } | null>(null);
-	const online = connectionState !== 'offline';
+	const [makingPhrase, setMakingPhrase] = React.useState(false);
+	const workspaceIdsRef = React.useRef<readonly string[]>([]);
+	workspaceIdsRef.current = encryptedWorkspaceIds ?? [];
+
+	React.useEffect(() => {
+		if (!authUserId) return;
+		setLock(readCachedAppLock(authUserId));
+		setCopies(readCachedPasskeyCopies(authUserId));
+		const stopLock = onAppLockChanged((userId) => {
+			if (userId === authUserId) setLock(readCachedAppLock(authUserId));
+		});
+		const stopCopies = onPasskeyCopiesChanged((userId) => {
+			if (userId === authUserId) setCopies(readCachedPasskeyCopies(authUserId));
+		});
+		return () => {
+			stopLock();
+			stopCopies();
+		};
+	}, [authUserId]);
 
 	const load = React.useCallback(async () => {
 		if (!authUserId) return;
-		if (!online) {
-			setListing({ state: 'offline' });
-			return;
-		}
+		const hereBytes = await deviceKeyIdHere(deviceKeyStore(), authUserId).catch(() => null);
+		setHere(hereBytes ? toHex(hereBytes) : null);
+		if (!online) return;
+		setDevicesState('loading');
 		try {
-			const [devices, hereBytes] = await Promise.all([listOwnKeyDevices(), deviceKeyIdHere(deviceKeyStore(), authUserId).catch(() => null)]);
-			setListing({ state: 'ready', devices, here: hereBytes ? toHex(hereBytes) : null });
+			const listed = await listOwnKeyDevices();
+			setDevices(listed);
+			setDevicesState('ready');
+			if (listed.length > 0) writeCachedOwnDevices(authUserId, listed);
+			else forgetCachedOwnDevices(authUserId);
 		} catch {
-			setListing({ state: 'failed' });
+			setDevicesState('failed');
 		}
+		// Lands in the cache, and so in `copies`, through its event.
+		void refreshPasskeyCopies(authUserId).catch(() => undefined);
 	}, [authUserId, online]);
 
 	React.useEffect(() => { void load(); }, [load]);
+
+	// The phone's Back button walks back through a new phrase's screens instead of leaving Preferences.
+	const closePhrase = React.useCallback(() => setMakingPhrase(false), []);
+	const phraseBack = useBackButtonLayer(NEW_RECOVERY_PHRASE_HISTORY_KEY, makingPhrase, closePhrase);
 
 	const nameOf = (device: OwnKeyDevice) => describeDevice(device.appDeviceId) || t('encryptionPrefs.unnamedDevice');
 	const remove = async (device: OwnKeyDevice) => {
@@ -62,61 +118,154 @@ export function EncryptionSection({ t, authUserId, connectionState }: Props): Re
 		}
 	};
 
-	let body: React.ReactNode;
-	if (listing.state === 'loading') {
-		body = <p className={styles.text}>{t('common.loading')}</p>;
-	} else if (listing.state === 'offline') {
-		body = <p className={styles.text}>{t('encryptionPrefs.needsConnection')}</p>;
-	} else if (listing.state === 'failed') {
-		body = (
+	if (!authUserId || here === undefined) {
+		return (
+			<div className={styles.section}>
+				<p className={styles.text}>{t('common.loading')}</p>
+			</div>
+		);
+	}
+
+	const holdsKeysHere = here !== null;
+	const others = (devices ?? []).filter((device) => device.keyId !== here);
+
+	if (makingPhrase) {
+		return (
+			<div className={styles.section}>
+				<BackButtonTargetProvider value={phraseBack.targetRef}>
+					<NewRecoveryPhraseSteps
+						t={t}
+						userId={authUserId}
+						online={online}
+						lock={lock}
+						otherDevices={devices ? others.map((device) => describeDevice(device.appDeviceId) || '') : null}
+						workspaceIds={() => workspaceIdsRef.current}
+						onClose={(changed) => {
+							setMakingPhrase(false);
+							if (changed) void load();
+						}}
+					/>
+				</BackButtonTargetProvider>
+			</div>
+		);
+	}
+
+	let deviceList: React.ReactNode;
+	if (devices && devices.length > 0) {
+		deviceList = (
+			<ul className={styles.list}>
+				{devices.map((device) => {
+					const isHere = device.keyId === here;
+					return (
+						<li key={device.keyId} className={styles.row}>
+							<div className={styles.rowText}>
+								<span className={styles.name}>{nameOf(device)}</span>
+								<span className={styles.meta}>
+									{device.createdAt ? fill(t('encryptionPrefs.setUpOn'), { date: new Date(device.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) }) : ''}
+									{isHere ? ` · ${t('encryptionPrefs.thisDevice')}` : ''}
+								</span>
+							</div>
+							{isHere ? null : (
+								<button type="button" className={styles.removeButton} onClick={() => void remove(device)} disabled={removing !== null || !online}>
+									{removing === device.keyId ? t('common.loading') : t('encryptionPrefs.remove')}
+								</button>
+							)}
+						</li>
+					);
+				})}
+			</ul>
+		);
+	} else if (!online) {
+		deviceList = <p className={styles.text}>{t('encryptionPrefs.needsConnection')}</p>;
+	} else if (devicesState === 'failed') {
+		deviceList = (
 			<p className={styles.text}>
 				{t('encryptionPrefs.loadFailed')}{' '}
 				<button type="button" className={styles.linkButton} onClick={() => void load()}>{t('app.tryAgain')}</button>
 			</p>
 		);
-	} else if (listing.devices.length === 0) {
-		body = <p className={styles.text}>{t('encryptionPrefs.none')}</p>;
+	} else if (devicesState === 'loading') {
+		deviceList = <p className={styles.text}>{t('common.loading')}</p>;
 	} else {
-		body = (
-			<>
-				<ul className={styles.list}>
-					{listing.devices.map((device) => {
-						const isHere = device.keyId === listing.here;
-						return (
-							<li key={device.keyId} className={styles.row}>
-								<div className={styles.rowText}>
-									<span className={styles.name}>{nameOf(device)}</span>
-									<span className={styles.meta}>
-										{fill(t('encryptionPrefs.setUpOn'), { date: new Date(device.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) })}
-										{isHere ? ` · ${t('encryptionPrefs.thisDevice')}` : ''}
-									</span>
-								</div>
-								{isHere ? null : (
-									<button
-										type="button"
-										className={styles.removeButton}
-										onClick={() => void remove(device)}
-										disabled={removing !== null || !online}
-									>
-										{removing === device.keyId ? t('common.loading') : t('encryptionPrefs.remove')}
-									</button>
-								)}
-							</li>
-						);
-					})}
-				</ul>
-				{listing.here ? null : <p className={styles.text}>{t('encryptionPrefs.notHere')}</p>}
-			</>
-		);
+		deviceList = <p className={styles.text}>{t('encryptionPrefs.none')}</p>;
 	}
+
+	// Anyone with keys anywhere: this device, another of theirs, or a server that counts a phrase.
+	const hasKeys = holdsKeysHere || (devices?.length ?? 0) > 0 || typeof copies?.generation === 'number';
 
 	return (
 		<div className={styles.section}>
-			<p className={styles.text}>{t('encryptionPrefs.intro')}</p>
-			{body}
-			{/* Last, so the answer appearing moves nothing above it. */}
-			{note ? <p className={note.kind === 'failed' ? styles.error : styles.text} role={note.kind === 'failed' ? 'alert' : 'status'}>{note.text}</p> : null}
-			<p className={styles.note}>{t('encryptionPrefs.removeLimits')}</p>
+			<section className={styles.group}>
+				<h3 className={styles.groupTitle}>{t('encryptionPrefs.devicesTitle')}</h3>
+				<p className={styles.text}>{t('encryptionPrefs.intro')}</p>
+				{deviceList}
+				{devices && devices.length > 0 && !holdsKeysHere ? <p className={styles.text}>{t('encryptionPrefs.notHere')}</p> : null}
+				{devices && devices.length > 1 && !online ? <p className={styles.note}>{t('encryptionPrefs.removeNeedsConnection')}</p> : null}
+				{/* After the list, so the answer appearing moves nothing above it. */}
+				{note ? <p className={note.kind === 'failed' ? styles.error : styles.text} role={note.kind === 'failed' ? 'alert' : 'status'}>{note.text}</p> : null}
+				<p className={styles.note}>{t('encryptionPrefs.removeLimits')}</p>
+			</section>
+
+			{hasKeys ? (
+				<section className={styles.group}>
+					<h3 className={styles.groupTitle}>{t('encryptionPrefs.fingerprintTitle')}</h3>
+					{lock.passkeys.length === 0 ? (
+						<p className={styles.text}>{t('encryptionPrefs.noPasskeys')}</p>
+					) : (
+						<>
+							<p className={styles.text}>{t('encryptionPrefs.fingerprintIntro')}</p>
+							<ul className={styles.list}>
+								{lock.passkeys.map((passkey) => {
+									const status = passkeyKeysStatus(passkey, copies);
+									const meta = status === 'opens'
+										? t('encryptionPrefs.passkeyOpensMeta')
+										: status === 'freeman-only'
+											? t('encryptionPrefs.passkeyFreemanOnlyMeta')
+											: status === 'not-yet'
+												? t(holdsKeysHere ? 'encryptionPrefs.passkeyNotYetMeta' : 'encryptionPrefs.passkeyNotYetMetaElsewhere')
+												: t('encryptionPrefs.passkeyUnknownMeta');
+									return (
+										<li key={passkey.id} className={styles.row}>
+											<div className={styles.rowText}>
+												<span className={styles.name}>{fill(t('encryptionPrefs.passkeyMadeOn'), { device: passkey.label || t('appLock.deviceOther') })}</span>
+												<span className={styles.meta}>{meta}</span>
+											</div>
+											{status === 'opens' ? (
+												<span className={styles.tagYes}>{t('encryptionPrefs.passkeyOpens')}</span>
+											) : status === 'freeman-only' ? (
+												<span className={styles.tagNo}>{t('encryptionPrefs.passkeyFreemanOnly')}</span>
+											) : status === 'not-yet' ? (
+												<span className={styles.tagNo}>{t('encryptionPrefs.passkeyNotYet')}</span>
+											) : null}
+										</li>
+									);
+								})}
+							</ul>
+						</>
+					)}
+					<p className={styles.note}>{t('encryptionPrefs.passkeysNote')}</p>
+				</section>
+			) : null}
+
+			{hasKeys ? (
+				<section className={styles.group}>
+					<h3 className={styles.groupTitle}>{t('encryptionPrefs.phraseTitle')}</h3>
+					<p className={styles.text}>{t('encryptionPrefs.phraseAbout')}</p>
+					<p className={styles.text}>{t('encryptionPrefs.phraseWhen')}</p>
+					<button
+						type="button"
+						className={styles.actionButton}
+						onClick={() => setMakingPhrase(true)}
+						disabled={!online || !holdsKeysHere}
+					>
+						{t('encryptionPrefs.phraseButton')}
+					</button>
+					{/* Kept in place, so the button doesn't move when the connection comes and goes. */}
+					<p className={styles.statusLine} role="status">
+						{!holdsKeysHere ? t('encryptionPrefs.phraseNotHere') : !online ? t('encryptionPrefs.phraseNeedsConnection') : ''}
+					</p>
+				</section>
+			) : null}
 		</div>
 	);
 }

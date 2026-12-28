@@ -119,6 +119,8 @@ export function isNoteEditorMediaDockHistoryState(value: unknown): boolean {
 export const WORKSPACE_CREATE_HISTORY_KEY = '__workspaceCreate';
 /** Setting up a device for encrypted workspaces, or answering one (Encryption/useDeviceChecks.tsx). */
 export const DEVICE_CHECK_HISTORY_KEY = '__deviceCheck';
+/** Making a new recovery phrase, inside Preferences > Encryption (Encryption/NewRecoveryPhraseSteps.tsx). */
+export const NEW_RECOVERY_PHRASE_HISTORY_KEY = '__newRecoveryPhrase';
 
 /**
  * Returns true for history markers pushed by coarse-pointer card-action modals
@@ -148,6 +150,7 @@ export function isMobileDismissLayerHistoryState(value: unknown): boolean {
 	// Screens inside a window, through core/backButtonLayer.ts.
 	if (state[WORKSPACE_CREATE_HISTORY_KEY] === true) return true;
 	if (state[DEVICE_CHECK_HISTORY_KEY] === true) return true;
+	if (state[NEW_RECOVERY_PHRASE_HISTORY_KEY] === true) return true;
 	const chipOverlay = state.__chipOverlay;
 	return chipOverlay === 'collaborator' || chipOverlay === 'attachments';
 }

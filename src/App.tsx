@@ -107,6 +107,7 @@ import { createBecomeDeviceApi } from './core/e2ee/pairingApi';
 import { useDeviceChecks } from './components/Encryption/useDeviceChecks';
 import { EncryptedWorkspaceLocked } from './components/Encryption/EncryptedWorkspaceLocked';
 import { forgetPasskeyCopies } from './core/e2ee/passkeyCopiesHere';
+import { forgetCachedOwnDevices } from './core/e2ee/ownDevicesHere';
 import { PAIRING_NEWS_EVENT } from './components/Encryption/deviceCheckShared';
 import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
 import { reconcileEncryptedTrash } from './core/e2ee/encryptedTrashReconcile';
@@ -1362,6 +1363,7 @@ export function App(): React.JSX.Element {
 		() => sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => ({ id: workspace.id, name: workspace.name || '' })),
 		[sidebarWorkspaces],
 	);
+	const encryptedWorkspaceIds = React.useMemo(() => encryptedWorkspaceChoices.map((workspace) => workspace.id), [encryptedWorkspaceChoices]);
 	const deviceChecks = useDeviceChecks({
 		t,
 		userId: authUserId,
@@ -5119,6 +5121,7 @@ export function App(): React.JSX.Element {
 		if (authUserId && loggedOutOnServer) {
 			clearCachedAppLock(authUserId);
 			forgetPasskeyCopies(authUserId);
+			forgetCachedOwnDevices(authUserId);
 		}
 		setAuthStatus('unauth');
 		setAuthMode('login');
@@ -13313,6 +13316,7 @@ export function App(): React.JSX.Element {
 				onSupporterVisibilityChange={(showPublic) => setAuthSupporterShowPublic(showPublic)}
 				onInboxCleared={bumpInboxRefreshToken}
 				onImportRequested={() => setIsImportFlowOpen(true)}
+				encryptedWorkspaceIds={encryptedWorkspaceIds}
 			/>
 
 			{isImportFlowOpen && authUserId ? (

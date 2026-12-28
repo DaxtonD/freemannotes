@@ -1,6 +1,6 @@
 import React from 'react';
 import { useBackButtonTarget } from '../../core/backButtonLayer';
-import { generateRecoveryPhrase, isWordAt, normalizeTypedWord, pickWordsToCheck } from '../../core/e2ee/recoveryPhrase';
+import { PhraseCheckFields, PhraseClipboardLine, PhraseWords, useRecoveryPhraseToSave } from './recoveryPhraseParts';
 import styles from './EncryptedWorkspaceSteps.module.css';
 
 // The screens after "Encrypt it" is switched on in New workspace (canvas screens 2, 2b, 2c, 3, 4;
@@ -49,17 +49,7 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 	const [step, setStep] = React.useState<Step>(props.hasKeysHere ? 'covered' : 'what');
 	// Where Back from "Everything that changes" goes.
 	const [detailsFrom, setDetailsFrom] = React.useState<Step>('what');
-	const [words, setWords] = React.useState<string[]>([]);
-	const [positions, setPositions] = React.useState<number[]>([]);
-	const [copied, setCopied] = React.useState<'no' | 'yes' | 'failed'>('no');
-	// Only meaningful once the phrase was copied: then the check screen keeps a line for it.
-	const [clipboard, setClipboard] = React.useState<'untouched' | 'clearing' | 'cleared' | 'not-cleared'>('untouched');
-	const [typed, setTyped] = React.useState<Record<number, string>>({});
-	const [touched, setTouched] = React.useState<Record<number, boolean>>({});
-
-	// The words never outlive this screen. (Strings can't be wiped in JavaScript, but they can stop
-	// being reachable.)
-	React.useEffect(() => () => setWords([]), []);
+	const phrase = useRecoveryPhraseToSave();
 
 	const name = props.name.trim();
 	const busy = props.making !== null;
@@ -75,52 +65,15 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 				: props.onCancel;
 	useBackButtonTarget(backAction, busy);
 
-	const newPhrase = React.useCallback(() => {
-		// The old phrase is about to mean nothing; don't leave it sitting in the clipboard looking
-		// like the real one. (A tap, so the page may write the clipboard.)
-		if (copied === 'yes') navigator.clipboard?.writeText?.('').catch(() => undefined);
-		setWords(generateRecoveryPhrase());
-		setPositions(pickWordsToCheck());
-		setCopied('no');
-		setTyped({});
-		setTouched({});
-	}, [copied]);
-
-	const openPhrase = React.useCallback(() => {
-		if (words.length === 0) newPhrase();
+	const openPhrase = () => {
+		phrase.ensure();
 		setStep('phrase');
-	}, [newPhrase, words.length]);
-
-	const copyPhrase = React.useCallback(() => {
-		const text = words.join(' ');
-		if (!navigator.clipboard?.writeText) {
-			setCopied('failed');
-			return;
-		}
-		navigator.clipboard.writeText(text).then(
-			() => setCopied('yes'),
-			() => setCopied('failed'),
-		);
-	}, [words]);
-
-	const savedIt = React.useCallback(() => {
-		// A web page can only write the clipboard reliably while it's being tapped, so this tap is
-		// the moment to empty it, not a timer (it would fire while you're in the password manager).
-		if (copied === 'yes') {
-			if (navigator.clipboard?.writeText) {
-				setClipboard('clearing');
-				navigator.clipboard.writeText('').then(
-					() => setClipboard('cleared'),
-					() => setClipboard('not-cleared'),
-				);
-			} else {
-				setClipboard('not-cleared');
-			}
-		}
+	};
+	const savedIt = () => {
+		phrase.saved();
 		setStep('check');
-	}, [copied]);
-
-	const allRight = positions.length > 0 && positions.every((position) => isWordAt(words, position, typed[position] || ''));
+	};
+	const allRight = phrase.allRight;
 
 	const stepLabel = (n: number) => <p className={styles.stepLabel}>{fill(t('encrypt.stepOf'), { step: String(n), total: '3' })}</p>;
 	const detailsLink = (from: Step) => (
@@ -254,29 +207,7 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 				{stepLabel(2)}
 				<h3 className={styles.title}>{t('encrypt.phraseTitle')}</h3>
 				<p className={styles.pointBody}>{t('encrypt.phraseBody')}</p>
-				{/* translate="no": a browser translating the page would otherwise translate the words,
-				    and a translated phrase opens nothing. */}
-				<ol className={styles.words} translate="no">
-					{words.map((word, index) => (
-						<li key={index} className={styles.word}>
-							<span className={styles.wordNumber} aria-hidden="true">
-								{index + 1}
-							</span>
-							<span className={styles.wordText}>{word}</span>
-						</li>
-					))}
-				</ol>
-				<div className={styles.phraseActions}>
-					<button type="button" className={styles.secondaryButton} onClick={copyPhrase}>
-						{t('encrypt.copy')}
-					</button>
-					<button type="button" className={styles.secondaryButton} onClick={newPhrase}>
-						{t('encrypt.newPhrase')}
-					</button>
-				</div>
-				<p className={styles.statusLine} role="status">
-					{copied === 'yes' ? t('encrypt.copied') : copied === 'failed' ? t('encrypt.copyFailed') : ''}
-				</p>
+				<PhraseWords t={t} phrase={phrase} />
 				{point(t('encrypt.keepTitle'), t('encrypt.keepBody'))}
 				<p className={styles.note}>{t('encrypt.lastLook')}</p>
 				<div className={styles.buttons}>
@@ -296,52 +227,16 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 		<div className={styles.screen}>
 			{stepLabel(3)}
 			<h3 className={styles.title}>{t('encrypt.checkTitle')}</h3>
-			{/* Its line is there from the first frame whenever the phrase was copied, so the answer
-			    arriving a moment later doesn't push the screen down. */}
-			{clipboard !== 'untouched' ? (
-				<p className={styles.statusLine} role="status">
-					{clipboard === 'cleared' ? t('encrypt.clipboardCleared') : clipboard === 'not-cleared' ? t('encrypt.clipboardNotCleared') : ''}
-				</p>
-			) : null}
+			<PhraseClipboardLine t={t} phrase={phrase} />
 			<p className={styles.pointBody}>{t('encrypt.checkBody')}</p>
 			<form
 				className={styles.checkForm}
 				onSubmit={(event) => {
 					event.preventDefault();
-					if (allRight && !busy) props.onMake(words);
+					if (allRight && !busy) props.onMake(phrase.words);
 				}}
 			>
-				{positions.map((position) => {
-					const value = typed[position] || '';
-					const right = isWordAt(words, position, value);
-					// Wrong is said only once they've left the field: no scolding mid-word.
-					const wrong = !right && Boolean(touched[position]) && normalizeTypedWord(value).length > 0;
-					const id = `encrypt-check-word-${position}`;
-					return (
-						<div key={position} className={styles.checkField}>
-							<label htmlFor={id} className={styles.fieldLabel}>
-								{fill(t('encrypt.wordLabel'), { n: String(position + 1) })}
-							</label>
-							<input
-								id={id}
-								className={`${styles.wordInput} ${right ? styles.wordInputRight : ''} ${wrong ? styles.wordInputWrong : ''}`}
-								value={value}
-								onChange={(event) => setTyped((current) => ({ ...current, [position]: event.target.value }))}
-								onBlur={() => setTouched((current) => ({ ...current, [position]: true }))}
-								autoComplete="off"
-								autoCapitalize="none"
-								autoCorrect="off"
-								spellCheck={false}
-								translate="no"
-								disabled={busy}
-								aria-invalid={wrong}
-							/>
-							<p className={`${styles.wordFeedback} ${right ? styles.feedbackRight : wrong ? styles.feedbackWrong : ''}`} role="status">
-								{right ? t('encrypt.wordRight') : wrong ? t('encrypt.wordWrong') : ''}
-							</p>
-						</div>
-					);
-				})}
+				<PhraseCheckFields t={t} phrase={phrase} disabled={busy} idPrefix="encrypt-check-word" />
 				<p className={styles.note}>
 					{t('encrypt.cantFind')}{' '}
 					<button type="button" className={styles.inlineLink} onClick={() => setStep('phrase')} disabled={busy}>
