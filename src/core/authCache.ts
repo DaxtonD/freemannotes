@@ -53,6 +53,20 @@ export function clearAuthCache(): void {
 	}
 }
 
+/**
+ * Whether GET /api/auth/me's answer is this app's server saying nobody is signed in on this device:
+ * a JSON 401 or 403, or a JSON answer with no user (signed out elsewhere: a password change, Sign out
+ * other devices, removed in Preferences > Encryption). Then the cache above goes, so an offline start
+ * afterwards asks to sign in instead of opening everything from it (attack review H3, 2026-12-28; he
+ * chose this). Not for a page from something in between: a Cloudflare challenge is a 403 in HTML, and
+ * a proxy's error page isn't the server's word on anything. Nothing on the device is deleted by this.
+ */
+export function saysSignedOut(answer: { status: number; contentType: string; userId: string | null }): boolean {
+	if (!answer.contentType.toLowerCase().includes('application/json')) return false;
+	if (answer.status === 401 || answer.status === 403) return true;
+	return answer.status >= 200 && answer.status < 300 && !answer.userId;
+}
+
 export const AUTH_TIMEOUT_RECOVERY_KEY = 'freemannotes.authTimeoutRecovery.v1';
 
 /**

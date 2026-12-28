@@ -346,7 +346,7 @@ import { CrossWorkspaceNoteModal } from './components/BubbleView/CrossWorkspaceN
 import { DrawingEditorLoader } from './components/Editors/DrawingEditorLoader';
 import { hasDrawingContent } from './components/NoteDocuments/markup/drawingPages';
 import { type EditorMode, type SidebarView, type CollaboratorModalState, type NoteAttachmentBrowserState, type OverlaySnapshot, OVERLAY_HISTORY_KEY, type OverlayHistoryState, EMPTY_OVERLAY_SNAPSHOT, stripRestoredOverlayToCurrentView, isOverlayHistoryState, SS_OVERLAY_KEY, isMoreMenuHistoryState, isNoteImageUploadHistoryState, isNoteImageViewerHistoryState, isNotePdfViewerHistoryState, isNoteEditorMediaDockHistoryState, isMobileDismissLayerHistoryState, hasOverlaySnapshotContent, shouldUseMobileOverlayHistory } from './core/overlayHistory';
-import { type GlobalUserRole, normalizeGlobalUserRole, readAuthCache, writeAuthCache, clearAuthCache, readAuthTimeoutRecoveryAttempted, markAuthTimeoutRecoveryAttempted, isOwnRequestTimeout } from './core/authCache';
+import { type GlobalUserRole, normalizeGlobalUserRole, readAuthCache, writeAuthCache, clearAuthCache, saysSignedOut, readAuthTimeoutRecoveryAttempted, markAuthTimeoutRecoveryAttempted, isOwnRequestTimeout } from './core/authCache';
 import { type SidebarCollaboratorEntry, type ToggleableSortMode, type SidebarFilterReminderMode, type SidebarFilterSortMode, SIDEBAR_COLLECTION_INDENT_CAP, isToggleableSortMode, isSidebarFilterReminderMode, isSidebarFilterSortMode, getSortDirectionMarker, buildWorkspaceCollaboratorEntries, getCompressedSidebarCollectionPrefix, scrollExpandedCollectionNodeIntoView, clampMobileSidebarProgress, getMobileSidebarWidth } from './components/Sidebar/sidebarHelpers';
 import { OverflowMarqueeText, ScrollingScopeChipLabel } from './components/shared/OverflowMarqueeText';
 import { closeBackdropFromPointerEvent } from './core/backdropPointer';
@@ -4277,6 +4277,8 @@ export function App(): React.JSX.Element {
 					if (!isExplicitUnauth && allowOfflineRestore && restoreCachedAuthSession()) {
 						return;
 					}
+					// The server's own "not signed in" (not a proxy's page): an offline start must not bring it back.
+					if (saysSignedOut({ status: res.status, contentType, userId: null })) clearAuthCache();
 					setAuthStatus('unauth');
 					setAuthUserId(null);
 					setAuthUserRole(null);
@@ -4299,6 +4301,9 @@ export function App(): React.JSX.Element {
 					const { t: translate, locale: currentLocale } = authRefusalTextRef.current;
 					const endedBecause = describeAuthRefusal(body, translate, currentLocale);
 					if (endedBecause) setAuthError(endedBecause);
+					// Signed out means signed out, offline too: without this the next start with no
+					// connection restored the session from the cache and opened everything (attack review H3).
+					if (saysSignedOut({ status: res.status, contentType, userId: null })) clearAuthCache();
 					setAuthStatus('unauth');
 					setAuthUserId(null);
 					setAuthUserRole(null);
