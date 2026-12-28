@@ -2,6 +2,20 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.56.4 - 2026-12-28
+
+A bug report that started as "88 notes stuck loading" and ended as "two workspaces swapped address books". Nothing was lost, which we only knew for certain after measuring it, so we measured it first this time.
+
+### Fixed
+
+- **A workspace's note list only holds its own notes.** Each workspace keeps a list of its notes, and a device could sync one workspace's list into another workspace, both ways. Notes from one workspace then turned up in the other as cards that loaded for ever, because the note itself was never there, and reinstalling didn't help, because the server had the mixed-up list too. A list entry carries the note's title, so the titles of one workspace's notes could be seen by the people in the other. The notes themselves were always safe in their own workspace. How it got there: while the app was between workspaces (signing out, or back in, without a reload) it could open the note list without saying whose it was, one copy got shared by every workspace, and the server filed it under whichever workspace your sign-in last pointed at. Now a room always names its workspace or isn't opened, the server refuses a list that holds another list's entries, and a device whose list gets refused throws its copy away, reloads once and tells you why.
+- **Lists that already mixed are put right when the server starts.** Any note listed in two workspaces stays where it actually lives and comes out of the other one, along with the empty placeholder it left behind. Anything it can't decide it leaves alone and logs, and once the lists are clean it finds nothing to do. Look for `[crossed-lists]` in the log after updating.
+
+### Behind the scenes
+
+- The rule and why it exists: CONTRIBUTING, "A Room Always Names Its Workspace". The check is `server/registryCrossover.js`, the repair `server/crossedListRepair.js`, and the device's half is `src/core/roomNames.ts`.
+- 47 new tests, one of which builds a real DocumentManager with stand-in storage and connections to prove it never opens a room without its workspace or wires a doc under someone else's. Every part of the fix was undone in turn to check a test fails, and the repair was run against a real database before it touched anybody's.
+
 ## 1.56.3 - 2026-12-28
 
 Another one turned up by the encryption review, and once again it had nothing to do with encryption. At this point the encryption branch is mostly a very expensive bug detector.
