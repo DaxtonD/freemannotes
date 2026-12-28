@@ -156,6 +156,7 @@ import {
 	clearWorkspaceOfflineEditMarkers,
 } from './core/workspaceOfflineEditMarkers';
 import { clearRoomOfflineEditMarkers } from './core/roomOfflineEditMarkers';
+import { takeListRefusedNotice } from './core/listRefusedReload';
 import {
 	clearPendingNoteDocumentDeletes,
 	deleteNoteDocumentOnServer,
@@ -680,6 +681,11 @@ export function App(): React.JSX.Element {
 			setBriefDialogMessage(null);
 		}, ms);
 	}, []);
+	// The page just reloaded because the server refused this device's copy of the note list
+	// (src/core/listRefusedReload.ts). Say so once, so nobody is left wondering why it restarted.
+	React.useEffect(() => {
+		if (takeListRefusedNotice()) showBriefDialog(t('workspace.listReplacedFromServer'), 7000);
+	}, [showBriefDialog, t]);
 	React.useEffect(() => {
 		logClientEvent('APP_INIT', {
 			appDebugSessionId: getAppDebugSessionId(),

@@ -25,6 +25,7 @@ import { installHeadingCollapseDebugConsole } from './core/collapsibleHeadingCol
 import { registerReferenceProvider } from './core/references/ReferenceProvider';
 import { UserReferenceProvider } from './core/references/providers/UserReferenceProvider';
 import { NoteReferenceProvider, setNoteReferenceSource } from './core/references/providers/NoteReferenceProvider';
+import { reloadOnceForRefusedList } from './core/listRefusedReload';
 import './styles/variables.css';
 import './styles/globals.css';
 import './styles/layout.css';
@@ -98,6 +99,15 @@ const manager = new DocumentManager(wsUrl, {
 	enableWebsocketSync: false,
 	initialWorkspaceId: readCachedWorkspaceId(),
 	loadNoteStates: fetchNoteStates,
+});
+
+// Local copies of rooms that named no workspace, left by older versions: one shared copy of the note
+// list is how a list got synced into another workspace's room (src/core/roomNames.ts). Nothing opens
+// them any more; this clears out what is left.
+void manager.removeUnscopedRoomDatabases();
+// A list on screen that the server refused has just been thrown away; reload once to fetch it fresh.
+manager.subscribeListRefused((refused) => {
+	reloadOnceForRefusedList(refused);
 });
 
 const rootEl = document.getElementById('root');

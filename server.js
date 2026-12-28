@@ -88,6 +88,13 @@ const {
 } = require('./server/workspaceMetadataEvents');
 const { announceNoteAccessChanged, resolveDocAccess } = require('./server/noteShareRouter');
 const { resolveNoteRoomAccess } = require('./server/roomAccess');
+const {
+	REGISTRY_CROSSOVER_REASON,
+	applyRegistryUpdate,
+	createRegistryCrossoverCheck,
+	loadOtherRegistries,
+	registryRoomOf,
+} = require('./server/registryCrossover');
 
 // ── Phase 11 auth helpers (JWT cookie sessions) ───────────────────────
 const { getSessionFromRequest, setSigningSecret } = require('./server/auth');
@@ -204,9 +211,37 @@ function sendRoleAware(doc, conn, message) {
 	}
 }
 
-function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice(1).split('?')[0], gc = true, readOnly = false, userId = null } = {}) {
+function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice(1).split('?')[0], gc = true, readOnly = false, userId = null, registryCheck = null } = {}) {
 	conn.binaryType = 'arraybuffer';
 	const doc = getYDoc(docName, gc);
+	// Reads one update from the client and applies it. A list room (notes, labels, collections) is
+	// handed a check first (server/registryCrossover.js): an update carrying another workspace's list
+	// is not applied, and the socket is closed with the reason the app answers by throwing its local
+	// copy of the list away. Every other room reads exactly as it always has. False when refused.
+	const applyClientUpdate = (decoder, read) => {
+		if (!registryCheck) {
+			read(decoder, doc, conn);
+			return true;
+		}
+		const update = decoding.readVarUint8Array(decoder);
+		const { crossed } = applyRegistryUpdate({ update, doc, origin: conn, check: registryCheck });
+		if (!crossed) return true;
+		console.warn('[ws] REFUSED a list update holding entries from another workspace', JSON.stringify({
+			room: docName,
+			alreadyIn: crossed.from,
+			clients: crossed.clients,
+			userId,
+		}));
+		logEvent('WS_EVENT', {
+			...getRoomDebugContext(docName),
+			event: 'registry-crossover-refused',
+			alreadyIn: crossed.from,
+			clients: crossed.clients,
+			userId,
+		});
+		conn.close(1008, REGISTRY_CROSSOVER_REASON);
+		return false;
+	};
 	// Watch for changes that matter before any sync message is processed, so both the per-update
 	// path and the SyncStep2 (reconnect / page refresh) path are judged the same way. WeakSet-guarded
 	// inside, so this is a no-op after the first connection to a room.
@@ -251,7 +286,7 @@ function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice
 						} else {
 							// Applied with this socket as the origin, so whatever it brings back from
 							// offline is credited to whoever it signed in as (yjsConnectionUsers).
-							syncProtocol.readSyncStep2(decoder, doc, conn);
+							if (!applyClientUpdate(decoder, syncProtocol.readSyncStep2)) return;
 							if (userId) {
 								// SyncStep2 is also what a plain PAGE REFRESH sends, so announcing it
 								// unconditionally told the other side "they edited it" every time
@@ -264,7 +299,7 @@ function setupRoleAwareWSConnection(conn, req, { docName = (req.url || '').slice
 						}
 					} else if (syncMessageType === syncProtocol.messageYjsUpdate) {
 						watchNoteDocForMeaningfulChanges(isNoteRoomName(docName) ? doc : null);
-						syncProtocol.readUpdate(decoder, doc, conn);
+						if (!applyClientUpdate(decoder, syncProtocol.readUpdate)) return;
 						if (userId) {
 							// Fires per keystroke. recordChange coalesces per room - see
 							// server/noteChangeEvents.js, where the debouncing is the whole point.
@@ -1755,6 +1790,21 @@ wss.on('connection', (conn, req) => {
 			conn.close(1011, 'room failed to load, please reconnect');
 			return;
 		}
+		// A list room checks every update against the person's other lists of the same kind
+		// (server/registryCrossover.js). Loaded while the client's messages are still held, so the
+		// very first update it sends is checked too. If the lookup fails, the socket closes the way a
+		// room that failed to load does, and the readyState branch below releases the room: a list
+		// is never opened unchecked.
+		let registryCheck = null;
+		if (!options.readOnly && options.userId && registryRoomOf(docName)) {
+			try {
+				const others = await loadOtherRegistries({ prisma, userId: options.userId, docName });
+				registryCheck = createRegistryCrossoverCheck({ others, liveDocs: docs });
+			} catch (err) {
+				console.warn('[ws] could not load the lists to check a list room against:', err?.message || err);
+				conn.close(1011, 'room failed to load, please reconnect');
+			}
+		}
 		if (conn.readyState !== WS_READY_STATE_OPEN) {
 			// The client left while the room was loading. If nobody else is in it, save and release it
 			// the way the last connection leaving does (closeRoleAwareConn).
@@ -1768,7 +1818,7 @@ wss.on('connection', (conn, req) => {
 			return;
 		}
 		conn.off('message', holdMessage);
-		setupRoleAwareWSConnection(conn, req, { ...options, docName });
+		setupRoleAwareWSConnection(conn, req, { ...options, docName, registryCheck });
 		for (const message of pendingMessages.splice(0)) conn.emit('message', message, true);
 	};
 
@@ -2177,6 +2227,29 @@ process.on('uncaughtException', (err) => {
 			console.info('[server] Workspace metadata Redis subscription initialized');
 		} catch (err) {
 			console.error('[server] Failed to subscribe to workspace metadata events:', err.message);
+		}
+	}
+
+	// ── Note lists that took each other's entries ──────────────────────
+	// Undoes what the crossed-lists mix-up already did (server/crossedListRepair.js). Before the
+	// first connection on purpose: an open list is held in memory and written back over the database
+	// every few seconds, which would undo a repair made while it was open. Finds nothing to do once
+	// the lists are clean, and a failure here never stops the server starting.
+	if (prisma && persistAdapter) {
+		try {
+			const { repairCrossedLists } = require('./server/crossedListRepair');
+			const { createRoomWriter } = require('./server/roomWriter');
+			const repair = await repairCrossedLists({
+				prisma,
+				writer: createRoomWriter({ prisma, persistence: persistAdapter }),
+				apply: true,
+				log: (line) => console.warn(line),
+			});
+			if (repair.entriesRemoved > 0 || repair.undecided.length > 0) {
+				console.warn(`[crossed-lists] removed ${repair.entriesRemoved} entries from ${repair.removals.length} lists, deleted ${repair.roomsDeleted} empty rooms, left ${repair.undecided.length} alone`);
+			}
+		} catch (err) {
+			console.error('[crossed-lists] repair failed; starting anyway:', err?.message || err);
 		}
 	}
 

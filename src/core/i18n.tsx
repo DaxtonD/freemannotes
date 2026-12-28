@@ -1483,6 +1483,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		workspaceNotYetSyncedOffline: "This workspace hasn't finished syncing to this device yet. Connect to the internet to load it.",
 	},
 	workspace: {
+		listReplacedFromServer: "This device's copy of the note list had notes from another workspace mixed in, so it was replaced with the server's copy.",
 		title: 'Workspaces',
 		sidebarTitle: 'Workspace',
 		personal: 'Personal',

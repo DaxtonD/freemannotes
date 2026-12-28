@@ -1390,6 +1390,7 @@
     "workspaceNotYetSyncedOffline": "This workspace hasn't finished syncing to this device yet. Connect to the internet to load it."
   },
   "workspace": {
+    "listReplacedFromServer": "This device's copy of the note list had notes from another workspace mixed in, so it was replaced with the server's copy.",
     "moveNoteWarningCollection": "The current collection assignment will be removed.",
     "moveNoteWarningCollectionNamed": "The collection assignment \"{name}\" will be removed.",
     "moveNoteWarningDescription": "Collections and labels belong to the current workspace. Moving this note will clear those assignments in the destination workspace.",
