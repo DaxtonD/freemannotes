@@ -2,7 +2,7 @@ import React from 'react';
 import { BackButtonTargetProvider, useBackButtonLayer } from '../../core/backButtonLayer';
 import { DEVICE_CHECK_HISTORY_KEY } from '../../core/overlayHistory';
 import { describeDevice } from '../../core/e2ee/deviceNames';
-import { announceKeysChanged, useKeysHere } from '../../core/e2ee/keysHere';
+import { announceKeysChanged, onKeysChanged, useKeysHere } from '../../core/e2ee/keysHere';
 import { createBecomeDeviceApi, createRecoveryChangeApi, listOwnKeyDevices, listPairingRequests, readOwnDeviceStanding, type PairingRequest } from '../../core/e2ee/pairingApi';
 import { pickUpRecoveryDelivery } from '../../core/e2ee/recoveryChange';
 import { onAppLockChanged, readCachedAppLock, rememberThisDevicePasskey, verifyFingerprintWithSecret } from '../../core/appLock';
@@ -30,6 +30,8 @@ type Args = {
 	encryptedWorkspaces: ReadonlyArray<{ id: string; name: string }>;
 	/** The workspace on screen, when it's encrypted: the locked panel needs who could send its keys. */
 	lockedWorkspaceOpen: boolean;
+	/** That workspace's id, to tell whether this device holds its key. */
+	encryptedWorkspaceOnScreen: string | null;
 	/** Keys arrived on this device: rooms waiting for a key get another go. */
 	onKeysArrived: () => void;
 	onOpenWorkspace: (workspaceId: string) => void;
@@ -104,11 +106,38 @@ export function useDeviceChecks(args: Args) {
 		void check();
 		const onNews = () => void check();
 		window.addEventListener(PAIRING_NEWS_EVENT, onNews);
+		// The new phrase typed here (or keys arriving any other way) may have brought it up to date.
+		const stopKeys = onKeysChanged(onNews);
 		return () => {
 			alive = false;
 			window.removeEventListener(PAIRING_NEWS_EVENT, onNews);
+			stopKeys();
 		};
 	}, [args.userId, args.online, keysHere]);
+
+	// A device with keys that missed a new phrase can't open a workspace made since (its recovery copy
+	// is under the new key): the panel shows for it, saying why (canvas board 9, option A). Whether this
+	// device holds the key of the encrypted workspace on screen, asked again whenever keys arrive.
+	const [screenWorkspaceOpensHere, setScreenWorkspaceOpensHere] = React.useState<boolean | null>(null);
+	React.useEffect(() => {
+		const userId = args.userId;
+		const workspaceId = args.encryptedWorkspaceOnScreen;
+		setScreenWorkspaceOpensHere(null);
+		if (!userId || !workspaceId || keysHere !== true) return;
+		let alive = true;
+		const read = () => {
+			void deviceKeyStore().getWorkspaceKeys(userId, workspaceId).then(
+				(rows) => { if (alive) setScreenWorkspaceOpensHere(rows.length > 0); },
+				() => { if (alive) setScreenWorkspaceOpensHere(null); },
+			);
+		};
+		read();
+		const stop = onKeysChanged(read);
+		return () => {
+			alive = false;
+			stop();
+		};
+	}, [args.userId, args.encryptedWorkspaceOnScreen, keysHere]);
 
 	// Who could send the keys, for the locked panel's line. Asked when it shows and when back online.
 	const wantDevices = Boolean(args.userId) && keysHere === false && args.lockedWorkspaceOpen && args.online;
@@ -281,6 +310,8 @@ export function useDeviceChecks(args: Args) {
 		 * workspaces still open, but it can't make new ones until the new phrase is typed here.
 		 */
 		recoveryOutOfDate,
+		/** This device is out of date and the encrypted workspace on screen was made since: it can't open it until the new phrase is typed. */
+		outOfDateHere: recoveryOutOfDate && screenWorkspaceOpensHere === false,
 		/** The locked panel's first way in, and the touch that uses it. */
 		fingerprint,
 		unlockWithFingerprint,

@@ -1140,6 +1140,12 @@ passkey just touched gets its copy under the new key in the same request. The si
 two-word check are shared with the first encrypted workspace (`recoveryPhraseParts.tsx`): change them
 there, once.
 
+A device that missed a new phrase (no new key was left for it, which is rare) still opens everything
+it had, but not a workspace made since. The locked panel then shows for that workspace, saying why,
+with the phrase as the only way in. Preferences → Encryption offers the same. Typing the phrase goes
+through `src/core/e2ee/openWithPhrase.ts`, whatever the device holds. Don't treat "this device already
+has keys" as done there: that once told people a workspace had opened when it hadn't.
+
 Covered by `tests/e2ee-recovery.test.js`, `tests/e2ee-recovery-postgres.test.js` (the races, on a real
 database), `tests/e2ee-passkey-copy.test.js`, `tests/e2ee-recovery-change.test.js` and
 `tests/new-recovery-phrase-screens.test.js`.

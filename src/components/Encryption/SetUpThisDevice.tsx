@@ -1,9 +1,10 @@
 import React from 'react';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
-import { AlreadyHasKeysError, becomeDeviceWithPhrase, NoIdentityError, WrongPhraseError, type AdoptResult } from '../../core/e2ee/becomeDevice';
+import { NoIdentityError, WrongPhraseError, type AdoptResult } from '../../core/e2ee/becomeDevice';
 import { thisDeviceName } from '../../core/e2ee/deviceNames';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
-import { createBecomeDeviceApi, PairingUnreachableError } from '../../core/e2ee/pairingApi';
+import { openWithPhrase } from '../../core/e2ee/openWithPhrase';
+import { createBecomeDeviceApi, createRecoveryChangeApi, PairingUnreachableError } from '../../core/e2ee/pairingApi';
 import { JoinerFlow, type JoinerState } from '../../core/e2ee/pairingFlow';
 import { isPhraseWord, normalizeTypedWord, PHRASE_WORD_COUNT } from '../../core/e2ee/recoveryPhrase';
 import { SasPicture, sasPictureNameKey } from './sasPictures';
@@ -288,21 +289,20 @@ function PhraseEntry(props: {
 		setWorking(true);
 		setProblem(null);
 		try {
-			const result = await becomeDeviceWithPhrase({
+			// A device that already has keys (one that missed a new phrase) takes the new phrase's key
+			// and the workspaces made since: what the done screen lists is what really opened.
+			const result = await openWithPhrase({
 				store: deviceKeyStore(),
-				api: createBecomeDeviceApi(),
+				becomeApi: createBecomeDeviceApi(),
+				recoveryApi: createRecoveryChangeApi(),
 				userId: props.userId,
 				appDeviceId: props.appDeviceId,
 				words: words.map(normalizeTypedWord),
 				workspaceIds: props.workspaceIds(),
 			});
 			setWords([]);
-			props.onDone(result);
+			props.onDone({ opened: result.opened, failed: result.failed });
 		} catch (error) {
-			if (error instanceof AlreadyHasKeysError) {
-				props.onDone({ opened: [...props.workspaceIds()], failed: [] });
-				return;
-			}
 			if (error instanceof WrongPhraseError) setProblem('wrong');
 			else if (error instanceof PairingUnreachableError) setProblem('offline');
 			else if (error instanceof NoIdentityError) setProblem('no-identity');

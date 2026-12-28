@@ -1783,6 +1783,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		deviceWindows: "Windows computer",
 		deviceMac: "Mac",
 		deviceOther: "another device",
+		encryptedToo: "Your fingerprint opens your encrypted workspaces too, from its next unlock here.",
 	},
 	people: {
 		howWorkspace: 'In your {workspace} workspace',
@@ -2169,7 +2170,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		setUpElsewhereBody: "You made your recovery phrase on another device. This device can't make encrypted workspaces until it has been checked from that one, and checking a device isn't ready yet.",
 		identityExists: "You made a recovery phrase on another device a moment ago, so this one can't make its own. Nothing was made.",
 		keysUnavailable: "This device couldn't make or read its encryption keys. Nothing was made.",
-		recoveryChanged: "Your recovery phrase was changed on another device, and this one doesn't have the new key yet, so nothing was made. Make it on the device where you changed the phrase.",
+		recoveryChanged: "Your recovery phrase was changed on another device, and this one doesn't have the new key yet, so nothing was made. Type the new phrase in Preferences › Encryption, then make it again.",
 		coveredTitle: "Your recovery phrase covers it",
 		coveredBody: "The phrase you saved for {other} unlocks {name} too. There's nothing new to write down.",
 		coveredBodyNoName: "The phrase you saved before unlocks {name} too. There's nothing new to write down.",
@@ -2223,6 +2224,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		sameSix: "They're still the same six.",
 		nextTitle: "What happens next",
 		nextBody: "This device makes {name}'s keys and locks them with your phrase. It works offline too: {name} appears straight away and reaches the server when you're back online.",
+		lockTip: "With the fingerprint lock on (Preferences › Lock), your fingerprint opens it too, after a cleared browser.",
 	},
 	encryptionPrefs: {
 		intro: "These devices can open your encrypted workspaces. Remove one you don't use any more.",
@@ -2259,6 +2261,9 @@ const FALLBACK_MESSAGES: Dictionary = {
 		phraseButton: "Make a new recovery phrase",
 		phraseNeedsConnection: "Needs a connection.",
 		phraseNotHere: "Only a device that opens your encrypted workspaces can make one.",
+		phraseOutOfDate: "Your phrase was changed on another device since this one last had it.",
+		phraseOutOfDateWhat: "Type the new one here to bring this device up to date. Until then it can't open workspaces made since, or make new ones.",
+		phraseTypeNew: "Type the new phrase",
 	},
 	newPhrase: {
 		whatTitle: "Make a new recovery phrase?",
@@ -2281,7 +2286,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		needsConnection: "Needs a connection. Your keys are sealed again with the new phrase on the server, and the old one is removed there.",
 		fingerprintFailed: "The fingerprint check didn't finish, so nothing changed.",
 		checking: "Checking…",
-		outOfDate: "Your recovery phrase was changed on another device, and this one doesn't have the new one. Make the change on that device instead.",
+		outOfDate: "Your recovery phrase was changed on another device, and this one doesn't have the new one yet. Type the new phrase first (Recovery phrase, here in Preferences › Encryption), then make another if you still want one.",
 		noKeys: "This device doesn't open your encrypted workspaces, so it can't make a new phrase. Use one that does.",
 		unreachable: "Couldn't reach the server, so nothing changed.",
 		phraseTitle: "Your new recovery phrase",
@@ -2406,6 +2411,9 @@ const FALLBACK_MESSAGES: Dictionary = {
 		answerDoneTitle: "{name} is set up",
 		answerDoneTitleUnnamed: "The other device is set up",
 		answerDoneBody: "All seven pictures matched, and it can open your encrypted workspaces now.",
+		outOfDateBody: "Your recovery phrase was changed on another device, and this one missed it. {name} was made since, so this device can't open it yet.",
+		outOfDateOnce: "Type the new phrase once: {name} opens, and so does anything else made since. Nothing you already open here changes.",
+		typeNewPhrase: "Type the new phrase",
 	},
 	sasPicture: {
 		sun: 'Sun',

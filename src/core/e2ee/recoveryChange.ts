@@ -335,8 +335,9 @@ export async function adoptNewPhrase(args: {
 	const me = await args.api.readOwnKeysAndDevices();
 	if (!me.identity) throw new NoIdentityError();
 	const generation = generationOf(me.identity.recoveryGeneration);
-	// Never backwards: a server claiming an older (or the same) phrase gets nothing from the words.
-	if (generation <= (person.recoveryGeneration ?? 0)) return 'current';
+	const mine = person.recoveryGeneration ?? 0;
+	// Never backwards: a server claiming an older phrase gets nothing from the words.
+	if (generation < mine) return 'current';
 
 	let rmk: Bytes;
 	try {
@@ -347,6 +348,8 @@ export async function adoptNewPhrase(args: {
 	}
 	try {
 		if (rmk.length !== 32) throw new CryptoFormatError('new phrase: not a master key');
+		// Already up to date: the words were still checked, so wrong ones aren't taken as right.
+		if (generation === mine) return 'current';
 		const pkcs8 = await unwrapSecret(rmk, fromBase64Url(me.identity.identityWrapped), { purpose: 'identity-key', scopeId: args.userId, epoch: 0 });
 		try {
 			// Signs and verifies against the public key this device already trusts: throws if they differ.

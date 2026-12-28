@@ -151,3 +151,19 @@ describe('what the panel offers for the fingerprint', () => {
 		assert.equal(choose({ copies: { generation: null, credentialIds: [phone.credentialId] } }).kind, 'absent');
 	});
 });
+
+describe('on a device that missed a new recovery phrase', () => {
+	it('says why, and offers only the phrase: the other ways would find keys here and stop', () => {
+		const { buttons, text } = render({ outOfDate: true, fingerprint: ready() });
+		assert.deepEqual(buttons.map((b) => b.text), [t('deviceCheck.typeNewPhrase')]);
+		assert.equal(buttons[0].primary, true);
+		assert.ok(text.includes(t('deviceCheck.outOfDateBody').replace('{name}', 'Family')));
+		assert.ok(!text.includes(t('deviceCheck.lockedBody')));
+	});
+
+	it('offline: the button stays in place, greyed, saying why', () => {
+		const { buttons, text } = render({ outOfDate: true, online: false, fingerprint: ready() });
+		assert.equal(buttons[0].disabled, true);
+		assert.ok(text.includes(t('deviceCheck.phraseNeedsConnection')));
+	});
+});

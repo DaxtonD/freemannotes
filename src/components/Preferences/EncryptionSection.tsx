@@ -30,6 +30,10 @@ type Props = {
 	connectionState: 'connected' | 'connecting' | 'offline';
 	/** The person's encrypted workspaces, from the workspace list: a new phrase must cover every one. */
 	encryptedWorkspaceIds?: readonly string[];
+	/** This device missed a new phrase made elsewhere (canvas board 9): the section offers to type it instead. */
+	recoveryOutOfDate?: boolean;
+	/** Opens the phrase entry (the same as setting up a device), over Preferences. */
+	onTypeNewPhrase?: () => void;
 };
 
 /** Whether a lock passkey also opens the encrypted workspaces. */
@@ -46,7 +50,7 @@ function fill(text: string, values: Record<string, string>): string {
 	return Object.entries(values).reduce((out, [key, value]) => out.split(`{${key}}`).join(value), text);
 }
 
-export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds }: Props): React.JSX.Element {
+export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds, recoveryOutOfDate, onTypeNewPhrase }: Props): React.JSX.Element {
 	const online = connectionState !== 'offline';
 	const [devices, setDevices] = React.useState<OwnKeyDevice[] | null>(() => (authUserId ? readCachedOwnDevices(authUserId) : null));
 	const [devicesState, setDevicesState] = React.useState<'loading' | 'ready' | 'failed'>('loading');
@@ -190,6 +194,9 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 		deviceList = <p className={styles.text}>{t('encryptionPrefs.none')}</p>;
 	}
 
+	// Missed a new phrase made elsewhere: making yet another is refused until this device has the current one.
+	const stale = Boolean(recoveryOutOfDate && holdsKeysHere && onTypeNewPhrase);
+
 	// Anyone with keys anywhere: this device, another of theirs, or a server that counts a phrase.
 	const hasKeys = holdsKeysHere || (devices?.length ?? 0) > 0 || typeof copies?.generation === 'number';
 
@@ -250,16 +257,28 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 			{hasKeys ? (
 				<section className={styles.group}>
 					<h3 className={styles.groupTitle}>{t('encryptionPrefs.phraseTitle')}</h3>
-					<p className={styles.text}>{t('encryptionPrefs.phraseAbout')}</p>
-					<p className={styles.text}>{t('encryptionPrefs.phraseWhen')}</p>
-					<button
-						type="button"
-						className={styles.actionButton}
-						onClick={() => setMakingPhrase(true)}
-						disabled={!online || !holdsKeysHere}
-					>
-						{t('encryptionPrefs.phraseButton')}
-					</button>
+					{stale ? (
+						<>
+							<p className={styles.text}>{t('encryptionPrefs.phraseOutOfDate')}</p>
+							<p className={styles.text}>{t('encryptionPrefs.phraseOutOfDateWhat')}</p>
+							<button type="button" className={styles.actionButton} onClick={onTypeNewPhrase} disabled={!online}>
+								{t('encryptionPrefs.phraseTypeNew')}
+							</button>
+						</>
+					) : (
+						<>
+							<p className={styles.text}>{t('encryptionPrefs.phraseAbout')}</p>
+							<p className={styles.text}>{t('encryptionPrefs.phraseWhen')}</p>
+							<button
+								type="button"
+								className={styles.actionButton}
+								onClick={() => setMakingPhrase(true)}
+								disabled={!online || !holdsKeysHere}
+							>
+								{t('encryptionPrefs.phraseButton')}
+							</button>
+						</>
+					)}
 					{/* Kept in place, so the button doesn't move when the connection comes and goes. */}
 					<p className={styles.statusLine} role="status">
 						{!holdsKeysHere ? t('encryptionPrefs.phraseNotHere') : !online ? t('encryptionPrefs.phraseNeedsConnection') : ''}

@@ -337,3 +337,44 @@ describe('a device that missed a new phrase takes it from the words, typed once'
 		assert.equal((await laptopStore.getPerson(userId)).recoveryGeneration, 0);
 	});
 });
+
+describe('typing the phrase on a device, whatever it holds', () => {
+	const { openWithPhrase } = require('../src/core/e2ee/openWithPhrase.ts');
+	const run = (store, userId, words, workspaceIds) =>
+		openWithPhrase({ store, becomeApi: createBecomeDeviceApi(), recoveryApi: api(), userId, appDeviceId: 'laptop', words, workspaceIds });
+
+	it('a device that missed the new phrase opens a workspace made since, and says so truthfully', async () => {
+		const { userId, workspaceIds, phoneStore, laptopStore } = await phoneAndLaptop();
+		await recovery.makeNewRecoveryPhrase({ store: phoneStore, api: api(), userId, words: NEW, workspaceIds });
+		await bridge.db.e2eeRecoveryDelivery.deleteMany({ where: { userId } });
+		// Made on the phone after the change: its recovery copy is under the new key only.
+		const garden = randomUUID();
+		const payload = await keys.prepareEncryptedWorkspace({ store: phoneStore, userId, workspaceId: garden, appDeviceId: 'phone', phraseWords: NEW });
+		await serverKeys.writeWorkspaceKeys(bridge.db, { userId, workspaceId: garden, payload: serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload))) });
+		bridge.addEncryptedWorkspace(garden, userId);
+		const all = [...workspaceIds, garden];
+
+		const result = await run(laptopStore, userId, NEW, all);
+		assert.equal(result.caughtUp, true);
+		assert.deepEqual([...result.opened].sort(), [...all].sort());
+		assert.deepEqual(result.failed, []);
+		assert.ok(equalBytes(await keys.openWorkspaceKey(laptopStore, userId, garden), await keys.openWorkspaceKey(phoneStore, userId, garden)));
+	});
+
+	it('an up-to-date device still checks the words: wrong ones are not taken as right', async () => {
+		const { userId, workspaceIds, laptopStore } = await phoneAndLaptop();
+		await assert.rejects(run(laptopStore, userId, NEW, workspaceIds), WrongPhraseError);
+		const result = await run(laptopStore, userId, OLD, workspaceIds);
+		assert.equal(result.caughtUp, false);
+		assert.deepEqual([...result.opened].sort(), [...workspaceIds].sort());
+	});
+
+	it('a device with no keys becomes one of your devices', async () => {
+		const { userId, workspaceIds } = await phoneAndLaptop();
+		const tablet = createMemoryKeyStore();
+		const result = await run(tablet, userId, OLD, workspaceIds);
+		assert.equal(result.caughtUp, false);
+		assert.deepEqual([...result.opened].sort(), [...workspaceIds].sort());
+		assert.ok(await tablet.getPerson(userId));
+	});
+});

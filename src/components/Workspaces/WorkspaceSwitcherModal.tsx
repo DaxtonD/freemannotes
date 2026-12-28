@@ -3,6 +3,7 @@ import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { BackButtonTargetProvider, useBackButtonLayer, useBackButtonTarget } from '../../core/backButtonLayer';
 import { WORKSPACE_CREATE_HISTORY_KEY } from '../../core/overlayHistory';
 import { getDeviceId } from '../../core/deviceId';
+import { readCachedAppLock } from '../../core/appLock';
 import { canManageWorkspace, getWorkspaceRoleLabelKey, normalizeWorkspaceRole, type WorkspaceRole } from '../../core/workspaceRoles';
 import {
 	cacheActiveWorkspaceSelection,
@@ -239,6 +240,8 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	const [creating, setCreating] = React.useState(false);
 	// "Encrypt it", off by default (decided 2026-12-26): an ordinary workspace stays one quick step.
 	const [encryptOn, setEncryptOn] = React.useState(false);
+	// Read again each time Encrypt is switched, so a lock switched on meanwhile in Preferences counts.
+	const lockOn = React.useMemo(() => (props.authUserId ? readCachedAppLock(props.authUserId).enabled : false), [props.authUserId, encryptOn]);
 	// Whether this browser can make the keys at all; null until checked.
 	const [cryptoSupported, setCryptoSupported] = React.useState<boolean | null>(null);
 	// Whether this device already holds this person's keys (their phrase covers a new one).
@@ -940,6 +943,9 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 											? props.t('encrypt.onLineCovered')
 											: props.t('encrypt.onLine')
 										: props.t('encrypt.offLine')}
+								{/* Encrypting doesn't need the lock; it only makes getting back in quicker. Said in the
+								    same line, so switching Encrypt still changes nothing but this line and the button. */}
+								{encryptOn && cryptoSupported !== false && !lockOn ? ` ${props.t('encrypt.lockTip')}` : null}
 							</p>
 							{/* Right under the name, not at the bottom of the screen: on a phone the keyboard
 							    covers the bottom. */}

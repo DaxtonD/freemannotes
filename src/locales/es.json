@@ -2408,7 +2408,8 @@
     "deviceIpad": "iPad",
     "deviceWindows": "Ordenador con Windows",
     "deviceMac": "Mac",
-    "deviceOther": "otro dispositivo"
+    "deviceOther": "otro dispositivo",
+    "encryptedToo": "Tu huella también abre tus espacios de trabajo cifrados, a partir de su próximo desbloqueo aquí."
   },
   "encrypt": {
     "switchLabel": "Cifrarlo",
@@ -2439,7 +2440,7 @@
     "setUpElsewhereBody": "Creaste tu frase de recuperación en otro dispositivo. Este no puede crear espacios de trabajo cifrados hasta que se compruebe desde aquel, y la comprobación de dispositivos aún no está lista.",
     "identityExists": "Acabas de crear una frase de recuperación en otro dispositivo, así que este no puede crear la suya. No se ha creado nada.",
     "keysUnavailable": "Este dispositivo no pudo crear ni leer sus claves de cifrado. No se ha creado nada.",
-    "recoveryChanged": "Tu frase de recuperación se cambió en otro dispositivo y este todavía no tiene la clave nueva, así que no se ha creado nada. Créalo en el dispositivo donde cambiaste la frase.",
+    "recoveryChanged": "Tu frase de recuperación se cambió en otro dispositivo, y este todavía no tiene la clave nueva, así que no se creó nada. Escribe la frase nueva en Preferencias › Cifrado y vuelve a crearlo.",
     "coveredTitle": "Tu frase de recuperación también lo cubre",
     "coveredBody": "La frase que guardaste para {other} también abre {name}. No hay nada nuevo que anotar.",
     "coveredBodyNoName": "La frase que guardaste antes también abre {name}. No hay nada nuevo que anotar.",
@@ -2493,7 +2494,8 @@
     "sameSix": "Siguen siendo las mismas seis.",
     "nextTitle": "Qué pasa después",
     "nextBody": "Este dispositivo crea las claves de {name} y las protege con tu frase. También funciona sin conexión: {name} aparece al momento y llega al servidor cuando vuelvas a tener conexión.",
-    "queuedDropped": "No se pudo crear {name}: las claves de cifrado con las que este dispositivo lo creó ya no están (se cerró la sesión desde entonces, o se crearon claves en otro dispositivo antes). Nada de su contenido llegó al servidor; créalo de nuevo para seguir usándolo."
+    "queuedDropped": "No se pudo crear {name}: las claves de cifrado con las que este dispositivo lo creó ya no están (se cerró la sesión desde entonces, o se crearon claves en otro dispositivo antes). Nada de su contenido llegó al servidor; créalo de nuevo para seguir usándolo.",
+    "lockTip": "Con el bloqueo por huella activado (Preferencias › Bloqueo), tu huella también lo abre después de borrar el navegador."
   },
   "sasPicture": {
     "sun": "Sol",
@@ -2660,7 +2662,10 @@
     "waitingForOther": "Esperándolo…",
     "answerDoneTitle": "{name} está configurado",
     "answerDoneTitleUnnamed": "El otro dispositivo está configurado",
-    "answerDoneBody": "Coincidieron las siete imágenes y ya puede abrir tus espacios de trabajo cifrados."
+    "answerDoneBody": "Coincidieron las siete imágenes y ya puede abrir tus espacios de trabajo cifrados.",
+    "outOfDateBody": "Tu frase de recuperación se cambió en otro dispositivo, y este no se enteró. {name} se creó después, así que este dispositivo todavía no puede abrirlo.",
+    "outOfDateOnce": "Escribe la frase nueva una vez: {name} se abre, y también todo lo creado desde entonces. Lo que ya abres aquí no cambia.",
+    "typeNewPhrase": "Escribir la frase nueva"
   },
   "encryptionPrefs": {
     "intro": "Estos dispositivos pueden abrir tus espacios de trabajo cifrados. Quita el que ya no uses.",
@@ -2696,7 +2701,10 @@
     "phraseWhen": "¿La perdiste, o crees que alguien la vio? Crea una nueva mientras un dispositivo todavía abra tus espacios de trabajo. La antigua deja de funcionar.",
     "phraseButton": "Crear una frase de recuperación nueva",
     "phraseNeedsConnection": "Necesita conexión.",
-    "phraseNotHere": "Solo un dispositivo que abra tus espacios de trabajo cifrados puede crearla."
+    "phraseNotHere": "Solo un dispositivo que abra tus espacios de trabajo cifrados puede crearla.",
+    "phraseOutOfDate": "Tu frase se cambió en otro dispositivo después de la última vez que este la tuvo.",
+    "phraseOutOfDateWhat": "Escribe aquí la nueva para poner este dispositivo al día. Hasta entonces no puede abrir los espacios de trabajo creados desde entonces, ni crear nuevos.",
+    "phraseTypeNew": "Escribir la frase nueva"
   },
   "newPhrase": {
     "whatTitle": "¿Crear una frase de recuperación nueva?",
@@ -2719,7 +2727,7 @@
     "needsConnection": "Necesita conexión. Tus claves se vuelven a proteger con la frase nueva en el servidor, y la antigua se quita allí.",
     "fingerprintFailed": "La comprobación de la huella no terminó, así que no cambió nada.",
     "checking": "Comprobando…",
-    "outOfDate": "Tu frase de recuperación se cambió en otro dispositivo, y este no tiene la nueva. Haz el cambio en ese dispositivo.",
+    "outOfDate": "Tu frase de recuperación se cambió en otro dispositivo, y este todavía no tiene la nueva. Escribe primero la frase nueva (Frase de recuperación, aquí en Preferencias › Cifrado) y luego crea otra si aún la quieres.",
     "noKeys": "Este dispositivo no abre tus espacios de trabajo cifrados, así que no puede crear una frase nueva. Usa uno que sí los abra.",
     "unreachable": "No se pudo conectar con el servidor, así que no cambió nada.",
     "phraseTitle": "Tu frase de recuperación nueva",

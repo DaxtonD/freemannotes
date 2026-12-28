@@ -59,6 +59,12 @@ type Props = {
 	onUseFingerprint: () => void;
 	onUseDevice: () => void;
 	onUsePhrase: () => void;
+	/**
+	 * This device has keys, but from before a phrase changed elsewhere, and this workspace was made
+	 * since (canvas board 9, option A). The phrase is the way in: the other two would find keys here
+	 * and stop.
+	 */
+	outOfDate?: boolean;
 };
 
 function fill(text: string, values: Record<string, string>): string {
@@ -67,6 +73,21 @@ function fill(text: string, values: Record<string, string>): string {
 
 export function EncryptedWorkspaceLocked(props: Props): React.JSX.Element {
 	const { t, fingerprint } = props;
+	if (props.outOfDate) {
+		return (
+			<section className={styles.locked} aria-labelledby="encrypted-locked-title">
+				<h2 id="encrypted-locked-title" className={styles.title}>{fill(t('deviceCheck.lockedTitle'), { name: props.workspaceName })}</h2>
+				<p className={styles.lead}>{fill(t('deviceCheck.outOfDateBody'), { name: props.workspaceName })}</p>
+				<p className={styles.lead}>{fill(t('deviceCheck.outOfDateOnce'), { name: props.workspaceName })}</p>
+				<div className={styles.lockedGroup}>
+					<button type="button" className={styles.primaryButton} onClick={props.onUsePhrase} disabled={!props.online}>
+						{t('deviceCheck.typeNewPhrase')}
+					</button>
+					<p className={styles.lockedLine} aria-live="polite">{props.online ? '' : t('deviceCheck.phraseNeedsConnection')}</p>
+				</div>
+			</section>
+		);
+	}
 	const noneCanSend = props.devices !== null && props.devices.length === 0;
 	let line = '';
 	if (!props.online) {

@@ -1371,6 +1371,7 @@ export function App(): React.JSX.Element {
 		online: !authOfflineMode && connection.state !== 'offline',
 		encryptedWorkspaces: encryptedWorkspaceChoices,
 		lockedWorkspaceOpen: Boolean(activeEncryptedWorkspaceName),
+		encryptedWorkspaceOnScreen: activeEncryptedWorkspaceName !== null ? authWorkspaceId : null,
 		onKeysArrived: () => {
 			// Rooms that were waiting for a key get another go.
 			if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()));
@@ -1379,7 +1380,8 @@ export function App(): React.JSX.Element {
 		onSignOutOthers: () => signOutOthersFromDeviceCheckRef.current(),
 		onOpenAccount: () => openAccountFromDeviceCheckRef.current(),
 	});
-	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && deviceChecks.keysHere === false;
+	// No keys here at all, or keys from before a phrase changed elsewhere and this workspace made since.
+	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && (deviceChecks.keysHere === false || deviceChecks.outOfDateHere);
 	const refreshDeviceRequests = deviceChecks.refreshRequests;
 	React.useEffect(() => {
 		if (isShareNotificationsOpen) refreshDeviceRequests();
@@ -12488,6 +12490,7 @@ export function App(): React.JSX.Element {
 						devices={deviceChecks.devices}
 						online={!authOfflineMode && connection.state !== 'offline'}
 						fingerprint={deviceChecks.fingerprint}
+						outOfDate={deviceChecks.outOfDateHere}
 						onUseFingerprint={deviceChecks.unlockWithFingerprint}
 						onUseDevice={() => deviceChecks.setUp('device', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
 						onUsePhrase={() => deviceChecks.setUp('phrase', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
@@ -13317,6 +13320,8 @@ export function App(): React.JSX.Element {
 				onInboxCleared={bumpInboxRefreshToken}
 				onImportRequested={() => setIsImportFlowOpen(true)}
 				encryptedWorkspaceIds={encryptedWorkspaceIds}
+				recoveryOutOfDate={deviceChecks.recoveryOutOfDate}
+				onTypeNewPhrase={() => deviceChecks.setUp('phrase', null)}
 			/>
 
 			{isImportFlowOpen && authUserId ? (

@@ -118,6 +118,9 @@ export type PreferencesModalProps = {
 	authUserId?: string | null;
 	/** The person's encrypted workspaces, for a new recovery phrase (Encryption). */
 	encryptedWorkspaceIds?: readonly string[];
+	/** This device missed a new recovery phrase made elsewhere (Encryption offers to type it). */
+	recoveryOutOfDate?: boolean;
+	onTypeNewPhrase?: () => void;
 	isSupporter?: boolean;
 	supporterShowPublic?: boolean;
 	onSupporterVisibilityChange?: (showPublic: boolean) => void;
@@ -129,6 +132,8 @@ type SectionModalProps = {
 	section: PreferencesSection;
 	authUserId?: string | null;
 	encryptedWorkspaceIds?: readonly string[];
+	recoveryOutOfDate?: boolean;
+	onTypeNewPhrase?: () => void;
 	/**
 	 * The workspace the USER is looking at, for the maintenance tools.
 	 *
@@ -1011,7 +1016,7 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 					) : props.section === 'lock' ? (
 						<LockSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
 					) : props.section === 'encryption' ? (
-						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} />
+						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} recoveryOutOfDate={props.recoveryOutOfDate} onTypeNewPhrase={props.onTypeNewPhrase} />
 					) : props.section === 'support' ? (
 						<SupportSection
 							t={props.t}
@@ -1157,6 +1162,8 @@ export function PreferencesModal(props: PreferencesModalProps): React.JSX.Elemen
 					section={activeSection}
 					authUserId={props.authUserId}
 					encryptedWorkspaceIds={props.encryptedWorkspaceIds}
+					recoveryOutOfDate={props.recoveryOutOfDate}
+					onTypeNewPhrase={props.onTypeNewPhrase}
 					activeWorkspaceId={props.activeWorkspaceId}
 					isGlobalAdmin={props.isGlobalAdmin === true}
 					onClose={() => setActiveSection(null)}

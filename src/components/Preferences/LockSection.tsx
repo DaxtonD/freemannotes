@@ -36,6 +36,7 @@ import {
 	type AppLockSettings,
 	type FingerprintAvailability,
 } from '../../core/appLock';
+import { useKeysHere } from '../../core/e2ee/keysHere';
 import prefStyles from './PreferencesModal.module.css';
 import styles from './LockSection.module.css';
 
@@ -82,6 +83,12 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 	const [missing, setMissing] = React.useState(false);
 	const [busy, setBusy] = React.useState(false);
 	const [message, setMessage] = React.useState<string | null>(null);
+	// Whether this device opens encrypted workspaces: then switching on also says the fingerprint opens
+	// them (canvas board 9), since its copy of the keys is made at the next unlock here.
+	const keysHere = useKeysHere(authUserId);
+	const sayEncryptedToo = () => {
+		if (keysHere === true) setMessage(t('appLock.encryptedToo'));
+	};
 	// Waiting for the password, after the fingerprint was cancelled or this device has none.
 	const [awaitingPassword, setAwaitingPassword] = React.useState<Loosening | null>(null);
 	const [password, setPassword] = React.useState('');
@@ -165,6 +172,7 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 				return;
 			}
 			store(await updateAppLock({ enabled: true }));
+			sayEncryptedToo();
 		});
 
 	const tryItNow = () =>
@@ -189,7 +197,10 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 				throw error;
 			}
 			setMissing(false);
-			if (!on) store(await updateAppLock({ enabled: true }));
+			if (!on) {
+				store(await updateAppLock({ enabled: true }));
+				sayEncryptedToo();
+			}
 		});
 
 	const apply = async (change: Loosening) => {

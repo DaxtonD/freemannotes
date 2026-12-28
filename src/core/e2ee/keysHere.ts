@@ -15,6 +15,14 @@ export function announceKeysChanged(): void {
 	for (const listener of listeners) listener();
 }
 
+/** Calls `listener` on every announcement. Returns the way to stop. */
+export function onKeysChanged(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
 /** true or false once known; null while the key store is still being read (or nobody is signed in). */
 export function useKeysHere(userId: string | null): boolean | null {
 	const [state, setState] = React.useState<{ userId: string | null; has: boolean | null }>({ userId, has: null });
