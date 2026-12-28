@@ -19,6 +19,7 @@ const { extractDocumentTextInWorker } = require('./documentTextExtraction');
 const { buildLinkSeed, isLikelyBadPreviewImageUrl, resolveNoteLinkPreview } = require('./noteLinkPreview');
 const { fetchUserUrl } = require('./outboundFetch');
 const { resolveDocAccess, resolveDocRoomId } = require('./noteShareRouter');
+const { isRoomEncrypted } = require('./encryptedWorkspaces');
 const { listForManyDocs, readListManyDocIds } = require('./attachmentListMany');
 const { listManifestDocuments } = require('./noteDocumentManifest');
 const { createGotenbergConverter, describeConverterHealth, isConvertibleDocumentExtension } = require('./documentConverter');
@@ -210,14 +211,28 @@ function decodeLabelRegistryState(state) {
 	return labels;
 }
 
-async function ensureMediaAccess(prisma, session, rawDocId, { requireEdit = false, debugTraceId = null, debugContext = 'note-media' } = {}) {
-	const access = await resolveDocAccess(prisma, session, rawDocId, {
+/**
+ * Who may read or change a note's photos, documents and link previews. Every route that writes
+ * (upload, import from a URL, a new version, link previews, rename, delete) asks with requireEdit,
+ * and those are refused for a note in an encrypted workspace: the server would hold a readable copy
+ * of a photo, run text recognition on it, convert a document, fetch a link, all things an encrypted
+ * workspace promises it never sees (attack review 2026-12-27; encrypted attachments are phase 7).
+ * Asked only after the access check, so who may not open the note learns nothing about it.
+ */
+async function ensureMediaAccess(prisma, session, rawDocId, { requireEdit = false, debugTraceId = null, debugContext = 'note-media', resolve = resolveDocAccess } = {}) {
+	const access = await resolve(prisma, session, rawDocId, {
 		debugTraceId,
 		context: debugContext,
 	});
 	if (!access) return { error: { status: 403, body: { error: 'Forbidden' } }, access: null };
 	if (requireEdit && access.accessRole !== 'EDITOR' && access.canManage !== true) {
 		return { error: { status: 403, body: { error: 'Forbidden' } }, access: null };
+	}
+	if (requireEdit && (await isRoomEncrypted(prisma, access.docId || rawDocId))) {
+		return {
+			error: { status: 409, body: { error: "This note is in an end-to-end encrypted workspace, so photos, documents and link previews can't be added to it yet.", code: 'WORKSPACE_ENCRYPTED' } },
+			access: null,
+		};
 	}
 	return { error: null, access };
 }
@@ -2498,6 +2513,8 @@ module.exports = {
 	// broadcast to every connected client - and that deserves assertions of its own rather than
 	// being reachable only through a full router with a database behind it.
 	publishNoteMediaMetadataChange,
+	// Exported for tests: nothing is written for a note in an encrypted workspace.
+	ensureMediaAccess,
 	// Exported for tests: who may write to which note, as search reports it (canEdit).
 	buildAccessibleDocContext,
 	// Exported for tests: an encrypted workspace's empty registries name nothing and fail nothing.

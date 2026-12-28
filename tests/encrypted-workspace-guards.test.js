@@ -226,6 +226,26 @@ describe('server paths that would treat an encrypted note as plaintext', () => {
 		assert.ok(!prisma.calls.some((call) => call.startsWith('document.')));
 	});
 
+	it('photos, documents and link previews: every write to an encrypted note is refused (attack review)', async () => {
+		const { ensureMediaAccess } = require('../server/noteMediaRouter');
+		const prisma = makePrisma();
+		const editor = async (_prisma, _session, docId) => ({ docId, accessRole: 'EDITOR', canManage: true });
+		const session = { userId: USER };
+		const inEncrypted = `${WS_ENCRYPTED}:${randomUUID()}`;
+		const inPlain = `${WS_PLAIN}:${randomUUID()}`;
+		const write = await ensureMediaAccess(prisma, session, inEncrypted, { requireEdit: true, resolve: editor });
+		assert.equal(write.access, null);
+		assert.equal(write.error.status, 409);
+		assert.equal(write.error.body.code, 'WORKSPACE_ENCRYPTED');
+		// However the workspace id is spelled.
+		assert.equal((await ensureMediaAccess(prisma, session, inEncrypted.toUpperCase(), { requireEdit: true, resolve: editor })).error.status, 409);
+		// An ordinary note, and reading (there is nothing to read), are untouched.
+		assert.equal((await ensureMediaAccess(prisma, session, inPlain, { requireEdit: true, resolve: editor })).error, null);
+		assert.equal((await ensureMediaAccess(prisma, session, inEncrypted, { resolve: editor })).error, null);
+		// Someone who can't open the note learns nothing about it: 403, not 409.
+		assert.equal((await ensureMediaAccess(prisma, session, inEncrypted, { requireEdit: true, resolve: async () => null })).error.status, 403);
+	});
+
 	it('exporting single notes refuses an encrypted one, but only after checking you may open it', async () => {
 		const { buildExportNotes } = require('../server/workspaceExport');
 		const session = { userId: USER, workspaceId: WS_ENCRYPTED };
