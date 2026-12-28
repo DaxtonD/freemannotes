@@ -57,10 +57,36 @@ export function shouldLockOnStart(settings: AppLockSettings, freshSignIn: boolea
 	return isOn(settings) && !freshSignIn;
 }
 
+/**
+ * A moment, by two clocks. The wall clock is the one a person can change in their phone's settings:
+ * by itself, setting it back after picking up somebody's phone made a long time away look short, and
+ * the lock stayed open (found by the client review). The page's own clock (performance.now) can't be
+ * set, but on some phones it stops while the phone sleeps, so it can make a long time away look short
+ * too. Each covers the other's gap: away counts as the longer of the two, and a wall clock that went
+ * backwards locks outright, since that only happens when somebody changed it (or, rarely, a time
+ * correction, which costs one extra fingerprint: the safe direction).
+ *
+ * What's left: a phone with no screen lock of its own, asleep while it was away, and its clock set
+ * back by about that long. Changing the clock needs the phone unlocked; this lock can't stand in for
+ * the phone's own.
+ */
+export type AwayMark = { wall: number; mono: number };
+
+function monotonicNow(): number {
+	return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+/** Now, by both clocks: when the page is hidden, and again when it comes back. */
+export function markNow(): AwayMark {
+	return { wall: Date.now(), mono: monotonicNow() };
+}
+
 /** Coming back to the page: locked if it was away longer than the setting allows. */
-export function shouldLockOnReturn(settings: AppLockSettings, hiddenAt: number | null, now: number): boolean {
+export function shouldLockOnReturn(settings: AppLockSettings, hiddenAt: AwayMark | null, now: AwayMark): boolean {
 	if (!isOn(settings) || hiddenAt === null) return false;
-	return now - hiddenAt > AWAY_MS[settings.after];
+	if (now.wall < hiddenAt.wall) return true;
+	const away = Math.max(now.wall - hiddenAt.wall, now.mono - hiddenAt.mono);
+	return away > AWAY_MS[settings.after];
 }
 
 // A password sign-in in this page just proved who you are; locking straight after would ask twice.

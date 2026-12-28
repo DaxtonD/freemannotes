@@ -38,6 +38,7 @@ import {
 	fingerprintAvailability,
 	hasCachedAppLock,
 	isFreshSignIn,
+	markNow,
 	onAppLockChanged,
 	onFingerprintVerified,
 	readCachedAppLock,
@@ -47,6 +48,7 @@ import {
 	shouldLockOnReturn,
 	shouldLockOnStart,
 	thisDevicePasskey,
+	type AwayMark,
 	verifyFingerprint,
 	writeCachedAppLock,
 	type FingerprintAvailability,
@@ -99,7 +101,7 @@ export function AppLockGate({ userId, t, onSignOut, signOutScreen }: Props): Rea
 	const [cardPhase, setCardPhase] = React.useState<CardPhase>(() => (freshAtMount ? 'offer' : 'closed'));
 	const settingsRef = React.useRef(settings);
 	settingsRef.current = settings;
-	const hiddenAtRef = React.useRef<number | null>(null);
+	const hiddenAtRef = React.useRef<AwayMark | null>(null);
 	// Unlocked by a fingerprint, the password, or a password sign-in, since the lock last showed.
 	const unlockedRef = React.useRef(freshAtMount);
 	const unlockButtonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -209,7 +211,7 @@ export function AppLockGate({ userId, t, onSignOut, signOutScreen }: Props): Rea
 	React.useEffect(
 		() =>
 			onFingerprintVerified(() => {
-				hiddenAtRef.current = document.visibilityState === 'hidden' ? Date.now() : null;
+				hiddenAtRef.current = document.visibilityState === 'hidden' ? markNow() : null;
 			}),
 		[],
 	);
@@ -217,7 +219,7 @@ export function AppLockGate({ userId, t, onSignOut, signOutScreen }: Props): Rea
 	React.useEffect(() => {
 		const lockIsOn = () => settingsRef.current.enabled && settingsRef.current.passkeys.length > 0;
 		const onHidden = () => {
-			if (hiddenAtRef.current === null) hiddenAtRef.current = Date.now();
+			if (hiddenAtRef.current === null) hiddenAtRef.current = markNow();
 			if (lockIsOn()) setCovered(true);
 		};
 		const onVisibilityChange = () => {
@@ -225,7 +227,7 @@ export function AppLockGate({ userId, t, onSignOut, signOutScreen }: Props): Rea
 				onHidden();
 				return;
 			}
-			if (shouldLockOnReturn(settingsRef.current, hiddenAtRef.current, Date.now())) showLock();
+			if (shouldLockOnReturn(settingsRef.current, hiddenAtRef.current, markNow())) showLock();
 			hiddenAtRef.current = null;
 			setCovered(false);
 		};
