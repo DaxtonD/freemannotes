@@ -63,6 +63,13 @@ function makeDb({ memberships = [], encryptedWorkspaces = [] } = {}) {
 				if (identities.has(data.userId)) throw Object.assign(new Error('unique'), { code: 'P2002' });
 				identities.set(data.userId, { ...data, createdAt: new Date() });
 			},
+			// The recovery generation's lock (e2eeKeys.js holdGeneration); the column defaults to 0.
+			updateMany: async ({ where, data }) => {
+				const row = identities.get(where.userId);
+				if (!row || (row.recoveryGeneration ?? 0) !== where.recoveryGeneration) return { count: 0 };
+				Object.assign(row, data);
+				return { count: 1 };
+			},
 		},
 		e2eeDevice: {
 			findUnique: async ({ where, select }) => pick(devices.get(devKey(where.userId_keyId)), select),

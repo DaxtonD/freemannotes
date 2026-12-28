@@ -18,6 +18,10 @@
 //   POST /api/e2ee/trash {room, trashed}               an encrypted note went into or out of the
 //                                                      trash; the server stamps the time
 //                                                      (server/encryptedNoteFacts.js)
+//   GET  /api/e2ee/passkey-wraps                       your passkeys' sealed copies of your keys
+//   PUT  /api/e2ee/passkey-wraps/:credentialId         one passkey's copy, after it unlocked here
+//   GET  /api/e2ee/recovery?device=<keyId>             a new recovery key waiting for this device
+//   POST /api/e2ee/recovery                            a new recovery phrase (server/e2eeRecovery.js)
 //
 // Workspaces' first keys are written with the workspace itself (POST /api/workspaces, decision 32).
 // Nothing here ever returns or changes another person's rows: every query is keyed on the session's
@@ -28,6 +32,7 @@ const { canonicalUuid } = require('./canonicalUuid');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { E2eeRequestError, addOwnDeviceWrap, keyIdField, readOwnE2ee, readOwnWorkspaceKeys, registerOwnDevice, revokeOwnDevice } = require('./e2eeKeys');
 const { acceptPairing, createPairing, endPairing, listPairingRequests, pairingLabel, postPairingMessage, readPairingMessages } = require('./e2eePairing');
+const { listOwnPasskeyWraps, putOwnPasskeyWrap, readOwnDelivery, replaceRecovery } = require('./e2eeRecovery');
 const { listEncryptedTrash, setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
 const { readJsonBody } = require('./jsonBody');
 const { createRateLimiter } = require('./rateLimit');
@@ -36,6 +41,7 @@ const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 const WORKSPACE_KEYS_PATH = /^\/api\/workspaces\/([^/]+)\/e2ee-keys$/;
 const DEVICE_REVOKE_PATH = /^\/api\/e2ee\/devices\/([^/]+)\/revoke$/;
 const PAIRING_PATH = /^\/api\/e2ee\/pairing\/([^/]+)\/(accept|messages|abort)$/;
+const PASSKEY_WRAP_PATH = /^\/api\/e2ee\/passkey-wraps\/([^/]+)$/;
 
 // Nothing legitimate comes near these. A room id and a flag; device keys (1218 bytes) and a
 // signature; a sealed workspace key (at most 8 KiB, as stored); a check's largest message (the
@@ -44,6 +50,11 @@ const TRASH_BODY_MAX_BYTES = 4 * 1024;
 const DEVICE_BODY_MAX_BYTES = 4 * 1024;
 const WRAP_BODY_MAX_BYTES = 16 * 1024;
 const PAIRING_BODY_MAX_BYTES = 8 * 1024;
+// A passkey's copy is about 80 bytes. A new phrase carries every workspace's recovery copy (about
+// 200 bytes each with its id) and a key sealed to each other device (about 1.7 KB): 512 KB covers
+// the module's caps of 1000 workspaces and 100 devices.
+const PASSKEY_WRAP_BODY_MAX_BYTES = 8 * 1024;
+const RECOVERY_BODY_MAX_BYTES = 512 * 1024;
 
 function sendJson(res, status, body) {
 	if (res.headersSent) return;
@@ -141,6 +152,33 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 			if (route.kind === 'me') {
 				if (method !== 'GET') return void sendJson(res, 405, { error: 'Method not allowed' });
 				sendJson(res, 200, await readOwnE2ee(prisma, userId));
+				return;
+			}
+
+			if (route.kind === 'passkey-wraps') {
+				if (method !== 'GET') return void sendJson(res, 405, { error: 'Method not allowed' });
+				sendJson(res, 200, await listOwnPasskeyWraps(prisma, userId));
+				return;
+			}
+
+			if (route.kind === 'passkey-wrap') {
+				if (method !== 'PUT') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, PASSKEY_WRAP_BODY_MAX_BYTES);
+				sendJson(res, 200, await putOwnPasskeyWrap(prisma, { userId, credentialId: route.credentialId, raw: body }));
+				return;
+			}
+
+			if (route.kind === 'recovery') {
+				if (method === 'GET') {
+					sendJson(res, 200, await readOwnDelivery(prisma, { userId, deviceKeyId: url.searchParams.get('device') || '' }));
+					return;
+				}
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, RECOVERY_BODY_MAX_BYTES);
+				const result = await replaceRecovery(prisma, { userId, raw: body });
+				// The other devices pick the new key up as soon as they hear (the same nudge a check sends).
+				pairingChanged(userId);
+				sendJson(res, 200, result);
 				return;
 			}
 
@@ -277,7 +315,11 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 		if (pathname === '/api/e2ee/trash') return { kind: 'trash' };
 		if (pathname === '/api/e2ee/devices') return { kind: 'devices' };
 		if (pathname === '/api/e2ee/pairing') return { kind: 'pairing' };
-		let match = WORKSPACE_KEYS_PATH.exec(pathname);
+		if (pathname === '/api/e2ee/passkey-wraps') return { kind: 'passkey-wraps' };
+		if (pathname === '/api/e2ee/recovery') return { kind: 'recovery' };
+		let match = PASSKEY_WRAP_PATH.exec(pathname);
+		if (match) return { kind: 'passkey-wrap', credentialId: decodeSegment(match[1]) };
+		match = WORKSPACE_KEYS_PATH.exec(pathname);
 		if (match) return { kind: 'workspace-keys', workspaceId: decodeSegment(match[1]) };
 		match = DEVICE_REVOKE_PATH.exec(pathname);
 		if (match) return { kind: 'device-revoke', keyId: decodeSegment(match[1]) };

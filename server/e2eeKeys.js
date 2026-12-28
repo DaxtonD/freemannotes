@@ -65,24 +65,32 @@ function deviceKeyIdOf(encodedDeviceKeys) {
 	return crypto.createHash('sha256').update(label('device-key-id')).update(encodedDeviceKeys).digest().subarray(0, DEVICE_KEY_ID_LENGTH).toString('hex');
 }
 
-/** identityKeys.ts's verifyDeviceKeys. Anything malformed is simply false. */
-function verifyDeviceKeySignature(identityPublicKey, userId, encodedDeviceKeys, signature) {
+/**
+ * identityKeys.ts's verifySignature: true only for a well-formed signature by this identity over
+ * exactly this purpose and message. Anything malformed is simply false.
+ */
+function verifyIdentitySignature(identityPublicKey, purpose, message, signature) {
 	try {
 		if (identityPublicKey.length !== IDENTITY_PUBLIC_LENGTH) return false;
 		if (signature.length !== SIGNATURE_LENGTH || signature[0] !== FORMAT_VERSION || signature[1] !== ALG_SIG_ED25519) return false;
-		const deviceKeysMessage = encodeFields([
-			['user', Buffer.from(String(userId), 'utf8')],
-			['device-keys', encodedDeviceKeys],
-		]);
 		const signed = encodeFields([
-			['label', label('signature/device-keys')],
-			['message', deviceKeysMessage],
+			['label', label(`signature/${purpose}`)],
+			['message', message],
 		]);
 		const key = crypto.createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, identityPublicKey]), format: 'der', type: 'spki' });
 		return crypto.verify(null, signed, key, signature.subarray(2));
 	} catch {
 		return false;
 	}
+}
+
+/** identityKeys.ts's verifyDeviceKeys. */
+function verifyDeviceKeySignature(identityPublicKey, userId, encodedDeviceKeys, signature) {
+	const deviceKeysMessage = encodeFields([
+		['user', Buffer.from(String(userId), 'utf8')],
+		['device-keys', encodedDeviceKeys],
+	]);
+	return verifyIdentitySignature(identityPublicKey, 'device-keys', deviceKeysMessage, signature);
 }
 
 /** A base64url field from the request, as bytes, within the sizes given. */
@@ -106,6 +114,22 @@ function keyIdField(value) {
 	return value;
 }
 
+function recoveryChanged() {
+	return new E2eeRequestError('your recovery phrase was changed on another device', 409, 'E2EE_RECOVERY_CHANGED');
+}
+
+/**
+ * Takes the lock on the person's identity row and checks their recovery generation (how many new
+ * phrases they've made, decision 52) is still `generation`, inside the caller's transaction.
+ * Writing the same value still takes the row lock, so a new phrase being made at the same moment
+ * waits for this transaction or makes this one fail, never both succeed. That's what stops a
+ * recovery copy sealed under the old key landing after the key was replaced.
+ */
+async function holdGeneration(tx, userId, generation) {
+	const held = await tx.e2eeIdentity.updateMany({ where: { userId, recoveryGeneration: generation }, data: { recoveryGeneration: generation } });
+	if (held.count !== 1) throw recoveryChanged();
+}
+
 /**
  * Reads the `e2ee` part of a request to make an encrypted workspace (decision 32). With `setup`, it
  * carries the person's identity and first device too; without, it names one of their devices.
@@ -114,10 +138,15 @@ function parseCreatePayload(raw) {
 	if (!raw || typeof raw !== 'object') throw new E2eeRequestError('an encrypted workspace needs its keys');
 	const workspaceKey = raw.workspaceKey;
 	if (!workspaceKey || typeof workspaceKey !== 'object') throw new E2eeRequestError('an encrypted workspace needs its keys');
+	// Which recovery master key sealed the recovery copy: devices before decision 52 didn't say, and
+	// they only ever knew the first.
+	const recoveryGeneration = raw.recoveryGeneration === undefined ? 0 : raw.recoveryGeneration;
+	if (!Number.isSafeInteger(recoveryGeneration) || recoveryGeneration < 0) throw new E2eeRequestError('recoveryGeneration: must be a whole number');
 	const out = {
 		deviceWrap: bytesField(workspaceKey.forDevice, 'workspace key for this device', SEALED_BLOB),
 		// No recovery copy, no workspace: the phrase is what gets someone back in (decision 21).
 		recoveryWrap: bytesField(workspaceKey.forRecovery, 'workspace key for recovery', SMALL_BLOB),
+		recoveryGeneration,
 		setup: null,
 		deviceKeyId: null,
 	};
@@ -154,6 +183,7 @@ function browserIdOf(knownDeviceId) {
 async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDeviceId = '' }) {
 	let deviceKeyId = payload.deviceKeyId;
 	const existingIdentity = await tx.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } });
+	const recoveryGeneration = payload.recoveryGeneration ?? 0;
 
 	if (payload.setup) {
 		const setup = payload.setup;
@@ -161,7 +191,11 @@ async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDevic
 			if (!Buffer.from(existingIdentity.identityPublicKey).equals(setup.identityPublicKey)) {
 				throw new E2eeRequestError('you already have an encrypted-workspaces identity', 409, 'E2EE_IDENTITY_EXISTS');
 			}
+			// A setup replayed after a new phrase carries a recovery copy under the old key.
+			await holdGeneration(tx, userId, recoveryGeneration);
 		} else {
+			// A first identity starts at generation 0, so that's all a first setup can have sealed under.
+			if (recoveryGeneration !== 0) throw recoveryChanged();
 			await tx.e2eeIdentity.create({
 				data: {
 					userId,
@@ -191,6 +225,8 @@ async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDevic
 		}
 	} else {
 		if (!existingIdentity) throw new E2eeRequestError('set up encrypted workspaces first', 409, 'E2EE_NO_IDENTITY');
+		// The recovery copy must be under today's recovery master key, not one a new phrase replaced.
+		await holdGeneration(tx, userId, recoveryGeneration);
 		// A device key id from the request proves nothing until it's shown to be one of yours.
 		const device = await tx.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true } });
 		if (!device || device.revokedAt) throw new E2eeRequestError('that device is not one of yours', 403, 'E2EE_NOT_YOUR_DEVICE');
@@ -222,6 +258,8 @@ async function readOwnE2ee(prisma, userId) {
 				identityPublicKey: toBase64Url(identity.identityPublicKey),
 				identityWrapped: toBase64Url(identity.identityWrapped),
 				recoveryKit: toBase64Url(identity.recoveryKit),
+				// A device whose key is older picks up the new one (GET /api/e2ee/recovery).
+				recoveryGeneration: identity.recoveryGeneration ?? 0,
 			}
 			: null,
 		devices: devices.map((device) => ({
@@ -336,6 +374,8 @@ async function revokeOwnDevice(prisma, { userId, keyId }) {
 	await prisma.$transaction([
 		prisma.e2eeDevice.update({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, data: { revokedAt } }),
 		prisma.e2eeWorkspaceKey.deleteMany({ where: { userId, recipient: deviceKeyId } }),
+		// A new recovery key still waiting for it is never picked up now.
+		prisma.e2eeRecoveryDelivery.deleteMany({ where: { userId, deviceKeyId } }),
 		prisma.e2eePairingSession.updateMany({ where: { userId, holderDeviceKeyId: deviceKeyId, status: { in: ['waiting', 'answering'] } }, data: { status: 'aborted' } }),
 		...signOut,
 	]);
@@ -345,15 +385,20 @@ async function revokeOwnDevice(prisma, { userId, keyId }) {
 module.exports = {
 	E2eeRequestError,
 	RECOVERY_RECIPIENT,
+	SIGNATURE_LENGTH,
 	addOwnDeviceWrap,
 	bytesField,
 	deviceKeyIdOf,
+	encodeFields,
+	holdGeneration,
 	keyIdField,
 	parseCreatePayload,
+	recoveryChanged,
 	readOwnE2ee,
 	readOwnWorkspaceKeys,
 	registerOwnDevice,
 	revokeOwnDevice,
 	verifyDeviceKeySignature,
+	verifyIdentitySignature,
 	writeWorkspaceKeys,
 };

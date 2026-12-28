@@ -257,13 +257,51 @@ model E2eeIdentity {
   /// The identity private key (PKCS#8), wrapped under the recovery master key.
   identityWrapped   Bytes    @map("identity_wrapped")
   /// recovery.ts's kit: version, algorithm, Argon2id t/m/p, salt, wrapped recovery master key.
-  recoveryKit       Bytes    @map("recovery_kit")
-  createdAt         DateTime @default(now()) @map("created_at")
-  updatedAt         DateTime @updatedAt @map("updated_at")
+  recoveryKit        Bytes    @map("recovery_kit")
+  /// How many times a new recovery phrase replaced the recovery master key. Anything sealed under
+  /// an older one is refused (decision 52).
+  recoveryGeneration Int      @default(0) @map("recovery_generation")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user               User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  passkeyWraps       E2eePasskeyWrap[]
+  recoveryDeliveries E2eeRecoveryDelivery[]
 
   @@map("e2ee_identity")
+}
+
+/// The recovery master key sealed for one passkey (WebAuthn PRF), so the fingerprint opens the keys
+/// after a cleared browser. The server can't open it. It goes with the passkey (decision 52).
+model E2eePasskeyWrap {
+  userId       String   @map("user_id") @db.Uuid
+  credentialId String   @map("credential_id")
+  /// The recovery generation of the key inside; only the current one is ever kept.
+  generation   Int
+  wrapped      Bytes
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  passkey  UserPasskey  @relation(fields: [userId, credentialId], references: [userId, credentialId], onDelete: Cascade)
+  identity E2eeIdentity @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@id([userId, credentialId])
+  @@map("e2ee_passkey_wrap")
+}
+
+/// After a new recovery phrase: the new recovery master key sealed to one of the person's other
+/// devices, until it picks it up. The latest only (decision 52).
+model E2eeRecoveryDelivery {
+  userId      String   @map("user_id") @db.Uuid
+  deviceKeyId String   @map("device_key_id")
+  generation  Int
+  sealed      Bytes
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  identity E2eeIdentity @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@id([userId, deviceKeyId])
+  @@map("e2ee_recovery_delivery")
 }
 
 /// One device's public keys (X25519 + ML-KEM-768), signed by its person's identity. The server
@@ -1080,7 +1118,9 @@ model UserPasskey {
   createdAt    DateTime  @default(now()) @map("created_at")
   lastUsedAt   DateTime? @map("last_used_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Its sealed copy of the encrypted-workspace keys, if it has made one (decision 52).
+  e2eeWrap E2eePasskeyWrap?
 
   @@unique([userId, credentialId])
   @@map("user_passkey")

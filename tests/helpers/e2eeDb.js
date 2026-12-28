@@ -96,16 +96,43 @@ function table(keyOf, defaults = {}) {
 }
 
 function makeDb() {
-	const db = {
-		e2eeIdentity: table((row) => row.userId),
+	const tables = {
+		e2eeIdentity: table((row) => row.userId, { recoveryGeneration: 0 }),
 		e2eeDevice: table((row) => `${row.userId}|${row.keyId}`),
 		e2eeWorkspaceKey: table((row) => `${row.workspaceId}|${row.userId}|${row.recipient}|${row.epoch}`),
 		e2eePairingSession: table((row) => row.id, { purpose: 'own-device', status: 'waiting', holderTokenHash: null, holderDeviceKeyId: null }),
 		e2eePairingMessage: table((row) => `${row.sessionId}|${row.seq}`),
 		browserSignOut: table((row) => `${row.userId}|${row.knownDeviceId}`),
+		userPasskey: table((row) => `${row.userId}|${row.credentialId}`, { prfEnabled: false, transports: [], label: '' }),
+		e2eePasskeyWrap: table((row) => `${row.userId}|${row.credentialId}`, { updatedAt: new Date() }),
+		e2eeRecoveryDelivery: table((row) => `${row.userId}|${row.deviceKeyId}`),
+	};
+	const db = {
+		...tables,
 		async $transaction(work) {
-			return Array.isArray(work) ? Promise.all(work) : work(db);
+			if (Array.isArray(work)) return Promise.all(work);
+			// All or nothing, as Postgres does: a callback that throws leaves every table as it was.
+			const before = Object.entries(tables).map(([name, t]) => [name, new Map([...t.rows].map(([key, row]) => [key, { ...row }]))]);
+			try {
+				return await work(db);
+			} catch (error) {
+				for (const [name, rows] of before) {
+					tables[name].rows.clear();
+					for (const [key, row] of rows) tables[name].rows.set(key, row);
+				}
+				throw error;
+			}
 		},
+	};
+	// A passkey's sealed copy goes with it, as the foreign key's ON DELETE CASCADE does.
+	const deletePasskeys = db.userPasskey.deleteMany;
+	db.userPasskey.deleteMany = async (args) => {
+		const before = [...db.userPasskey.rows.values()].map((row) => ({ ...row }));
+		const result = await deletePasskeys(args);
+		for (const row of before) {
+			if (!db.userPasskey.rows.has(`${row.userId}|${row.credentialId}`)) await db.e2eePasskeyWrap.deleteMany({ where: { userId: row.userId, credentialId: row.credentialId } });
+		}
+		return result;
 	};
 	// Messages go with their session, as the foreign key's ON DELETE CASCADE does.
 	const deleteSessions = db.e2eePairingSession.deleteMany;
