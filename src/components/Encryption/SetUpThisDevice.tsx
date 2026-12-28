@@ -9,6 +9,7 @@ import { JoinerFlow, type JoinerState } from '../../core/e2ee/pairingFlow';
 import { isPhraseWord, normalizeTypedWord, PHRASE_WORD_COUNT } from '../../core/e2ee/recoveryPhrase';
 import { SasPicture, sasPictureNameKey } from './sasPictures';
 import { DeviceCheckShell, fill, fillNode, listNames, timeOf, useFlowSnapshot, useWakeOnPairingNews } from './deviceCheckShared';
+import { useAppLockShowing } from './recoveryPhraseParts';
 import styles from './DeviceCheck.module.css';
 
 /** What setting up brought: `carriedOver`, workspaces made here offline under keys that lost, now under the real ones. */
@@ -269,6 +270,8 @@ function PhraseEntry(props: {
 }): React.JSX.Element {
 	const { t } = props;
 	const [words, setWords] = React.useState<string[]>(() => Array.from({ length: PHRASE_WORD_COUNT }, () => ''));
+	// The words typed so far leave the page while the lock shows, and come back after (decision 61).
+	const locked = useAppLockShowing();
 	const [touched, setTouched] = React.useState<boolean[]>(() => Array.from({ length: PHRASE_WORD_COUNT }, () => false));
 	const [working, setWorking] = React.useState(false);
 	const [problem, setProblem] = React.useState<PhraseProblem>(null);
@@ -356,7 +359,8 @@ function PhraseEntry(props: {
 							<input
 								id={id}
 								className={`${styles.wordInput} ${wrong ? styles.wordInputWrong : ''}`}
-								value={word}
+								value={locked ? '' : word}
+								readOnly={locked}
 								onChange={(event) => setWord(index, event.target.value)}
 								onBlur={() => setTouched((current) => current.map((was, i) => (i === index ? true : was)))}
 								autoComplete="off"

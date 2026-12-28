@@ -1,6 +1,20 @@
 import React from 'react';
+import { isAppLockShowing, subscribeAppLockShowing } from '../../core/appLock';
 import { generateRecoveryPhrase, isWordAt, normalizeTypedWord, pickWordsToCheck } from '../../core/e2ee/recoveryPhrase';
 import styles from './EncryptedWorkspaceSteps.module.css';
+
+/**
+ * Whether the fingerprint lock (or its cover) is over the app. Every screen that shows recovery words,
+ * or takes them typed, leaves the words out of the page while it is: the lock keeps the rest of the
+ * page where it was, and "Save page as" would capture whatever is in it (plan decision 61). What was
+ * typed stays in memory and comes back on unlock, so nobody loses their place or their words.
+ */
+export function useAppLockShowing(): boolean {
+	return React.useSyncExternalStore(subscribeAppLockShowing, isAppLockShowing, isAppLockShowing);
+}
+
+/** Drawn in a word's place while the lock shows: the same size, nothing in it. */
+export const WORD_HIDDEN = '\u2022\u2022\u2022\u2022';
 
 // The two screens every recovery phrase goes through, wherever it's made (the first encrypted
 // workspace, and Preferences > Encryption's new phrase): the six words, with Copy and Make a
@@ -96,6 +110,7 @@ export function useRecoveryPhraseToSave(): PhraseToSave {
 /** The six words, Copy and Make a different phrase, and the line saying whether it copied. */
 export function PhraseWords(props: { t: (key: string) => string; phrase: PhraseToSave; copiedText?: string }): React.JSX.Element {
 	const { t, phrase } = props;
+	const locked = useAppLockShowing();
 	return (
 		<>
 			{/* translate="no": a browser translating the page would otherwise translate the words,
@@ -106,7 +121,7 @@ export function PhraseWords(props: { t: (key: string) => string; phrase: PhraseT
 						<span className={styles.wordNumber} aria-hidden="true">
 							{index + 1}
 						</span>
-						<span className={styles.wordText}>{word}</span>
+						<span className={styles.wordText}>{locked ? WORD_HIDDEN : word}</span>
 					</li>
 				))}
 			</ol>
@@ -143,6 +158,7 @@ function fill(text: string, values: Record<string, string>): string {
 /** The two words typed back. Wrong is said only once they've left the field: no scolding mid-word. */
 export function PhraseCheckFields(props: { t: (key: string) => string; phrase: PhraseToSave; disabled: boolean; idPrefix: string }): React.JSX.Element {
 	const { t, phrase } = props;
+	const locked = useAppLockShowing();
 	return (
 		<>
 			{phrase.positions.map((position) => {
@@ -158,7 +174,8 @@ export function PhraseCheckFields(props: { t: (key: string) => string; phrase: P
 						<input
 							id={id}
 							className={`${styles.wordInput} ${right ? styles.wordInputRight : ''} ${wrong ? styles.wordInputWrong : ''}`}
-							value={value}
+							value={locked ? '' : value}
+							readOnly={locked}
 							onChange={(event) => phrase.type(position, event.target.value)}
 							onBlur={() => phrase.leave(position)}
 							autoComplete="off"

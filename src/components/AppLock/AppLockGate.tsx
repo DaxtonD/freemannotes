@@ -44,6 +44,7 @@ import {
 	readCachedAppLock,
 	readThisDeviceCredentialId,
 	rememberThisDevicePasskey,
+	setAppLockShowing,
 	shouldAskStraightAway,
 	shouldLockOnReturn,
 	shouldLockOnStart,
@@ -243,6 +244,13 @@ export function AppLockGate({ userId, t, onSignOut, signOutScreen }: Props): Rea
 	// The cover on its own is a picture over the notes, not a lock: nothing goes inert, so focus and
 	// the cursor survive a trip to another app.
 	const notesShut = locked || awaitingAnswer;
+
+	// Recovery words leave the page while anything of ours is over it, the cover included (decision
+	// 61). A layout effect, so they're gone before the lock is painted, not a frame after.
+	React.useLayoutEffect(() => {
+		setAppLockShowing(hidden);
+	}, [hidden]);
+	React.useEffect(() => () => setAppLockShowing(false), []);
 
 	// Everything in <body> but the lock goes inert, including anything added while it shows (a viewer
 	// that opens a portal, say). Only attributes set here are put back afterwards.

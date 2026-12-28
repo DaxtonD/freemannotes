@@ -336,6 +336,31 @@ export function onFingerprintVerified(listener: () => void): () => void {
 	return () => window.removeEventListener(VERIFIED_EVENT, listener);
 }
 
+// Whether the lock (or its cover, while the page is away) is over the app. The notes stay in the page
+// under it, covered and inert, so unlocking returns exactly where you were. Recovery words don't:
+// "Save page as" would capture them (decision 61), so the screens that show or take them leave them
+// out while this is true and put them back after (useAppLockShowing in
+// Encryption/recoveryPhraseParts.tsx). Only AppLockGate sets it.
+let lockShowing = false;
+const showingListeners = new Set<() => void>();
+
+export function setAppLockShowing(showing: boolean): void {
+	if (lockShowing === showing) return;
+	lockShowing = showing;
+	for (const listener of [...showingListeners]) listener();
+}
+
+export function isAppLockShowing(): boolean {
+	return lockShowing;
+}
+
+export function subscribeAppLockShowing(listener: () => void): () => void {
+	showingListeners.add(listener);
+	return () => {
+		showingListeners.delete(listener);
+	};
+}
+
 /**
  * Makes a passkey for this person on this device; the device asks for the fingerprint to do it.
  * Throws a DOMException named NotAllowedError when the person cancels, and InvalidStateError when
