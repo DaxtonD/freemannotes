@@ -2463,6 +2463,21 @@ export class DocumentManager {
 				// the trash (plan decision 45d). The server can't edit an encrypted note list, so this
 				// device takes it out of the open workspace's list itself. Not while it holds unsent edits
 				// to it: those stay, visible, rather than vanish with the note.
+				//
+				// And only for a note already in the trash HERE (attack review M7). The close is the
+				// server's word, and the server is who encryption doesn't trust: taking its word would let
+				// it delete any note from every device's list. Both real deletions start in the trash, and
+				// the device that deleted it forever also takes it out of the list itself, which reaches
+				// this device through the relay. So a note not trashed here stays, with its copy open;
+				// its edits are marked unsent from now on, which is the truth. Not destroyed either: the
+				// next open would be refused again, round and round.
+				const doc = this.docs.get(roomName);
+				if (!doc || !readTrashState(doc).trashed) {
+					console.warn(`[e2ee] the server says ${roomName} was deleted, but it isn't in the trash here: keeping it`);
+					this.updateConnectionState();
+					this.emitConnectionStatus();
+					return;
+				}
 				const workspaceId = this.workspaceIdForRoom(roomName);
 				if (workspaceId && workspaceId === this.activeWorkspaceId && !hasRoomOfflineEdit(roomName)) {
 					const noteId = roomName.slice(workspaceId.length + 1);
