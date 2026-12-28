@@ -159,6 +159,18 @@ describe('taking encrypted workspaces off this device', () => {
 		assert.equal(await store.getPerson(USER), null, 'the keys go too');
 	});
 
+	it('sweeps every other entry named after an encrypted workspace (found in the browser run), and nothing else', async () => {
+		const store = await personWithKeys();
+		backing.set(`layout:${FAMILY}:card:desktop:card-400`, JSON.stringify({ workspaceId: FAMILY, heights: { n1: 180 } }));
+		backing.set(`freemannotes.activeWorkspaceSharedPlacements.v1:${USER}:${FAMILY.toUpperCase()}`, '[]');
+		backing.set(`layout:${PLAIN}:card:desktop:card-400`, '{}');
+		backing.set(`freemannotes.encryptedTrashState.v1:${USER}`, JSON.stringify({ [`${FAMILY}:n1`]: true }));
+		await removeEncryptedWorkspacesHere({ store, rooms: fakeRooms(), userId: USER, deviceId: 'phone', encryptedWorkspaceIds: [FAMILY], removeDeviceOnServer: null, relayPositions: { clear: async () => {} } });
+		assert.deepEqual([...backing.keys()].filter((key) => key.toLowerCase().includes(FAMILY)), [], 'nothing named after Family is left');
+		assert.ok(backing.has(`layout:${PLAIN}:card:desktop:card-400`), 'an ordinary workspace keeps its own');
+		assert.ok(backing.has(`freemannotes.encryptedTrashState.v1:${USER}`), 'trash states waiting to be sent are kept on purpose');
+	});
+
 	it('offline: nothing is asked of the server, and everything here still goes', async () => {
 		const store = await personWithKeys();
 		const result = await removeEncryptedWorkspacesHere({ store, rooms: fakeRooms(), userId: USER, deviceId: 'phone', encryptedWorkspaceIds: [FAMILY], removeDeviceOnServer: null, relayPositions: { clear: async () => {} } });

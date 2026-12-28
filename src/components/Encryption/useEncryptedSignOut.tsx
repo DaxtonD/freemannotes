@@ -8,7 +8,7 @@ import { announceKeysChanged } from '../../core/e2ee/keysHere';
 import { readCachedOwnDevices } from '../../core/e2ee/ownDevicesHere';
 import { revokeOwnDevice } from '../../core/e2ee/pairingApi';
 import { readCachedPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
-import { findUnsentEncryptedChanges, removeEncryptedWorkspacesHere, type LocalRoomRemover, type UnsentEncryptedChange } from '../../core/e2ee/signOutHere';
+import { findUnsentEncryptedChanges, removeEncryptedWorkspacesHere, sweepWorkspaceEntries, type LocalRoomRemover, type UnsentEncryptedChange } from '../../core/e2ee/signOutHere';
 import { deviceKeyIdHere } from '../../core/e2ee/workspaceKeys';
 import { ENCRYPTED_SIGN_OUT_HISTORY_KEY } from '../../core/overlayHistory';
 import { onRoomOfflineEditsChanged } from '../../core/roomOfflineEditMarkers';
@@ -49,9 +49,25 @@ export function useEncryptedSignOut(args: Args) {
 		return findUnsentEncryptedChanges({ userId, deviceId, encryptedWorkspaceIds: idsRef.current });
 	}, []);
 
+	// The screens still showing redraw once more as their rooms go (the grid saves its layout as it
+	// does), so once the sign-out has really happened, and they're gone, it all runs once more.
+	const afterSignOutRef = React.useRef<string[] | null>(null);
+	React.useEffect(() => {
+		const ids = afterSignOutRef.current;
+		if (args.userId !== null || !ids) return;
+		afterSignOutRef.current = null;
+		void argsRef.current.rooms.removeLocalWorkspaceData(ids).catch(() => undefined);
+		try {
+			sweepWorkspaceEntries(ids);
+		} catch {
+			// Storage blocked: nothing could have been written there either.
+		}
+	}, [args.userId]);
+
 	const remove = React.useCallback(async (): Promise<boolean> => {
 		const { userId, deviceId, online, rooms } = argsRef.current;
 		if (!userId) return false;
+		afterSignOutRef.current = [...idsRef.current];
 		const result = await removeEncryptedWorkspacesHere({
 			store: deviceKeyStore(),
 			rooms,

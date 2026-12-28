@@ -84,6 +84,25 @@ export async function findUnsentEncryptedChanges(args: { userId: string; deviceI
 	return changes;
 }
 
+/**
+ * Every localStorage entry named after one of these workspaces: the grid's layout cache (note ids and
+ * heights), a shared-notes cache, and whatever a later feature keys by workspace. Found by the browser
+ * run; a sweep by name can't be forgotten the way a list of caches can. The trash states waiting to be
+ * sent are named after the person, not a workspace, so they stay, as they should. Run again once the
+ * sign-out has happened (useEncryptedSignOut), since the grid saves its layout as it redraws.
+ */
+export function sweepWorkspaceEntries(workspaceIds: readonly string[]): void {
+	const ids = [...canonical(workspaceIds)];
+	const local = typeof window !== 'undefined' ? window.localStorage : null;
+	if (!local || ids.length === 0) return;
+	const names: string[] = [];
+	for (let index = 0; index < local.length; index += 1) {
+		const key = local.key(index);
+		if (key && ids.some((workspaceId) => key.toLowerCase().includes(workspaceId))) names.push(key);
+	}
+	for (const key of names) local.removeItem(key);
+}
+
 /** What removing needs of DocumentManager, so tests can stand in for it. */
 export type LocalRoomRemover = { removeLocalWorkspaceData(workspaceIds: readonly string[], knownRoomNames?: readonly string[]): Promise<void> };
 
@@ -151,6 +170,7 @@ export async function removeEncryptedWorkspacesHere(args: {
 	for (const mutation of queued) {
 		await attempt(() => removePendingWorkspaceMutation({ userId: args.userId, deviceId: args.deviceId, workspaceId: mutation.workspaceId, kind: 'create' }));
 	}
+	await attempt(() => sweepWorkspaceEntries(ids));
 	await attempt(() => removeEncryptionKeysHere(args.store, args.userId));
 	if (failures.length > 0) console.warn('[e2ee] signing out: some of the encrypted workspaces\u2019 data could not be removed', failures);
 	return { removedOnServer };

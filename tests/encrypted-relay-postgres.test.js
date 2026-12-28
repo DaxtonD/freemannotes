@@ -7,8 +7,11 @@
 // Skipped unless E2EE_TEST_DATABASE_URL names a THROWAWAY database with the migrations applied. It
 // creates and deletes workspaces, so never point it at a real one. A throwaway one:
 //
-//   docker run -d --name freeman-e2ee-pg -e POSTGRES_PASSWORD=<anything> -p 55432:5432 postgres:16-alpine
-//   DATABASE_URL=postgresql://postgres:<anything>@localhost:55432/postgres npx prisma migrate deploy
+//   docker run -d --name freeman-e2ee-pg -e POSTGRES_PASSWORD=<anything> -p 127.0.0.1:55432:5432 postgres:16-alpine
+//   DATABASE_URL=postgresql://postgres:<anything>@127.0.0.1:55432/postgres npx prisma migrate deploy
+// 127.0.0.1, not localhost: on Windows "localhost" tries IPv6 first, and a refused connection there
+// takes about two seconds, which is exactly Prisma's limit for starting a transaction. The races
+// then fail with P2028 for a reason that has nothing to do with the code.
 //   E2EE_TEST_DATABASE_URL=<that url> node --test tests/encrypted-relay-postgres.test.js
 
 require('ts-node/register/transpile-only');
