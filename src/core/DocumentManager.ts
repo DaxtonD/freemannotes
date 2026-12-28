@@ -3303,6 +3303,37 @@ export class DocumentManager {
 	}
 
 	/**
+	 * A chosen sign-out with encrypted workspaces on this device (encrypted-workspaces-plan.md phase 5,
+	 * canvas board 5): their rooms leave the device entirely. Every open room of theirs is closed,
+	 * unsent edits or not (the person was shown them and typed that they accept losing them), then
+	 * every IndexedDB copy whose name starts with one of the workspace ids is deleted. `knownRoomNames`
+	 * covers a browser that can't list its databases. Nothing of any other workspace is touched.
+	 *
+	 * A copy another tab still holds open is deleted once that tab lets go of it.
+	 */
+	public async removeLocalWorkspaceData(workspaceIds: readonly string[], knownRoomNames: readonly string[] = []): Promise<void> {
+		const prefixes = workspaceIds.map((id) => `${String(id || '').trim().toLowerCase()}:`).filter((prefix) => prefix.length > 1);
+		if (prefixes.length === 0) return;
+		const belongs = (name: string) => prefixes.some((prefix) => name.toLowerCase().startsWith(prefix));
+		for (const roomName of [...this.docs.keys()]) {
+			if (!belongs(roomName)) continue;
+			// destroyRoom keeps a room with unsent edits; these are being given up on purpose.
+			clearRoomOfflineEdit(roomName, 'sign-out-removal');
+			this.destroyRoom(roomName, 'sign-out-removal');
+		}
+		let listed: string[] = [];
+		try {
+			if (typeof (globalThis as any).indexedDB !== 'undefined' && typeof (indexedDB as any).databases === 'function') {
+				listed = ((await (indexedDB as any).databases()) as { name?: string }[]).map((db) => db.name ?? '');
+			}
+		} catch {
+			// Can't list them: the known names below still go.
+		}
+		const names = new Set([...listed, ...knownRoomNames].filter(belongs));
+		await Promise.all([...names].map((name) => this.deleteIndexedDbDatabase(name)));
+	}
+
+	/**
 	 * Discover all workspace IDs that currently have IndexedDB data stored locally.
 	 *
 	 * Uses `indexedDB.databases()` to enumerate all room databases and extracts the
