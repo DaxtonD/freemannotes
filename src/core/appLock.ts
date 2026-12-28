@@ -5,12 +5,15 @@
 // before showing anything. The check is WebAuthn with user verification required, done entirely on
 // the device: the browser hands the fingerprint to the phone or Windows Hello and only says yes or
 // no. Nothing here encrypts the notes stored on the device; it keeps out someone who picks up the
-// unlocked phone. Encrypted workspaces will later use the same passkeys to unlock their keys, which
-// is why every passkey is created with the PRF extension switched on.
+// unlocked phone. Encrypted workspaces use the same passkeys to open their keys: every passkey is
+// created with the PRF extension switched on, and every fingerprint check asks it for its secret
+// (verifyFingerprintWithSecret, src/core/e2ee/passkeyCopy.ts has what the secret is for).
 //
 // The setting is per person (every device they sign in on) and cached here per user, so the lock
 // still works with no connection, including on a cold start.
 // ─────────────────────────────────────────────────────────────────────────────
+
+import { label } from './crypto/algorithms';
 
 export type AppLockAfter = 'open' | '5m' | '1h';
 
@@ -350,12 +353,44 @@ export async function createFingerprintPasskey(
 }
 
 /**
- * Asks the device for the fingerprint against this person's passkeys. Gives back the id of the
- * passkey that answered, only if the device checked who it was (the user-verified flag in its
- * answer); null for a cancel, a failure, or a device that has none of these passkeys: the three look
- * the same from here, on purpose.
+ * What every passkey is asked to evaluate with its PRF. The browser hashes it with a context of its
+ * own before the authenticator sees it, so it can be any fixed bytes; what matters is that it never
+ * changes. The same passkey and input give the same secret every time (on every device a password
+ * manager syncs the passkey to), and a copy of the keys sealed under one secret opens only with that
+ * secret again. Change this and every passkey's copy stops opening.
  */
-export async function verifyFingerprint(passkeys: AppLockPasskey[]): Promise<string | null> {
+export const PASSKEY_PRF_INPUT = label('passkey-prf');
+const PRF_SECRET_LENGTH = 32;
+
+export type FingerprintAnswer = {
+	credentialId: string;
+	/** The passkey's PRF secret, or null when it can't give one. The caller wipes it when done. */
+	prfSecret: Uint8Array | null;
+};
+
+type SecretListener = (credentialId: string, prfSecret: Uint8Array) => void;
+let secretListener: SecretListener | null = null;
+
+/**
+ * Who hears every passkey secret a fingerprint check gets, whichever screen asked for the check: the
+ * lock, Preferences, or the encrypted workspace panel. One listener, the signed-in person's (it makes
+ * their passkeys' copies of the keys, src/core/e2ee/passkeyCopiesHere.ts). It's handed its own copy
+ * of the secret and must wipe it. Returns the way to stop, which leaves a later listener alone.
+ */
+export function setFingerprintSecretListener(listener: SecretListener): () => void {
+	secretListener = listener;
+	return () => {
+		if (secretListener === listener) secretListener = null;
+	};
+}
+
+/**
+ * Asks the device for the fingerprint against these passkeys, and the answering passkey for its PRF
+ * secret. Gives back an answer only if the device checked who it was (the user-verified flag in its
+ * answer); null for a cancel, a failure, or a device that has none of these passkeys: the three look
+ * the same from here, on purpose. The secret never leaves this function for an unverified answer.
+ */
+export async function verifyFingerprintWithSecret(passkeys: ReadonlyArray<Pick<AppLockPasskey, 'credentialId' | 'transports'>>): Promise<FingerprintAnswer | null> {
 	if (passkeys.length === 0) return null;
 	try {
 		const credential = (await navigator.credentials.get({
@@ -369,17 +404,40 @@ export async function verifyFingerprint(passkeys: AppLockPasskey[]): Promise<str
 				})),
 				userVerification: 'required',
 				timeout: PROMPT_TIMEOUT_MS,
+				// Nothing awaited before this call: some browsers refuse a prompt that isn't straight after the tap.
+				extensions: { prf: { eval: { first: PASSKEY_PRF_INPUT } } } as AuthenticationExtensionsClientInputs,
 			},
 		})) as PublicKeyCredential | null;
 		if (!credential) return null;
 		const authenticatorData = new Uint8Array((credential.response as AuthenticatorAssertionResponse).authenticatorData);
 		// Byte 32 holds the flags; 0x04 means the device verified the person, not just their presence.
 		if (!(authenticatorData.length > 32 && (authenticatorData[32] & 0x04) !== 0)) return null;
+		const results = credential.getClientExtensionResults() as { prf?: { results?: { first?: BufferSource } } };
+		const first = results.prf?.results?.first;
+		const raw = first ? new Uint8Array(ArrayBuffer.isView(first) ? first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength) : first.slice(0)) : null;
+		const prfSecret = raw && raw.length === PRF_SECRET_LENGTH ? raw : null;
+		if (raw && !prfSecret) raw.fill(0);
+		const credentialId = toBase64Url(credential.rawId);
 		window.dispatchEvent(new CustomEvent(VERIFIED_EVENT));
-		return toBase64Url(credential.rawId);
+		if (prfSecret && secretListener) {
+			try {
+				secretListener(credentialId, new Uint8Array(prfSecret));
+			} catch (error) {
+				console.warn('[app-lock] the passkey secret listener failed', error);
+			}
+		}
+		return { credentialId, prfSecret };
 	} catch {
 		return null;
 	}
+}
+
+/** The lock's own check: just which passkey answered. Its secret still reaches the listener. */
+export async function verifyFingerprint(passkeys: AppLockPasskey[]): Promise<string | null> {
+	const answer = await verifyFingerprintWithSecret(passkeys);
+	if (!answer) return null;
+	answer.prfSecret?.fill(0);
+	return answer.credentialId;
 }
 
 /** A name for the passkey list, from what kind of device this is. */

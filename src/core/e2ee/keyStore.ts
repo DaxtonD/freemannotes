@@ -50,6 +50,12 @@ export interface StoredPerson {
 	identityPublicKey: Bytes;
 	identityPrivateKey: CryptoKey;
 	recoveryMasterKey: Bytes;
+	/**
+	 * Which recovery phrase `recoveryMasterKey` belongs to: the server counts new phrases (plan decision
+	 * 53), and a key from before one must never be sealed as the current one. Missing on rows kept
+	 * before phase 5, when no phrase had ever been changed, so missing means 0.
+	 */
+	recoveryGeneration?: number;
 	device: StoredDevice;
 	/**
 	 * Sent with every encrypted workspace made here until the server has confirmed it once. Then a

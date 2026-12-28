@@ -1108,6 +1108,28 @@ server's checks keep the session honest rather than secret, and each one is load
 Covered by `tests/e2ee-pairing.test.js` (the rules, then the whole check with the real crypto ending
 in a working second device) and `tests/e2ee-pairing-postgres.test.js`.
 
+**Getting back in with a passkey, and a new phrase** (`server/e2eeRecovery.js`,
+`src/core/e2ee/passkeyCopy.ts`). Each of the fingerprint lock's passkeys can hold a sealed copy of the
+recovery master key. It's made with no extra touch: every fingerprint check asks the passkey for its
+PRF secret (`src/core/appLock.ts`), and a device holding the keys that unlocks with a passkey whose
+copy is missing seals one under a key derived from that secret, bound to the person, the passkey and
+the recovery generation. After a cleared browser, "Unlock with fingerprint" opens the copy and ends in
+the same routine as the phrase. The server can't open or forge a copy, since it never sees the secret.
+The rules that hold it together:
+
+- Both writes that change how someone gets back in (a passkey's copy, a new phrase) are signed by the
+  identity key. Without that, a stolen session alone could overwrite a copy or post a junk phrase and
+  destroy the real one.
+- The server counts new phrases (`recovery_generation`), and refuses anything sealed under an older
+  one (409 `E2EE_RECOVERY_CHANGED`). Writers lock the identity row first, so a workspace made at the
+  same moment as a new phrase can't slip in a recovery copy under the replaced key. Each device stores
+  which generation its key belongs to, so it never seals an old key as the current one.
+- Removing a passkey from the lock deletes its copy: a foreign key with `ON DELETE CASCADE`, so no
+  code path can forget.
+
+Covered by `tests/e2ee-recovery.test.js`, `tests/e2ee-recovery-postgres.test.js` (the races, on a real
+database) and `tests/e2ee-passkey-copy.test.js`.
+
 ---
 
 ## The Fingerprint Lock
@@ -1127,8 +1149,13 @@ verifies nothing and keeps no public keys. Don't describe it anywhere as encrypt
 Things that would be easy to get wrong:
 
 - **Every passkey is made with the PRF extension requested**, and as a discoverable credential with
-  the user id as its handle. Encrypted workspaces will use the same passkeys to unlock their keys
-  after a cleared browser, so keep both when touching `createFingerprintPasskey`.
+  the user id as its handle, and **every check asks it for its PRF secret**
+  (`verifyFingerprintWithSecret`). Encrypted workspaces use that secret to keep and open the
+  passkey's copy of their keys (see "Getting back in with a passkey" above), so keep all three. The
+  secret is released only for an answer the device verified, and goes to one listener
+  (`setFingerprintSecretListener`) whichever screen asked. Never change `PASSKEY_PRF_INPUT`: every
+  copy stops opening. And await nothing before `navigator.credentials.get`, since some browsers
+  refuse a prompt that doesn't come straight from the tap.
 - **"Every time Freeman opens" allows 30 seconds away** (`OPEN_GRACE_MS`): a glance at a
   notification, the share sheet, a file picker or the camera app isn't opening the app. It's a
   human-scale duration, not a network guess.

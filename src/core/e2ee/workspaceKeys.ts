@@ -104,6 +104,8 @@ async function setUpPerson(args: {
 		identityPublicKey: identity.publicKey,
 		identityPrivateKey: identity.privateKey,
 		recoveryMasterKey,
+		// A person's first phrase: the server starts counting from 0 too.
+		recoveryGeneration: 0,
 		device: {
 			keyId: device.keyId,
 			encoded: device.encoded,

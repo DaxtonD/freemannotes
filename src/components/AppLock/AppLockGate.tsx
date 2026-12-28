@@ -51,6 +51,7 @@ import {
 	writeCachedAppLock,
 	type FingerprintAvailability,
 } from '../../core/appLock';
+import { keepPasskeyCopiesFor } from '../../core/e2ee/passkeyCopiesHere';
 import styles from './AppLockGate.module.css';
 
 type Props = {
@@ -127,6 +128,11 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 	React.useEffect(() => {
 		clearFreshSignIn();
 	}, []);
+
+	// Every fingerprint check from here on, wherever it's asked for, also makes sure that passkey has a
+	// copy of this person's encrypted-workspaces keys (src/core/e2ee/passkeyCopy.ts). Here because this
+	// is mounted for exactly as long as someone is signed in.
+	React.useEffect(() => keepPasskeyCopiesFor(userId), [userId]);
 
 	React.useEffect(() => {
 		const host = hostRef.current;

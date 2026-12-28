@@ -1,6 +1,6 @@
 // The device's side of the server routes for checking two of your devices (server/e2eeRouter.js,
-// server/e2eePairing.js; encrypted-workspaces-plan.md decisions 46-50), and the four calls
-// becomeDevice.ts makes once a check is through.
+// server/e2eePairing.js; encrypted-workspaces-plan.md decisions 46-50), the four calls
+// becomeDevice.ts makes once a check is through, and the two for passkeys' copies of the keys.
 //
 // The server here is a broker: it passes the check's messages between the two devices in order and
 // can't use any of them. Nothing in this file reads a message either: the ceremony does
@@ -13,7 +13,8 @@
 // E2EE_PAIRING_RATE_LIMITED and so on). A gateway error counts as unreachable.
 
 import { fetchWithTimeout } from '../network';
-import type { BecomeDeviceApi } from './becomeDevice';
+import { type BecomeDeviceApi, generationOf } from './becomeDevice';
+import type { PasskeyCopyApi } from './passkeyCopy';
 
 // A check is a handful of small requests a person is watching, so a wait has to end in something
 // they can act on. Long enough for a slow phone connection to get a few hundred bytes through; a
@@ -45,7 +46,7 @@ export class PairingUnreachableError extends Error {
 	}
 }
 
-async function call<T>(path: string, init: { method?: 'GET' | 'POST'; body?: unknown; headers?: Record<string, string>; requestName: string }): Promise<T> {
+async function call<T>(path: string, init: { method?: 'GET' | 'POST' | 'PUT'; body?: unknown; headers?: Record<string, string>; requestName: string }): Promise<T> {
 	let response: Response;
 	try {
 		response = await fetchWithTimeout(path, {
@@ -134,11 +135,28 @@ export async function revokeOwnDevice(deviceKeyId: string): Promise<void> {
 	await call(`/api/e2ee/devices/${id(deviceKeyId)}/revoke`, { method: 'POST', body: {}, requestName: 'e2ee-device-revoke' });
 }
 
+/** The passkey copies' two routes (server/e2eeRecovery.js), as passkeyCopy.ts uses them. */
+export function createPasskeyCopyApi(): PasskeyCopyApi {
+	return {
+		async listCopies() {
+			const body = await call<{ generation?: unknown; wraps?: unknown }>('/api/e2ee/passkey-wraps', { requestName: 'e2ee-passkey-copies' });
+			const copies = Array.isArray(body?.wraps)
+				? body.wraps.filter((row): row is { credentialId: string; wrapped: string } =>
+					Boolean(row) && typeof (row as { credentialId?: unknown }).credentialId === 'string' && typeof (row as { wrapped?: unknown }).wrapped === 'string')
+				: [];
+			return { generation: body?.generation === null || body?.generation === undefined ? null : generationOf(body.generation), copies: copies.map(({ credentialId, wrapped }) => ({ credentialId, wrapped })) };
+		},
+		async putCopy(credentialId, body) {
+			await call(`/api/e2ee/passkey-wraps/${id(credentialId)}`, { method: 'PUT', body, requestName: 'e2ee-passkey-copy-put' });
+		},
+	};
+}
+
 /** What becomeDevice.ts needs from the server, over these routes. */
 export function createBecomeDeviceApi(): BecomeDeviceApi {
 	return {
 		async readOwnKeys() {
-			const body = await call<{ identity?: { identityPublicKey: string; identityWrapped: string; recoveryKit: string } | null }>('/api/e2ee/me', { requestName: 'e2ee-me' });
+			const body = await call<{ identity?: { identityPublicKey: string; identityWrapped: string; recoveryKit: string; recoveryGeneration?: number } | null }>('/api/e2ee/me', { requestName: 'e2ee-me' });
 			return { identity: body?.identity ?? null };
 		},
 		async registerDevice(body) {

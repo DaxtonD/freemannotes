@@ -106,6 +106,7 @@ import { createRoomKeyResolver } from './core/e2ee/roomKeys';
 import { createBecomeDeviceApi } from './core/e2ee/pairingApi';
 import { useDeviceChecks } from './components/Encryption/useDeviceChecks';
 import { EncryptedWorkspaceLocked } from './components/Encryption/EncryptedWorkspaceLocked';
+import { forgetPasskeyCopies } from './core/e2ee/passkeyCopiesHere';
 import { PAIRING_NEWS_EVENT } from './components/Encryption/deviceCheckShared';
 import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
 import { reconcileEncryptedTrash } from './core/e2ee/encryptedTrashReconcile';
@@ -5115,7 +5116,10 @@ export function App(): React.JSX.Element {
 		// The fingerprint lock's copy of the setting goes only when the server really signed this
 		// device out. Otherwise the sign-in cookie survives, and the next start must still find the
 		// lock on rather than open straight into the notes.
-		if (authUserId && loggedOutOnServer) clearCachedAppLock(authUserId);
+		if (authUserId && loggedOutOnServer) {
+			clearCachedAppLock(authUserId);
+			forgetPasskeyCopies(authUserId);
+		}
 		setAuthStatus('unauth');
 		setAuthMode('login');
 		setAuthUserId(null);
@@ -12478,6 +12482,8 @@ export function App(): React.JSX.Element {
 						workspaceName={activeEncryptedWorkspaceName || t('workspace.unnamed')}
 						devices={deviceChecks.devices}
 						online={!authOfflineMode && connection.state !== 'offline'}
+						fingerprint={deviceChecks.fingerprint}
+						onUseFingerprint={deviceChecks.unlockWithFingerprint}
 						onUseDevice={() => deviceChecks.setUp('device', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
 						onUsePhrase={() => deviceChecks.setUp('phrase', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
 					/>

@@ -35,7 +35,7 @@ const RECOVERY_RECIPIENT = 'recovery';
 /** The server calls this needs. encryptedWorkspaceApi.ts supplies the real ones; tests supply the server's own code. */
 export interface BecomeDeviceApi {
 	/** GET /api/e2ee/me: this person's identity row (or null) as the server keeps it. */
-	readOwnKeys(): Promise<{ identity: { identityPublicKey: string; identityWrapped: string; recoveryKit: string } | null }>;
+	readOwnKeys(): Promise<{ identity: { identityPublicKey: string; identityWrapped: string; recoveryKit: string; recoveryGeneration?: number } | null }>;
 	/** POST /api/e2ee/devices. Answers with the key id the server worked out. */
 	registerDevice(body: { devicePublicKeys: string; deviceSignature: string; appDeviceId: string }): Promise<{ deviceKeyId: string }>;
 	/** GET /api/workspaces/:id/e2ee-keys?device=: this person's copies for one workspace. */
@@ -62,6 +62,13 @@ export class NoIdentityError extends Error {
 
 function workspaceKeyDescriptor(workspaceId: string, epoch: number): KeyDescriptor {
 	return { purpose: 'workspace-key', scopeId: workspaceId, epoch };
+}
+
+/** The server's count of new phrases, as it sent it: missing (an older server) is 0. */
+export function generationOf(value: unknown): number {
+	if (value === undefined || value === null) return 0;
+	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new CryptoFormatError('recovery generation: not a whole number');
+	return value;
 }
 
 function identityOf(person: StoredPerson): IdentityKeyPair {
@@ -96,6 +103,7 @@ export async function becomeDevice(args: {
 	const me = await args.api.readOwnKeys();
 	if (!me.identity) throw new NoIdentityError();
 	const identityPublicKey = fromBase64Url(me.identity.identityPublicKey);
+	const recoveryGeneration = generationOf(me.identity.recoveryGeneration);
 	if (args.expectedIdentityPublicKey && !equalBytes(identityPublicKey, args.expectedIdentityPublicKey)) {
 		throw new UntrustedKeyError("identity: the server's copy isn't the one your other device sent");
 	}
@@ -125,6 +133,9 @@ export async function becomeDevice(args: {
 		identityPublicKey,
 		identityPrivateKey: identity.privateKey,
 		recoveryMasterKey: new Uint8Array(args.recoveryMasterKey),
+		// The master key just opened this row's wrapped identity, which a new phrase replaces, so it
+		// belongs to this row's generation.
+		recoveryGeneration,
 		device: {
 			keyId: device.keyId,
 			encoded: device.encoded,

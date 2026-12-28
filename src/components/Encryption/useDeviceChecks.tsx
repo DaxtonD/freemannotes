@@ -3,12 +3,16 @@ import { BackButtonTargetProvider, useBackButtonLayer } from '../../core/backBut
 import { DEVICE_CHECK_HISTORY_KEY } from '../../core/overlayHistory';
 import { describeDevice } from '../../core/e2ee/deviceNames';
 import { announceKeysChanged, useKeysHere } from '../../core/e2ee/keysHere';
-import { listOwnKeyDevices, listPairingRequests, readOwnDeviceStanding, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { createBecomeDeviceApi, listOwnKeyDevices, listPairingRequests, readOwnDeviceStanding, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { onAppLockChanged, readCachedAppLock, rememberThisDevicePasskey, verifyFingerprintWithSecret } from '../../core/appLock';
 import { toHex } from '../../core/crypto/bytes';
+import { AlreadyHasKeysError } from '../../core/e2ee/becomeDevice';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
+import { becomeDeviceWithPasskey } from '../../core/e2ee/passkeyCopy';
+import { onPasskeyCopiesChanged, passkeyCopyApiFor, readCachedPasskeyCopies, refreshPasskeyCopies, type KnownPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
 import { deviceKeyIdHere, removeEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
 import { AnswerDeviceRequest } from './AnswerDeviceRequest';
-import type { KeyHoldingDevice } from './EncryptedWorkspaceLocked';
+import { chooseFingerprintWay, type FingerprintWay, type KeyHoldingDevice } from './EncryptedWorkspaceLocked';
 import { SetUpThisDevice } from './SetUpThisDevice';
 import { PAIRING_NEWS_EVENT } from './deviceCheckShared';
 
@@ -106,6 +110,100 @@ export function useDeviceChecks(args: Args) {
 		return () => { alive = false; };
 	}, [wantDevices]);
 
+	// "Unlock with fingerprint" (L3, canvas board 6): which of this person's passkeys have a copy of the
+	// keys. What this device last heard shows at once; the server is asked whenever the panel shows
+	// online, and its answer wins.
+	const [copies, setCopies] = React.useState<KnownPasskeyCopies | null>(() => (args.userId ? readCachedPasskeyCopies(args.userId) : null));
+	const [copiesAsked, setCopiesAsked] = React.useState<'no' | 'asking' | 'answered' | 'failed'>('no');
+	const [lockSettings, setLockSettings] = React.useState(() => (args.userId ? readCachedAppLock(args.userId) : null));
+	const [fingerprintPhase, setFingerprintPhase] = React.useState<'idle' | 'asking' | 'opening' | 'failed'>('idle');
+	React.useEffect(() => {
+		const userId = args.userId;
+		setCopies(userId ? readCachedPasskeyCopies(userId) : null);
+		setLockSettings(userId ? readCachedAppLock(userId) : null);
+		if (!userId) return undefined;
+		const offCopies = onPasskeyCopiesChanged((changed) => { if (changed === userId) setCopies(readCachedPasskeyCopies(userId)); });
+		const offLock = onAppLockChanged((changed) => { if (changed === userId) setLockSettings(readCachedAppLock(userId)); });
+		return () => {
+			offCopies();
+			offLock();
+		};
+	}, [args.userId]);
+	const wantCopies = Boolean(args.userId) && keysHere === false && args.lockedWorkspaceOpen && args.online;
+	React.useEffect(() => {
+		const userId = args.userId;
+		if (!wantCopies || !userId) return;
+		let alive = true;
+		setCopiesAsked('asking');
+		// The answer lands in the cache, whose event sets `copies`.
+		void refreshPasskeyCopies(userId).then(
+			() => { if (alive) setCopiesAsked('answered'); },
+			() => { if (alive) setCopiesAsked('failed'); },
+		);
+		return () => { alive = false; };
+	}, [wantCopies, args.userId]);
+
+	const passkeys = lockSettings?.passkeys ?? [];
+	const copiedIds = copies && copies.generation !== null ? copies.credentialIds : [];
+	const fingerprint: FingerprintWay = chooseFingerprintWay({
+		copies,
+		askFailed: copiesAsked === 'failed',
+		online: args.online,
+		passkeys,
+		phase: fingerprintPhase,
+		unnamed: args.t('appLock.deviceOther'),
+	});
+
+	// One tap and one touch: the passkey that answers opens its copy, and this becomes one of the
+	// person's devices, exactly as with the phrase. Nothing is awaited before the browser's prompt.
+	const unlockWithFingerprint = React.useCallback(() => {
+		const userId = argsRef.current.userId;
+		if (!userId || copiedIds.length === 0) return;
+		const transportsOf = new Map(passkeys.map((passkey) => [passkey.credentialId, passkey.transports]));
+		setFingerprintPhase('asking');
+		void verifyFingerprintWithSecret(copiedIds.map((credentialId) => ({ credentialId, transports: transportsOf.get(credentialId) ?? [] }))).then(async (answer) => {
+			if (!answer) {
+				setFingerprintPhase('failed');
+				return;
+			}
+			rememberThisDevicePasskey(userId, answer.credentialId);
+			const secret = answer.prfSecret;
+			if (!secret) {
+				// The passkey answered but can't give its secret here (its password manager can't, on this device).
+				setFingerprintPhase('failed');
+				return;
+			}
+			setFingerprintPhase('opening');
+			try {
+				await becomeDeviceWithPasskey({
+					store: deviceKeyStore(),
+					api: { ...createBecomeDeviceApi(), ...passkeyCopyApiFor(userId) },
+					userId,
+					appDeviceId: argsRef.current.appDeviceId,
+					credentialId: answer.credentialId,
+					prfSecret: secret,
+					workspaceIds: argsRef.current.encryptedWorkspaces.map((workspace) => workspace.id),
+				});
+				setFingerprintPhase('idle');
+				announceKeysChanged();
+				argsRef.current.onKeysArrived();
+			} catch (error) {
+				if (error instanceof AlreadyHasKeysError) {
+					setFingerprintPhase('idle');
+					announceKeysChanged();
+					argsRef.current.onKeysArrived();
+					return;
+				}
+				console.warn('[e2ee] unlocking with the fingerprint failed', error);
+				setFingerprintPhase('failed');
+				// A copy gone since (a new phrase, the passkey removed) takes the button away.
+				void refreshPasskeyCopies(userId).catch(() => undefined);
+			} finally {
+				secret.fill(0);
+			}
+		});
+	}, [copiedIds, passkeys]);
+
 	const now = Date.now();
 	const openRequests = requests.filter((request) => Date.parse(request.expiresAt) > now);
 
@@ -166,6 +264,9 @@ export function useDeviceChecks(args: Args) {
 		requests: openRequests,
 		refreshRequests,
 		devices,
+		/** The locked panel's first way in, and the touch that uses it. */
+		fingerprint,
+		unlockWithFingerprint,
 		answer: (request: PairingRequest) => setDialog({ kind: 'answer', request }),
 		setUp: (startWith: 'device' | 'phrase', cameFrom: { id: string; name: string } | null) => setDialog({ kind: 'set-up', startWith, cameFrom }),
 		element,
