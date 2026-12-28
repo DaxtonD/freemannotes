@@ -1368,6 +1368,7 @@
     "workspaceNotYetSyncedOffline": "Este espacio de trabajo aún no ha terminado de sincronizarse en este dispositivo. Conéctate a internet para cargarlo."
   },
   "workspace": {
+    "listReplacedFromServer": "La copia de la lista de notas de este dispositivo tenía mezcladas notas de otro espacio de trabajo, así que se reemplazó con la copia del servidor.",
     "moveNoteWarningCollection": "Se eliminará la asignación de colección actual.",
     "moveNoteWarningCollectionNamed": "Se eliminará la asignación de la colección \"{name}\".",
     "moveNoteWarningDescription": "Las colecciones y las etiquetas pertenecen al espacio de trabajo actual. Al mover esta nota se borrarán esas asignaciones en el espacio de trabajo de destino.",

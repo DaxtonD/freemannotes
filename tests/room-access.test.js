@@ -40,9 +40,19 @@ describe('who may open a note room', () => {
 			const ws = randomUUID();
 			const prisma = makeWorld({ memberships: [[user, ws, role]] });
 			const session = { userId: user, workspaceId: ws };
-			assert.deepEqual(await resolveNoteRoomAccess({ prisma, session, raw: 'note-1' }), { ok: true, docName: `${ws}:note-1`, workspaceId: ws, readOnly });
-			// Already prefixed: never double-prefixed.
 			assert.deepEqual(await resolveNoteRoomAccess({ prisma, session, raw: `${ws}:note-1` }), { ok: true, docName: `${ws}:note-1`, workspaceId: ws, readOnly });
+		}
+	});
+
+	it('refuses a room that does not name its workspace, instead of guessing it from the cookie', async () => {
+		// The cookie's workspace is whichever one was last activated, not necessarily the one the app
+		// meant. Filing a bare note list under it is how one workspace's list was synced into another's.
+		const user = randomUUID();
+		const ws = randomUUID();
+		const prisma = makeWorld({ memberships: [[user, ws, 'OWNER']] });
+		const session = { userId: user, workspaceId: ws };
+		for (const raw of ['note-1', '__notes_registry__', '__labels_registry__', '__collections_registry__']) {
+			assert.deepEqual(await resolveNoteRoomAccess({ prisma, session, raw }), { ok: false, reason: 'invalid room' }, raw);
 		}
 	});
 

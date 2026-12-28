@@ -1028,6 +1028,47 @@ differently can pass the database check and then slip past the text one.
 
 ---
 
+## A Room Always Names Its Workspace
+
+One Yjs room is one IndexedDB database on the device and one room on the server, all under one
+name: `<workspaceId>:<id>`. A connection syncs a doc with the server's room of that name in **both
+directions**, so a doc connected under the wrong name doesn't just read the wrong room, it copies
+itself into it and takes that room's contents back.
+
+That happened. `roomNameFor` fell back to the bare id while the app had no workspace set (signing in
+or out), so `__notes_registry__` had one local copy shared by every workspace, and the server filed a
+bare name under whichever workspace the sign-in cookie named at that moment. The connection watchdog
+treats a list as must-connect even under its bare name, so after a workspace switch the shared copy
+carried one workspace's whole note list into the other's room and back. Dozens of notes turned up in
+the wrong workspace, titles included, each pointing at a room that was empty there: skeletons for
+ever, on every device.
+
+- **Never open a room without its workspace.** `getOrCreateDocEntry` returns nothing for a bare
+  name; the async openers throw `WorkspaceChangedError`, which their callers already handle; the
+  synchronous `getDoc` hands back a loose doc that is saved nowhere (`src/core/roomNames.ts`).
+- **Wire a doc up under the name it was opened as.** `getDocWithSync` used to work the name out
+  again after waiting for IndexedDB, so a switch in between named the new workspace's room. It now
+  takes the name from `getDocReadyEntry`, and `ensureWebsocketProvider` refuses a doc not
+  registered under the name it's given.
+- **The server refuses a bare room name** (`server/roomAccess.js`). It no longer guesses the
+  workspace from the cookie.
+- **The server refuses a list holding another list's entries** (`server/registryCrossover.js`). An
+  entry written for a list is always a new Yjs item; a crossed list carries items another of the
+  person's lists already has, which shows in the state vectors. Checked by client numbers alone,
+  loaded once per connection, and the socket is closed with `list-from-another-workspace`. The app
+  then throws its copy away (`discardRefusedList`) and reloads once, saying why
+  (`src/core/listRefusedReload.ts`).
+- **Leftover bare copies are deleted at startup** (`removeUnscopedRoomDatabases`), leaving a
+  breadcrumb, and **the server repairs crossed lists as it starts** (`server/crossedListRepair.js`):
+  an entry held by two lists stays only where its note has content, and is left alone otherwise.
+
+`tests/registry-crossover.test.js`, `tests/document-manager-room-names.test.js`,
+`tests/room-names.test.js` and `tests/crossed-list-repair.test.js` pin this down. The DocumentManager
+test builds a real one in Node with recording fakes for the two providers; copy its setup if you
+need another.
+
+---
+
 ## Fetching an Address a User Gave You
 
 **Every request the server makes to a URL that came from a user goes through `fetchUserUrl` in `server/outboundFetch.js`.** Today that's link previews (`noteLinkPreview.js`) and "add image from URL" (`fetchImportUrlBuffer` in `noteMediaRouter.js`). Both used to call `fetch()` directly. The server lives inside somebody's home network, so anybody with an account could have it read the router's admin page, the NAS, other containers, or anything that trusts local traffic, and then read the result out of their own note. The image path also told you which internal hosts and ports answered. Reported 2026-12-22 by Ugur Celik (ucsurf).
