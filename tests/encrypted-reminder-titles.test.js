@@ -34,6 +34,12 @@ function fakePrisma() {
 				return null;
 			},
 		},
+		// Alice is in both workspaces: a reminder is only taken, and only read when it goes off, for a
+		// note its person can open (tests/reminder-access.test.js).
+		workspaceMember: {
+			findFirst: async ({ where }) => (where.userId === ALICE && [FAMILY, PLAIN].includes(where.workspaceId) ? { role: 'OWNER' } : null),
+		},
+		noteCollaborator: { findFirst: async () => null },
 		user: { findUnique: async () => ({ name: 'Alice', email: 'alice@example.test' }) },
 		// No readable copy of an encrypted room exists on the server; an ordinary one has none here either.
 		document: { findUnique: async () => null },

@@ -2,6 +2,20 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.56.3 - 2026-12-28
+
+Another one turned up by the encryption review, and once again it had nothing to do with encryption. At this point the encryption branch is mostly a very expensive bug detector.
+
+### Fixed
+
+- **A reminder only reads a note you can still open.** Setting a reminder took the note's id on trust. When it went off, the server put the start of the note (about 180 characters) and its workspace's name into the push and the email, and nobody had checked whether you could open that note in the first place. Ids are long random strings nobody guesses, so in practice that meant people who used to have access: someone taken off a shared note or removed from a workspace still has the ids on their devices, and could have had the start of a note read out to them, one reminder at a time. Now setting one needs a note you can open, filed under a workspace you're in, and the server asks again when it goes off. If you've lost access since, you still get the reminder you asked for, but it says "You no longer have access to this note." instead of quoting it, and the note isn't read at all.
+- **A refused reminder no longer jams the ones behind it.** Reminders set offline wait in a queue and go out in order. One the server refused would have stayed at the front for ever, with everything behind it waiting politely. A refusal now comes with a code the app knows, so it drops that one and carries on.
+
+### Behind the scenes
+
+- The "who may read this note" rule now lives once, in `findNoteRoomReader` (`server/roomAccess.js`), and the live note rooms use the same one. Two copies of an access check drift apart, and the December audit is what that looks like.
+- `tests/reminder-access.test.js`: 15 tests, including the app telling a refusal apart from a dropped connection. Each part of the fix was broken in turn to make sure a test notices.
+
 ## 1.56.2 - 2026-12-25
 
 Christmas, and a security fix, because of course. This one turned up while the encryption work was being reviewed, which is exactly why you review things.

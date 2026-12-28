@@ -165,7 +165,25 @@ export async function syncNoteReminder(opts: {
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(body),
 	});
+	if (!res.ok) {
+		const body = (await res.clone().json().catch(() => null)) as { code?: unknown } | null;
+		if (body && body.code === 'REMINDER_REFUSED') throw new ReminderRefusedError();
+	}
 	await checkResponse(res);
+}
+
+/**
+ * The server won't take this reminder, now or later: the note isn't one this person can open any
+ * more, or the workspace it was filed under isn't theirs. Told apart from a failed request by the
+ * code the server sends, not by the status, so a retry queue can drop it instead of sending it on
+ * every reconnect (and holding up the reminders queued behind it).
+ */
+export class ReminderRefusedError extends Error {
+	readonly code = 'REMINDER_REFUSED';
+	constructor() {
+		super('Reminder refused');
+		this.name = 'ReminderRefusedError';
+	}
 }
 
 /**
