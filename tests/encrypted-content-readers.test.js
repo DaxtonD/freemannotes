@@ -52,6 +52,8 @@ const READS_NOTE_CONTENT = {
 	'server/noteStates.js': ['sends stored notes to a device in bulk', 'sends the encrypted checkpoint and log instead'],
 	'server/noteTrashRecords.js': ["watches a live room's trashed flag to record when a note went into the trash, and who put it there", 'never sees an encrypted room (they never reach /yjs); the device reports trash and restore through an API'],
 	'server/pushService.js': ['reminder titles and previews; skips reminders on trashed notes', 'an encrypted or content-free reminder; trash from the server-stamped date'],
+	'server/crossedListRepair.js': ['at startup, takes out of a note list the entries that belong to another workspace, reading only note ids', 'skips a list it cannot read as plain Yjs; encrypted lists are never stored that way'],
+	'server/registryCrossover.js': ["applies a device's update to a workspace list after checking, by Yjs client numbers only, that it holds no other list's entries", 'never sees an encrypted list (they never reach /yjs); the device keeps its encrypted lists apart itself'],
 	'server/roomWriter.js': ['applies a change the server built to a room', 'refused'],
 	'server/searchAttachmentMatches.js': ['matches attachment names and recognised text in search', 'off: search runs on the device'],
 	'server/seedWelcomeNote.js': ['writes the welcome note', 'nothing: it only ever goes into Personal, which can never be encrypted'],

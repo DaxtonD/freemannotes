@@ -11,7 +11,7 @@
 //
 // The rule, in order:
 //   - the person must be a member of their session's workspace;
-//   - an unprefixed room belongs to that workspace;
+//   - a room must name its workspace ("<workspaceId>:<id>"); an unprefixed name is refused;
 //   - a room naming another workspace must spell its id the standard way;
 //   - it opens for a member of that workspace, with their role there;
 //   - otherwise only for someone the note itself is shared with (not revoked), with that role.
@@ -116,7 +116,12 @@ async function resolveNoteRoomAccess({ prisma, session, raw }) {
 			readOnly = reader.readOnly;
 		}
 	} else {
-		docName = `${session.workspaceId}:${raw}`;
+		// A room has to say which workspace it is in. This used to file an unprefixed name under
+		// the session's workspace, which is whichever workspace the cookie last named, not
+		// necessarily the one the app meant. That gap let a note list opened before the app knew
+		// its workspace be synced into the wrong workspace's room (server/registryCrossover.js
+		// has the story). The app always names the workspace now.
+		return { ok: false, reason: 'invalid room' };
 	}
 
 	const room = splitDocRoomId(docName);

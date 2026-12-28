@@ -32,6 +32,7 @@ import {
 	readRoomsWithOfflineEdits,
 } from './roomOfflineEditMarkers';
 import { recordSyncBreadcrumb } from './syncBreadcrumbs';
+import { LIST_REFUSED_CLOSE_REASON, isUnscopedRoomName, namesAWorkspace } from './roomNames';
 import {
 	SYNC_CONFIRM_STATE_MESSAGE_TYPE,
 	describeUncoveredClients,
@@ -184,6 +185,9 @@ export class DocumentManager {
 	// revoked and there is nothing to do, but an attached drawing can be refused simply
 	// because nobody ever wrote its collaborator rows — see attachedDrawingAccessRecovery.
 	private readonly accessDeniedSubscribers = new Set<(roomName: string) => void>();
+	// Notified after a list the server refused (it held another workspace's entries) has been
+	// thrown away here. See discardRefusedList.
+	private readonly listRefusedSubscribers = new Set<(refused: { roomName: string; activeWorkspace: boolean }) => void>();
 	// Notified whenever a room is torn down. Consumers holding a reference to that Y.Doc are
 	// otherwise left holding a corpse: see subscribeRoomDestroyed.
 	private readonly roomDestroyedSubscribers = new Set<(roomName: string) => void>();
@@ -1022,6 +1026,18 @@ export class DocumentManager {
 	}
 
 	/**
+	 * Fires once this device's copy of a list has been thrown away because the server refused it
+	 * for holding another workspace's entries. `activeWorkspace` says whether it was a list the
+	 * screen is showing, which is held by too many components to swap under them; main.tsx reloads.
+	 */
+	public subscribeListRefused(listener: (refused: { roomName: string; activeWorkspace: boolean }) => void): () => void {
+		this.listRefusedSubscribers.add(listener);
+		return () => {
+			this.listRefusedSubscribers.delete(listener);
+		};
+	}
+
+	/**
 	 * Fires with the room name whenever a room is torn down, for any reason.
 	 *
 	 * This exists because destroying a room silently was costing people their sync. A doc
@@ -1100,11 +1116,20 @@ export class DocumentManager {
 
 	public getDoc(noteId: string): Y.Doc {
 		const raw = this.normalizeNoteId(noteId);
-		return this.getOrCreateDocEntry(raw).doc;
+		// With no workspace (signing in or out) there is no room to open, and a screen recomputing on
+		// the way out must not crash, so it gets a loose doc: saved nowhere, connected to nothing.
+		return this.getOrCreateDocEntry(raw)?.doc ?? new Y.Doc();
 	}
 
-	private getOrCreateDocEntry(rawNoteId: string): { key: string; doc: Y.Doc } {
+	/**
+	 * The room for a note id, made on first use. Null when it would name no workspace: such a room
+	 * is never made. Under the bare name every workspace shared one local copy, and the server
+	 * filed it under whatever workspace the sign-in cookie named, which is how one workspace's
+	 * note list got synced into another's (src/core/roomNames.ts).
+	 */
+	private getOrCreateDocEntry(rawNoteId: string): { key: string; doc: Y.Doc } | null {
 		const key = this.roomNameFor(rawNoteId);
+		if (!namesAWorkspace(key)) return null;
 
 		const existing = this.docs.get(key);
 		if (existing) {
@@ -1138,7 +1163,15 @@ export class DocumentManager {
 	}
 
 	public async getDocReady(noteId: string): Promise<Y.Doc> {
-		const raw = this.normalizeNoteId(noteId);
+		return (await this.getDocReadyEntry(this.normalizeNoteId(noteId))).doc;
+	}
+
+	/**
+	 * getDocReady, also handing back the room name the doc was opened under. Anything that goes on
+	 * to wire the doc up has to use THAT name: working it out again after the wait could name the
+	 * room of a workspace switched to in between, and pair this workspace's copy with it.
+	 */
+	private async getDocReadyEntry(raw: string): Promise<{ key: string; doc: Y.Doc }> {
 		// Capture the workspace at call time so we can detect mid-flight switches.
 		// If setActiveWorkspaceId is called while we are waiting for IDB hydration,
 		// the room we just created belongs to the wrong workspace and must be abandoned.
@@ -1148,7 +1181,10 @@ export class DocumentManager {
 			if (this.activeWorkspaceId !== expectedWorkspaceId) {
 				throw new WorkspaceChangedError();
 			}
-			const { key, doc } = this.getOrCreateDocEntry(raw);
+			const entry = this.getOrCreateDocEntry(raw);
+			// No workspace to open it in. Callers already treat this like a switch mid-open.
+			if (!entry) throw new WorkspaceChangedError();
+			const { key, doc } = entry;
 			const ready = this.readyPromises.get(key);
 			if (!ready) {
 				// getDoc() should always install a provider + ready promise.
@@ -1164,7 +1200,7 @@ export class DocumentManager {
 				throw new WorkspaceChangedError();
 			}
 			if (this.docs.get(key) === doc) {
-				return doc;
+				return { key, doc };
 			}
 		}
 		throw new Error(`Document room kept changing before sync completed: ${this.roomNameFor(raw)}`);
@@ -1186,8 +1222,15 @@ export class DocumentManager {
 	 */
 	public async getDocWithSync(noteId: string, options?: { connect?: boolean }): Promise<Y.Doc> {
 		const raw = this.normalizeNoteId(noteId);
-		const doc = await this.getDocReady(raw);
-		const roomName = this.roomNameFor(raw);
+		const expectedWorkspaceId = this.activeWorkspaceId;
+		// The name the doc was opened under. This used to be worked out again here, after the wait,
+		// so a workspace switch landing in between named the NEW workspace's room while the doc was
+		// still the old workspace's copy, and the connection below would have synced one into the
+		// other. A switch kept the old doc alive under its old name, so check the workspace too.
+		const { key: roomName, doc } = await this.getDocReadyEntry(raw);
+		if (this.activeWorkspaceId !== expectedWorkspaceId || this.docs.get(roomName) !== doc) {
+			throw new WorkspaceChangedError();
+		}
 		// A trash/archive asked for while this note was still empty here, from an earlier session.
 		if (readStubAction(roomName)) this.watchStubIntent(roomName, doc);
 		if (options?.connect !== false) this.noteRoomInterest(roomName);
@@ -2339,6 +2382,14 @@ export class DocumentManager {
 	}
 
 	private ensureWebsocketProvider(roomName: string, doc: Y.Doc): void {
+		// A connection syncs this doc with the server's room of this name, both ways. So it is only
+		// ever made for the doc registered under that name, and only for a name with its workspace
+		// in it: anything else syncs one room's copy into another room (src/core/roomNames.ts).
+		if (!namesAWorkspace(roomName) || this.docs.get(roomName) !== doc) {
+			console.warn(`[yjs-ws] refusing to connect a doc under a room it is not registered as: ${roomName}`);
+			recordSyncBreadcrumb('ws-refused-mismatch', { room: roomName });
+			return;
+		}
 		const existing = this.websocketProviders.get(roomName);
 		if (existing) {
 			if (!this.websocketReadyPromises.has(roomName)) {
@@ -2420,6 +2471,12 @@ export class DocumentManager {
 					}, 0);
 					return;
 				}
+			}
+			if ((event as any)?.code === 1008 && (event as any)?.reason === LIST_REFUSED_CLOSE_REASON) {
+				// Not an access refusal: this device's copy of the list holds another workspace's
+				// entries, and the server won't take it. Unwound after this handler, like the teardown below.
+				setTimeout(() => { void this.discardRefusedList(roomName); }, 0);
+				return;
 			}
 			if ((event as any)?.code === 1008) {
 				// Server explicitly denied access (share revoked or note deleted).
@@ -3352,6 +3409,62 @@ export class DocumentManager {
 		}
 		const names = new Set([...listed, ...knownRoomNames].filter(belongs));
 		await Promise.all([...names].map((name) => this.deleteIndexedDbDatabase(name)));
+	}
+
+	/**
+	 * The server refused this device's copy of a list because it holds entries of another
+	 * workspace's list (server/registryCrossover.js). Kept, it would be offered again on every
+	 * connect and refused every time, so it goes, along with any changes it hadn't sent: those are
+	 * mixed in with the other workspace's entries and can't be told apart here. The notes are rooms
+	 * of their own and aren't touched; a note whose entry went with it shows under "Scan for
+	 * unreachable notes". The next open fetches the server's copy, which never took the bad entries.
+	 */
+	private async discardRefusedList(roomName: string): Promise<void> {
+		const activeWorkspace = Boolean(this.activeWorkspaceId) && roomName.startsWith(`${this.activeWorkspaceId}:`);
+		console.warn(`[yjs] the server refused this device's copy of ${roomName}: it holds another workspace's entries. Replacing it with the server's copy.`);
+		recordSyncBreadcrumb('list-refused', { room: roomName, activeWorkspace });
+		logClientEvent('WS_LIFECYCLE', { ...peekNoteDebugContext(roomName), event: 'list-refused', activeWorkspace });
+		// Without this, destroyRoom keeps a room with unsent changes, and these are the ones refused.
+		clearRoomOfflineEdit(roomName, 'list-refused');
+		this.destroyRoom(roomName, 'list-refused');
+		await this.deleteIndexedDbDatabase(roomName);
+		for (const listener of this.listRefusedSubscribers) {
+			try {
+				listener({ roomName, activeWorkspace });
+			} catch {
+				// One listener failing must not stop the others.
+			}
+		}
+	}
+
+	/**
+	 * Delete this device's local copies of rooms that name no workspace: a list under its bare name
+	 * ("__notes_registry__") or a bare note id. Older versions opened the note list that way while
+	 * signing in, before the app knew its workspace, so every workspace shared one copy and the
+	 * server filed it under whichever workspace the cookie named. Nothing opens rooms like that any
+	 * more, and the server refuses the name, so what is left is only a way for the mix-up to happen
+	 * again. Returns what it removed, and leaves a breadcrumb saying so.
+	 */
+	public async removeUnscopedRoomDatabases(): Promise<string[]> {
+		if (typeof (globalThis as any).indexedDB === 'undefined') return [];
+		if (typeof (indexedDB as any).databases !== 'function') return [];
+		let names: string[];
+		try {
+			const all: { name?: string }[] = await (indexedDB as any).databases();
+			names = all.map((db) => db.name ?? '');
+		} catch {
+			return [];
+		}
+		const unscoped = names.filter((name) => isUnscopedRoomName(name) && !this.docs.has(name));
+		for (const name of unscoped) await this.deleteIndexedDbDatabase(name);
+		if (unscoped.length > 0) {
+			console.warn(`[yjs] removed ${unscoped.length} local room cop${unscoped.length === 1 ? 'y' : 'ies'} that named no workspace`);
+			recordSyncBreadcrumb('unscoped-rooms-removed', {
+				count: unscoped.length,
+				noteList: unscoped.includes(NOTES_REGISTRY_ID),
+			});
+		}
+		return unscoped;
 	}
 
 	/**
