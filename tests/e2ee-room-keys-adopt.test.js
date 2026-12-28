@@ -80,8 +80,10 @@ it('a device records the browser it was set up in, from the session, and removin
 	const row = (await bridge.db.e2eeDevice.findMany({ where: { userId } })).find((device) => device.keyId === joined.deviceKeyId);
 	assert.equal(row.knownDeviceId, 'laptop-browser-id');
 
+	// The phone removes the laptop, signed with the phone's keys (decision 55), through the real route.
 	const { revokeOwnDevice } = require('../src/core/e2ee/pairingApi.ts');
-	await revokeOwnDevice(joined.deviceKeyId);
+	const { removeOwnDevice } = require('../src/core/e2ee/deviceRemoval.ts');
+	await removeOwnDevice({ store: phoneStore, userId, deviceKeyId: joined.deviceKeyId, send: revokeOwnDevice });
 	const signedOut = await bridge.db.browserSignOut.findMany({ where: { userId } });
 	assert.deepEqual(signedOut.map((entry) => entry.knownDeviceId), ['laptop-browser-id']);
 });

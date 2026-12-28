@@ -6,6 +6,7 @@ import { describeDevice } from '../../core/e2ee/deviceNames';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
 import { forgetCachedOwnDevices, readCachedOwnDevices, writeCachedOwnDevices } from '../../core/e2ee/ownDevicesHere';
 import { listOwnKeyDevices, revokeOwnDevice, type OwnKeyDevice } from '../../core/e2ee/pairingApi';
+import { NoKeysHereError, removeOwnDevice } from '../../core/e2ee/deviceRemoval';
 import { onPasskeyCopiesChanged, readCachedPasskeyCopies, refreshPasskeyCopies, type KnownPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
 import { deviceKeyIdHere } from '../../core/e2ee/workspaceKeys';
 import { NEW_RECOVERY_PHRASE_HISTORY_KEY } from '../../core/overlayHistory';
@@ -34,6 +35,8 @@ type Props = {
 	recoveryOutOfDate?: boolean;
 	/** Opens the phrase entry (the same as setting up a device), over Preferences. */
 	onTypeNewPhrase?: () => void;
+	/** The server says this device was removed, but no device of the person's signed it (decision 55). */
+	unsignedRemoval?: boolean;
 };
 
 /** Whether a lock passkey also opens the encrypted workspaces. */
@@ -50,7 +53,7 @@ function fill(text: string, values: Record<string, string>): string {
 	return Object.entries(values).reduce((out, [key, value]) => out.split(`{${key}}`).join(value), text);
 }
 
-export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds, recoveryOutOfDate, onTypeNewPhrase }: Props): React.JSX.Element {
+export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds, recoveryOutOfDate, onTypeNewPhrase, unsignedRemoval }: Props): React.JSX.Element {
 	const online = connectionState !== 'offline';
 	const [devices, setDevices] = React.useState<OwnKeyDevice[] | null>(() => (authUserId ? readCachedOwnDevices(authUserId) : null));
 	const [devicesState, setDevicesState] = React.useState<'loading' | 'ready' | 'failed'>('loading');
@@ -112,11 +115,12 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 		setRemoving(device.keyId);
 		setNote(null);
 		try {
-			await revokeOwnDevice(device.keyId);
+			// Signed with this device's keys (decision 55); the server refuses an unsigned removal.
+			await removeOwnDevice({ store: deviceKeyStore(), userId: authUserId as string, deviceKeyId: device.keyId, send: revokeOwnDevice });
 			setNote({ kind: 'done', text: fill(t('encryptionPrefs.removed'), { device: name }) });
 			await load();
-		} catch {
-			setNote({ kind: 'failed', text: t('encryptionPrefs.removeFailed') });
+		} catch (error) {
+			setNote({ kind: 'failed', text: t(error instanceof NoKeysHereError ? 'encryptionPrefs.removeNeedsKeysHere' : 'encryptionPrefs.removeFailed') });
 		} finally {
 			setRemoving(null);
 		}
@@ -169,7 +173,8 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 									{isHere ? ` · ${t('encryptionPrefs.thisDevice')}` : ''}
 								</span>
 							</div>
-							{isHere ? null : (
+							{/* Only a device holding the keys can sign a removal (decision 55); elsewhere the line under the list says so. */}
+							{isHere || !holdsKeysHere ? null : (
 								<button type="button" className={styles.removeButton} onClick={() => void remove(device)} disabled={removing !== null || !online}>
 									{removing === device.keyId ? t('common.loading') : t('encryptionPrefs.remove')}
 								</button>
@@ -202,11 +207,13 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 
 	return (
 		<div className={styles.section}>
+			{unsignedRemoval ? <p className={styles.error} role="alert">{t('encryptionPrefs.unsignedRemoval')}</p> : null}
 			<section className={styles.group}>
 				<h3 className={styles.groupTitle}>{t('encryptionPrefs.devicesTitle')}</h3>
 				<p className={styles.text}>{t('encryptionPrefs.intro')}</p>
 				{deviceList}
 				{devices && devices.length > 0 && !holdsKeysHere ? <p className={styles.text}>{t('encryptionPrefs.notHere')}</p> : null}
+				{others.length > 0 && !holdsKeysHere ? <p className={styles.note}>{t('encryptionPrefs.removeNeedsKeysHere')}</p> : null}
 				{devices && devices.length > 1 && !online ? <p className={styles.note}>{t('encryptionPrefs.removeNeedsConnection')}</p> : null}
 				{/* After the list, so the answer appearing moves nothing above it. */}
 				{note ? <p className={note.kind === 'failed' ? styles.error : styles.text} role={note.kind === 'failed' ? 'alert' : 'status'}>{note.text}</p> : null}

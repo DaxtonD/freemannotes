@@ -47,6 +47,12 @@ let myIdentity;
 let theirIdentity;
 let db;
 
+/** A removal signed by this person's identity, as a device sends it (decision 55). */
+async function signedRemoval(deviceKeyId) {
+	const { signDeviceRemoval } = require('../src/core/crypto/deviceRemovalSignature.ts');
+	return { signature: Buffer.from(await signDeviceRemoval(myIdentity, { userId: ME, deviceKeyId })).toString('base64url') };
+}
+
 before(async () => {
 	myIdentity = await identityKeys.generateIdentityKey();
 	theirIdentity = await identityKeys.generateIdentityKey();
@@ -296,7 +302,7 @@ describe('a new recovery phrase', () => {
 	});
 
 	it('leaves out a removed device, and is refused if it names one', async () => {
-		await revokeOwnDevice(db, { userId: ME, keyId: LAPTOP });
+		await revokeOwnDevice(db, { userId: ME, keyId: LAPTOP, raw: await signedRemoval(LAPTOP) });
 		await rejectsWith(replaceRecovery(db, { userId: ME, raw: await newPhrase() }), 'E2EE_DEVICES_CHANGED');
 		await replaceRecovery(db, { userId: ME, raw: await newPhrase({ deliveries: [] }) });
 	});
@@ -323,7 +329,7 @@ describe('the new key waiting for your other devices', () => {
 	it('is only for your own devices that are not removed', async () => {
 		await replaceRecovery(db, { userId: ME, raw: await newPhrase() });
 		await rejectsWith(readOwnDelivery(db, { userId: ME, deviceKeyId: TABLET }), 'E2EE_NOT_YOUR_DEVICE');
-		await revokeOwnDevice(db, { userId: ME, keyId: LAPTOP });
+		await revokeOwnDevice(db, { userId: ME, keyId: LAPTOP, raw: await signedRemoval(LAPTOP) });
 		await rejectsWith(readOwnDelivery(db, { userId: ME, deviceKeyId: LAPTOP }), 'E2EE_NOT_YOUR_DEVICE');
 		assert.equal(db.e2eeRecoveryDelivery.rows.size, 0, 'removing the device deleted what was waiting for it');
 	});

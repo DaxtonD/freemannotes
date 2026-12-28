@@ -333,6 +333,9 @@ model E2eeDevice {
   signature         Bytes
   createdAt         DateTime  @default(now()) @map("created_at")
   revokedAt         DateTime? @map("revoked_at")
+  /// The person's identity signature over the removal (decision 55), which every device checks
+  /// before wiping its keys for it. Set with revokedAt; the server never removes a device without one.
+  revocationSignature Bytes? @map("revocation_signature")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

@@ -128,7 +128,13 @@ describe('the check between two devices, on PostgreSQL', { skip: !url && 'set E2
 		const keys = await e2ee.readOwnWorkspaceKeys(prisma, { userId, workspaceId, deviceKeyId: registered.deviceKeyId });
 		assert.deepEqual(keys.map((k) => k.recipient).sort(), [registered.deviceKeyId, 'recovery'].sort());
 
-		await e2ee.revokeOwnDevice(prisma, { userId, keyId: registered.deviceKeyId });
+		// Signed by the identity (decision 55); unsigned, nothing is removed.
+		await assert.rejects(e2ee.revokeOwnDevice(prisma, { userId, keyId: registered.deviceKeyId, raw: {} }), (e) => e.status === 400);
+		const { signDeviceRemoval } = require('../src/core/crypto/deviceRemovalSignature.ts');
+		const removal = Buffer.from(await signDeviceRemoval(identity, { userId, deviceKeyId: registered.deviceKeyId })).toString('base64url');
+		await e2ee.revokeOwnDevice(prisma, { userId, keyId: registered.deviceKeyId, raw: { signature: removal } });
+		const removedRow = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: registered.deviceKeyId } } });
+		assert.ok(removedRow.revokedAt && removedRow.revocationSignature?.length === 66, 'the signature is stored in the new column');
 		assert.equal(await prisma.e2eeWorkspaceKey.count({ where: { userId, recipient: registered.deviceKeyId } }), 0);
 		await assert.rejects(e2ee.registerOwnDevice(prisma, { userId, raw }), (e) => e.code === 'E2EE_DEVICE_REVOKED');
 		// The phone is untouched.

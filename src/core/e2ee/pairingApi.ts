@@ -14,6 +14,7 @@
 
 import { fetchWithTimeout } from '../network';
 import { type BecomeDeviceApi, generationOf } from './becomeDevice';
+import type { DeviceRecord } from './deviceRemoval';
 import type { PasskeyCopyApi } from './passkeyCopy';
 import type { RecoveryChangeApi } from './recoveryChange';
 
@@ -91,12 +92,18 @@ export async function listOwnKeyDevices(): Promise<OwnKeyDevice[]> {
 		.map((device) => ({ keyId: String(device.keyId || ''), appDeviceId: String(device.appDeviceId || ''), createdAt: String(device.createdAt || '') }));
 }
 
-/** Whether the server still counts this device as one of yours: 'removed' only when it says so outright. */
-export async function readOwnDeviceStanding(keyId: string): Promise<'live' | 'removed' | 'unknown'> {
-	const body = await call<{ devices?: Array<{ keyId?: unknown; revokedAt?: unknown }> }>('/api/e2ee/me', { requestName: 'e2ee-me-standing' });
-	const mine = (Array.isArray(body?.devices) ? body.devices : []).find((device) => device.keyId === keyId);
-	if (!mine) return 'unknown';
-	return mine.revokedAt ? 'removed' : 'live';
+/**
+ * Every one of the person's devices as the server has them, removed ones included, with the signed
+ * removal each removed one carries. Taken at face value by nothing: deviceRemoval.ts checks the
+ * signatures against the identity this device holds before anything acts on a removal.
+ */
+export async function readOwnDevices(): Promise<DeviceRecord[]> {
+	const body = await call<{ devices?: Array<{ keyId?: unknown; revokedAt?: unknown; revocationSignature?: unknown }> }>('/api/e2ee/me', { requestName: 'e2ee-me-standing' });
+	return (Array.isArray(body?.devices) ? body.devices : []).map((device) => ({
+		keyId: String(device.keyId || ''),
+		revokedAt: typeof device.revokedAt === 'string' && device.revokedAt ? device.revokedAt : null,
+		revocationSignature: typeof device.revocationSignature === 'string' && device.revocationSignature ? device.revocationSignature : null,
+	}));
 }
 
 /** Requests from your other devices nobody has answered yet, newest first. */
@@ -131,9 +138,12 @@ export async function abortPairing(sessionId: string, token?: string, reason: Pa
 	await call(`/api/e2ee/pairing/${id(sessionId)}/abort`, { method: 'POST', body: token ? { token, reason } : { reason }, requestName: 'e2ee-pairing-abort' });
 }
 
-/** Remove one of your devices: it's sent no keys from then on (decision 49). */
-export async function revokeOwnDevice(deviceKeyId: string): Promise<void> {
-	await call(`/api/e2ee/devices/${id(deviceKeyId)}/revoke`, { method: 'POST', body: {}, requestName: 'e2ee-device-revoke' });
+/**
+ * Remove one of your devices: it's sent no keys from then on (decision 49). Needs the removal
+ * signed with the person's identity key (decision 55); deviceRemoval.ts's removeOwnDevice signs it.
+ */
+export async function revokeOwnDevice(deviceKeyId: string, signature: string): Promise<void> {
+	await call(`/api/e2ee/devices/${id(deviceKeyId)}/revoke`, { method: 'POST', body: { signature }, requestName: 'e2ee-device-revoke' });
 }
 
 /** The passkey copies' two routes (server/e2eeRecovery.js), as passkeyCopy.ts uses them. */
@@ -153,7 +163,7 @@ export function createPasskeyCopyApi(): PasskeyCopyApi {
 	};
 }
 
-type MeDevice = { keyId: string; devicePublicKeys: string; deviceSignature: string; revokedAt: string | null };
+type MeDevice = { keyId: string; devicePublicKeys: string; deviceSignature: string; revokedAt: string | null; revocationSignature: string | null };
 
 /** What recoveryChange.ts needs: a new phrase, and picking one up (server/e2eeRecovery.js). */
 export function createRecoveryChangeApi(): RecoveryChangeApi {
@@ -165,7 +175,14 @@ export function createRecoveryChangeApi(): RecoveryChangeApi {
 				? body.devices.filter((row): row is MeDevice => {
 					const r = row as Partial<MeDevice> | null;
 					return Boolean(r) && typeof r!.keyId === 'string' && typeof r!.devicePublicKeys === 'string' && typeof r!.deviceSignature === 'string';
-				}).map((row) => ({ keyId: row.keyId, devicePublicKeys: row.devicePublicKeys, deviceSignature: row.deviceSignature, revokedAt: typeof row.revokedAt === 'string' ? row.revokedAt : null }))
+				}).map((row) => ({
+					keyId: row.keyId,
+					devicePublicKeys: row.devicePublicKeys,
+					deviceSignature: row.deviceSignature,
+					revokedAt: typeof row.revokedAt === 'string' ? row.revokedAt : null,
+					// Checked against the identity here before it counts (deviceRemoval.ts verifiedRemovals).
+					revocationSignature: typeof row.revocationSignature === 'string' && row.revocationSignature ? row.revocationSignature : null,
+				}))
 				: [];
 			return { identity: body?.identity ?? null, devices };
 		},

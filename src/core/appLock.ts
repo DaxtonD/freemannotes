@@ -245,8 +245,13 @@ export async function addAppLockPasskey(input: { credentialId: string; transport
 	return normalizeSettings(result.settings) ?? APP_LOCK_OFF;
 }
 
-export async function removeAppLockPasskey(id: string): Promise<AppLockSettings> {
-	return normalizeSettings(await send<AppLockSettings>(`/api/app-lock/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' })) ?? APP_LOCK_OFF;
+/**
+ * A passkey holding a sealed copy of the encryption keys needs the password too (decision 55): the
+ * server answers PASSWORD_NEEDED without it, and PASSWORD_WRONG for the wrong one.
+ */
+export async function removeAppLockPasskey(id: string, password?: string): Promise<AppLockSettings> {
+	const init: RequestInit = password ? jsonInit('DELETE', { password }) : { method: 'DELETE' };
+	return normalizeSettings(await send<AppLockSettings>(`/api/app-lock/passkeys/${encodeURIComponent(id)}`, init)) ?? APP_LOCK_OFF;
 }
 
 export async function checkAppLockPassword(password: string): Promise<void> {

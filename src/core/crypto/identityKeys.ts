@@ -36,7 +36,7 @@ export interface IdentityKeyPair {
  * What a signature vouches for. Part of the signed bytes, so a signature made for one purpose can
  * never be replayed as another (a device-key signature passed off as a sealed-key signature).
  */
-export type SignaturePurpose = 'device-keys' | 'sealed-key' | 'self-test' | 'recovery-change' | 'passkey-wrap';
+export type SignaturePurpose = 'device-keys' | 'sealed-key' | 'self-test' | 'recovery-change' | 'passkey-wrap' | 'device-removal';
 
 export async function generateIdentityKey(): Promise<IdentityKeyPair> {
 	const pair = await generateEd25519(true);

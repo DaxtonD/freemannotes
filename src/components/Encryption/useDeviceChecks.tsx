@@ -3,15 +3,15 @@ import { BackButtonTargetProvider, useBackButtonLayer } from '../../core/backBut
 import { DEVICE_CHECK_HISTORY_KEY } from '../../core/overlayHistory';
 import { describeDevice } from '../../core/e2ee/deviceNames';
 import { announceKeysChanged, onKeysChanged, useKeysHere } from '../../core/e2ee/keysHere';
-import { createBecomeDeviceApi, createRecoveryChangeApi, listOwnKeyDevices, listPairingRequests, readOwnDeviceStanding, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { createBecomeDeviceApi, createRecoveryChangeApi, listOwnKeyDevices, listPairingRequests, readOwnDevices, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { readThisDeviceStanding } from '../../core/e2ee/deviceRemoval';
 import { pickUpRecoveryDelivery } from '../../core/e2ee/recoveryChange';
 import { onAppLockChanged, readCachedAppLock, rememberThisDevicePasskey, verifyFingerprintWithSecret } from '../../core/appLock';
-import { toHex } from '../../core/crypto/bytes';
 import { AlreadyHasKeysError } from '../../core/e2ee/becomeDevice';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
 import { becomeDeviceWithPasskey } from '../../core/e2ee/passkeyCopy';
 import { onPasskeyCopiesChanged, passkeyCopyApiFor, readCachedPasskeyCopies, refreshPasskeyCopies, type KnownPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
-import { deviceKeyIdHere, removeEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
+import { removeEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
 import { AnswerDeviceRequest } from './AnswerDeviceRequest';
 import { chooseFingerprintWay, type FingerprintWay, type KeyHoldingDevice } from './EncryptedWorkspaceLocked';
 import { SetUpThisDevice } from './SetUpThisDevice';
@@ -77,20 +77,26 @@ export function useDeviceChecks(args: Args) {
 	}, [canAnswer, refreshRequests]);
 
 	// Removed on another device (Preferences > Encryption, decision 49a): this device lets its keys go.
-	// Only when the server says outright that this device was removed: a device it doesn't know yet
-	// (set up offline, not sent) keeps them. Asked on start and whenever a check's nudge arrives, which
-	// removing a device sends. A device still in good standing then picks up a new recovery phrase's
-	// key if one was made elsewhere (the same nudge announces that, decision 53).
+	// Only for a removal signed by the person's identity, checked against the identity this device
+	// holds (decision 55): a removal the server reports without one leaves the keys where they are and
+	// raises `unsignedRemoval`, because the only ways to get there are a tampered server or database.
+	// A device the server doesn't know yet (set up offline, not sent) keeps them too. Asked on start
+	// and whenever a check's nudge arrives, which removing a device sends. A device still in good
+	// standing then picks up a new recovery phrase's key if one was made elsewhere (decision 53).
 	const [recoveryOutOfDate, setRecoveryOutOfDate] = React.useState(false);
+	const [unsignedRemoval, setUnsignedRemoval] = React.useState(false);
 	React.useEffect(() => {
 		const userId = args.userId;
 		if (!userId || keysHere !== true || !args.online) return;
 		let alive = true;
 		const check = async () => {
-			const keyId = await deviceKeyIdHere(deviceKeyStore(), userId).catch(() => null);
-			if (!keyId || !alive) return;
-			const standing = await readOwnDeviceStanding(toHex(keyId)).catch(() => 'unknown' as const);
+			const standing = await readThisDeviceStanding({ store: deviceKeyStore(), userId, listDevices: readOwnDevices }).catch(() => 'unknown' as const);
 			if (!alive) return;
+			setUnsignedRemoval(standing === 'removed-unsigned');
+			if (standing === 'removed-unsigned') {
+				console.warn('[e2ee] the server says this device was removed, but no device of yours signed that: keeping the keys');
+				return;
+			}
 			if (standing === 'live') {
 				const picked = await pickUpRecoveryDelivery({ store: deviceKeyStore(), api: createRecoveryChangeApi(), userId }).catch((error) => {
 					console.warn('[e2ee] could not check for a newer recovery key', error);
@@ -310,6 +316,11 @@ export function useDeviceChecks(args: Args) {
 		 * workspaces still open, but it can't make new ones until the new phrase is typed here.
 		 */
 		recoveryOutOfDate,
+		/**
+		 * The server says this device was removed, but no device of the person's signed that removal,
+		 * so this device kept its keys (decision 55). Shown in Preferences > Encryption and once a session.
+		 */
+		unsignedRemoval,
 		/** This device is out of date and the encrypted workspace on screen was made since: it can't open it until the new phrase is typed. */
 		outOfDateHere: recoveryOutOfDate && screenWorkspaceOpensHere === false,
 		/** The locked panel's first way in, and the touch that uses it. */

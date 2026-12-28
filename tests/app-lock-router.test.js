@@ -20,6 +20,8 @@ function makeWorld() {
 	const users = new Map();
 	const preferences = new Map();
 	const passkeys = [];
+	// Sealed copies of the encryption keys, one per passkey that has one (e2ee_passkey_wrap).
+	const wraps = [];
 	const matches = (row, where) => Object.entries(where).every(([key, value]) => row[key] === value);
 	const prisma = {
 		user: { findUnique: async ({ where }) => users.get(where.id) ?? null },
@@ -32,8 +34,12 @@ function makeWorld() {
 				return next;
 			},
 		},
+		e2eePasskeyWrap: {
+			count: async ({ where }) => wraps.filter((row) => matches(row, where)).length,
+		},
 		userPasskey: {
 			findMany: async ({ where }) => passkeys.filter((row) => matches(row, where)),
+			findFirst: async ({ where }) => passkeys.find((row) => matches(row, where)) ?? null,
 			findUnique: async ({ where }) => passkeys.find((row) => row.userId === where.userId_credentialId.userId && row.credentialId === where.userId_credentialId.credentialId) ?? null,
 			count: async ({ where }) => passkeys.filter((row) => matches(row, where)).length,
 			upsert: async ({ where, create, update }) => {
@@ -56,7 +62,7 @@ function makeWorld() {
 		users.set(id, { id, passwordHash: PASSWORD_HASH, disabled: false, ...extra });
 		return id;
 	};
-	return { prisma, passkeys, preferences, person, handle: createAppLockRouter({ prisma }) };
+	return { prisma, passkeys, wraps, preferences, person, handle: createAppLockRouter({ prisma }) };
 }
 
 function request(handle, { method = 'GET', url, body, userId, origin = 'http://localhost' }) {
@@ -159,6 +165,36 @@ describe('fingerprint lock: server', () => {
 		const removed = await request(handle, { method: 'DELETE', url: `/api/app-lock/passkeys/${id}`, userId: alice });
 		assert.equal(removed.status, 200);
 		assert.deepEqual(removed.body, { enabled: false, after: 'open', passkeys: [] });
+	});
+
+	it('removing a passkey that holds a copy of the encryption keys needs the password (decision 55)', async () => {
+		const { handle, person, wraps } = makeWorld();
+		const alice = person();
+		const added = await request(handle, { method: 'POST', url: '/api/app-lock/passkeys', body: { credentialId: CREDENTIAL }, userId: alice });
+		const id = added.body.passkey.id;
+		wraps.push({ userId: alice, credentialId: CREDENTIAL });
+		const remove = (body) => request(handle, { method: 'DELETE', url: `/api/app-lock/passkeys/${id}`, userId: alice, body });
+
+		// A signed-in session alone (what a stolen cookie is) can't strip the keys copy.
+		const noPassword = await remove(undefined);
+		assert.equal(noPassword.status, 403);
+		assert.equal(noPassword.body.code, 'PASSWORD_NEEDED');
+		assert.equal((await remove({ password: 'wrong' })).body.code, 'PASSWORD_WRONG');
+		assert.equal((await request(handle, { url: '/api/app-lock', userId: alice })).body.passkeys.length, 1, 'still there');
+
+		const removed = await remove({ password: PASSWORD });
+		assert.equal(removed.status, 200);
+		assert.deepEqual(removed.body.passkeys, []);
+	});
+
+	it('a passkey with no keys copy is removed as before, with no body at all (older apps send none)', async () => {
+		const { handle, person, wraps } = makeWorld();
+		const alice = person();
+		const added = await request(handle, { method: 'POST', url: '/api/app-lock/passkeys', body: { credentialId: CREDENTIAL }, userId: alice });
+		// Someone else's copy for the same credential id doesn't count.
+		wraps.push({ userId: person(), credentialId: CREDENTIAL });
+		const removed = await request(handle, { method: 'DELETE', url: `/api/app-lock/passkeys/${added.body.passkey.id}`, userId: alice });
+		assert.equal(removed.status, 200);
 	});
 
 	it('checks the password, refuses a switched-off account, and slows down after ten wrong tries', async () => {

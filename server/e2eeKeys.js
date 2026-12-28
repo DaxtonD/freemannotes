@@ -269,6 +269,8 @@ async function readOwnE2ee(prisma, userId) {
 			deviceSignature: toBase64Url(device.signature),
 			createdAt: device.createdAt.toISOString(),
 			revokedAt: device.revokedAt ? device.revokedAt.toISOString() : null,
+			// Checked by every device against the identity it holds before it acts on the removal.
+			revocationSignature: device.revocationSignature ? toBase64Url(device.revocationSignature) : null,
 		})),
 	};
 }
@@ -353,15 +355,38 @@ async function addOwnDeviceWrap(prisma, { userId, workspaceId, raw }) {
 }
 
 /**
+ * The bytes a device signs, with the person's identity key, to remove one of their devices
+ * (decision 55). src/core/crypto/deviceRemovalSignature.ts builds the same; the device key id is the
+ * 32-character hex form used everywhere else.
+ */
+function deviceRemovalMessage(userId, deviceKeyId) {
+	return encodeFields([
+		['user', Buffer.from(String(userId), 'utf8')],
+		['device', Buffer.from(String(deviceKeyId), 'utf8')],
+	]);
+}
+
+/**
  * Removes one of your devices (decision 49): marked removed, its copies of workspace keys deleted,
  * and any check it was answering ended. It's never sent a key again and can't be registered again.
  * What it already holds it keeps; cutting that off is key rotation (phase 8).
+ *
+ * Only with the person's identity signature over the removal (decision 55): a stolen session alone
+ * has no keys to sign with, so it can't remove anything, and the signature is kept so each device
+ * can check it before wiping its keys. Removing a device already removed keeps the first signature.
  */
-async function revokeOwnDevice(prisma, { userId, keyId }) {
+async function revokeOwnDevice(prisma, { userId, keyId, raw }) {
 	const deviceKeyId = keyIdField(keyId);
-	const device = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true, knownDeviceId: true } });
+	const signature = bytesField(raw?.signature, 'signature', { exact: SIGNATURE_LENGTH });
+	const device = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true, knownDeviceId: true, revocationSignature: true } });
 	if (!device) throw new E2eeRequestError('that device is not one of yours', 404, 'E2EE_NOT_YOUR_DEVICE');
+	const identity = await prisma.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } });
+	if (!identity) throw new E2eeRequestError('set up encrypted workspaces first', 409, 'E2EE_NO_IDENTITY');
+	if (!verifyIdentitySignature(Buffer.from(identity.identityPublicKey), 'device-removal', deviceRemovalMessage(userId, deviceKeyId), signature)) {
+		throw new E2eeRequestError('that removal is not signed by one of your devices', 403, 'E2EE_BAD_SIGNATURE');
+	}
 	const revokedAt = device.revokedAt ?? new Date();
+	const revocationSignature = device.revocationSignature ?? signature;
 	// Decision 49a: the browser it's in is signed out too, every sign-in made there before now.
 	const browser = browserIdOf(device.knownDeviceId);
 	const signOut = browser
@@ -372,7 +397,7 @@ async function revokeOwnDevice(prisma, { userId, keyId }) {
 		})]
 		: [];
 	await prisma.$transaction([
-		prisma.e2eeDevice.update({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, data: { revokedAt } }),
+		prisma.e2eeDevice.update({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, data: { revokedAt, revocationSignature } }),
 		prisma.e2eeWorkspaceKey.deleteMany({ where: { userId, recipient: deviceKeyId } }),
 		// A new recovery key still waiting for it is never picked up now.
 		prisma.e2eeRecoveryDelivery.deleteMany({ where: { userId, deviceKeyId } }),
@@ -389,6 +414,7 @@ module.exports = {
 	addOwnDeviceWrap,
 	bytesField,
 	deviceKeyIdOf,
+	deviceRemovalMessage,
 	encodeFields,
 	holdGeneration,
 	keyIdField,

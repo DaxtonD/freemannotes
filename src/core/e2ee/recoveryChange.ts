@@ -33,7 +33,9 @@ import { type RecoveryChange, signRecoveryChange } from '../crypto/recoverySigna
 import { fromBase64Url, toBase64Url } from './base64url';
 import { generationOf, NoIdentityError, WrongPhraseError } from './becomeDevice';
 import type { KeyStore, StoredPerson } from './keyStore';
+import { verifiedRemovals } from './deviceRemoval';
 import { sealForPasskey } from './passkeyCopy';
+import { readRemovedDevices, rememberRemovedDevices } from './removedDevicesHere';
 import { phraseSecret } from './recoveryPhrase';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -44,7 +46,7 @@ export interface RecoveryChangeApi {
 	/** GET /api/e2ee/me: the identity row and every device, with the keys the identity signed. */
 	readOwnKeysAndDevices(): Promise<{
 		identity: { identityWrapped: string; recoveryKit: string; recoveryGeneration?: number } | null;
-		devices: Array<{ keyId: string; devicePublicKeys: string; deviceSignature: string; revokedAt: string | null }>;
+		devices: Array<{ keyId: string; devicePublicKeys: string; deviceSignature: string; revokedAt: string | null; revocationSignature?: string | null }>;
 	}>;
 	/** GET /api/workspaces/:id/e2ee-keys?device=: this person's copies for one workspace. */
 	readWorkspaceKeys(workspaceId: string, deviceKeyId: string): Promise<Array<{ recipient: string; epoch: number; wrapped: string }>>;
@@ -154,6 +156,17 @@ export class RecoveryOutOfDateError extends Error {
 	}
 }
 
+/**
+ * The server lists as live a device this one has seen removed, with a signed removal (decision 55).
+ * That's a removed device being brought back, so the new phrase is sealed to nobody: the change stops.
+ */
+export class RemovedDeviceListedError extends Error {
+	constructor() {
+		super('a device you removed is listed as one of yours again');
+		this.name = 'RemovedDeviceListedError';
+	}
+}
+
 /** Another device made a new phrase while this one was making its own. This device now holds that one's key. */
 export class RecoveryChangedElsewhereError extends Error {
 	constructor() {
@@ -257,9 +270,19 @@ export async function makeNewRecoveryPhrase(args: {
 
 		// Only to devices this person's identity signed: sealKeyForDevice refuses any other, so a device
 		// the server slipped into the list stops the whole change instead of receiving the key.
+		// And never to a device this one has seen removed with a signed removal, whatever the server
+		// says now (decision 55). Removals in this very list are checked and remembered first.
+		const justVerified = await verifiedRemovals(person.identityPublicKey, args.userId, me.devices.map((device) => ({
+			keyId: device.keyId,
+			revokedAt: device.revokedAt,
+			revocationSignature: device.revocationSignature ?? null,
+		})));
+		rememberRemovedDevices(args.userId, justVerified);
+		const removedHere = readRemovedDevices(args.userId);
 		const deliveries: Array<{ deviceKeyId: string; sealed: Uint8Array }> = [];
 		for (const device of me.devices) {
 			if (device.revokedAt || device.keyId === deviceKeyId) continue;
+			if (removedHere.has(device.keyId)) throw new RemovedDeviceListedError();
 			deliveries.push({
 				deviceKeyId: device.keyId,
 				sealed: await sealKeyForDevice({

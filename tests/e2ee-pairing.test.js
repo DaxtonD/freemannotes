@@ -23,13 +23,18 @@ const b64 = (bytes) => Buffer.from(bytes).toString('base64url');
 const bytesOf = (size, fill = 7) => b64(Buffer.alloc(size, fill));
 
 const { makeDb } = require('./helpers/e2eeDb');
+const { makeSigningIdentity } = require('./helpers/deviceRemovalSigner');
 
-/** A person with an identity and one live device, for the broker tests. */
+/**
+ * A person with an identity and one live device, for the broker tests. The identity key is real,
+ * so `signRemoval` can sign a device's removal the way a device does (decision 55).
+ */
 async function personWithDevice(db, { keyId = 'a'.repeat(32) } = {}) {
 	const userId = randomUUID();
-	await db.e2eeIdentity.create({ data: { userId, identityPublicKey: Buffer.alloc(32, 1), identityWrapped: Buffer.alloc(64), recoveryKit: Buffer.alloc(64) } });
+	const identity = await makeSigningIdentity();
+	await db.e2eeIdentity.create({ data: { userId, identityPublicKey: identity.publicKey, identityWrapped: Buffer.alloc(64), recoveryKit: Buffer.alloc(64) } });
 	await db.e2eeDevice.create({ data: { userId, keyId, appDeviceId: 'phone', encodedPublicKeys: Buffer.alloc(1218), signature: Buffer.alloc(66) } });
-	return { userId, keyId };
+	return { userId, keyId, identity, signRemoval: (deviceKeyId = keyId) => identity.sign(userId, deviceKeyId) };
 }
 
 async function ask(db, userId, extra = {}) {
@@ -223,18 +228,50 @@ describe('the broker between two of your devices', () => {
 describe('your devices, server side', () => {
 	it('removing a device deletes its key copies, ends a check it was answering, and keeps it removed', async () => {
 		const db = makeDb();
-		const { userId, keyId } = await personWithDevice(db);
+		const { userId, keyId, signRemoval } = await personWithDevice(db);
 		const workspaceId = randomUUID();
 		await db.e2eeWorkspaceKey.create({ data: { workspaceId, userId, recipient: keyId, epoch: 0, wrapped: Buffer.alloc(64), senderUserId: userId } });
 		await db.e2eeWorkspaceKey.create({ data: { workspaceId, userId, recipient: 'recovery', epoch: 0, wrapped: Buffer.alloc(64), senderUserId: userId } });
 		const asked = await ask(db, userId);
 		await pairing.acceptPairing({ prisma: db, userId, sessionId: asked.session.sessionId, deviceKeyId: keyId, now: T0 });
 
-		const result = await serverKeys.revokeOwnDevice(db, { userId, keyId });
+		const signature = await signRemoval();
+		const result = await serverKeys.revokeOwnDevice(db, { userId, keyId, raw: { signature } });
 		assert.equal(result.deviceKeyId, keyId);
 		assert.deepEqual([...db.e2eeWorkspaceKey.rows.values()].map((row) => row.recipient), ['recovery']);
 		assert.equal(db.e2eePairingSession.rows.get(asked.session.sessionId).status, 'aborted');
-		await assert.rejects(serverKeys.revokeOwnDevice(db, { userId: randomUUID(), keyId }), code('E2EE_NOT_YOUR_DEVICE'));
+		await assert.rejects(serverKeys.revokeOwnDevice(db, { userId: randomUUID(), keyId, raw: { signature } }), code('E2EE_NOT_YOUR_DEVICE'));
+		// The signature is kept and handed to every device, which checks it before acting on it.
+		const me = await serverKeys.readOwnE2ee(db, { userId });
+		assert.equal(me.devices[0].revocationSignature, signature);
+	});
+
+	it('refuses a removal nobody signed: a stolen session alone can remove nothing (decision 55)', async () => {
+		const db = makeDb();
+		const { userId, keyId, signRemoval } = await personWithDevice(db);
+		const stranger = await makeSigningIdentity();
+		const other = 'b'.repeat(32);
+		await db.e2eeDevice.create({ data: { userId, keyId: other, appDeviceId: 'laptop', encodedPublicKeys: Buffer.alloc(1218), signature: Buffer.alloc(66) } });
+		// No signature, junk, another identity's, and one made for a different device.
+		await assert.rejects(serverKeys.revokeOwnDevice(db, { userId, keyId, raw: {} }), (error) => error.status === 400);
+		await assert.rejects(serverKeys.revokeOwnDevice(db, { userId, keyId, raw: { signature: 'not-a-signature' } }), (error) => error.status === 400);
+		await assert.rejects(serverKeys.revokeOwnDevice(db, { userId, keyId, raw: { signature: await stranger.sign(userId, keyId) } }), code('E2EE_BAD_SIGNATURE'));
+		await assert.rejects(serverKeys.revokeOwnDevice(db, { userId, keyId, raw: { signature: await signRemoval(other) } }), code('E2EE_BAD_SIGNATURE'));
+		const me = await serverKeys.readOwnE2ee(db, { userId });
+		assert.ok(me.devices.every((device) => device.revokedAt === null), 'nothing was removed');
+	});
+
+	// Ed25519 signatures are deterministic and the identity never changes (decision 34), so every valid
+	// signature over one removal is the same bytes: "first" and "latest" can't differ, only stay put.
+	it('removing a device already removed changes nothing', async () => {
+		const db = makeDb();
+		const { userId, keyId, signRemoval } = await personWithDevice(db);
+		const first = await signRemoval();
+		const firstResult = await serverKeys.revokeOwnDevice(db, { userId, keyId, raw: { signature: first } });
+		const again = await serverKeys.revokeOwnDevice(db, { userId, keyId, raw: { signature: await signRemoval() } });
+		assert.equal(again.revokedAt, firstResult.revokedAt);
+		const me = await serverKeys.readOwnE2ee(db, { userId });
+		assert.equal(me.devices[0].revocationSignature, first);
 	});
 
 	it('takes a copy of a workspace key only for your own live device, at an epoch you have, never over one', async () => {
@@ -394,12 +431,16 @@ describe('the check, through its routes', () => {
 
 	it('removes a device through its route, and wakes the other devices', async () => {
 		const { db, woken, handle } = routerWorld();
-		const { userId, keyId } = await personWithDevice(db);
-		const removed = await request(handle, { method: 'POST', url: `/api/e2ee/devices/${keyId}/revoke`, userId });
+		const { userId, keyId, signRemoval } = await personWithDevice(db);
+		// Unsigned through the route: refused, nothing woken.
+		const unsigned = await request(handle, { method: 'POST', url: `/api/e2ee/devices/${keyId}/revoke`, userId, body: {} });
+		assert.equal(unsigned.status, 400);
+		assert.deepEqual(woken, []);
+		const removed = await request(handle, { method: 'POST', url: `/api/e2ee/devices/${keyId}/revoke`, userId, body: { signature: await signRemoval() } });
 		assert.equal(removed.status, 200);
 		assert.equal(removed.body.deviceKeyId, keyId);
 		assert.deepEqual(woken, [userId]);
-		const notHex = await request(handle, { method: 'POST', url: '/api/e2ee/devices/not-a-key/revoke', userId });
+		const notHex = await request(handle, { method: 'POST', url: '/api/e2ee/devices/not-a-key/revoke', userId, body: { signature: await signRemoval() } });
 		assert.equal(notHex.status, 400);
 	});
 });

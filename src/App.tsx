@@ -1415,6 +1415,20 @@ export function App(): React.JSX.Element {
 	});
 	// No keys here at all, or keys from before a phrase changed elsewhere and this workspace made since.
 	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && (deviceChecks.keysHere === false || deviceChecks.outOfDateHere);
+	// The server says this device was removed, but no device of the person's signed it, so the keys
+	// stayed (decision 55). Preferences > Encryption keeps saying so; this says it once a session too.
+	const unsignedRemovalHere = deviceChecks.unsignedRemoval;
+	React.useEffect(() => {
+		if (!unsignedRemovalHere || !authUserId) return;
+		const noticeKey = `freemannotes.unsignedRemovalNotice.v1:${authUserId}`;
+		try {
+			if (sessionStorage.getItem(noticeKey)) return;
+			sessionStorage.setItem(noticeKey, '1');
+		} catch {
+			return;
+		}
+		showBriefDialog(t('encryptionPrefs.unsignedRemoval'), 9000);
+	}, [unsignedRemovalHere, authUserId, showBriefDialog, t]);
 	const refreshDeviceRequests = deviceChecks.refreshRequests;
 	React.useEffect(() => {
 		if (isShareNotificationsOpen) refreshDeviceRequests();
@@ -13390,6 +13404,7 @@ export function App(): React.JSX.Element {
 				onImportRequested={() => setIsImportFlowOpen(true)}
 				encryptedWorkspaceIds={encryptedWorkspaceIds}
 				recoveryOutOfDate={deviceChecks.recoveryOutOfDate}
+				unsignedRemoval={deviceChecks.unsignedRemoval}
 				onTypeNewPhrase={() => deviceChecks.setUp('phrase', null)}
 			/>
 

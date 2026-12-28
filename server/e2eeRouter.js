@@ -208,7 +208,9 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 
 			if (route.kind === 'device-revoke') {
 				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
-				const result = await revokeOwnDevice(prisma, { userId, keyId: route.keyId });
+				// Signed by one of the person's devices (decision 55); a stolen session has nothing to sign with.
+				const body = await readObjectBody(req, 4 * 1024);
+				const result = await revokeOwnDevice(prisma, { userId, keyId: route.keyId, raw: body });
 				pairingChanged(userId);
 				// Its browser was signed out: the session cache forgets, and open sockets reconnect through the check.
 				if (result.signedOut && typeof onDeviceRemoved === 'function') onDeviceRemoved(userId);

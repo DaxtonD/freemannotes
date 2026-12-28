@@ -7,6 +7,7 @@ import { deviceKeyStore } from '../../core/e2ee/keyStore';
 import { announceKeysChanged } from '../../core/e2ee/keysHere';
 import { readCachedOwnDevices } from '../../core/e2ee/ownDevicesHere';
 import { revokeOwnDevice } from '../../core/e2ee/pairingApi';
+import { removeOwnDevice } from '../../core/e2ee/deviceRemoval';
 import { readCachedPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
 import { findUnsentEncryptedChanges, removeEncryptedWorkspacesHere, sweepWorkspaceEntries, type LocalRoomRemover, type UnsentEncryptedChange } from '../../core/e2ee/signOutHere';
 import { encryptedWorkspacesHere } from '../../core/e2ee/encryptedWorkspaceSet';
@@ -77,7 +78,11 @@ export function useEncryptedSignOut(args: Args) {
 			userId,
 			deviceId,
 			encryptedWorkspaceIds: idsRef.current,
-			removeDeviceOnServer: online ? revokeOwnDevice : null,
+			// Signed with the keys still here (decision 55): removeEncryptedWorkspacesHere removes the
+			// device on the server first and deletes the keys last.
+			removeDeviceOnServer: online
+				? (deviceKeyId: string) => removeOwnDevice({ store: deviceKeyStore(), userId, deviceKeyId, send: revokeOwnDevice })
+				: null,
 		});
 		afterSignOutRef.current = [...result.removedWorkspaceIds];
 		announceKeysChanged();

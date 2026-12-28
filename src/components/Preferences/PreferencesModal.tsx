@@ -120,6 +120,8 @@ export type PreferencesModalProps = {
 	encryptedWorkspaceIds?: readonly string[];
 	/** This device missed a new recovery phrase made elsewhere (Encryption offers to type it). */
 	recoveryOutOfDate?: boolean;
+	/** The server says this device was removed, unsigned (decision 55): Encryption warns. */
+	unsignedRemoval?: boolean;
 	onTypeNewPhrase?: () => void;
 	isSupporter?: boolean;
 	supporterShowPublic?: boolean;
@@ -133,6 +135,7 @@ type SectionModalProps = {
 	authUserId?: string | null;
 	encryptedWorkspaceIds?: readonly string[];
 	recoveryOutOfDate?: boolean;
+	unsignedRemoval?: boolean;
 	onTypeNewPhrase?: () => void;
 	/**
 	 * The workspace the USER is looking at, for the maintenance tools.
@@ -1016,7 +1019,7 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 					) : props.section === 'lock' ? (
 						<LockSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
 					) : props.section === 'encryption' ? (
-						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} recoveryOutOfDate={props.recoveryOutOfDate} onTypeNewPhrase={props.onTypeNewPhrase} />
+						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} recoveryOutOfDate={props.recoveryOutOfDate} onTypeNewPhrase={props.onTypeNewPhrase} unsignedRemoval={props.unsignedRemoval} />
 					) : props.section === 'support' ? (
 						<SupportSection
 							t={props.t}
@@ -1163,6 +1166,7 @@ export function PreferencesModal(props: PreferencesModalProps): React.JSX.Elemen
 					authUserId={props.authUserId}
 					encryptedWorkspaceIds={props.encryptedWorkspaceIds}
 					recoveryOutOfDate={props.recoveryOutOfDate}
+					unsignedRemoval={props.unsignedRemoval}
 					onTypeNewPhrase={props.onTypeNewPhrase}
 					activeWorkspaceId={props.activeWorkspaceId}
 					isGlobalAdmin={props.isGlobalAdmin === true}
