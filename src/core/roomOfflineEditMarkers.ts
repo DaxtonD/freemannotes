@@ -105,6 +105,28 @@ export function markRoomOfflineEditTrackingInitialised(): void {
 	write({ ...state, initialised: true });
 }
 
+// Told when a room starts or stops owing the server edits (never per keystroke: only on a real
+// change), for screens that list what hasn't been sent, such as signing out with encrypted workspaces.
+const changeListeners = new Set<() => void>();
+
+function announceChange(): void {
+	for (const listener of changeListeners) {
+		try {
+			listener();
+		} catch {
+			// A screen's listener failing is no reason to stop the next one.
+		}
+	}
+}
+
+/** Calls `listener` whenever a room gains or loses its marker. Returns the way to stop. */
+export function onRoomOfflineEditsChanged(listener: () => void): () => void {
+	changeListeners.add(listener);
+	return () => {
+		changeListeners.delete(listener);
+	};
+}
+
 export function readRoomsWithOfflineEdits(): string[] {
 	return read().roomNames;
 }
@@ -129,6 +151,7 @@ export function markRoomOfflineEdit(roomName: string): void {
 	write({ initialised: state.initialised, roomNames: [...state.roomNames, name] });
 	// Past the early-return, so this only fires on a real transition - never per keystroke.
 	recordSyncBreadcrumb('marker-set', { room: name, owing: state.roomNames.length + 1 });
+	announceChange();
 }
 
 /**
@@ -158,6 +181,7 @@ export function clearRoomOfflineEdit(roomName: string, reason?: string): void {
 	// Only reached when a marker genuinely existed, so this records the interesting case -
 	// "we believed we owed the server this room, and then stopped believing it".
 	recordSyncBreadcrumb('marker-cleared', { room: name, by: reason ?? 'unlabelled', stillOwing: roomNames.length });
+	announceChange();
 }
 
 /** Must be called on logout — the next user on this device has no business seeing these. */

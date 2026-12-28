@@ -1150,6 +1150,25 @@ Covered by `tests/e2ee-recovery.test.js`, `tests/e2ee-recovery-postgres.test.js`
 database), `tests/e2ee-passkey-copy.test.js`, `tests/e2ee-recovery-change.test.js` and
 `tests/new-recovery-phrase-screens.test.js`.
 
+**Signing out with encrypted workspaces** (`src/core/e2ee/signOutHere.ts`,
+`src/components/Encryption/useEncryptedSignOut.tsx`). A sign-out the person chose takes them off the
+device: every room's IndexedDB copy, the relay positions, the grid's saved titles and order, share
+destinations, a workspace made offline, and the keys. Online, this device is also removed from their
+devices on the server. Changes not sent yet are listed first, and losing them takes typing "lose my
+changes". The rules:
+
+- Only the chosen path (`confirmAndSignOut` in App.tsx) removes anything. Don't call the removal from
+  `signOut()`: a sign-out nobody chose (password changed elsewhere, Sign out other devices) must leave
+  everything here, locked.
+- From the fingerprint lock, the screen is drawn inside the lock (its `signOutScreen` prop), because the
+  lock makes the rest of the page inert. It shows counts, never note titles or workspace names.
+- What hasn't been sent comes from the unsent-edit markers, and the screen updates on
+  `onRoomOfflineEditsChanged`, never on a timer.
+- Encrypted notes' trash states waiting to be sent are kept on purpose (the server still needs them to
+  auto-delete).
+
+Covered by `tests/e2ee-sign-out-removal.test.js` and `tests/encrypted-sign-out-screen.test.js`.
+
 ---
 
 ## The Fingerprint Lock

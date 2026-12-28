@@ -59,6 +59,11 @@ type Props = {
 	t: (key: string) => string;
 	/** The normal sign-out, which warns with the browser's own dialog if anything is still waiting to be sent. */
 	onSignOut: () => void;
+	/**
+	 * Signing out with encrypted workspaces here asks first (canvas board 5). Started from this screen,
+	 * that screen is drawn inside the lock, since the lock makes everything else on the page inert.
+	 */
+	signOutScreen?: React.ReactNode;
 };
 
 type Phase = 'idle' | 'checking' | 'failed';
@@ -77,7 +82,7 @@ type CardPhase = 'offer' | 'checking' | 'works' | 'missing' | 'closed';
  */
 const COVER_PATIENCE_MS = 8_000;
 
-export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element | null {
+export function AppLockGate({ userId, t, onSignOut, signOutScreen }: Props): React.JSX.Element | null {
 	const [freshAtMount] = React.useState(() => isFreshSignIn());
 	const [settings, setSettings] = React.useState(() => readCachedAppLock(userId));
 	const [locked, setLocked] = React.useState(() => shouldLockOnStart(readCachedAppLock(userId), freshAtMount));
@@ -483,6 +488,7 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 			<button type="button" className={styles.signOut} onClick={() => void signOut()} disabled={checking}>
 				{t('appLock.signOut')}
 			</button>
+			{signOutScreen}
 		</div>,
 		host,
 	);

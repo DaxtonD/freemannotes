@@ -108,6 +108,7 @@ import { useDeviceChecks } from './components/Encryption/useDeviceChecks';
 import { EncryptedWorkspaceLocked } from './components/Encryption/EncryptedWorkspaceLocked';
 import { forgetPasskeyCopies } from './core/e2ee/passkeyCopiesHere';
 import { forgetCachedOwnDevices } from './core/e2ee/ownDevicesHere';
+import { useEncryptedSignOut } from './components/Encryption/useEncryptedSignOut';
 import { PAIRING_NEWS_EVENT } from './components/Encryption/deviceCheckShared';
 import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
 import { reconcileEncryptedTrash } from './core/e2ee/encryptedTrashReconcile';
@@ -5107,7 +5108,7 @@ export function App(): React.JSX.Element {
 		} catch { /* ignore */ }
 	}, [dismissPwaInstallPrompt, showBriefDialog, t]);
 
-	const signOut = React.useCallback(async () => {
+	const signOut = React.useCallback(async (options?: { alreadySignedOutOnServer?: boolean }) => {
 		// Logout is best-effort: even if the request fails (offline), we clear local
 		// auth state and disable websocket sync.
 		let loggedOutOnServer = false;
@@ -5117,6 +5118,9 @@ export function App(): React.JSX.Element {
 		} catch {
 			// ignore
 		}
+		// Removing this device from the person's encrypted-workspace devices already signed its browser
+		// out on the server, so the logout above may have been refused as signed out.
+		if (options?.alreadySignedOutOnServer === true) loggedOutOnServer = true;
 		// The fingerprint lock's copy of the setting goes only when the server really signed this
 		// device out. Otherwise the sign-in cookie survives, and the next start must still find the
 		// lock on rather than open straight into the notes.
@@ -5200,9 +5204,23 @@ export function App(): React.JSX.Element {
 		setNoteGridCollaboratorFilter(null);
 	}, [authUserId, manager]);
 
+	// A chosen sign-out with encrypted workspaces here says what it takes off the device first
+	// (canvas board 5); from the fingerprint lock, its screen is drawn inside the lock.
+	const encryptedSignOut = useEncryptedSignOut({
+		t,
+		userId: authUserId,
+		deviceId,
+		online: !authOfflineMode && connection.state !== 'offline',
+		keysHere: deviceChecks.keysHere,
+		encryptedWorkspaces: encryptedWorkspaceChoices,
+		rooms: manager,
+		signOut,
+	});
+	const startEncryptedSignOut = encryptedSignOut.start;
+
 	// Offline uploads survive sign-out (they only send for the same person), but they won't
 	// go anywhere until that person is back, so say so before signing out.
-	const confirmAndSignOut = React.useCallback(async () => {
+	const confirmAndSignOut = React.useCallback(async (options?: { fromLock?: boolean }) => {
 		if (authUserId) {
 			const waiting = await Promise.all([
 				hasQueuedNoteImageUploads(authUserId).catch(() => false),
@@ -5221,8 +5239,8 @@ export function App(): React.JSX.Element {
 				if (hasUnsyncedMarkup() && !window.confirm(t('prefs.signOutUnsyncedMarkupConfirm'))) return;
 			}
 		}
-		await signOut();
-	}, [authUserId, signOut, t]);
+		await startEncryptedSignOut({ fromLock: options?.fromLock === true });
+	}, [authUserId, startEncryptedSignOut, t]);
 
 	const clearActiveWorkspaceState = React.useCallback(
 		(opts?: { preserveAuthCache?: boolean }) => {
@@ -11591,7 +11609,7 @@ export function App(): React.JSX.Element {
 	// The fingerprint lock: a child component (its hooks are its own) drawn above everything. First
 	// child of a fragment in all three views below, so going from a share link or invitation into the
 	// app keeps the same gate, and an unlock there isn't asked for again.
-	const appLockGate = authUserId ? <AppLockGate key={authUserId} userId={authUserId} t={t} onSignOut={() => void confirmAndSignOut()} /> : null;
+	const appLockGate = authUserId ? <AppLockGate key={authUserId} userId={authUserId} t={t} onSignOut={() => void confirmAndSignOut({ fromLock: true })} signOutScreen={encryptedSignOut.lockElement} /> : null;
 
 	if (externalRoute?.kind === 'share') return <>{appLockGate}{shareRouteView}</>;
 
@@ -13530,6 +13548,7 @@ export function App(): React.JSX.Element {
 			/>
 
 			{deviceChecks.element}
+			{encryptedSignOut.element}
 			<ShareNotificationsModal
 				isOpen={isShareNotificationsOpen}
 				onClose={() => setIsShareNotificationsOpen(false)}
