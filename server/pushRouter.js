@@ -32,6 +32,7 @@ const {
 	isFcmConfigured,
 } = require('./pushService');
 const { isKnownPushService, readPushAddress } = require('./pushChannel');
+const { isRoomEncrypted } = require('./encryptedWorkspaces');
 
 const subscribeLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
 const testLimiter = createRateLimiter({ windowMs: 60_000, max: 5 });
@@ -381,7 +382,10 @@ function createPushRouter({ prisma, redis = null }) {
 				}
 
 				const deviceId = normalizeDeviceId(body.deviceId ?? '');
-				const noteTitle = body.noteTitle ? String(body.noteTitle).slice(0, 200) : null;
+				// An encrypted workspace's note: its title is part of what's encrypted, so none is kept
+				// even if one is sent (an older app, a hand-made request). The reminder says when, not what.
+				const encryptedNote = await isRoomEncrypted(prisma, docId);
+				const noteTitle = !encryptedNote && body.noteTitle ? String(body.noteTitle).slice(0, 200) : null;
 
 				await prisma.noteReminder.upsert({
 					where: { userId_docId: { userId, docId } },

@@ -5,6 +5,8 @@
  */
 
 import { fetchWithTimeout } from './network';
+import { isEncryptedDocHere } from './e2ee/encryptedWorkspaceSet';
+import { withLocalReminderTitles } from './reminderLocalTitles';
 
 export type PushPlatform = 'WEB' | 'IOS' | 'ANDROID';
 
@@ -150,13 +152,18 @@ export async function syncNoteReminder(opts: {
 	reminderAt: string | null;
 	noteTitle?: string;
 }): Promise<void> {
+	// An encrypted workspace's note: its title is part of what's encrypted. The server is told
+	// when the reminder is due, never what it says (e2ee/encryptedWorkspaceSet.ts). Done here, the
+	// last step before the network, so the offline queue's replay is covered too.
+	const { noteTitle, ...rest } = opts;
+	const body = isEncryptedDocHere(opts.docId) ? rest : { ...rest, noteTitle };
 	const res = await fetchWithTimeout('/api/push/reminder', {
 		method: 'PUT',
 		credentials: 'include',
 		requestName: 'push-reminder-sync',
 		timeoutMs: 2000,
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(opts),
+		body: JSON.stringify(body),
 	});
 	await checkResponse(res);
 }
@@ -211,7 +218,9 @@ export async function fetchNoteReminderStates(): Promise<{ reminders: NoteRemind
 		timeoutMs: 2000,
 	});
 	await checkResponse(res);
-	return res.json();
+	const data = (await res.json()) as { reminders: NoteReminderState[] };
+	// The server has no title for an encrypted note's reminder; this device does.
+	return { ...data, reminders: withLocalReminderTitles(Array.isArray(data?.reminders) ? data.reminders : []) };
 }
 
 /**
@@ -226,7 +235,8 @@ export async function fetchFiredReminders(): Promise<{ reminders: FiredReminder[
 		timeoutMs: 2000,
 	});
 	await checkResponse(res);
-	return res.json();
+	const data = (await res.json()) as { reminders: FiredReminder[] };
+	return { ...data, reminders: withLocalReminderTitles(Array.isArray(data?.reminders) ? data.reminders : []) };
 }
 
 /**

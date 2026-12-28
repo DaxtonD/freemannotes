@@ -31,6 +31,7 @@ const webpush = require('web-push');
 const { canPushTo, getPushChannel, isKnownPushService, isPushConfigured } = require('./pushChannel');
 const { isSmtpConfigured, sendNotificationEmail } = require('./mailer');
 const { decodeDocumentState, normalizeText } = require('./noteSnapshot');
+const { isRoomEncrypted } = require('./encryptedWorkspaces');
 
 // ── Environment configuration ─────────────────────────────────────────────────
 const VAPID_SUBJECT = String(process.env.VAPID_SUBJECT || 'mailto:admin@example.com').trim();
@@ -293,7 +294,11 @@ async function loadReminderMetadata(prisma, reminder) {
 			notePreviewText = '';
 		}
 	}
+	// An encrypted workspace's note: the server never had its title or text (there's no readable
+	// copy to preview), so the notification says what kind of note it is instead of guessing.
+	const encrypted = await isRoomEncrypted(prisma, reminder.docId).catch(() => false);
 	return {
+		encrypted,
 		workspaceName: getWorkspaceDisplayName(workspace?.name, workspace?.systemKind),
 		userName: user?.name ? String(user.name) : '',
 		userEmail: user?.email ? String(user.email) : '',
@@ -302,11 +307,13 @@ async function loadReminderMetadata(prisma, reminder) {
 }
 
 function createReminderNotificationPayload(reminder, metadata) {
-	const noteTitle = String(reminder.noteTitle || 'Untitled note').trim() || 'Untitled note';
+	const noteTitle = metadata.encrypted
+		? 'An encrypted note'
+		: String(reminder.noteTitle || 'Untitled note').trim() || 'Untitled note';
 	const workspaceName = String(metadata.workspaceName || 'Workspace').trim() || 'Workspace';
 	const reminderAtLabel = formatReminderDateTime(reminder.reminderAt);
 	const noteUrl = buildReminderTargetUrl(reminder);
-	const previewText = normalizeText(metadata.notePreviewText || '');
+	const previewText = metadata.encrypted ? '' : normalizeText(metadata.notePreviewText || '');
 	const title = noteTitle;
 	const bodyLines = [
 		reminderAtLabel ? `Due ${reminderAtLabel}` : 'Reminder due',
@@ -1003,4 +1010,7 @@ module.exports = {
 	getVapidPublicKey,
 	isVapidConfigured,
 	isFcmConfigured,
+	// What a reminder says, apart from sending it, for tests.
+	loadReminderMetadata,
+	createReminderNotificationPayload,
 };

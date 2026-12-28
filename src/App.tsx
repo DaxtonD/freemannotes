@@ -1660,7 +1660,9 @@ export function App(): React.JSX.Element {
 			noteId: entry.noteId,
 			workspaceId: entry.workspaceId,
 			reminderAt: entry.reminderAt,
-			noteTitle: entry.noteTitle,
+			// Not kept for an encrypted note: it's never sent (pushApi drops it), and this queue
+			// outlives a sign-out, unlike the note itself.
+			noteTitle: isEncryptedDocHere(entry.docId) ? undefined : entry.noteTitle,
 			updatedAt: new Date().toISOString(),
 		};
 		const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
