@@ -2169,6 +2169,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		setUpElsewhereBody: "You made your recovery phrase on another device. This device can't make encrypted workspaces until it has been checked from that one, and checking a device isn't ready yet.",
 		identityExists: "You made a recovery phrase on another device a moment ago, so this one can't make its own. Nothing was made.",
 		keysUnavailable: "This device couldn't make or read its encryption keys. Nothing was made.",
+		recoveryChanged: "Your recovery phrase was changed on another device, and this one doesn't have the new key yet, so nothing was made. Make it on the device where you changed the phrase.",
 		coveredTitle: "Your recovery phrase covers it",
 		coveredBody: "The phrase you saved for {other} unlocks {name} too. There's nothing new to write down.",
 		coveredBodyNoName: "The phrase you saved before unlocks {name} too. There's nothing new to write down.",

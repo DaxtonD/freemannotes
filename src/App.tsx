@@ -5514,9 +5514,11 @@ export function App(): React.JSX.Element {
 						workspaceId: mutation.workspaceId,
 						name: mutation.workspaceName || '',
 						appDeviceId: deviceId,
+						queued: true,
 					});
-					if (outcome.kind === 'unreachable' || outcome.kind === 'refused') {
-						throw new Error(outcome.kind === 'refused' ? outcome.message : 'unreachable');
+					// Not made yet, but in use here: it stays queued, keys and notes with it.
+					if (outcome.kind === 'unreachable' || outcome.kind === 'refused' || outcome.kind === 'recovery-changed') {
+						throw new Error(outcome.kind === 'refused' ? outcome.message : outcome.kind);
 					}
 					if (outcome.kind === 'created') {
 						await cacheWorkspaceDetails({

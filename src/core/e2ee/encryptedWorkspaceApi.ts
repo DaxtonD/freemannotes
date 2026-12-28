@@ -7,6 +7,8 @@
 
 import { fetchWithTimeout } from '../network';
 import type { KeyStore } from './keyStore';
+import { createRecoveryChangeApi } from './pairingApi';
+import { pickUpRecoveryDelivery, type RecoveryChangeApi } from './recoveryChange';
 import { confirmSetup, discardUnconfirmedSetup, PhraseRequiredError, prepareEncryptedWorkspace } from './workspaceKeys';
 
 // Giving up on a request is safe in both directions here: a create that timed out after the server
@@ -38,6 +40,11 @@ export type EncryptedCreateOutcome =
 	| { kind: 'identity-exists' }
 	/** This device has no keys for this person any more (signed out since it was queued). */
 	| { kind: 'no-keys' }
+	/**
+	 * The recovery phrase was changed on another device and this one has no copy of the new key, so
+	 * it can't make the workspace's recovery copy. Nothing was made; this device keeps the key.
+	 */
+	| { kind: 'recovery-changed' }
 	| { kind: 'refused'; status: number; message: string };
 
 function isOffline(): boolean {
@@ -56,7 +63,14 @@ export async function sendEncryptedCreate(args: {
 	appDeviceId: string;
 	phraseWords?: readonly string[] | null;
 	onProgress?: (fraction: number) => void;
-}): Promise<EncryptedCreateOutcome> {
+	/**
+	 * Replayed from the offline queue: the workspace has been in use here, its notes are under this
+	 * key, so a refusal must never throw the key away.
+	 */
+	queued?: boolean;
+	/** For tests: the calls that pick up a new recovery key. */
+	recoveryApi?: RecoveryChangeApi;
+}, retried = false): Promise<EncryptedCreateOutcome> {
 	let payload;
 	try {
 		payload = await prepareEncryptedWorkspace({
@@ -95,6 +109,24 @@ export async function sendEncryptedCreate(args: {
 	if (response.status === 409 && body?.code === 'E2EE_IDENTITY_EXISTS') {
 		await discardUnconfirmedSetup(args.store, args.userId);
 		return { kind: 'identity-exists' };
+	}
+	if (response.status === 409 && body?.code === 'E2EE_RECOVERY_CHANGED') {
+		// A new phrase was made on another device: its key is waiting for this one. Pick it up and send
+		// again, once; the workspace key stays the same, only its recovery copy is wrapped anew.
+		let picked: string;
+		try {
+			picked = await pickUpRecoveryDelivery({ store: args.store, api: args.recoveryApi ?? createRecoveryChangeApi(), userId: args.userId });
+		} catch {
+			return { kind: 'unreachable' };
+		}
+		if (picked === 'picked-up' && !retried) return sendEncryptedCreate(args, true);
+		// Made just now and never used: nothing to keep. Queued: in use here, keep it.
+		if (!args.queued) await args.store.deleteWorkspaceKeys(args.userId, args.workspaceId.toLowerCase());
+		return { kind: 'recovery-changed' };
+	}
+	if (args.queued) {
+		// In use here already: keep the key, and with it every note written under it. It stays queued.
+		return { kind: 'refused', status: response.status, message: typeof body?.error === 'string' ? body.error : `Request failed (${response.status})` };
 	}
 	// Refused: the transaction rolled back, so the server keeps nothing of this key. Neither should
 	// this device (the next attempt uses a new workspace id).

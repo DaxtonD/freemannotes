@@ -34,6 +34,8 @@ export interface CreateE2eePayload {
 	setup?: SetupPayload;
 	deviceKeyId?: string;
 	workspaceKey: { forDevice: string; forRecovery: string };
+	/** Which recovery phrase `forRecovery` is wrapped under; the server refuses an old one (decision 53). */
+	recoveryGeneration: number;
 }
 
 /** Thrown when a person's first encrypted workspace is prepared without their new phrase. */
@@ -172,7 +174,10 @@ export async function prepareEncryptedWorkspace(args: {
 	try {
 		const forRecovery = await wrapSecret(person.recoveryMasterKey, workspaceKey, descriptor);
 		const keys = { forDevice: toBase64Url(forDevice), forRecovery: toBase64Url(forRecovery) };
-		return person.pendingSetup ? { setup: person.pendingSetup, workspaceKey: keys } : { deviceKeyId: toHex(person.device.keyId), workspaceKey: keys };
+		const recoveryGeneration = person.recoveryGeneration ?? 0;
+		return person.pendingSetup
+			? { setup: person.pendingSetup, workspaceKey: keys, recoveryGeneration }
+			: { deviceKeyId: toHex(person.device.keyId), workspaceKey: keys, recoveryGeneration };
 	} finally {
 		wipe(workspaceKey);
 	}

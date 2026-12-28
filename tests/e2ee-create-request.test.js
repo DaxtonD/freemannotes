@@ -113,6 +113,95 @@ describe('sending an encrypted create', () => {
 		assert.equal(await keys.hasEncryptionKeysHere(store, userId), true);
 	});
 
+	it('a queued create the server refuses keeps its key, and every note written under it', async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		const workspaceId = randomUUID();
+		answer(400, { error: 'no' });
+		const outcome = await sendEncryptedCreate({ store, userId, workspaceId, name: 'F', appDeviceId: 'p', phraseWords: WORDS, queued: true });
+		assert.equal(outcome.kind, 'refused');
+		assert.ok(await keys.openWorkspaceKey(store, userId, workspaceId));
+	});
+
+	it('says which recovery phrase the recovery copy is under', async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		answer(201, { workspace: { id: 'x' } });
+		await sendEncryptedCreate({ store, userId, workspaceId: randomUUID(), name: 'F', appDeviceId: 'p', phraseWords: WORDS });
+		assert.equal(sent[0].body.e2ee.recoveryGeneration, 0);
+		const person = await store.getPerson(userId);
+		await store.putPerson({ ...person, recoveryGeneration: 3 });
+		await sendEncryptedCreate({ store, userId, workspaceId: randomUUID(), name: 'G', appDeviceId: 'p' });
+		assert.equal(sent[1].body.e2ee.recoveryGeneration, 3);
+		assert.equal(serverKeys.parseCreatePayload(sent[1].body.e2ee).recoveryGeneration, 3);
+	});
+
+	describe('a new phrase made on another device meanwhile', () => {
+		const { sealKeyForDevice, unwrapSecret } = require('../src/core/crypto/contentKeys.ts');
+		const { recoveryDeliveryDescriptor } = require('../src/core/e2ee/recoveryChange.ts');
+		const { toBase64Url, fromBase64Url } = require('../src/core/e2ee/base64url.ts');
+		const { equalBytes } = require('../src/core/crypto/bytes.ts');
+
+		async function personWithDelivery(store, userId, newRmk) {
+			const person = await store.getPerson(userId);
+			const sealed = await sealKeyForDevice({
+				secret: newRmk,
+				descriptor: recoveryDeliveryDescriptor(userId, 1),
+				recipient: { userId, identityPublicKey: person.identityPublicKey, encodedDeviceKeys: person.device.encoded, deviceSignature: person.device.signature },
+				sender: { privateKey: person.identityPrivateKey, publicKey: person.identityPublicKey },
+			});
+			return {
+				readDelivery: async () => ({ generation: 1, delivery: { generation: 1, sealed: toBase64Url(sealed) } }),
+				readOwnKeysAndDevices: async () => ({ identity: null, devices: [] }),
+			};
+		}
+
+		function answers(...replies) {
+			globalThis.fetch = async (url, init) => {
+				sent.push({ url, body: JSON.parse(init.body) });
+				const [status, body] = replies.shift();
+				return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+			};
+		}
+
+		async function confirmedPerson() {
+			const store = createMemoryKeyStore();
+			const userId = randomUUID();
+			answer(201, { workspace: { id: 'first' } });
+			await sendEncryptedCreate({ store, userId, workspaceId: randomUUID(), name: 'First', appDeviceId: 'p', phraseWords: WORDS });
+			sent = [];
+			return { store, userId };
+		}
+
+		it('picks up the new key and sends again, the same workspace key under the new recovery copy', async () => {
+			const { store, userId } = await confirmedPerson();
+			const workspaceId = randomUUID();
+			const newRmk = new Uint8Array(32).fill(9);
+			const recoveryApi = await personWithDelivery(store, userId, newRmk);
+			answers([409, { error: 'changed', code: 'E2EE_RECOVERY_CHANGED' }], [201, { workspace: { id: workspaceId } }]);
+			const outcome = await sendEncryptedCreate({ store, userId, workspaceId, name: 'Second', appDeviceId: 'p', recoveryApi });
+			assert.equal(outcome.kind, 'created');
+			assert.equal(sent.length, 2);
+			assert.equal(sent[0].body.e2ee.recoveryGeneration, 0);
+			assert.equal(sent[1].body.e2ee.recoveryGeneration, 1);
+			assert.equal(sent[1].body.e2ee.workspaceKey.forDevice, sent[0].body.e2ee.workspaceKey.forDevice);
+			const recoveryCopy = await unwrapSecret(newRmk, fromBase64Url(sent[1].body.e2ee.workspaceKey.forRecovery), { purpose: 'workspace-key', scopeId: workspaceId, epoch: 0 });
+			assert.ok(equalBytes(recoveryCopy, await keys.openWorkspaceKey(store, userId, workspaceId)));
+		});
+
+		it('with nothing waiting for this device: nothing made, and only a queued workspace keeps its key', async () => {
+			const { store, userId } = await confirmedPerson();
+			const recoveryApi = { readDelivery: async () => ({ generation: 1, delivery: null }), readOwnKeysAndDevices: async () => ({ identity: null, devices: [] }) };
+			const fresh = randomUUID();
+			answer(409, { error: 'changed', code: 'E2EE_RECOVERY_CHANGED' });
+			assert.deepEqual(await sendEncryptedCreate({ store, userId, workspaceId: fresh, name: 'New', appDeviceId: 'p', recoveryApi }), { kind: 'recovery-changed' });
+			assert.equal(await keys.openWorkspaceKey(store, userId, fresh), null);
+			const queued = randomUUID();
+			assert.deepEqual(await sendEncryptedCreate({ store, userId, workspaceId: queued, name: 'Queued', appDeviceId: 'p', recoveryApi, queued: true }), { kind: 'recovery-changed' });
+			assert.ok(await keys.openWorkspaceKey(store, userId, queued));
+		});
+	});
+
 	it('says so when this device has no keys for a queued create any more', async () => {
 		const store = createMemoryKeyStore();
 		globalThis.fetch = async () => {

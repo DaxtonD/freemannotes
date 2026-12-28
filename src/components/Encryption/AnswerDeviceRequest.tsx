@@ -2,8 +2,9 @@ import React from 'react';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { toHex } from '../../core/crypto/bytes';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
-import { abortPairing, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { abortPairing, createRecoveryChangeApi, type PairingRequest } from '../../core/e2ee/pairingApi';
 import { HolderFlow, type HolderState } from '../../core/e2ee/pairingFlow';
+import { pickUpRecoveryDelivery } from '../../core/e2ee/recoveryChange';
 import { deviceKeyIdHere } from '../../core/e2ee/workspaceKeys';
 import { SasPicture, sasPictureNameKey } from './sasPictures';
 import { DeviceCheckShell, fill, timeOf, useFlowSnapshot, useWakeOnPairingNews } from './deviceCheckShared';
@@ -72,6 +73,10 @@ export function AnswerDeviceRequest(props: Props): React.JSX.Element {
 			setNoKeys(true);
 			return;
 		}
+		// What this device hands over has to be the current key: a new phrase made on another device is
+		// picked up first. If that fails the check carries on, and a stale key would be refused by the
+		// other device (its first step opens the server's current identity with it).
+		await pickUpRecoveryDelivery({ store: deviceKeyStore(), api: createRecoveryChangeApi(), userId: props.userId }).catch((error) => console.warn('[e2ee] could not check for a newer recovery key before answering', error));
 		const next = new HolderFlow({ userId: props.userId, deviceKeyId: toHex(keyId), store: deviceKeyStore() });
 		setFlow(next);
 		setPhase('flow');

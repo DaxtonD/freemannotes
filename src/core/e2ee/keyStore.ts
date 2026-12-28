@@ -56,6 +56,12 @@ export interface StoredPerson {
 	 * before phase 5, when no phrase had ever been changed, so missing means 0.
 	 */
 	recoveryGeneration?: number;
+	/**
+	 * A new phrase this device has sent and not yet heard the answer to (recoveryChange.ts). Kept until
+	 * the server is known to have it, or to have refused it: on a dropped connection the answer can be
+	 * lost after the server stored it, and no other device would have this key for us.
+	 */
+	pendingRecovery?: { generation: number; recoveryMasterKey: Bytes } | null;
 	device: StoredDevice;
 	/**
 	 * Sent with every encrypted workspace made here until the server has confirmed it once. Then a

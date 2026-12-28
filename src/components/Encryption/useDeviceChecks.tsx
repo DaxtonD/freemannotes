@@ -3,7 +3,8 @@ import { BackButtonTargetProvider, useBackButtonLayer } from '../../core/backBut
 import { DEVICE_CHECK_HISTORY_KEY } from '../../core/overlayHistory';
 import { describeDevice } from '../../core/e2ee/deviceNames';
 import { announceKeysChanged, useKeysHere } from '../../core/e2ee/keysHere';
-import { createBecomeDeviceApi, listOwnKeyDevices, listPairingRequests, readOwnDeviceStanding, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { createBecomeDeviceApi, createRecoveryChangeApi, listOwnKeyDevices, listPairingRequests, readOwnDeviceStanding, type PairingRequest } from '../../core/e2ee/pairingApi';
+import { pickUpRecoveryDelivery } from '../../core/e2ee/recoveryChange';
 import { onAppLockChanged, readCachedAppLock, rememberThisDevicePasskey, verifyFingerprintWithSecret } from '../../core/appLock';
 import { toHex } from '../../core/crypto/bytes';
 import { AlreadyHasKeysError } from '../../core/e2ee/becomeDevice';
@@ -76,7 +77,9 @@ export function useDeviceChecks(args: Args) {
 	// Removed on another device (Preferences > Encryption, decision 49a): this device lets its keys go.
 	// Only when the server says outright that this device was removed: a device it doesn't know yet
 	// (set up offline, not sent) keeps them. Asked on start and whenever a check's nudge arrives, which
-	// removing a device sends.
+	// removing a device sends. A device still in good standing then picks up a new recovery phrase's
+	// key if one was made elsewhere (the same nudge announces that, decision 53).
+	const [recoveryOutOfDate, setRecoveryOutOfDate] = React.useState(false);
 	React.useEffect(() => {
 		const userId = args.userId;
 		if (!userId || keysHere !== true || !args.online) return;
@@ -85,7 +88,16 @@ export function useDeviceChecks(args: Args) {
 			const keyId = await deviceKeyIdHere(deviceKeyStore(), userId).catch(() => null);
 			if (!keyId || !alive) return;
 			const standing = await readOwnDeviceStanding(toHex(keyId)).catch(() => 'unknown' as const);
-			if (standing !== 'removed' || !alive) return;
+			if (!alive) return;
+			if (standing === 'live') {
+				const picked = await pickUpRecoveryDelivery({ store: deviceKeyStore(), api: createRecoveryChangeApi(), userId }).catch((error) => {
+					console.warn('[e2ee] could not check for a newer recovery key', error);
+					return null;
+				});
+				if (alive && picked) setRecoveryOutOfDate(picked === 'no-delivery');
+				return;
+			}
+			if (standing !== 'removed') return;
 			await removeEncryptionKeysHere(deviceKeyStore(), userId).catch((error) => console.warn('[e2ee] could not drop the keys of a removed device', error));
 			announceKeysChanged();
 		};
@@ -264,6 +276,11 @@ export function useDeviceChecks(args: Args) {
 		requests: openRequests,
 		refreshRequests,
 		devices,
+		/**
+		 * The recovery phrase was changed on another device and nothing was left for this one: its
+		 * workspaces still open, but it can't make new ones until the new phrase is typed here.
+		 */
+		recoveryOutOfDate,
 		/** The locked panel's first way in, and the touch that uses it. */
 		fingerprint,
 		unlockWithFingerprint,

@@ -475,7 +475,13 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					setError(props.t('encrypt.identityExists'));
 					return;
 				}
-				setError(outcome.kind === 'refused' ? outcome.message : props.t('encrypt.keysUnavailable'));
+				setError(
+					outcome.kind === 'refused'
+						? outcome.message
+						: outcome.kind === 'recovery-changed'
+							? props.t('encrypt.recoveryChanged')
+							: props.t('encrypt.keysUnavailable'),
+				);
 			} catch {
 				setError(props.t('encrypt.keysUnavailable'));
 			} finally {

@@ -11,7 +11,8 @@
 import { setFingerprintSecretListener } from '../appLock';
 import { deviceKeyStore } from './keyStore';
 import { keepPasskeyCopy, type PasskeyCopyApi } from './passkeyCopy';
-import { createPasskeyCopyApi } from './pairingApi';
+import { createPasskeyCopyApi, createRecoveryChangeApi } from './pairingApi';
+import { pickUpRecoveryDelivery } from './recoveryChange';
 
 export type KnownPasskeyCopies = { generation: number | null; credentialIds: string[] };
 
@@ -92,8 +93,12 @@ export function keepPasskeyCopiesFor(userId: string): () => void {
 		queue = queue.then(async () => {
 			try {
 				if (stopped) return;
-				const outcome = await keepPasskeyCopy({ store: deviceKeyStore(), api: passkeyCopyApiFor(userId), userId, credentialId, prfSecret });
-				if (outcome === 'stale') console.info('[e2ee] this device holds keys from before a new recovery phrase; no passkey copy made');
+				const keep = () => keepPasskeyCopy({ store: deviceKeyStore(), api: passkeyCopyApiFor(userId), userId, credentialId, prfSecret });
+				if ((await keep()) !== 'stale') return;
+				// A new phrase was made elsewhere: pick up its key, then copy that one.
+				const picked = await pickUpRecoveryDelivery({ store: deviceKeyStore(), api: createRecoveryChangeApi(), userId });
+				if (picked === 'picked-up') await keep();
+				else console.info('[e2ee] this device holds keys from before a new recovery phrase; no passkey copy made');
 			} catch (error) {
 				// Offline, or refused: the next unlock tries again, with no extra touch.
 				console.warn('[e2ee] could not make sure this passkey has a copy of the keys', error);

@@ -15,6 +15,7 @@
 import { fetchWithTimeout } from '../network';
 import { type BecomeDeviceApi, generationOf } from './becomeDevice';
 import type { PasskeyCopyApi } from './passkeyCopy';
+import type { RecoveryChangeApi } from './recoveryChange';
 
 // A check is a handful of small requests a person is watching, so a wait has to end in something
 // they can act on. Long enough for a slow phone connection to get a few hundred bytes through; a
@@ -148,6 +149,35 @@ export function createPasskeyCopyApi(): PasskeyCopyApi {
 		},
 		async putCopy(credentialId, body) {
 			await call(`/api/e2ee/passkey-wraps/${id(credentialId)}`, { method: 'PUT', body, requestName: 'e2ee-passkey-copy-put' });
+		},
+	};
+}
+
+type MeDevice = { keyId: string; devicePublicKeys: string; deviceSignature: string; revokedAt: string | null };
+
+/** What recoveryChange.ts needs: a new phrase, and picking one up (server/e2eeRecovery.js). */
+export function createRecoveryChangeApi(): RecoveryChangeApi {
+	const become = createBecomeDeviceApi();
+	return {
+		async readOwnKeysAndDevices() {
+			const body = await call<{ identity?: { identityWrapped: string; recoveryKit: string; recoveryGeneration?: number } | null; devices?: unknown }>('/api/e2ee/me', { requestName: 'e2ee-me' });
+			const devices = Array.isArray(body?.devices)
+				? body.devices.filter((row): row is MeDevice => {
+					const r = row as Partial<MeDevice> | null;
+					return Boolean(r) && typeof r!.keyId === 'string' && typeof r!.devicePublicKeys === 'string' && typeof r!.deviceSignature === 'string';
+				}).map((row) => ({ keyId: row.keyId, devicePublicKeys: row.devicePublicKeys, deviceSignature: row.deviceSignature, revokedAt: typeof row.revokedAt === 'string' ? row.revokedAt : null }))
+				: [];
+			return { identity: body?.identity ?? null, devices };
+		},
+		readWorkspaceKeys: become.readWorkspaceKeys,
+		async readDelivery(deviceKeyId) {
+			const body = await call<{ generation?: unknown; delivery?: { generation?: unknown; sealed?: unknown } | null }>(`/api/e2ee/recovery?device=${id(deviceKeyId)}`, { requestName: 'e2ee-recovery-delivery' });
+			const delivery = body?.delivery && typeof body.delivery.sealed === 'string' ? { generation: generationOf(body.delivery.generation), sealed: body.delivery.sealed } : null;
+			return { generation: generationOf(body?.generation), delivery };
+		},
+		async postRecoveryChange(body) {
+			const result = await call<{ generation?: unknown }>('/api/e2ee/recovery', { method: 'POST', body, requestName: 'e2ee-recovery-change' });
+			return { generation: generationOf(result?.generation) };
 		},
 	};
 }
