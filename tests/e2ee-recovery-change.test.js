@@ -100,6 +100,16 @@ describe('a new recovery phrase', () => {
 		assert.ok(equalBytes(opened, (await phoneStore.getPerson(userId)).recoveryMasterKey));
 	});
 
+	it('a workspace deleted a moment ago, still waiting for the cleanup, is no reason to refuse', async () => {
+		const { userId, workspaceIds, phoneStore } = await phoneAndLaptop();
+		bridge.db.workspaces.get(workspaceIds[1]).deletedAt = new Date();
+		// The app's list no longer has it, and the server won't hand its keys out.
+		const result = await recovery.makeNewRecoveryPhrase({ store: phoneStore, api: api(), userId, words: NEW, workspaceIds: [workspaceIds[0]] });
+		assert.equal(result.generation, 1);
+		const left = await bridge.db.e2eeWorkspaceKey.findMany({ where: { userId, recipient: 'recovery' } });
+		assert.deepEqual(left.map((row) => row.workspaceId), [workspaceIds[0]], "the deleted one's copy under the old key went");
+	});
+
 	it('a stale device picks up first, then makes the next phrase', async () => {
 		const { userId, workspaceIds, phoneStore, laptopStore } = await phoneAndLaptop();
 		await recovery.makeNewRecoveryPhrase({ store: phoneStore, api: api(), userId, words: NEW, workspaceIds });

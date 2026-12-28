@@ -115,6 +115,17 @@ describe('getting back in, on PostgreSQL', { skip: !url && 'set E2EE_TEST_DATABA
 		assert.equal(await prisma.e2eePasskeyWrap.count({ where: { userId: who.userId } }), 0);
 	});
 
+	it("doesn't count a deleted workspace waiting for the cleanup, and removes its copy under the old key", async () => {
+		const who = await person();
+		const deleted = await workspace(who.userId);
+		await prisma.e2eeWorkspaceKey.create({ data: { workspaceId: deleted, userId: who.userId, recipient: 'recovery', epoch: 0, wrapped: randomBytes(80), senderUserId: who.userId } });
+		await prisma.e2eeWorkspaceKey.create({ data: { workspaceId: deleted, userId: who.userId, recipient: who.phone, epoch: 0, wrapped: randomBytes(1250), senderUserId: who.userId } });
+		await prisma.workspace.update({ where: { id: deleted }, data: { deletedAt: new Date() } });
+		assert.deepEqual(await recovery.replaceRecovery(prisma, { userId: who.userId, raw: await newPhrase(who) }), { generation: 1 });
+		assert.equal(await prisma.e2eeWorkspaceKey.count({ where: { workspaceId: deleted, recipient: 'recovery' } }), 0);
+		assert.equal(await prisma.e2eeWorkspaceKey.count({ where: { workspaceId: deleted, recipient: who.phone } }), 1, "the device's own copy is the cleanup's");
+	});
+
 	it('gives two new phrases made at once exactly one winner', async () => {
 		const who = await person();
 		const [one, two] = [await newPhrase(who), await newPhrase(who)];

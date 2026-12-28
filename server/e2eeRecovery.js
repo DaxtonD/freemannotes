@@ -213,6 +213,7 @@ function sameKeys(have, want) {
  *     (the first of two devices doing this at once wins; the other gets E2EE_RECOVERY_CHANGED).
  *   - Every recovery copy of a workspace key the person has, exactly: one left out would stay
  *     openable with the old phrase (E2EE_WORKSPACES_CHANGED, so the device fetches and retries).
+ *     A deleted workspace's copy isn't asked for: it's removed.
  *   - The new RMK sealed to every other device of theirs that isn't removed, exactly: one left out
  *     would keep the old key and keep writing under it (E2EE_DEVICES_CHANGED).
  *   - Every passkey's copy deleted (they hold the old key), plus the asking device's passkey's new
@@ -249,7 +250,16 @@ async function replaceRecovery(prisma, { userId, raw }) {
 		if (!from || from.revokedAt) throw new E2eeRequestError('that device is not one of yours', 403, 'E2EE_NOT_YOUR_DEVICE');
 
 		const recoveryRows = await tx.e2eeWorkspaceKey.findMany({ where: { userId, recipient: RECOVERY_RECIPIENT }, select: { workspaceId: true, epoch: true } });
-		const have = new Set(recoveryRows.map((row) => `${row.workspaceId}|${row.epoch}`));
+		// A deleted workspace keeps its rows until the cleanup removes it (a day later), but the key
+		// routes already refuse it, so no device can send its copy and counting it would refuse every
+		// new phrase until then. Its recovery copy goes now instead: it's sealed under the old key, and
+		// the old phrase shouldn't open anything, a deleted workspace included.
+		const workspaceIds = [...new Set(recoveryRows.map((row) => row.workspaceId))];
+		const live = workspaceIds.length > 0 ? await tx.workspace.findMany({ where: { id: { in: workspaceIds }, deletedAt: null }, select: { id: true } }) : [];
+		const liveIds = new Set(live.map((workspace) => workspace.id));
+		const deletedIds = workspaceIds.filter((workspaceId) => !liveIds.has(workspaceId));
+		if (deletedIds.length > 0) await tx.e2eeWorkspaceKey.deleteMany({ where: { userId, recipient: RECOVERY_RECIPIENT, workspaceId: { in: deletedIds } } });
+		const have = new Set(recoveryRows.filter((row) => liveIds.has(row.workspaceId)).map((row) => `${row.workspaceId}|${row.epoch}`));
 		if (!sameKeys(have, new Set(replacement.workspaces.keys()))) {
 			throw new E2eeRequestError('your encrypted workspaces changed while this was being made', 409, 'E2EE_WORKSPACES_CHANGED');
 		}

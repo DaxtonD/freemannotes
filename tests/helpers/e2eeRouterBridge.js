@@ -18,6 +18,10 @@ function withWorkspaces(db) {
 	const pick = (row, select) => (row && select ? Object.fromEntries(Object.keys(select).map((key) => [key, row[key]])) : row ?? null);
 	db.workspace = {
 		findUnique: async ({ where, select }) => pick(db.workspaces.get(where.id), select),
+		// A new recovery phrase asks which of a person's workspaces are still live.
+		findMany: async ({ where, select }) => [...db.workspaces.values()]
+			.filter((row) => (!where?.id?.in || where.id.in.includes(row.id)) && (where?.deletedAt !== null || !row.deletedAt))
+			.map((row) => pick(row, select)),
 	};
 	db.workspaceMember = {
 		findFirst: async ({ where, select }) => {

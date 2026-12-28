@@ -106,6 +106,8 @@ function makeDb() {
 		userPasskey: table((row) => `${row.userId}|${row.credentialId}`, { prfEnabled: false, transports: [], label: '' }),
 		e2eePasskeyWrap: table((row) => `${row.userId}|${row.credentialId}`, { updatedAt: new Date() }),
 		e2eeRecoveryDelivery: table((row) => `${row.userId}|${row.deviceKeyId}`),
+		// Only what a new recovery phrase asks of it: whether a workspace is still live.
+		workspace: table((row) => row.id, { deletedAt: null }),
 	};
 	const db = {
 		...tables,

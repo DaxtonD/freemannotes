@@ -61,6 +61,7 @@ beforeEach(async () => {
 	}
 	await db.e2eeDevice.create({ data: { userId: SOMEONE, keyId: TABLET, appDeviceId: 't', encodedPublicKeys: crypto.randomBytes(1218), signature: crypto.randomBytes(66) } });
 	for (const workspaceId of [FAMILY, WORK]) {
+		await db.workspace.create({ data: { id: workspaceId } });
 		await db.e2eeWorkspaceKey.create({ data: { workspaceId, userId: ME, recipient: 'recovery', epoch: 0, wrapped: crypto.randomBytes(80), senderUserId: ME } });
 		await db.e2eeWorkspaceKey.create({ data: { workspaceId, userId: ME, recipient: PHONE, epoch: 0, wrapped: crypto.randomBytes(1250), senderUserId: ME } });
 	}
@@ -249,6 +250,23 @@ describe('a new recovery phrase', () => {
 		const before = await snapshot();
 		await rejectsWith(replaceRecovery(db, { userId: ME, raw: await newPhrase() }), 'E2EE_RECOVERY_CHANGED');
 		assert.deepEqual(await snapshot(), before);
+	});
+
+	it("doesn't wait for a deleted workspace's cleanup, and removes its copy under the old key", async () => {
+		// Deleted a moment ago: its rows stay until the cleanup, but no device can fetch them now.
+		await db.workspace.update({ where: { id: WORK }, data: { deletedAt: new Date() } });
+		const raw = await newPhrase({ workspaces: [{ workspaceId: FAMILY, epoch: 0, wrapped: blob(80) }] });
+		assert.deepEqual(await replaceRecovery(db, { userId: ME, raw }), { generation: 1 });
+		assert.deepEqual((await db.e2eeWorkspaceKey.findMany({ where: { userId: ME, recipient: 'recovery' } })).map((row) => row.workspaceId), [FAMILY]);
+		// This device's own copy of it isn't under the phrase, so it's the cleanup's to remove.
+		assert.equal((await db.e2eeWorkspaceKey.findMany({ where: { workspaceId: WORK, userId: ME, recipient: PHONE } })).length, 1);
+	});
+
+	it('is refused, changing nothing, when it names a deleted workspace', async () => {
+		await db.workspace.update({ where: { id: WORK }, data: { deletedAt: new Date() } });
+		const before = await snapshot();
+		await rejectsWith(replaceRecovery(db, { userId: ME, raw: await newPhrase() }), 'E2EE_WORKSPACES_CHANGED');
+		assert.deepEqual(await snapshot(), before, 'the deleted copy stays too: all or nothing');
 	});
 
 	it('is refused, changing nothing, when it leaves a workspace under the old key', async () => {
