@@ -325,7 +325,8 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 				setSuccess(props.t('invite.linkReady'));
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : props.t('invite.linkFailed'));
+			const refusal = sharingRefusalMessageKey(err);
+			setError(refusal ? props.t(refusal) : err instanceof Error ? err.message : props.t('invite.linkFailed'));
 		} finally {
 			setBusy(false);
 		}

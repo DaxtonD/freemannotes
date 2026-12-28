@@ -21,6 +21,7 @@ const EXPLANATIONS: Record<string, string> = {
 	LINK_EXPIRED: 'share.linkExpired',
 	LINK_TARGET_GONE: 'share.linkTargetGone',
 	ACCESS_ENDED: 'share.linkAccessEnded',
+	LINK_ENCRYPTED: 'share.linkEncrypted',
 };
 
 function explanationFor(code: string, entityType: ShareLinkFailure['entityType']): string | null {

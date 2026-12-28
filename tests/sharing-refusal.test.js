@@ -51,10 +51,14 @@ stub('../src/core/noteShareCollaboratorStore', {
 stub('../src/core/pwa', { requestPwaBackgroundSync: async () => undefined });
 // Reaches the debug logger, which uses import.meta and can't be loaded from here.
 stub('../src/core/moveDebugTrace', { appendMoveDebugQuery: (url) => url, getMoveDebugTraceIdForDocId: () => null });
+// So does the workspace-invite outbox (syncOutbox.ts), through the logger itself.
+stub('../src/core/debugLogger', new Proxy({}, { get: (_target, key) => (key === '__esModule' ? true : () => undefined) }));
 
 const { flushPendingCollaboratorActions } = require('../src/core/noteShareApi');
-const { flushPendingShareLinkRequests } = require('../src/core/shareLinks');
+const { ensureNoteShareLink, ensureWorkspaceInviteLink, ensureWorkspaceShareLink, flushPendingShareLinkRequests, sendWorkspaceInviteEmail } = require('../src/core/shareLinks');
 const { describeDroppedSharingChange, onDroppedSharingChange, sharingRefusalMessageKey } = require('../src/core/sharingRefusal');
+const { explainShareLinkFailure } = require('../src/core/shareLinkFailure');
+const { rememberEncryptedWorkspaces, setEncryptedWorkspaceOwner } = require('../src/core/e2ee/encryptedWorkspaceSet');
 const { canProbablyManageSharing } = require('../src/core/workspaceRoles');
 
 const REFUSED = { status: 403, body: { error: 'Only the owner…', code: 'CANNOT_MANAGE_SHARING' } };
@@ -131,6 +135,82 @@ describe('a link asked for offline', () => {
 		await flushPendingShareLinkRequests('u1');
 		assert.deepEqual(queued(), ['1']);
 		assert.deepEqual(told, []);
+	});
+});
+
+// No share links and no workspace invitations for an encrypted workspace yet (server/shareRouter.js,
+// server/inviteRouter.js). The device doesn't ask when it knows; when it didn't know, the server's
+// answer ends it like any other "no".
+describe('an encrypted workspace', () => {
+	const ENC = 'enc-ws';
+	const request = (id, entityType, entityId) => ({ id, userId: 'u1', entityType, entityId, permission: 'EDITOR', expiresInDays: 7, createdAt: '' });
+	const queued = () => JSON.parse(storage.get('freemannotes.share.pending-links.v1') || '[]').map((item) => item.id);
+	const ENCRYPTED = { status: 409, body: { error: 'This workspace is end-to-end encrypted…', code: 'WORKSPACE_ENCRYPTED' } };
+	const LINK = { status: 201, body: { shareUrl: 'https://notes.test/share/x', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } };
+	setEncryptedWorkspaceOwner('u1');
+	rememberEncryptedWorkspaces([ENC]);
+
+	it('a link to it queued before the device knew is dropped unasked, said once, and the rest go out', async () => {
+		storage.set('freemannotes.share.pending-links.v1', JSON.stringify([
+			request('1', 'note', `${ENC}:a`), request('2', 'workspace', ENC.toUpperCase()), request('3', 'note', 'ws:b'),
+		]));
+		network.answer = async () => LINK;
+		await flushPendingShareLinkRequests('u1');
+		assert.deepEqual(queued(), []);
+		assert.deepEqual(network.requests, ['POST /api/share-links'], 'only the plain one was asked for');
+		assert.deepEqual(told, [{ reason: 'encrypted' }]);
+	});
+
+	it('the server\'s "encrypted" ends a queued one too, and lets the next one through', async () => {
+		storage.set('freemannotes.share.pending-links.v1', JSON.stringify([request('1', 'note', 'other:a'), request('2', 'note', 'ws:b')]));
+		network.answer = async (_, init) => (JSON.parse(init.body).entityId === 'other:a' ? ENCRYPTED : LINK);
+		await flushPendingShareLinkRequests('u1');
+		assert.deepEqual(queued(), []);
+		assert.equal(network.requests.length, 2);
+		assert.deepEqual(told, [{ reason: 'encrypted' }]);
+	});
+
+	for (const online of [true, false]) {
+		it(`a link or invitation isn't asked for or queued (${online ? 'online' : 'offline'})`, async () => {
+			navigator.onLine = online;
+			try {
+				// A saved invite link from before must not be handed out either.
+				storage.set('freemannotes.share.workspace-invites.v2', JSON.stringify({ [`${ENC}::sam@example.com::EDITOR`]: { inviteUrl: 'https://notes.test/invite/old', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } }));
+				const attempts = [
+					() => ensureNoteShareLink({ userId: 'u1', docId: `${ENC}:a`, permission: 'EDITOR', expiresInDays: 7 }),
+					() => ensureWorkspaceShareLink({ userId: 'u1', workspaceId: ENC, permission: 'EDITOR', expiresInDays: 7 }),
+					() => ensureWorkspaceInviteLink({ workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
+					() => sendWorkspaceInviteEmail({ workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
+				];
+				for (const attempt of attempts) {
+					await assert.rejects(attempt(), (error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet');
+				}
+				assert.deepEqual(network.requests, []);
+				assert.deepEqual(queued(), []);
+			} finally {
+				navigator.onLine = true;
+			}
+		});
+	}
+
+	it('an invitation typed offline isn\'t queued', async () => {
+		const { queueWorkspaceInviteEmail } = require('../src/core/syncOutbox');
+		await assert.rejects(
+			queueWorkspaceInviteEmail({ userId: 'u1', workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
+			(error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet',
+		);
+	});
+
+	it('a plain workspace\'s link still goes out', async () => {
+		network.answer = async () => LINK;
+		const link = await ensureNoteShareLink({ userId: 'u1', docId: 'ws:a', permission: 'EDITOR', expiresInDays: 7 });
+		assert.equal(link.shareUrl, 'https://notes.test/share/x');
+	});
+
+	it('has its own words: in the share screens, for a dropped one, and for a link that won\'t open', () => {
+		assert.equal(sharingRefusalMessageKey({ code: 'WORKSPACE_ENCRYPTED' }), 'share.encryptedNotYet');
+		assert.equal(describeDroppedSharingChange({ reason: 'encrypted' }, (key) => key), 'share.queuedEncrypted');
+		assert.deepEqual(explainShareLinkFailure({ code: 'LINK_ENCRYPTED', entityType: 'note' }), { message: null, messageKey: 'share.linkEncrypted', canRetry: false, entityType: 'note' });
 	});
 });
 

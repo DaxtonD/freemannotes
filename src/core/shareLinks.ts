@@ -1,4 +1,4 @@
-import { announceDroppedSharingChange, isSharingRefusal } from './sharingRefusal';
+import { announceDroppedSharingChange, isEncryptedSharingRefusal, isEncryptedSharingTarget, isSharingRefusal, refuseSharingIfEncrypted } from './sharingRefusal';
 import { normalizeWorkspaceRole, type WorkspaceRole } from './workspaceRoles';
 
 export type WorkspaceInviteRole = Exclude<WorkspaceRole, 'OWNER'>;
@@ -332,8 +332,22 @@ export async function flushPendingShareLinkRequests(userId: string): Promise<voi
 	}
 	flushInFlight = true;
 	let failed = false;
+	// Said once per flush, however many were queued: one fact, one message.
+	let announcedEncrypted = false;
+	const dropEncrypted = (requestId: string): void => {
+		removePendingShareLinkRequest(requestId);
+		if (announcedEncrypted) return;
+		announcedEncrypted = true;
+		announceDroppedSharingChange({ reason: 'encrypted' });
+	};
 	try {
 		for (const request of queued) {
+			// Queued before this device knew the workspace is encrypted. The server would refuse it,
+			// so it isn't sent (sharingRefusal.ts).
+			if (isEncryptedSharingTarget(request.entityType, request.entityId)) {
+				dropEncrypted(request.id);
+				continue;
+			}
 			try {
 				// Replay queued link generation one item at a time so a transient failure does
 				// not discard the rest of the offline request queue.
@@ -366,6 +380,11 @@ export async function flushPendingShareLinkRequests(userId: string): Promise<voi
 					// That's an answer, and asking again won't change it. Say so, once.
 					removePendingShareLinkRequest(request.id);
 					announceDroppedSharingChange({ reason: 'not-allowed' });
+					continue;
+				}
+				// Also an answer. Left in, it would be asked again for ever and hold up the rest.
+				if (isEncryptedSharingRefusal(err)) {
+					dropEncrypted(request.id);
 					continue;
 				}
 				failed = true;
@@ -401,6 +420,8 @@ async function ensureSecureShareLink<T extends NoteShareLink | WorkspaceShareLin
 	const { entityType, permission } = args;
 	const entityId = normalizeId(args.entityId);
 	const expiresInDays = normalizeExpiryDays(args.expiresInDays);
+	// Not asked, and not queued either, for an encrypted workspace (sharingRefusal.ts).
+	refuseSharingIfEncrypted(entityType, entityId);
 	const askLater = (): T => {
 		if (args.userId) {
 			enqueuePendingShareLinkRequest({
@@ -641,6 +662,8 @@ async function requestWorkspaceInviteLink(args: {
 	const identifier = normalizeIdentifier(args.identifier);
 	if (!workspaceId) throw new Error('Missing workspaceId');
 	if (!identifier) throw new Error('Missing identifier');
+	// Before the saved copy too: an invitation into an encrypted workspace can't be accepted yet.
+	refuseSharingIfEncrypted('workspace', workspaceId);
 	if (isOffline()) {
 		const cached = readCachedWorkspaceInviteLink({ workspaceId, identifier, role: args.role });
 		if (cached) return cached;
@@ -688,6 +711,7 @@ export async function ensureWorkspaceInviteLink(args: {
 }): Promise<WorkspaceInviteLink> {
 	const workspaceId = normalizeId(args.workspaceId);
 	const identifier = normalizeIdentifier(args.identifier);
+	refuseSharingIfEncrypted('workspace', workspaceId);
 	const cached = readCachedWorkspaceInviteLink({ workspaceId, identifier, role: args.role });
 	if (!args.forceRefresh && cached && isUsableExpiry(cached.expiresAt)) {
 		return cached;
