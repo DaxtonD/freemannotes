@@ -6,7 +6,7 @@ import { announceKeysChanged, onKeysChanged, useKeysHere } from '../../core/e2ee
 import { createBecomeDeviceApi, createRecoveryChangeApi, listOwnKeyDevices, listPairingRequests, readOwnDevices, type PairingRequest } from '../../core/e2ee/pairingApi';
 import { readThisDeviceStanding } from '../../core/e2ee/deviceRemoval';
 import { pickUpRecoveryDelivery } from '../../core/e2ee/recoveryChange';
-import { onAppLockChanged, readCachedAppLock, rememberThisDevicePasskey, verifyFingerprintWithSecret } from '../../core/appLock';
+import { APP_LOCK_OFF, onAppLockChanged, readCachedAppLock, rememberThisDevicePasskey, verifyFingerprintWithSecret } from '../../core/appLock';
 import { AlreadyHasKeysError, hasSupersededSetupHere } from '../../core/e2ee/becomeDevice';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
 import { readPendingWorkspaceMutations } from '../../core/workspaceMetadataStore';
@@ -324,6 +324,7 @@ export function useDeviceChecks(args: Args) {
 				t={args.t}
 				userId={args.userId}
 				request={dialog.request}
+				lock={lockSettings ?? APP_LOCK_OFF}
 				onClose={closeDialog}
 				onSignOutOthers={args.onSignOutOthers}
 				onChangePassword={() => leaveThen(() => {

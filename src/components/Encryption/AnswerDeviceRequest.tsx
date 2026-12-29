@@ -1,4 +1,5 @@
 import React from 'react';
+import { AppLockRequestError, checkAppLockPassword, rememberThisDevicePasskey, verifyFingerprint, type AppLockSettings } from '../../core/appLock';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { toHex } from '../../core/crypto/bytes';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
@@ -15,11 +16,18 @@ import styles from './DeviceCheck.module.css';
 // Then the seven pictures, one at a time, four to choose from, each one on the other screen or not.
 // The asking device's name is its own description, never proof (anyone signed in as you could pick
 // it), so it's shown as "It calls itself"; the pictures are the proof.
+//
+// "It's mine" takes the fingerprint first, or the password when the lock is off (plan decision 60,
+// attack review M4), as making a new recovery phrase does. The pictures prove the two screens belong
+// together, not who is holding this one: somebody with your unlocked phone could start a request on
+// their own computer and answer it here. Nothing is sent before the check passes.
 
 type Props = {
 	t: (key: string) => string;
 	userId: string;
 	request: PairingRequest;
+	/** This person's fingerprint lock: its passkeys are the fingerprint asked for; off means the password. */
+	lock: AppLockSettings;
 	onClose: () => void;
 	/** Signs out every other device of this account (the existing Preferences action). */
 	onSignOutOthers: () => Promise<boolean>;
@@ -42,12 +50,57 @@ const HOLDER_ENDINGS: Record<string, string> = {
 // duration that doesn't depend on the network.
 const ROUND_SETTLE_MS = 400;
 
+type ConfirmDeps = {
+	verifyFingerprint: typeof verifyFingerprint;
+	checkPassword: typeof checkAppLockPassword;
+	rememberPasskey: typeof rememberThisDevicePasskey;
+};
+const REAL_CONFIRM: ConfirmDeps = { verifyFingerprint, checkPassword: checkAppLockPassword, rememberPasskey: rememberThisDevicePasskey };
+
+/**
+ * The fingerprint, or the password, before "It's mine" goes any further. The fingerprint prompt is
+ * started before anything is awaited (some browsers refuse a prompt that isn't straight from the tap).
+ * `messageKey` is what to show when it didn't pass; nothing has been sent then.
+ */
+export async function confirmItsYou(
+	args: { way: 'fingerprint' | 'password'; passkeys: AppLockSettings['passkeys']; password: string; userId: string },
+	deps: ConfirmDeps = REAL_CONFIRM,
+): Promise<{ ok: true } | { ok: false; messageKey: string }> {
+	if (args.way === 'fingerprint') {
+		const credentialId = args.passkeys.length > 0 ? await deps.verifyFingerprint(args.passkeys) : null;
+		if (!credentialId) return { ok: false, messageKey: 'deviceCheck.answerFingerprintFailed' };
+		deps.rememberPasskey(args.userId, credentialId);
+		return { ok: true };
+	}
+	if (!args.password) return { ok: false, messageKey: 'appLock.passwordWrong' };
+	try {
+		await deps.checkPassword(args.password);
+		return { ok: true };
+	} catch (error) {
+		const code = error instanceof AppLockRequestError ? error.code : '';
+		return { ok: false, messageKey: code === 'PASSWORD_WRONG' ? 'appLock.passwordWrong' : code === 'TOO_MANY_REQUESTS' ? 'appLock.passwordTooMany' : 'appLock.passwordFailed' };
+	}
+}
+
 export function AnswerDeviceRequest(props: Props): React.JSX.Element {
 	const { t, request } = props;
 	useBodyScrollLock(true, { disableTouchAction: false });
 	const [phase, setPhase] = React.useState<'question' | 'flow' | 'not-me'>('question');
 	const [flow, setFlow] = React.useState<HolderFlow | null>(null);
 	const [noKeys, setNoKeys] = React.useState(false);
+	const fingerprintPasskeys = props.lock.enabled ? props.lock.passkeys : [];
+	const [way, setWay] = React.useState<'fingerprint' | 'password'>(fingerprintPasskeys.length > 0 ? 'fingerprint' : 'password');
+	const [password, setPassword] = React.useState('');
+	const [checking, setChecking] = React.useState(false);
+	// A locale key: why the check didn't let this go on.
+	const [checkMessage, setCheckMessage] = React.useState<string | null>(null);
+	const mountedRef = React.useRef(true);
+	React.useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 	const snapshot = useFlowSnapshot<HolderState>(flow);
 	const state = snapshot?.state ?? null;
 	const unreachable = Boolean(snapshot?.unreachable);
@@ -67,8 +120,10 @@ export function AnswerDeviceRequest(props: Props): React.JSX.Element {
 	const name = request.label.trim();
 	const otherName = name || t('deviceCheck.theOtherDevice');
 
-	const itsMine = async () => {
+	// Only once the fingerprint or password has passed.
+	const startCheck = async () => {
 		const keyId = await deviceKeyIdHere(deviceKeyStore(), props.userId).catch(() => null);
+		if (!mountedRef.current) return;
 		if (!keyId) {
 			setNoKeys(true);
 			return;
@@ -77,10 +132,31 @@ export function AnswerDeviceRequest(props: Props): React.JSX.Element {
 		// picked up first. If that fails the check carries on, and a stale key would be refused by the
 		// other device (its first step opens the server's current identity with it).
 		await pickUpRecoveryDelivery({ store: deviceKeyStore(), api: createRecoveryChangeApi(), userId: props.userId }).catch((error) => console.warn('[e2ee] could not check for a newer recovery key before answering', error));
+		if (!mountedRef.current) return;
 		const next = new HolderFlow({ userId: props.userId, deviceKeyId: toHex(keyId), store: deviceKeyStore() });
 		setFlow(next);
 		setPhase('flow');
 		void next.start(request.sessionId);
+	};
+
+	const itsMine = () => {
+		if (checking) return;
+		setNoKeys(false);
+		setCheckMessage(null);
+		setChecking(true);
+		const usedPassword = way === 'password';
+		// Called straight from the tap: confirmItsYou asks for the fingerprint before it awaits anything.
+		void confirmItsYou({ way, passkeys: fingerprintPasskeys, password, userId: props.userId }).then(async (answer) => {
+			if (!mountedRef.current) return;
+			if (!answer.ok) {
+				setChecking(false);
+				setCheckMessage(answer.messageKey);
+				return;
+			}
+			if (usedPassword) setPassword('');
+			await startCheck();
+			if (mountedRef.current) setChecking(false);
+		});
 	};
 
 	const notMe = () => {
@@ -92,16 +168,22 @@ export function AnswerDeviceRequest(props: Props): React.JSX.Element {
 	if (phase === 'not-me') return <NotMe t={t} onClose={props.onClose} onSignOutOthers={props.onSignOutOthers} onChangePassword={props.onChangePassword} />;
 
 	if (phase === 'question') {
+		const usePassword = way === 'password';
+		const canAnswer = !checking && (!usePassword || password.length > 0);
+		const problem = noKeys ? t('deviceCheck.endFailedHolder') : checkMessage ? t(checkMessage) : '';
 		return (
 			<DeviceCheckShell
 				narrow
 				title={t('deviceCheck.answerTitle')}
 				closeLabel={t('common.close')}
 				onClose={props.onClose}
+				closeDisabled={checking}
 				footer={(
 					<>
-						<button type="button" className={styles.secondaryButton} onClick={notMe}>{t('deviceCheck.notMe')}</button>
-						<button type="button" className={styles.primaryButton} onClick={() => void itsMine()}>{t('deviceCheck.itsMine')}</button>
+						<button type="button" className={styles.secondaryButton} onClick={notMe} disabled={checking}>{t('deviceCheck.notMe')}</button>
+						<button type="button" className={styles.primaryButton} onClick={itsMine} disabled={!canAnswer}>
+							{checking ? t('newPhrase.checking') : t('deviceCheck.itsMine')}
+						</button>
 					</>
 				)}
 			>
@@ -113,7 +195,46 @@ export function AnswerDeviceRequest(props: Props): React.JSX.Element {
 				</dl>
 				<p className={styles.lead}>{t('deviceCheck.questionGoOn')}</p>
 				<p className={styles.note}>{t('deviceCheck.questionCoached')}</p>
-				<p className={styles.errorLine} aria-live="polite">{noKeys ? t('deviceCheck.endFailedHolder') : ''}</p>
+				{usePassword ? (
+					<div className={styles.wordField}>
+						<label htmlFor="answer-request-password" className={styles.wordLabel}>{t('appLock.passwordLabel')}</label>
+						<input
+							id="answer-request-password"
+							className={styles.wordInput}
+							type="password"
+							autoComplete="current-password"
+							value={password}
+							onChange={(event) => setPassword(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key !== 'Enter') return;
+								event.preventDefault();
+								if (canAnswer) itsMine();
+							}}
+							disabled={checking}
+						/>
+					</div>
+				) : null}
+				{/* Always there, so the buttons below never move: what "It's mine" will ask for. */}
+				<p className={styles.note}>{usePassword ? t('deviceCheck.answerAsksPassword') : t('deviceCheck.answerAsksFingerprint')}</p>
+				<p className={styles.errorLine} aria-live="polite">
+					{problem}
+					{!usePassword && checkMessage === 'deviceCheck.answerFingerprintFailed' ? (
+						<>
+							{' '}
+							<button type="button" className={styles.linkButton} onClick={() => { setWay('password'); setCheckMessage(null); }}>
+								{t('appLock.usePassword')}
+							</button>
+						</>
+					) : null}
+					{usePassword && fingerprintPasskeys.length > 0 && !checking ? (
+						<>
+							{problem ? ' ' : null}
+							<button type="button" className={styles.linkButton} onClick={() => { setWay('fingerprint'); setCheckMessage(null); setPassword(''); }}>
+								{t('appLock.useFingerprint')}
+							</button>
+						</>
+					) : null}
+				</p>
 			</DeviceCheckShell>
 		);
 	}
