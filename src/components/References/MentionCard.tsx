@@ -2,6 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { translate } from '../../core/translate';
 import { inviteMentionedPerson, markMentionInvitedLocally, peekMentionPeople, refreshMentionStatuses, type MentionStatus } from '../../core/mentionPeople';
+import { isEncryptedSharingTarget } from '../../core/sharingRefusal';
 import styles from './MentionCard.module.css';
 
 // What a tap (or click) on an @mention of a person opens: who it is, whether they can see the note,
@@ -42,6 +43,7 @@ export function MentionCard({ anchor, docId, userId, label, avatar, status, onCl
 	// Only someone this person already knows can be invited from here, by the address the app knows.
 	// Anyone else goes through the Share box with their email address, as everywhere else.
 	const invitable = canManage && people?.invite.some((person) => person.id === userId && person.email);
+	const sharingNotYet = Boolean(docId) && isEncryptedSharingTarget('note', docId);
 
 	// Placed once, when it opens: below the chip, or above it when there's no room below.
 	React.useLayoutEffect(() => {
@@ -98,7 +100,7 @@ export function MentionCard({ anchor, docId, userId, label, avatar, status, onCl
 		} catch (cause) {
 			// Our own words, never the server's English: a refusal we know, or "try again".
 			const code = (cause as { code?: unknown } | null)?.code;
-			setError(translate(code === 'CANNOT_MANAGE_SHARING' ? 'share.cannotManage' : 'references.cardInviteFailed'));
+			setError(translate(code === 'CANNOT_MANAGE_SHARING' ? 'share.cannotManage' : code === 'WORKSPACE_ENCRYPTED' ? 'share.encryptedNotYet' : 'references.cardInviteFailed'));
 			setSending(false);
 		}
 	};
@@ -137,7 +139,15 @@ export function MentionCard({ anchor, docId, userId, label, avatar, status, onCl
 			{title ? <div className={styles.status}>{title}</div> : null}
 			{detail ? <p className={styles.detail}>{detail}</p> : null}
 			{error ? <p className={styles.error} role="alert">{error}</p> : null}
-			{status?.status === 'none' && invitable ? (
+			{/* A note in an encrypted workspace can't be shared yet: the button stays, greyed, with why. */}
+			{status?.status === 'none' && invitable && sharingNotYet ? (
+				<>
+					<p className={styles.detail}>{translate('share.encryptedNotYet')}</p>
+					<button type="button" className={styles.inviteButton} disabled>
+						{translate('references.cardInviteButton').replace('{name}', () => firstName(label))}
+					</button>
+				</>
+			) : status?.status === 'none' && invitable ? (
 				choosingRole ? (
 					<div className={styles.roles}>
 						<button type="button" className={styles.roleButton} disabled={sending} onClick={() => void invite('VIEWER')}>

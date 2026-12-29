@@ -54,7 +54,7 @@ stub('../src/core/moveDebugTrace', { appendMoveDebugQuery: (url) => url, getMove
 // So does the workspace-invite outbox (syncOutbox.ts), through the logger itself.
 stub('../src/core/debugLogger', new Proxy({}, { get: (_target, key) => (key === '__esModule' ? true : () => undefined) }));
 
-const { flushPendingCollaboratorActions } = require('../src/core/noteShareApi');
+const { createNoteShareInvitation, flushPendingCollaboratorActions, queueNoteShareCollaboratorInviteAction } = require('../src/core/noteShareApi');
 const { ensureNoteShareLink, ensureWorkspaceInviteLink, ensureWorkspaceShareLink, flushPendingShareLinkRequests, sendWorkspaceInviteEmail } = require('../src/core/shareLinks');
 const { describeDroppedSharingChange, onDroppedSharingChange, sharingRefusalMessageKey } = require('../src/core/sharingRefusal');
 const { explainShareLinkFailure } = require('../src/core/shareLinkFailure');
@@ -199,6 +199,53 @@ describe('an encrypted workspace', () => {
 			queueWorkspaceInviteEmail({ userId: 'u1', workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
 			(error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet',
 		);
+	});
+
+	// A single note on its own, too (his answer 2026-12-29): not sent, not queued, not from a mention.
+	it('an invitation to one of its notes isn\'t sent, queued, or sent from a mention card', async () => {
+		const { inviteMentionedPerson } = require('../src/core/mentionPeople');
+		const attempts = [
+			() => createNoteShareInvitation({ docId: `${ENC}:a`, identifier: 'sam@example.com', role: 'EDITOR' }),
+			() => queueNoteShareCollaboratorInviteAction({ userId: 'u1', docId: `${ENC}:a`, identifier: 'sam@example.com', role: 'EDITOR' }),
+			() => inviteMentionedPerson(`${ENC}:a`, 'sam@example.com', 'EDITOR'),
+		];
+		for (const attempt of attempts) {
+			await assert.rejects(attempt(), (error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet');
+		}
+		assert.deepEqual(network.requests, []);
+		assert.deepEqual(left(), []);
+	});
+
+	it('a note invitation queued before the device knew is dropped on the server\'s "encrypted", said once, and the next goes out', async () => {
+		queue = [invite('other'), invite('ws:b')];
+		network.answer = async (request, init) => (request.startsWith('POST') && JSON.parse(init.body).docId === 'other' ? ENCRYPTED : OK);
+		await flushPendingCollaboratorActions('u1');
+		assert.deepEqual(left(), []);
+		assert.deepEqual(told, [{ reason: 'encrypted' }]);
+	});
+
+	// Greyed where they always are, with the reason above the buttons, rather than looking normal and
+	// refusing on tap, or vanishing (his answer 2026-12-29). The windows are too big to draw here, so
+	// the lines themselves.
+	it('the share windows grey their invite and link controls in place, with the reason, for an encrypted workspace', () => {
+		const fs = require('node:fs');
+		const path = require('node:path');
+		const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', 'src', 'components', ...parts), 'utf8');
+		const count = (text, needle) => text.split(needle).length - 1;
+		const note = read('Share', 'CollaboratorModal.tsx');
+		assert.ok(note.includes("const sharingNotYet = isEncryptedSharingTarget('note', props.docId);"));
+		assert.equal(count(note, 'disabled={busy || sharingNotYet}'), 4, 'the name, both role pickers and the expiry');
+		assert.equal(count(note, 'disabled={busy || sharingNotYet || !identifier.trim()}'), 1, 'Send invite');
+		assert.equal(count(note, 'disabled={busy || sharingNotYet || !shareRole}'), 2, 'Generate link, and Refresh in the QR window');
+		assert.equal(count(note, "{sharingNotYet ? <p className={styles.rowMeta}>{t('share.encryptedNotYet')}</p> : null}"), 2);
+		const workspace = read('Invites', 'SendInviteModal.tsx');
+		assert.ok(workspace.includes("const sharingNotYet = isEncryptedSharingTarget('workspace', props.workspaceId);"));
+		assert.equal(count(workspace, '&& !sharingNotYet;'), 2, 'Send invite and Generate link');
+		assert.equal(count(workspace, '|| Boolean(actionBusyKey) || sharingNotYet}'), 4, 'the name, both role pickers and the expiry');
+		assert.equal(count(workspace, "{sharingNotYet ? <p className={styles.meta}>{props.t('share.encryptedNotYet')}</p> : null}"), 2);
+		const mention = read('References', 'MentionCard.tsx');
+		assert.ok(mention.includes("const sharingNotYet = Boolean(docId) && isEncryptedSharingTarget('note', docId);"));
+		assert.ok(mention.includes("status?.status === 'none' && invitable && sharingNotYet ?"), 'the mention card greys its Invite first');
 	});
 
 	it('a plain workspace\'s link still goes out', async () => {

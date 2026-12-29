@@ -178,3 +178,41 @@ describe('inviting people into an encrypted workspace', () => {
 		assert.equal(isMember(world), true);
 	});
 });
+
+// One note shared on its own: the invitation would open nothing, since the note's key can only go to
+// the owner's own devices until phase 6 (his answer 2026-12-29: refuse it for now).
+describe('sharing a single note from an encrypted workspace', () => {
+	const inviteToNote = (world, identifier, who = world.call.alice) => who('POST', '/api/note-shares/invitations', { docId: world.room.note, identifier, role: 'EDITOR' });
+
+	it('is refused before anybody is looked up, and nothing is kept', async () => {
+		const world = encryptedWorld();
+		const before = world.prisma.noteShareInvitation.rows.length;
+		assert.deepEqual(outcome(await inviteToNote(world, world.bob.email)), ENCRYPTED);
+		// Somebody nobody knows gets the same answer, not "not found": the refusal says nothing about accounts.
+		assert.deepEqual(outcome(await inviteToNote(world, 'nobody@example.com')), ENCRYPTED);
+		assert.equal(world.prisma.noteShareInvitation.rows.length, before);
+	});
+
+	it("somebody who can't share the note is told that instead", async () => {
+		const world = encryptedWorld();
+		const viewer = world.addPerson('Vera', 'VIEWER');
+		assert.equal((await inviteToNote(world, world.bob.email, viewer.notes)).status, 403);
+	});
+
+	it("one sent before the check can't be accepted, gives no access, and can still be declined", async () => {
+		const world = encryptedWorld();
+		const invitation = await world.invite();
+		assert.deepEqual(outcome(await world.accept(invitation)), ENCRYPTED);
+		assert.equal(world.isOn(world.room.note), false);
+		assert.equal((await world.call.bob('POST', `/api/note-shares/invitations/${invitation.id}/decline`, {})).status, 200);
+	});
+
+	it("a plain workspace's single notes are shared as before", async () => {
+		forgetEncryptedWorkspaces();
+		const world = makeWorld();
+		assert.ok([200, 201].includes((await inviteToNote(world, world.bob.email)).status));
+		const invitation = world.prisma.noteShareInvitation.rows.at(-1);
+		assert.equal((await world.accept(invitation)).status, 200);
+		assert.equal(world.isOn(world.room.note), true);
+	});
+});

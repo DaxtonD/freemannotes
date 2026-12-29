@@ -13,7 +13,7 @@ import {
 import { isCollaboratorInvitesHeldForDoc } from './pendingCollaboratorInviteHold';
 import { appendMoveDebugQuery, getMoveDebugTraceIdForDocId } from './moveDebugTrace';
 import { requestPwaBackgroundSync } from './pwa';
-import { announceDroppedSharingChange, isPersonAmbiguous, isPersonNotFound, isSharingRefusal } from './sharingRefusal';
+import { announceDroppedSharingChange, isEncryptedSharingRefusal, isPersonAmbiguous, isPersonNotFound, isSharingRefusal, refuseSharingIfEncrypted } from './sharingRefusal';
 import { updateKnownUserCache } from './userIdentityCache';
 import { updateAvatarCache } from './userAvatarCache';
 
@@ -445,6 +445,8 @@ export async function getNoteShareCollaborators(docId: string): Promise<NoteShar
 }
 
 export async function createNoteShareInvitation(args: { docId: string; identifier: string; role: NoteShareRole }): Promise<{ invitation: NoteShareInvitation }> {
+	// A note in an encrypted workspace can't be shared on its own yet; the server says the same.
+	refuseSharingIfEncrypted('note', args.docId);
 	return requestCreateNoteShareInvitation(args);
 }
 
@@ -763,6 +765,8 @@ export async function syncNoteShareCollaborators(userId: string, docId: string, 
 }
 
 export async function queueNoteShareCollaboratorInviteAction(args: { userId: string; docId: string; identifier: string; role: NoteShareRole }): Promise<void> {
+	// Nothing is queued that could only ever be refused.
+	refuseSharingIfEncrypted('note', args.docId);
 	await enqueuePendingCollaboratorAction({
 		id: createActionId('note-share-invite'),
 		userId: args.userId,
@@ -815,6 +819,11 @@ export async function queueNoteShareCollaboratorRoleAction(args: { userId: strin
 function isSharingChangeSettled(action: PendingCollaboratorAction, error: unknown): boolean {
 	if (isSharingRefusal(error)) {
 		announceDroppedSharingChange({ reason: 'not-allowed' });
+		return true;
+	}
+	// Queued before this device knew the note's workspace was encrypted.
+	if (isEncryptedSharingRefusal(error)) {
+		announceDroppedSharingChange({ reason: 'encrypted' });
 		return true;
 	}
 	const status = (error as HttpError).status;

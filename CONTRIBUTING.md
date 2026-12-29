@@ -1141,6 +1141,14 @@ that fails if it's broken:
   caller's `mayCreateIdentity` says a live pass from the password came with the request
   (`server/e2eeSetupGrant.js`), and says no when the caller says nothing. A new way to create an
   identity goes through the same check. `tests/e2ee-setup-grant.test.js` covers it.
+- **Nobody else gets in yet.** That means no share links, no workspace invitations, and no inviting
+  someone to a single note. Each is answered 409 `WORKSPACE_ENCRYPTED` by its route (`shareRouter.js`,
+  `inviteRouter.js`, `noteShareRouter.js` on create and on accept), before the person is looked up. That
+  holds until phase 6, when keys can reach other people. The device doesn't ask when it knows
+  (`refuseSharingIfEncrypted` in `src/core/sharingRefusal.ts`), and drops a queued one the server
+  refuses, saying so. The share windows grey those controls in place with `share.encryptedNotYet` above
+  the buttons, rather than hiding them. Declining, withdrawing and taking people off still work.
+  `tests/encrypted-workspace-sharing.test.js` and `tests/sharing-refusal.test.js` cover it.
 
 The relay's wire format exists twice, `server/encryptedRelayProtocol.js` and
 `src/core/encryptedRelay/protocol.ts`; `tests/encrypted-relay-protocol.test.js` encodes with each and

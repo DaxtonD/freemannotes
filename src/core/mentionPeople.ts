@@ -2,6 +2,7 @@ import React from 'react';
 import { fetchWithTimeout } from './network';
 import { setLiveUserAvatar } from './liveUserAvatarCache';
 import type { KnownPersonHow } from './priorCollaboratorsApi';
+import { refuseSharingIfEncrypted } from './sharingRefusal';
 
 // Who can be @mentioned in a note, and what each mention in a note should say.
 //
@@ -54,6 +55,8 @@ async function fetchJson<T>(input: string, init: RequestInit = {}): Promise<T> {
  * machinery (and the service worker's update code) into everything that draws a mention.
  */
 export async function inviteMentionedPerson(docId: string, email: string, role: 'VIEWER' | 'EDITOR'): Promise<void> {
+	// A note in an encrypted workspace can't be shared on its own yet; the server says the same.
+	refuseSharingIfEncrypted('note', docId);
 	await fetchJson<unknown>('/api/note-shares/invitations', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
