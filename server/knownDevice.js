@@ -43,12 +43,24 @@ function readKnownDevice(req, userId) {
 	}
 }
 
-/** Call once somebody has shown the account is theirs. Does nothing if this browser is known already. */
-/** Gives this browser its id for the account if it has none yet. Returns the id either way. */
-function rememberDevice(req, res, userId) {
+// The ids this file makes (16 random bytes, base64url), and nothing else: an id goes into a cookie.
+const DEVICE_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * Gives this browser its id for the account if it has none yet. Returns the id either way. Call once
+ * somebody has shown the account is theirs.
+ *
+ * `sessionDeviceId` is the id a live session already carries (its `kd`). When given, that id wins and
+ * the cookie is put back to it if missing or different: a session's browser id never changes after
+ * sign-in. It used to change whenever the cookie was left out of a request, and then removing that
+ * device signed out an id no session carried any more (server/sessionState.js). Holding the session
+ * already proves more than the cookie does, so re-issuing the cookie for it gives nobody anything.
+ */
+function rememberDevice(req, res, userId, sessionDeviceId) {
 	const known = readKnownDevice(req, userId);
-	if (known) return known;
-	const deviceId = crypto.randomBytes(16).toString('base64url');
+	const keep = typeof sessionDeviceId === 'string' && DEVICE_ID.test(sessionDeviceId) ? sessionDeviceId : null;
+	if (known && (!keep || known === keep)) return known;
+	const deviceId = keep || crypto.randomBytes(16).toString('base64url');
 	const attrs = [
 		`${cookieNameFor(userId)}=${deviceId}.${sign(userId, deviceId)}`,
 		`Max-Age=${MAX_AGE_SEC}`,

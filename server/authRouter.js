@@ -883,11 +883,14 @@ function createApiAuthRouter({ prisma }) {
 					// cookie/JWT window so active users do not age out after a fixed number
 					// of days. Non-expiring sessions only need a cookie rewrite when the
 					// role/workspace payload changes.
-					// For everybody who was signed in already when this came along.
-					const knownDeviceId = rememberDevice(req, res, user.id);
+					// The browser id this session already carries stays: a request leaving out the
+					// known-device cookie only gets that cookie back, never a new id. Otherwise one request
+					// would move a session off the id its device was registered under, and removing that
+					// device later would sign out nobody (server/sessionState.js, plan decision 49a).
+					const knownDeviceId = rememberDevice(req, res, user.id, session.knownDeviceId);
 					// A cookie without the browser's id (made before it was carried) gets one, so removing
-					// this device later can sign it out (server/sessionState.js).
-					const browserMissing = session.knownDeviceId !== knownDeviceId;
+					// this device later can sign it out. Only ever filled in, never replaced.
+					const browserMissing = !session.knownDeviceId;
 					const shouldRefreshSession = roleChanged || workspaceChanged || browserMissing || !SESSION_IS_NON_EXPIRING;
 					if (shouldRefreshSession) {
 						const secure = isSecureRequest(req);
@@ -895,7 +898,7 @@ function createApiAuthRouter({ prisma }) {
 							userId: user.id,
 							role: user.role,
 							workspaceId: effectiveWorkspaceId || undefined,
-							kd: knownDeviceId,
+							kd: session.knownDeviceId || knownDeviceId,
 						});
 						appendSetCookie(res, makeSessionCookie(sessionJwt, { secure }));
 					}

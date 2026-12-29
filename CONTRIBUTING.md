@@ -1178,6 +1178,15 @@ server's checks keep the session honest rather than secret, and each one is load
 - Removing a device (`POST /api/e2ee/devices/:keyId/revoke`) deletes its copies and ends any check it
   was answering, and it can never be registered again. It keeps what it already had; only rotating
   the key cuts that off.
+- Removing a device also signs its browser out. The session cookie carries the browser's id (`kd`,
+  `server/knownDevice.js`), the device row records it, and the removal writes a `browser_sign_out`
+  cut-off for it (`server/sessionState.js`). **A session's `kd` is never replaced after sign-in.**
+  `/api/auth/me` only fills one in for a cookie made before it existed, and otherwise puts the
+  browser cookie back in step with the session's id. Letting a request without the browser cookie
+  pick a new `kd` meant a copied session could step out from under the cut-off.
+  `tests/session-cut-off.test.js` pins it. The limit: a cookie from before `kd` existed gets its id on
+  its first check, wherever that check comes from. "Sign out other devices" and a password change
+  end every session regardless.
 
 Covered by `tests/e2ee-pairing.test.js` (the rules, then the whole check with the real crypto ending
 in a working second device) and `tests/e2ee-pairing-postgres.test.js`.
