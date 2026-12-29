@@ -17,6 +17,11 @@ const { findPreferredWorkspaceMembership } = require('./systemWorkspaces');
 // lookups are also cached.
 const MEMBERSHIP_CACHE_TTL_MS = 30_000;
 const _membershipCache = new Map();
+// Bumped by every invalidation. A lookup only caches what it found if nothing was invalidated while
+// it waited on the database, so an answer read before a change is never kept after it. One counter
+// for every pair, so it never grows; all it costs is that a lookup overlapping somebody else's change
+// isn't cached that once.
+let _membershipGeneration = 0;
 
 // Keyed on the standard spelling of each id (server/canonicalUuid.js). The database finds the same
 // row for a capitalised or unhyphenated id, so keying on the text as given let one membership sit in
@@ -53,6 +58,7 @@ function _setCachedMembership(userId, workspaceId, value) {
 function invalidateMembershipCache(userId, workspaceId) {
 	if (userId && workspaceId) {
 		_membershipCache.delete(_membershipCacheKey(userId, workspaceId));
+		_membershipGeneration += 1;
 	}
 }
 
@@ -78,6 +84,7 @@ async function findLiveWorkspaceMembership(prisma, userId, workspaceId, select =
 	// "Inconsistent column data: Error creating UUID" — which reads like a corrupt database and
 	// isn't: it names a character offset but never the value or which of the two arguments it
 	// came from. Say both, once, so the caller can be found instead of inferred.
+	const generation = _membershipGeneration;
 	let result;
 	try {
 		result = await prisma.workspaceMember.findFirst({
@@ -95,7 +102,8 @@ async function findLiveWorkspaceMembership(prisma, userId, workspaceId, select =
 		throw err;
 	}
 
-	if (isRoleSelect) {
+	// Only if nothing was invalidated while this waited (_membershipGeneration says why).
+	if (isRoleSelect && generation === _membershipGeneration) {
 		_setCachedMembership(userId, workspaceId, result);
 	}
 

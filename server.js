@@ -1848,6 +1848,10 @@ wss.on('connection', (conn, req) => {
 				conn.close(1008, 'unauthorized');
 				return;
 			}
+			// Before anything waits: a change to this person's access while the checks below and the
+			// room's load wait on the database closes this socket too, and the app reconnects through
+			// them. setupRoleAwareWSConnection tracks it again with its room (server/liveConnections.js).
+			trackConnection(conn, { userId: session.userId, kind: 'yjs', room: null, pending: true });
 			const endedBecause = prisma ? await whySessionEnded(prisma, session).catch(() => null) : null;
 			if (endedBecause) {
 				console.warn('[ws] close session ended', JSON.stringify({ userId: session.userId, endedBecause }));

@@ -47,4 +47,36 @@ describe('workspace ids in one spelling', () => {
 		assert.equal(await findLiveWorkspaceMembership(prisma, user, workspace.toUpperCase()), null);
 		assert.equal(lookups, 2);
 	});
+
+	it('a lookup that read "member" before a removal and answers after it doesn\'t put it back in the cache', async () => {
+		const user = randomUUID();
+		const workspace = randomUUID();
+		let member = true;
+		let release;
+		const held = new Promise((resolve) => { release = resolve; });
+		let hold = true;
+		const prisma = {
+			workspaceMember: {
+				findFirst: async () => {
+					const answer = member ? { role: 'EDITOR' } : null;
+					if (hold) await held;
+					return answer;
+				},
+			},
+		};
+		const slow = findLiveWorkspaceMembership(prisma, user, workspace);
+		// Removed while it waited.
+		member = false;
+		invalidateMembershipCache(user, workspace);
+		hold = false;
+		release();
+		assert.deepEqual(await slow, { role: 'EDITOR' }, 'its own caller still gets what it read');
+		assert.equal(await findLiveWorkspaceMembership(prisma, user, workspace), null, 'the next one asks again');
+		// And an ordinary lookup is cached as before.
+		member = true;
+		invalidateMembershipCache(user, workspace);
+		assert.deepEqual(await findLiveWorkspaceMembership(prisma, user, workspace), { role: 'EDITOR' });
+		member = false;
+		assert.deepEqual(await findLiveWorkspaceMembership(prisma, user, workspace), { role: 'EDITOR' }, 'cached');
+	});
 });

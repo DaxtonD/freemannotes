@@ -16,17 +16,39 @@
 
 /** Closed so the app reconnects and gets checked again. 1008 would make it give the room up. */
 const CHECK_AGAIN_CODE = 4000;
+/** ws's readyState for a socket that has finished closing. */
+const CLOSED = 3;
 
 const byUser = new Map();
+/** Each socket's one record, so tracking it again updates it instead of adding a second. */
+const recordOf = new WeakMap();
 
 /**
+ * A socket is tracked from the moment we know whose it is, not from when its room is ready: the
+ * access check and the room's load both wait on the database, and a change to that person's access
+ * while they wait has to reach it too. Until its room is known it is `pending`, and any access change
+ * for that person closes it, whichever workspace: it hasn't been let in anywhere yet, so all that
+ * costs is a reconnect, which goes through the check again.
+ *
+ * Tracking it again once the room is known (`pending` left out) updates the same record.
+ *
  * @param {import('ws').WebSocket} conn
- * @param {{ userId: string, kind: 'yjs' | 'metadata', room?: string | null }} entry
+ * @param {{ userId: string, kind: 'yjs' | 'metadata', room?: string | null, pending?: boolean }} entry
  */
 function trackConnection(conn, entry) {
 	const userId = String(entry.userId || '');
 	if (!userId) return;
-	const record = { conn, kind: entry.kind, room: entry.room ? String(entry.room) : null };
+	const existing = recordOf.get(conn);
+	if (existing) {
+		existing.kind = entry.kind;
+		existing.room = entry.room ? String(entry.room) : null;
+		existing.pending = entry.pending === true;
+		return;
+	}
+	// Gone already: its close event has fired, so nothing would ever take it off the list.
+	if (conn.readyState === CLOSED) return;
+	const record = { conn, kind: entry.kind, room: entry.room ? String(entry.room) : null, pending: entry.pending === true };
+	recordOf.set(conn, record);
 	let set = byUser.get(userId);
 	if (!set) byUser.set(userId, (set = new Set()));
 	set.add(record);
@@ -55,7 +77,8 @@ function closeConnectionsOf(userId, which = {}) {
 	let closed = 0;
 	for (const record of [...set]) {
 		if (kinds && !kinds.includes(record.kind)) continue;
-		if (workspaceId && (record.kind !== 'yjs' || !record.room || !isInWorkspace(record.room, String(workspaceId)))) continue;
+		// A socket still being let in counts for every workspace (trackConnection says why).
+		if (workspaceId && !record.pending && (record.kind !== 'yjs' || !record.room || !isInWorkspace(record.room, String(workspaceId)))) continue;
 		try {
 			record.conn.close(typeof code === 'function' ? code(record) : code, reason);
 			closed += 1;
