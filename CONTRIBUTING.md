@@ -1114,7 +1114,7 @@ What the guard does, and why each part matters:
 ## Encrypted Workspaces: What the Server Must Never Do
 
 An encrypted workspace's notes are stored on the server but can't be read by it (the design is in the
-maintainers' plan; the parts a contributor needs are here). Four rules follow, and each has a check
+maintainers' plan; the parts a contributor needs are here). Five rules follow, and each has a check
 that fails if it's broken:
 
 - **Server code that reads or writes what's inside a note asks first.** `server/encryptedWorkspaces.js`
@@ -1136,6 +1136,11 @@ that fails if it's broken:
   `E2EE_TEST_DATABASE_URL` names a throwaway one (the file says how to get one in Docker).
 - **Who may open a room is decided once.** `/yjs` and `/e2ee` both call `server/roomAccess.js`; don't
   copy the check.
+- **An account's first encryption identity takes the password.** Whoever stores it owns the account's
+  encryption, so a sign-in cookie alone mustn't be enough. `writeWorkspaceKeys` creates one only when its
+  caller's `mayCreateIdentity` says a live pass from the password came with the request
+  (`server/e2eeSetupGrant.js`), and says no when the caller says nothing. A new way to create an
+  identity goes through the same check. `tests/e2ee-setup-grant.test.js` covers it.
 
 The relay's wire format exists twice, `server/encryptedRelayProtocol.js` and
 `src/core/encryptedRelay/protocol.ts`; `tests/encrypted-relay-protocol.test.js` encodes with each and
