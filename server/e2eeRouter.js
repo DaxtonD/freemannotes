@@ -34,6 +34,7 @@ const { E2eeRequestError, addOwnDeviceWrap, keyIdField, readOwnE2ee, readOwnWork
 const { acceptPairing, createPairing, endPairing, listPairingRequests, pairingLabel, postPairingMessage, readPairingMessages } = require('./e2eePairing');
 const { listOwnPasskeyWraps, putOwnPasskeyWrap, readOwnDelivery, replaceRecovery } = require('./e2eeRecovery');
 const { listEncryptedTrash, setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
+const { issueSetupGrant } = require('./e2eeSetupGrant');
 const { readJsonBody } = require('./jsonBody');
 const { createRateLimiter } = require('./rateLimit');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
@@ -47,6 +48,7 @@ const PASSKEY_WRAP_PATH = /^\/api\/e2ee\/passkey-wraps\/([^/]+)$/;
 // signature; a sealed workspace key (at most 8 KiB, as stored); a check's largest message (the
 // 1216-byte reveal, or a hand-over of at most 4 KiB) with its token.
 const TRASH_BODY_MAX_BYTES = 4 * 1024;
+const PASSWORD_BODY_MAX_BYTES = 4 * 1024;
 const DEVICE_BODY_MAX_BYTES = 4 * 1024;
 const WRAP_BODY_MAX_BYTES = 16 * 1024;
 const PAIRING_BODY_MAX_BYTES = 8 * 1024;
@@ -103,6 +105,9 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 
 	// Each request buzzes the person's other devices (decision 47f).
 	const pairingRequests = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
+	// The first-setup password (server/e2eeSetupGrant.js). Stricter than the lock's own check: it's asked
+	// once per account, so five tries in a quarter of an hour is plenty for a person and little for a guesser.
+	const setupGrantTries = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 5, now });
 
 	function pairingChanged(userId) {
 		if (typeof onPairingChanged !== 'function') return;
@@ -145,6 +150,15 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
 				const body = await readObjectBody(req, TRASH_BODY_MAX_BYTES);
 				const result = await setEncryptedNoteTrashed({ prisma, session: req.auth, room: body.room, trashed: body.trashed });
+				sendJson(res, result.status, result.body);
+				return;
+			}
+
+			if (route.kind === 'setup-grant') {
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, PASSWORD_BODY_MAX_BYTES);
+				const result = await issueSetupGrant(prisma, { userId, password: body.password, limiter: setupGrantTries, now: t });
+				if (result.headers && !res.headersSent) for (const [name, value] of Object.entries(result.headers)) res.setHeader(name, value);
 				sendJson(res, result.status, result.body);
 				return;
 			}
@@ -314,6 +328,7 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 
 	function routeFor(pathname) {
 		if (pathname === '/api/e2ee/me') return { kind: 'me' };
+		if (pathname === '/api/e2ee/setup-grant') return { kind: 'setup-grant' };
 		if (pathname === '/api/e2ee/trash') return { kind: 'trash' };
 		if (pathname === '/api/e2ee/devices') return { kind: 'devices' };
 		if (pathname === '/api/e2ee/pairing') return { kind: 'pairing' };

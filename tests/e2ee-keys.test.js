@@ -172,14 +172,14 @@ describe('writing the keys with the workspace', () => {
 		const db = makeDb();
 		const workspaceId = randomUUID();
 		const payload = e2ee.parseCreatePayload(setupPayload(person));
-		const { deviceKeyId } = await e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId, payload });
+		const { deviceKeyId } = await e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId, payload });
 		assert.equal(deviceKeyId, toHex(person.device.keyId));
 		assert.equal(db.identities.size, 1);
 		assert.equal(db.devices.size, 1);
 		assert.deepEqual([...db.keys.values()].map((row) => row.recipient).sort(), [deviceKeyId, 'recovery'].sort());
 
 		// The same request again (an offline create replayed after its answer got lost).
-		await e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId, payload });
+		await e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId, payload });
 		assert.equal(db.identities.size, 1);
 		assert.equal(db.devices.size, 1);
 		assert.equal(db.keys.size, 2);
@@ -188,11 +188,11 @@ describe('writing the keys with the workspace', () => {
 	it('refuses a second, different identity for the same person', async () => {
 		const person = await makePerson();
 		const db = makeDb();
-		await e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: randomUUID(), payload: e2ee.parseCreatePayload(setupPayload(person)) });
+		await e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: randomUUID(), payload: e2ee.parseCreatePayload(setupPayload(person)) });
 		const impostor = await makePerson();
 		const signedForPerson = await identityKeys.signDeviceKeys(impostor.identity, person.userId, impostor.device.encoded);
 		const payload = e2ee.parseCreatePayload(setupPayload({ ...impostor, userId: person.userId, signature: signedForPerson }));
-		await assert.rejects(e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: randomUUID(), payload }), { code: 'E2EE_IDENTITY_EXISTS', status: 409 });
+		await assert.rejects(e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: randomUUID(), payload }), { code: 'E2EE_IDENTITY_EXISTS', status: 409 });
 	});
 
 	it("refuses device keys the person's identity didn't sign", async () => {
@@ -201,7 +201,7 @@ describe('writing the keys with the workspace', () => {
 		const db = makeDb();
 		// The stranger's device, signed by the stranger, presented with the person's identity.
 		const payload = e2ee.parseCreatePayload(setupPayload(person, { devicePublicKeys: b64(stranger.device.encoded), deviceSignature: b64(stranger.signature) }));
-		await assert.rejects(e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: randomUUID(), payload }), { code: 'E2EE_BAD_SIGNATURE' });
+		await assert.rejects(e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: randomUUID(), payload }), { code: 'E2EE_BAD_SIGNATURE' });
 	});
 
 	it('without setup: only for someone set up already, and only with a device of their own', async () => {
@@ -210,20 +210,20 @@ describe('writing the keys with the workspace', () => {
 		const wraps = { forDevice: b64(randomBytes(1248)), forRecovery: b64(randomBytes(80)) };
 		const byKeyId = (keyId) => e2ee.parseCreatePayload({ workspaceKey: wraps, deviceKeyId: keyId });
 
-		await assert.rejects(e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: randomUUID(), payload: byKeyId(toHex(person.device.keyId)) }), { code: 'E2EE_NO_IDENTITY' });
+		await assert.rejects(e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: randomUUID(), payload: byKeyId(toHex(person.device.keyId)) }), { code: 'E2EE_NO_IDENTITY' });
 
-		await e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: randomUUID(), payload: e2ee.parseCreatePayload(setupPayload(person)) });
+		await e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: randomUUID(), payload: e2ee.parseCreatePayload(setupPayload(person)) });
 		const second = randomUUID();
-		await e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: second, payload: byKeyId(toHex(person.device.keyId)) });
+		await e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: second, payload: byKeyId(toHex(person.device.keyId)) });
 		assert.equal([...db.keys.values()].filter((row) => row.workspaceId === second).length, 2);
 
 		// Somebody else's device: an id from the request proves nothing.
 		const other = await makePerson();
-		await assert.rejects(e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: randomUUID(), payload: byKeyId(toHex(other.device.keyId)) }), { code: 'E2EE_NOT_YOUR_DEVICE', status: 403 });
+		await assert.rejects(e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: randomUUID(), payload: byKeyId(toHex(other.device.keyId)) }), { code: 'E2EE_NOT_YOUR_DEVICE', status: 403 });
 
 		// A device that was removed.
 		db.devices.get(`${person.userId}|${toHex(person.device.keyId)}`).revokedAt = new Date();
-		await assert.rejects(e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: randomUUID(), payload: byKeyId(toHex(person.device.keyId)) }), { code: 'E2EE_NOT_YOUR_DEVICE' });
+		await assert.rejects(e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: randomUUID(), payload: byKeyId(toHex(person.device.keyId)) }), { code: 'E2EE_NOT_YOUR_DEVICE' });
 	});
 });
 
@@ -232,7 +232,7 @@ describe('reading your own keys', () => {
 		const person = await makePerson();
 		const db = makeDb();
 		const workspaceId = randomUUID();
-		await e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId, payload: e2ee.parseCreatePayload(setupPayload(person)) });
+		await e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId, payload: e2ee.parseCreatePayload(setupPayload(person)) });
 
 		const mine = await e2ee.readOwnWorkspaceKeys(db, { userId: person.userId, workspaceId, deviceKeyId: toHex(person.device.keyId) });
 		assert.deepEqual(mine.map((row) => row.recipient).sort(), [toHex(person.device.keyId), 'recovery'].sort());
@@ -247,7 +247,7 @@ describe('reading your own keys', () => {
 		const plain = randomUUID();
 		const secret = randomUUID();
 		const db = makeDb({ memberships: [[person.userId, plain, 'OWNER'], [person.userId, secret, 'OWNER']], encryptedWorkspaces: [secret] });
-		await e2ee.writeWorkspaceKeys(db, { userId: person.userId, workspaceId: secret, payload: e2ee.parseCreatePayload(setupPayload(person)) });
+		await e2ee.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId: person.userId, workspaceId: secret, payload: e2ee.parseCreatePayload(setupPayload(person)) });
 		const router = createE2eeRouter({ prisma: db });
 
 		const ask = (path, userId) =>

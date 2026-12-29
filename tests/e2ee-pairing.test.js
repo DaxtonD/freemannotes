@@ -474,7 +474,7 @@ describe('the whole check, with the real crypto', () => {
 			phraseWords: ['anchor', 'velvet', 'orbit', 'harvest', 'pigeon', 'timber'],
 		});
 		const parsed = serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload)));
-		const { deviceKeyId: phoneKeyId } = await serverKeys.writeWorkspaceKeys(db, { userId, workspaceId, payload: parsed });
+		const { deviceKeyId: phoneKeyId } = await serverKeys.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId, workspaceId, payload: parsed });
 		await keys.confirmSetup(phoneStore, userId);
 		const phonePerson = await phoneStore.getPerson(userId);
 		const phoneWorkspaceKey = await keys.openWorkspaceKey(phoneStore, userId, workspaceId);

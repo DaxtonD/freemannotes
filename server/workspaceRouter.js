@@ -43,6 +43,7 @@ const {
 const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
 const { accessChanged } = require('./liveConnections');
 const { E2eeRequestError, parseCreatePayload, writeWorkspaceKeys } = require('./e2eeKeys');
+const { isSetupGrantValid } = require('./e2eeSetupGrant');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -336,7 +337,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 									update: { role: 'OWNER' },
 									create: { userId: session.userId, workspaceId: existing.id, role: 'OWNER' },
 								});
-								if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: existing.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId });
+								if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: existing.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId, mayCreateIdentity: () => isSetupGrantValid(tx, { userId: session.userId, grant: e2eePayload.setup?.grant }) });
 								const { deletedAt: _deletedAt, ...workspace } = existing;
 								return { workspace, createdNew: false };
 							}
@@ -349,7 +350,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						await tx.workspaceMember.create({
 							data: { userId: session.userId, workspaceId: workspace.id, role: 'OWNER' },
 						});
-						if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: workspace.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId });
+						if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: workspace.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId, mayCreateIdentity: () => isSetupGrantValid(tx, { userId: session.userId, grant: e2eePayload.setup?.grant }) });
 						return { workspace, createdNew: true };
 					});
 					// One made offline has its id already, so the app may have asked for it before now.

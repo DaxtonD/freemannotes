@@ -131,9 +131,9 @@ describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DA
 			workspaceKey: { forDevice: b64(Buffer.alloc(1248, 4)), forRecovery: b64(Buffer.alloc(80, 5)) },
 		});
 		const ws = await workspace({ encrypted: true });
-		await prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { userId: owner.id, workspaceId: ws.id, payload }));
+		await prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: owner.id, workspaceId: ws.id, payload }));
 		// And again, as a replayed offline request would.
-		await prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { userId: owner.id, workspaceId: ws.id, payload }));
+		await prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: owner.id, workspaceId: ws.id, payload }));
 		assert.equal(await prisma.e2eeWorkspaceKey.count({ where: { workspaceId: ws.id } }), 2);
 		const keyId = e2ee.deviceKeyIdOf(Buffer.from(device.encoded));
 		assert.equal((await e2ee.readOwnWorkspaceKeys(prisma, { userId: owner.id, workspaceId: ws.id, deviceKeyId: keyId })).length, 2);
@@ -151,7 +151,7 @@ describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DA
 			},
 			workspaceKey: { forDevice: b64(Buffer.alloc(1248, 4)), forRecovery: b64(Buffer.alloc(80, 5)) },
 		});
-		await assert.rejects(prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { userId: second.id, workspaceId: ws.id, payload: unsigned })), { code: 'E2EE_BAD_SIGNATURE' });
+		await assert.rejects(prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: second.id, workspaceId: ws.id, payload: unsigned })), { code: 'E2EE_BAD_SIGNATURE' });
 		assert.equal(await prisma.e2eeIdentity.count({ where: { userId: second.id } }), 0);
 
 		// Removed from the workspace: their wrapped keys go too.

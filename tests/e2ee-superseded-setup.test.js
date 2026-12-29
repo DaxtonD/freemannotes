@@ -56,7 +56,7 @@ function apiFor(db, userId) {
 }
 
 async function send(db, userId, workspaceId, payload) {
-	await serverKeys.writeWorkspaceKeys(db, { userId, workspaceId, payload: serverKeys.parseCreatePayload(json(payload)) });
+	await serverKeys.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId, workspaceId, payload: serverKeys.parseCreatePayload(json(payload)) });
 }
 
 async function race() {

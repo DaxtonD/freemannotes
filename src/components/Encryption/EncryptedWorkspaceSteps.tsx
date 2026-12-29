@@ -1,5 +1,6 @@
 import React from 'react';
 import { useBackButtonTarget } from '../../core/backButtonLayer';
+import { requestSetupGrant, SetupGrantError } from '../../core/e2ee/encryptedWorkspaceApi';
 import { PhraseCheckFields, PhraseClipboardLine, PhraseWords, useRecoveryPhraseToSave } from './recoveryPhraseParts';
 import styles from './EncryptedWorkspaceSteps.module.css';
 
@@ -11,6 +12,12 @@ import styles from './EncryptedWorkspaceSteps.module.css';
 //
 // Every line that can change (copied, right or wrong word) has its space kept, so nothing below it
 // moves when it appears.
+//
+// The account's FIRST encrypted workspace asks for the account password on screen 1 (canvas board 10,
+// plan decision 63): it sets up the account's encryption, which a stolen sign-in mustn't be able to do.
+// The password buys a half-hour pass from the server, kept here in memory only and handed to onMake.
+// That one is made on the server at Make or not at all, so the check screen says when it couldn't get
+// through, or when the pass ran out and the password is wanted once more.
 
 export type FirstTimeState =
 	/** The server has no identity for this person: go ahead. */
@@ -35,10 +42,25 @@ type Props = {
 	firstTime: FirstTimeState;
 	/** "Making keys…" (the phrase step, a second or two) then "Making {name}…". */
 	making: null | 'keys' | 'workspace';
+	/** Why the first one's Make didn't go through (WorkspaceSwitcherModal): no connection, or the pass ran out. */
+	makeProblem?: null | 'connection' | 'password';
 	onCancel: () => void;
 	onRetryCheck: () => void;
-	onMake: (phraseWords: string[] | null) => void;
+	/** `setupGrant`: the first-setup password's pass, for the first one; null otherwise. */
+	onMake: (phraseWords: string[] | null, setupGrant: string | null) => void;
+	/** For tests: how the password becomes a pass. */
+	requestGrant?: (password: string) => Promise<{ grant: string }>;
 };
+
+/** The words for a password the server gave no pass for. */
+export function setupGrantProblemKey(error: unknown): string {
+	const code = error instanceof SetupGrantError ? error.code : 'FAILED';
+	if (code === 'PASSWORD_WRONG') return 'appLock.passwordWrong';
+	if (code === 'TOO_MANY_REQUESTS') return 'appLock.passwordTooMany';
+	if (code === 'E2EE_IDENTITY_EXISTS') return 'encrypt.identityExists';
+	if (code === 'UNREACHABLE') return 'encrypt.checkFailed';
+	return 'appLock.passwordFailed';
+}
 
 function fill(text: string, values: Record<string, string>): string {
 	return Object.entries(values).reduce((out, [key, value]) => out.split(`{${key}}`).join(value), text);
@@ -52,7 +74,39 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 	const phrase = useRecoveryPhraseToSave();
 
 	const name = props.name.trim();
-	const busy = props.making !== null;
+	// The first one: screen 1 was the one shown first (the others start at 'covered').
+	const firstSetup = !props.hasKeysHere;
+	const [password, setPassword] = React.useState('');
+	const [grant, setGrant] = React.useState<string | null>(null);
+	const [asking, setAsking] = React.useState(false);
+	// A locale key: why the password didn't give a pass.
+	const [grantProblem, setGrantProblem] = React.useState<string | null>(null);
+	const mountedRef = React.useRef(true);
+	React.useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+	const busy = props.making !== null || asking;
+
+	/** The password, traded for a pass; null when the server said no (the reason is shown). */
+	const askGrant = async (): Promise<string | null> => {
+		setAsking(true);
+		setGrantProblem(null);
+		try {
+			const answer = await (props.requestGrant ?? requestSetupGrant)(password);
+			if (!mountedRef.current) return null;
+			setGrant(answer.grant);
+			setPassword('');
+			return answer.grant;
+		} catch (error) {
+			if (mountedRef.current) setGrantProblem(setupGrantProblemKey(error));
+			return null;
+		} finally {
+			if (mountedRef.current) setAsking(false);
+		}
+	};
 
 	// The phone's Back button does what this screen's own Back or Cancel does, one screen at a time,
 	// and waits while the workspace is being made (core/backButtonLayer.ts).
@@ -149,7 +203,7 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 					<button type="button" className={styles.secondaryButton} onClick={props.onCancel} disabled={busy}>
 						{t('common.cancel')}
 					</button>
-					<button type="button" className={styles.primaryButton} onClick={() => props.onMake(null)} disabled={busy}>
+					<button type="button" className={styles.primaryButton} onClick={() => props.onMake(null, null)} disabled={busy}>
 						{busy ? fill(t('encrypt.making'), { name }) : fill(t('encrypt.make'), { name })}
 					</button>
 				</div>
@@ -171,7 +225,12 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 				</div>
 			);
 		}
-		const canContinue = props.firstTime === 'ready';
+		const canContinue = props.firstTime === 'ready' && !asking && (grant !== null || password.length > 0);
+		const toWords = () => {
+			if (!canContinue) return;
+			if (grant) return openPhrase();
+			void askGrant().then((given) => { if (given) openPhrase(); });
+		};
 		return (
 			<div className={styles.screen}>
 				{stepLabel(1)}
@@ -181,9 +240,29 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 				{point(t('encrypt.differentTitle'), t('encrypt.differentBody'))}
 				{point(t('encrypt.forGoodTitle'), fill(t('encrypt.forGoodBody'), { name }))}
 				{detailsLink('what')}
+				{grant ? null : (
+					<div className={styles.checkField}>
+						<p className={styles.pointBody}>{t('encrypt.firstPasswordLead')}</p>
+						<label htmlFor="encrypt-first-password" className={styles.fieldLabel}>{t('appLock.passwordLabel')}</label>
+						<input
+							id="encrypt-first-password"
+							className={`${styles.wordInput} ${grantProblem === 'appLock.passwordWrong' ? styles.wordInputWrong : ''}`}
+							type="password"
+							autoComplete="current-password"
+							value={password}
+							onChange={(event) => setPassword(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key !== 'Enter') return;
+								event.preventDefault();
+								toWords();
+							}}
+							disabled={asking}
+						/>
+					</div>
+				)}
 				{/* Kept in place whatever the state, so Continue never moves. */}
 				<p className={styles.statusLine} role="status">
-					{props.firstTime === 'offline' ? t('encrypt.firstNeedsConnection') : props.firstTime === 'check-failed' ? t('encrypt.checkFailed') : ''}
+					{props.firstTime === 'offline' ? t('encrypt.firstNeedsConnection') : props.firstTime === 'check-failed' ? t('encrypt.checkFailed') : grantProblem ? t(grantProblem) : ''}
 				</p>
 				<div className={styles.buttons}>
 					<button type="button" className={styles.secondaryButton} onClick={props.onCancel}>
@@ -194,8 +273,8 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 							{t('encrypt.tryAgain')}
 						</button>
 					) : (
-						<button type="button" className={styles.primaryButton} onClick={openPhrase} disabled={!canContinue}>
-							{t('encrypt.continue')}
+						<button type="button" className={styles.primaryButton} onClick={toWords} disabled={!canContinue}>
+							{asking ? t('newPhrase.checking') : t('encrypt.continue')}
 						</button>
 					)}
 				</div>
@@ -225,6 +304,18 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 	}
 
 	// step === 'check'
+	const passwordAgain = firstSetup && props.makeProblem === 'password';
+	const noConnection = firstSetup && props.makeProblem === 'connection';
+	const canMake = allRight && !busy && !noConnection && (!passwordAgain || password.length > 0);
+	const make = () => {
+		if (!canMake) return;
+		if (passwordAgain) {
+			void askGrant().then((given) => { if (given) props.onMake(phrase.words, given); });
+			return;
+		}
+		props.onMake(phrase.words, firstSetup ? grant : null);
+	};
+	const makeLine = noConnection ? t('encrypt.firstNeedsConnectionToFinish') : passwordAgain ? (grantProblem ? t(grantProblem) : t('encrypt.passwordAgain')) : '';
 	return (
 		<div className={styles.screen}>
 			{stepLabel(3)}
@@ -235,7 +326,7 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 				className={styles.checkForm}
 				onSubmit={(event) => {
 					event.preventDefault();
-					if (allRight && !busy) props.onMake(phrase.words);
+					make();
 				}}
 			>
 				<PhraseCheckFields t={t} phrase={phrase} disabled={busy} idPrefix="encrypt-check-word" />
@@ -246,12 +337,28 @@ export function EncryptedWorkspaceSteps(props: Props): React.JSX.Element {
 					</button>{' '}
 					{t('encrypt.sameSix')}
 				</p>
-				{point(t('encrypt.nextTitle'), fill(t('encrypt.nextBody'), { name }))}
+				{point(t('encrypt.nextTitle'), fill(t(firstSetup ? 'encrypt.nextBodyFirst' : 'encrypt.nextBody'), { name }))}
+				{passwordAgain ? (
+					<div className={styles.checkField}>
+						<label htmlFor="encrypt-first-password-again" className={styles.fieldLabel}>{t('appLock.passwordLabel')}</label>
+						<input
+							id="encrypt-first-password-again"
+							className={styles.wordInput}
+							type="password"
+							autoComplete="current-password"
+							value={password}
+							onChange={(event) => setPassword(event.target.value)}
+							disabled={busy}
+						/>
+					</div>
+				) : null}
+				{/* The first one's: kept in place, so Make never moves. */}
+				{firstSetup ? <p className={styles.statusLine} role="status">{makeLine}</p> : null}
 				<div className={styles.buttons}>
 					<button type="button" className={styles.secondaryButton} onClick={() => setStep('phrase')} disabled={busy}>
 						{t('encrypt.back')}
 					</button>
-					<button type="submit" className={styles.primaryButton} disabled={!allRight || busy}>
+					<button type="submit" className={styles.primaryButton} disabled={!canMake}>
 						{props.making === 'keys' ? t('encrypt.makingKeys') : props.making === 'workspace' ? fill(t('encrypt.making'), { name }) : fill(t('encrypt.make'), { name })}
 					</button>
 				</div>

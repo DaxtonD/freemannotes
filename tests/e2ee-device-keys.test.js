@@ -65,7 +65,7 @@ function makeDb() {
 async function serverCreates(db, userId, workspaceId, payload) {
 	// Through JSON, as it travels.
 	const parsed = serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload)));
-	return serverKeys.writeWorkspaceKeys(db, { userId, workspaceId, payload: parsed });
+	return serverKeys.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId, workspaceId, payload: parsed });
 }
 
 function wrapOf(db, userId, workspaceId, recipient) {

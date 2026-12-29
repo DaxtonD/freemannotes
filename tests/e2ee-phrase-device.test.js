@@ -29,7 +29,7 @@ async function phoneWithWorkspace() {
 	const workspaceId = randomUUID();
 	const phoneStore = createMemoryKeyStore();
 	const payload = await keys.prepareEncryptedWorkspace({ store: phoneStore, userId, workspaceId, appDeviceId: 'phone', phraseWords: PHRASE });
-	await serverKeys.writeWorkspaceKeys(bridge.db, { userId, workspaceId, payload: serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload))) });
+	await serverKeys.writeWorkspaceKeys(bridge.db, { mayCreateIdentity: async () => true, userId, workspaceId, payload: serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload))) });
 	await keys.confirmSetup(phoneStore, userId);
 	bridge.addEncryptedWorkspace(workspaceId, userId);
 	return { userId, workspaceId, phoneStore };

@@ -157,6 +157,8 @@ function parseCreatePayload(raw) {
 		if (encodedPublicKeys[0] !== FORMAT_VERSION || encodedPublicKeys[1] !== ALG_DEVICE_KEYS) throw new E2eeRequestError('device public keys: unknown format');
 		const appDeviceId = typeof setup.appDeviceId === 'string' ? setup.appDeviceId.slice(0, 200) : '';
 		out.setup = {
+			// The pass from the account password (server/e2eeSetupGrant.js), needed only for a first identity.
+			grant: typeof setup.grant === 'string' ? setup.grant.slice(0, 200) : '',
 			identityPublicKey: bytesField(setup.identityPublicKey, 'identity public key', { exact: IDENTITY_PUBLIC_LENGTH }),
 			identityWrapped: bytesField(setup.identityWrapped, 'wrapped identity key', SMALL_BLOB),
 			recoveryKit: bytesField(setup.recoveryKit, 'recovery kit', SMALL_BLOB),
@@ -180,7 +182,12 @@ function browserIdOf(knownDeviceId) {
 	return typeof knownDeviceId === 'string' ? knownDeviceId.slice(0, 64) : '';
 }
 
-async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDeviceId = '' }) {
+/**
+ * `mayCreateIdentity` is asked only when this would store the account's FIRST identity: true only if
+ * the request carried a live pass from the account password (server/e2eeSetupGrant.js, plan decision
+ * 63). Left out, it's no: a caller that forgets can't create one.
+ */
+async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDeviceId = '', mayCreateIdentity = async () => false }) {
 	let deviceKeyId = payload.deviceKeyId;
 	const existingIdentity = await tx.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } });
 	const recoveryGeneration = payload.recoveryGeneration ?? 0;
@@ -196,6 +203,10 @@ async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDevic
 		} else {
 			// A first identity starts at generation 0, so that's all a first setup can have sealed under.
 			if (recoveryGeneration !== 0) throw recoveryChanged();
+			// Whoever stores the first identity owns the account's encryption: not on a cookie alone.
+			if (!(await mayCreateIdentity())) {
+				throw new E2eeRequestError('type your password to set up encrypted workspaces', 403, 'E2EE_PASSWORD_NEEDED');
+			}
 			await tx.e2eeIdentity.create({
 				data: {
 					userId,

@@ -58,7 +58,7 @@ describe('the check between two devices, on PostgreSQL', { skip: !url && 'set E2
 		});
 		const ws = await prisma.workspace.create({ data: { name: `pair-test-${randomUUID()}`, encrypted: true, ownerUserId: owner.id } });
 		createdWorkspaces.push(ws.id);
-		const { deviceKeyId } = await prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { userId: owner.id, workspaceId: ws.id, payload }));
+		const { deviceKeyId } = await prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: owner.id, workspaceId: ws.id, payload }));
 		return { userId: owner.id, workspaceId: ws.id, identity, phoneKeyId: deviceKeyId };
 	}
 

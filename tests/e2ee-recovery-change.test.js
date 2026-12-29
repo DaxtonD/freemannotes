@@ -42,7 +42,7 @@ async function phoneAndLaptop({ workspaces = 2 } = {}) {
 	for (let i = 0; i < workspaces; i += 1) {
 		const workspaceId = randomUUID();
 		const payload = await keys.prepareEncryptedWorkspace({ store: phoneStore, userId, workspaceId, appDeviceId: 'phone', phraseWords: OLD });
-		await serverKeys.writeWorkspaceKeys(bridge.db, { userId, workspaceId, payload: serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload))) });
+		await serverKeys.writeWorkspaceKeys(bridge.db, { mayCreateIdentity: async () => true, userId, workspaceId, payload: serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload))) });
 		await keys.confirmSetup(phoneStore, userId);
 		bridge.addEncryptedWorkspace(workspaceId, userId);
 		workspaceIds.push(workspaceId);
@@ -350,7 +350,7 @@ describe('typing the phrase on a device, whatever it holds', () => {
 		// Made on the phone after the change: its recovery copy is under the new key only.
 		const garden = randomUUID();
 		const payload = await keys.prepareEncryptedWorkspace({ store: phoneStore, userId, workspaceId: garden, appDeviceId: 'phone', phraseWords: NEW });
-		await serverKeys.writeWorkspaceKeys(bridge.db, { userId, workspaceId: garden, payload: serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload))) });
+		await serverKeys.writeWorkspaceKeys(bridge.db, { mayCreateIdentity: async () => true, userId, workspaceId: garden, payload: serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload))) });
 		bridge.addEncryptedWorkspace(garden, userId);
 		const all = [...workspaceIds, garden];
 

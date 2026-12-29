@@ -411,16 +411,16 @@ describe('making an encrypted workspace after a new phrase', () => {
 	it('is refused when its recovery copy is under the key the phrase replaced', async () => {
 		await replaceRecovery(db, { userId: ME, raw: await newPhrase() });
 		const workspaceId = '66666666-6666-4666-8666-666666666666';
-		await rejectsWith(db.$transaction((tx) => writeWorkspaceKeys(tx, { userId: ME, workspaceId, payload: create(0) })), 'E2EE_RECOVERY_CHANGED');
-		await rejectsWith(db.$transaction((tx) => writeWorkspaceKeys(tx, { userId: ME, workspaceId, payload: create(undefined) })), 'E2EE_RECOVERY_CHANGED');
+		await rejectsWith(db.$transaction((tx) => writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: ME, workspaceId, payload: create(0) })), 'E2EE_RECOVERY_CHANGED');
+		await rejectsWith(db.$transaction((tx) => writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: ME, workspaceId, payload: create(undefined) })), 'E2EE_RECOVERY_CHANGED');
 		assert.equal((await db.e2eeWorkspaceKey.findMany({ where: { workspaceId } })).length, 0);
-		await db.$transaction((tx) => writeWorkspaceKeys(tx, { userId: ME, workspaceId, payload: create(1) }));
+		await db.$transaction((tx) => writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: ME, workspaceId, payload: create(1) }));
 		assert.equal((await db.e2eeWorkspaceKey.findMany({ where: { workspaceId } })).length, 2);
 	});
 
 	it('still works as before for anyone who never made a new phrase', async () => {
 		const workspaceId = '77777777-7777-4777-8777-777777777777';
-		await db.$transaction((tx) => writeWorkspaceKeys(tx, { userId: ME, workspaceId, payload: create(undefined) }));
+		await db.$transaction((tx) => writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: ME, workspaceId, payload: create(undefined) }));
 		assert.equal((await db.e2eeWorkspaceKey.findMany({ where: { workspaceId } })).length, 2);
 	});
 });

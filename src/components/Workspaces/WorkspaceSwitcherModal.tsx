@@ -252,6 +252,9 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	const [encryptedStep, setEncryptedStep] = React.useState<null | { hasKeysHere: boolean; firstTime: FirstTimeState }>(null);
 	const [checkingEncryption, setCheckingEncryption] = React.useState(false);
 	const [making, setMaking] = React.useState<null | 'keys' | 'workspace'>(null);
+	// Why Make didn't go through for the account's first encrypted workspace, said on the check screen
+	// (plan decision 63): no connection (it's never queued), or the password's pass ran out.
+	const [makeProblem, setMakeProblem] = React.useState<null | 'connection' | 'password'>(null);
 
 	const load = React.useCallback(async () => {
 		setRefreshing(true);
@@ -368,6 +371,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 		setEncryptOn(false);
 		setEncryptedStep(null);
 		setMaking(null);
+		setMakeProblem(null);
 	}, []);
 
 	// The phone's Back button on New workspace goes back a screen instead of closing the whole window
@@ -423,6 +427,14 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 		return () => window.removeEventListener('online', onOnline);
 	}, [encryptedStep, retryFirstTimeCheck]);
 
+	// The first one's Make couldn't get through: it works again when the connection comes back.
+	React.useEffect(() => {
+		if (makeProblem !== 'connection') return;
+		const onOnline = () => setMakeProblem(null);
+		window.addEventListener('online', onOnline);
+		return () => window.removeEventListener('online', onOnline);
+	}, [makeProblem]);
+
 	// One of their encrypted workspaces, for screen 2b's "the phrase you saved for Work". One phrase
 	// covers every encrypted workspace a person is in (decision 21), so any of them will do.
 	const coveredBy = React.useMemo(() => {
@@ -431,7 +443,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	}, [props.t, workspaces]);
 
 	const makeEncryptedWorkspace = React.useCallback(
-		async (phraseWords: string[] | null) => {
+		async (phraseWords: string[] | null, setupGrant: string | null) => {
 			if (busy || !props.authUserId) return;
 			const userId = props.authUserId;
 			const name = createName.trim();
@@ -442,6 +454,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 			rememberEncryptedWorkspaces([workspaceId], userId);
 			setBusy(true);
 			setError(null);
+			setMakeProblem(null);
 			setMaking(phraseWords ? 'keys' : 'workspace');
 			try {
 				const outcome = await sendEncryptedCreate({
@@ -451,6 +464,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					name,
 					appDeviceId: deviceId,
 					phraseWords,
+					setupGrant,
 				});
 				// Keys were made here (or, refused, taken away again): every screen that depends on
 				// them asks afresh. Without this a device's first encrypted workspace showed as locked,
@@ -478,6 +492,11 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					const merged = await readCachedWorkspaceSnapshot(userId, deviceId);
 					setActiveWorkspaceId(merged.activeWorkspaceId);
 					setWorkspaces(merged.workspaces);
+					return;
+				}
+				// The first one: nothing was made, and the check screen says why, with the words still on it.
+				if (outcome.kind === 'needs-connection' || outcome.kind === 'password-needed') {
+					setMakeProblem(outcome.kind === 'needs-connection' ? 'connection' : 'password');
 					return;
 				}
 				if (outcome.kind === 'identity-exists') {
@@ -893,12 +912,13 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 								coveredBy={coveredBy}
 								firstTime={encryptedStep.firstTime}
 								making={making}
+								makeProblem={makeProblem}
 								onCancel={() => {
 									setEncryptedStep(null);
 									setError(null);
 								}}
 								onRetryCheck={() => void retryFirstTimeCheck()}
-								onMake={(words) => void makeEncryptedWorkspace(words)}
+								onMake={(words, grant) => void makeEncryptedWorkspace(words, grant)}
 							/>
 						</BackButtonTargetProvider>
 					</div>

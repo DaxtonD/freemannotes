@@ -26,7 +26,7 @@ require.cache[networkPath] = {
 
 const { createMemoryKeyStore } = require('../src/core/e2ee/keyStore.ts');
 const keys = require('../src/core/e2ee/workspaceKeys.ts');
-const { sendEncryptedCreate } = require('../src/core/e2ee/encryptedWorkspaceApi.ts');
+const { requestSetupGrant, sendEncryptedCreate, SetupGrantError } = require('../src/core/e2ee/encryptedWorkspaceApi.ts');
 const serverKeys = require('../server/e2eeKeys');
 
 const WORDS = ['anchor', 'velvet', 'orbit', 'harvest', 'pigeon', 'timber'];
@@ -69,28 +69,82 @@ describe('sending an encrypted create', () => {
 		assert.equal((await store.getPerson(userId)).pendingSetup, null, 'confirmed');
 	});
 
-	it("keeps everything when the server can't be reached, so the queue can send the same key later", async () => {
+	// Plan decision 63: the account's first one is made on the server at Make, or not at all. The server
+	// stores no first identity without the password's pass, and the password isn't kept to send later.
+	it("the account's first one is never queued: can't reach the server, nothing is kept", async () => {
+		const offline = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+		const ways = [
+			['the request fails', () => { globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); }; }],
+			['a gateway error', () => answer(503, { error: 'Bad gateway' })],
+			['the browser knows it is offline', () => { Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } }); }],
+		];
+		try {
+			for (const [how, make] of ways) {
+				const store = createMemoryKeyStore();
+				const userId = randomUUID();
+				const workspaceId = randomUUID();
+				make();
+				assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'F', appDeviceId: 'p', phraseWords: WORDS, setupGrant: 'g' })).kind, 'needs-connection', how);
+				assert.equal(await store.getPerson(userId), null, `${how}: no setup left behind`);
+				assert.equal(await keys.openWorkspaceKey(store, userId, workspaceId), null, `${how}: no key left behind`);
+				if (offline) Object.defineProperty(globalThis, 'navigator', offline);
+				else delete globalThis.navigator;
+			}
+		} finally {
+			if (offline) Object.defineProperty(globalThis, 'navigator', offline);
+			else delete globalThis.navigator;
+		}
+	});
+
+	it('the first one carries the pass, which never reaches the key store; Make again after a failure works from the same words', async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+		assert.equal((await sendEncryptedCreate({ store, userId, workspaceId: randomUUID(), name: 'F', appDeviceId: 'p', phraseWords: WORDS, setupGrant: 'pass-1' })).kind, 'needs-connection');
+		const workspaceId = randomUUID();
+		answer(201, { workspace: { id: workspaceId, name: 'F', encrypted: true } });
+		assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'F', appDeviceId: 'p', phraseWords: WORDS, setupGrant: 'pass-2' })).kind, 'created');
+		assert.equal(sent.at(-1).body.e2ee.setup.grant, 'pass-2');
+		assert.equal(serverKeys.parseCreatePayload(sent.at(-1).body.e2ee).setup.grant, 'pass-2', "the server's parser reads it");
+		const person = await store.getPerson(userId);
+		assert.equal(person.pendingSetup, null, 'confirmed');
+		assert.equal(JSON.stringify(person).includes('pass-2'), false, 'the pass is not stored');
+	});
+
+	it('the first one answered "password needed" (the pass ran out): nothing kept, and the screen asks again', async () => {
 		const store = createMemoryKeyStore();
 		const userId = randomUUID();
 		const workspaceId = randomUUID();
-		globalThis.fetch = async () => {
-			throw new TypeError('Failed to fetch');
-		};
-		assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'F', appDeviceId: 'p', phraseWords: WORDS })).kind, 'unreachable');
-		const before = await keys.openWorkspaceKey(store, userId, workspaceId);
-		assert.ok(before);
-		assert.ok((await store.getPerson(userId)).pendingSetup, 'still to be confirmed');
+		answer(403, { error: 'type your password', code: 'E2EE_PASSWORD_NEEDED' });
+		assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'F', appDeviceId: 'p', phraseWords: WORDS, setupGrant: 'old' })).kind, 'password-needed');
+		assert.equal(await store.getPerson(userId), null);
+		assert.equal(await keys.openWorkspaceKey(store, userId, workspaceId), null);
+	});
 
+	it("a later one still waits in the queue when the server can't be reached, keeping its key", async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		answer(201, { workspace: { id: randomUUID(), name: 'First', encrypted: true } });
+		await sendEncryptedCreate({ store, userId, workspaceId: randomUUID(), name: 'First', appDeviceId: 'p', phraseWords: WORDS, setupGrant: 'g' });
+		const workspaceId = randomUUID();
+		globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+		assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'Second', appDeviceId: 'p' })).kind, 'unreachable');
+		assert.ok(await keys.openWorkspaceKey(store, userId, workspaceId));
 		for (const status of [502, 503, 504]) {
 			answer(status, { error: 'Bad gateway' });
-			assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'F', appDeviceId: 'p' })).kind, 'unreachable');
+			assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'Second', appDeviceId: 'p', queued: true })).kind, 'unreachable');
 		}
-		// The replay: no phrase needed, the same key, the setup sent again.
-		answer(201, { workspace: { id: workspaceId, name: 'F', encrypted: true } });
-		assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'F', appDeviceId: 'p' })).kind, 'created');
-		const last = sent[sent.length - 1].body.e2ee;
-		assert.ok(last.setup);
-		assert.deepEqual(await keys.openWorkspaceKey(store, userId, workspaceId), before);
+	});
+
+	it('a queued first one from before this rule keeps the old handling: it waits, with its keys', async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		const workspaceId = randomUUID();
+		await keys.prepareEncryptedWorkspace({ store, userId, workspaceId, appDeviceId: 'p', phraseWords: WORDS });
+		globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+		assert.equal((await sendEncryptedCreate({ store, userId, workspaceId, name: 'F', appDeviceId: 'p', queued: true })).kind, 'unreachable');
+		assert.ok((await store.getPerson(userId)).pendingSetup);
+		assert.ok(await keys.openWorkspaceKey(store, userId, workspaceId));
 	});
 
 	it('throws away an identity the server already has a different one of', async () => {
@@ -236,5 +290,30 @@ describe('sending an encrypted create', () => {
 		};
 		const outcome = await sendEncryptedCreate({ store, userId: randomUUID(), workspaceId: randomUUID(), name: 'F', appDeviceId: 'p' });
 		assert.equal(outcome.kind, 'no-keys');
+	});
+});
+
+describe('asking for the first-setup pass', () => {
+	it('sends the password, and hands back the pass', async () => {
+		answer(200, { grant: '123.abc', expiresAt: '2026-12-28T12:30:00.000Z' });
+		assert.deepEqual(await requestSetupGrant('hunter2!'), { grant: '123.abc', expiresAt: '2026-12-28T12:30:00.000Z' });
+		assert.equal(sent[0].url, '/api/e2ee/setup-grant');
+		assert.deepEqual(sent[0].body, { password: 'hunter2!' });
+	});
+
+	it('each way it can be refused has its own code', async () => {
+		const cases = [
+			[() => answer(403, { code: 'PASSWORD_WRONG' }), 'PASSWORD_WRONG'],
+			[() => answer(429, { code: 'TOO_MANY_REQUESTS' }), 'TOO_MANY_REQUESTS'],
+			[() => answer(409, { code: 'E2EE_IDENTITY_EXISTS' }), 'E2EE_IDENTITY_EXISTS'],
+			[() => answer(503, { error: 'down' }), 'UNREACHABLE'],
+			[() => { globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); }; }, 'UNREACHABLE'],
+			[() => answer(500, { error: 'boom' }), 'FAILED'],
+			[() => answer(200, { nothing: true }), 'FAILED'],
+		];
+		for (const [make, code] of cases) {
+			make();
+			await assert.rejects(requestSetupGrant('x'), (error) => error instanceof SetupGrantError && error.code === code, code);
+		}
 	});
 });

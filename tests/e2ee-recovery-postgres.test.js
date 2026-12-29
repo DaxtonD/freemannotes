@@ -152,7 +152,7 @@ describe('getting back in, on PostgreSQL', { skip: !url && 'set E2EE_TEST_DATABA
 			const payload = e2ee.parseCreatePayload({ workspaceKey: { forDevice: blob(1250), forRecovery: blob(80) }, deviceKeyId: who.phone, recoveryGeneration: 0 });
 			const results = await Promise.allSettled([
 				recovery.replaceRecovery(prisma, { userId: who.userId, raw: await newPhrase(who) }),
-				prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { userId: who.userId, workspaceId: late, payload })),
+				prisma.$transaction((tx) => e2ee.writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: who.userId, workspaceId: late, payload })),
 			]);
 			const [phrase, create] = results;
 			assert.ok(!(phrase.status === 'fulfilled' && create.status === 'fulfilled'), `round ${round}: both succeeded`);
@@ -177,7 +177,7 @@ describe('getting back in, on PostgreSQL', { skip: !url && 'set E2EE_TEST_DATABA
 		const payload = e2ee.parseCreatePayload({ workspaceKey: { forDevice: blob(1250), forRecovery: blob(80) }, deviceKeyId: who.phone, recoveryGeneration: 0 });
 		let phrase;
 		await prisma.$transaction(async (tx) => {
-			await e2ee.writeWorkspaceKeys(tx, { userId: who.userId, workspaceId: late, payload });
+			await e2ee.writeWorkspaceKeys(tx, { mayCreateIdentity: async () => true, userId: who.userId, workspaceId: late, payload });
 			phrase = recovery.replaceRecovery(prisma, { userId: who.userId, raw: await newPhrase(who) }).then(() => 'won', (error) => error.code);
 			await new Promise((resolve) => setImmediate(resolve));
 		});

@@ -38,7 +38,7 @@ async function phoneWithWorkspace() {
 		phraseWords: ['anchor', 'velvet', 'orbit', 'harvest', 'pigeon', 'timber'],
 	});
 	const parsed = serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload)));
-	const { deviceKeyId } = await serverKeys.writeWorkspaceKeys(bridge.db, { userId, workspaceId, payload: parsed });
+	const { deviceKeyId } = await serverKeys.writeWorkspaceKeys(bridge.db, { mayCreateIdentity: async () => true, userId, workspaceId, payload: parsed });
 	await keys.confirmSetup(phoneStore, userId);
 	bridge.addEncryptedWorkspace(workspaceId, userId);
 	bridge.signedIn = userId;
