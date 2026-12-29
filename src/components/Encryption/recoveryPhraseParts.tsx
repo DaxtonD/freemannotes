@@ -46,6 +46,54 @@ export type PhraseToSave = {
 	leave: (position: number) => void;
 };
 
+type ClipboardWriter = { writeText(text: string): Promise<void> };
+
+export type PhraseClipboard = {
+	/** Puts the words in the clipboard. Rejects if the browser won't. */
+	copy(text: string): Promise<void>;
+	/** Empties it. Rejects if the browser won't. */
+	empty(): Promise<void>;
+	/**
+	 * Leaving the screen (Cancel, Back, the phone's back button) or making a different phrase: empties
+	 * the clipboard if the words are still in it, and leaves it alone otherwise. That may empty
+	 * something copied since, which is the lesser loss. Best effort: a browser that refuses (no tap
+	 * behind it) keeps it.
+	 */
+	leave(): void;
+	/** Whether the words are still in the clipboard, as far as this page knows. */
+	holdsPhrase(): boolean;
+};
+
+/**
+ * The words' trip through the clipboard. Only a write that worked changes what it knows: a copy
+ * that failed never put them there, and an empty that failed didn't take them out.
+ */
+export function createPhraseClipboard(
+	clipboardOf: () => ClipboardWriter | undefined = () => (typeof navigator !== 'undefined' ? navigator.clipboard : undefined),
+): PhraseClipboard {
+	let holds = false;
+	const write = (text: string): Promise<void> => {
+		const clipboard = clipboardOf();
+		if (!clipboard || typeof clipboard.writeText !== 'function') return Promise.reject(new Error('no clipboard'));
+		return clipboard.writeText(text);
+	};
+	const empty = (): Promise<void> =>
+		write('').then(() => {
+			holds = false;
+		});
+	return {
+		copy: (text) =>
+			write(text).then(() => {
+				holds = true;
+			}),
+		empty,
+		leave: () => {
+			if (holds) empty().catch(() => undefined);
+		},
+		holdsPhrase: () => holds,
+	};
+}
+
 export function useRecoveryPhraseToSave(): PhraseToSave {
 	const [words, setWords] = React.useState<string[]>([]);
 	const [positions, setPositions] = React.useState<number[]>([]);
@@ -54,51 +102,52 @@ export function useRecoveryPhraseToSave(): PhraseToSave {
 	const [typed, setTyped] = React.useState<Record<number, string>>({});
 	const [touched, setTouched] = React.useState<Record<number, boolean>>({});
 
+	const keeperRef = React.useRef<PhraseClipboard | null>(null);
+	if (!keeperRef.current) keeperRef.current = createPhraseClipboard();
+	const keeper = keeperRef.current;
+
 	// The words never outlive the screen. (Strings can't be wiped in JavaScript, but they can stop
-	// being reachable.)
-	React.useEffect(() => () => setWords([]), []);
+	// being reachable.) Leaving any way but "I've saved it" empties the clipboard too: see leave().
+	React.useEffect(
+		() => () => {
+			setWords([]);
+			keeper.leave();
+		},
+		[keeper],
+	);
 
 	const remake = React.useCallback(() => {
 		// The old phrase is about to mean nothing; don't leave it sitting in the clipboard looking
 		// like the real one. (A tap, so the page may write the clipboard.)
-		if (copied === 'yes') navigator.clipboard?.writeText?.('').catch(() => undefined);
+		keeper.leave();
 		setWords(generateRecoveryPhrase());
 		setPositions(pickWordsToCheck());
 		setCopied('no');
 		setTyped({});
 		setTouched({});
-	}, [copied]);
+	}, [keeper]);
 
 	const ensure = React.useCallback(() => {
 		if (words.length === 0) remake();
 	}, [remake, words.length]);
 
 	const copy = React.useCallback(() => {
-		const text = words.join(' ');
-		if (!navigator.clipboard?.writeText) {
-			setCopied('failed');
-			return;
-		}
-		navigator.clipboard.writeText(text).then(
+		keeper.copy(words.join(' ')).then(
 			() => setCopied('yes'),
 			() => setCopied('failed'),
 		);
-	}, [words]);
+	}, [keeper, words]);
 
 	const saved = React.useCallback(() => {
 		// A web page can only write the clipboard reliably while it's being tapped, so this tap is
 		// the moment to empty it, not a timer (it would fire while you're in the password manager).
 		if (copied !== 'yes') return;
-		if (!navigator.clipboard?.writeText) {
-			setClipboard('not-cleared');
-			return;
-		}
 		setClipboard('clearing');
-		navigator.clipboard.writeText('').then(
+		keeper.empty().then(
 			() => setClipboard('cleared'),
 			() => setClipboard('not-cleared'),
 		);
-	}, [copied]);
+	}, [copied, keeper]);
 
 	const type = React.useCallback((position: number, value: string) => setTyped((current) => ({ ...current, [position]: value })), []);
 	const leave = React.useCallback((position: number) => setTouched((current) => ({ ...current, [position]: true })), []);
@@ -144,9 +193,19 @@ export function PhraseWords(props: { t: (key: string) => string; phrase: PhraseT
 export function PhraseClipboardLine(props: { t: (key: string) => string; phrase: PhraseToSave }): React.JSX.Element | null {
 	const { t, phrase } = props;
 	if (phrase.clipboard === 'untouched') return null;
+	// While it's being emptied, the answer it will most likely give holds the space, unseen: it runs to
+	// three or four lines on a phone, more than the line keeps, and the check fields under it mustn't
+	// jump when it arrives.
+	if (phrase.clipboard === 'clearing') {
+		return (
+			<p className={styles.statusLine} aria-hidden="true" style={{ visibility: 'hidden' }}>
+				{t('encrypt.clipboardCleared')}
+			</p>
+		);
+	}
 	return (
 		<p className={styles.statusLine} role="status">
-			{phrase.clipboard === 'cleared' ? t('encrypt.clipboardCleared') : phrase.clipboard === 'not-cleared' ? t('encrypt.clipboardNotCleared') : ''}
+			{phrase.clipboard === 'cleared' ? t('encrypt.clipboardCleared') : t('encrypt.clipboardNotCleared')}
 		</p>
 	);
 }

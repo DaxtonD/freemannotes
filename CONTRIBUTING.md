@@ -1212,7 +1212,11 @@ this device holds the current key: words shown on a device that can't make them 
 saved and then mean nothing. The fingerprint's secret is held until the request is sent, so the
 passkey just touched gets its copy under the new key in the same request. The six words and the
 two-word check are shared with the first encrypted workspace (`recoveryPhraseParts.tsx`): change them
-there, once.
+there, once. That file also handles the clipboard, through `createPhraseClipboard`. "I've saved it" empties it, and so does
+leaving any other way (Cancel, Back, the phone's back button), but only while the words are still in it.
+Only a write that worked changes what it knows, so something copied after the words is left alone. The
+copy never promises more than that: a clipboard history (a phone keyboard's, Windows' Win+V) keeps its
+own copy, and the line after the tap says so.
 
 A device that missed a new phrase (no new key was left for it, which is rare) still opens everything
 it had, but not a workspace made since. The locked panel then shows for that workspace, saying why,

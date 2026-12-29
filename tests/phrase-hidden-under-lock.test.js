@@ -20,7 +20,7 @@ const assert = require('node:assert/strict');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const { setAppLockShowing, isAppLockShowing, subscribeAppLockShowing } = require('../src/core/appLock.ts');
-const { PhraseWords, PhraseCheckFields, WORD_HIDDEN } = require('../src/components/Encryption/recoveryPhraseParts.tsx');
+const { PhraseWords, PhraseCheckFields, PhraseClipboardLine, WORD_HIDDEN, createPhraseClipboard } = require('../src/components/Encryption/recoveryPhraseParts.tsx');
 const { SetUpThisDevice } = require('../src/components/Encryption/SetUpThisDevice.tsx');
 
 const t = (key) => key;
@@ -112,5 +112,106 @@ describe('recovery words under the lock', () => {
 		setAppLockShowing(true);
 		assert.equal(calls, 2);
 		assert.equal(isAppLockShowing(), true);
+	});
+});
+
+// The words' trip through the clipboard: "I've saved it" empties it, and so does leaving any other way
+// (Cancel, Back), but only while the words are still there, so a later copy of something else is left
+// alone once they're gone.
+describe('recovery words in the clipboard', () => {
+	/** A clipboard that records what was written, and can be told to refuse. */
+	function fakeClipboard() {
+		const clip = { text: 'something else', writes: [], refuse: false };
+		clip.writeText = async (text) => {
+			if (clip.refuse) throw new Error('refused');
+			clip.writes.push(text);
+			clip.text = text;
+		};
+		return clip;
+	}
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+	it('leaving after a copy empties it, once', async () => {
+		const clip = fakeClipboard();
+		const keeper = createPhraseClipboard(() => clip);
+		await keeper.copy(WORDS.join(' '));
+		assert.equal(keeper.holdsPhrase(), true);
+		keeper.leave();
+		await settle();
+		assert.equal(clip.text, '');
+		keeper.leave();
+		await settle();
+		assert.deepEqual(clip.writes, [WORDS.join(' '), ''], 'nothing written the second time');
+	});
+
+	it("after I've saved it emptied it, leaving leaves whatever was copied since", async () => {
+		const clip = fakeClipboard();
+		const keeper = createPhraseClipboard(() => clip);
+		await keeper.copy(WORDS.join(' '));
+		await keeper.empty();
+		clip.text = 'a password copied from the password manager';
+		keeper.leave();
+		await settle();
+		assert.equal(clip.text, 'a password copied from the password manager');
+	});
+
+	it('never touches the clipboard when the words were never copied, or the copy failed', async () => {
+		const clip = fakeClipboard();
+		const keeper = createPhraseClipboard(() => clip);
+		keeper.leave();
+		clip.refuse = true;
+		await assert.rejects(keeper.copy(WORDS.join(' ')));
+		clip.refuse = false;
+		keeper.leave();
+		await settle();
+		assert.equal(keeper.holdsPhrase(), false);
+		assert.deepEqual(clip.writes, []);
+		assert.equal(clip.text, 'something else');
+	});
+
+	it('an empty that failed still counts the words as there, so leaving tries again', async () => {
+		const clip = fakeClipboard();
+		const keeper = createPhraseClipboard(() => clip);
+		await keeper.copy(WORDS.join(' '));
+		clip.refuse = true;
+		await assert.rejects(keeper.empty());
+		assert.equal(keeper.holdsPhrase(), true);
+		clip.refuse = false;
+		keeper.leave();
+		await settle();
+		assert.equal(clip.text, '');
+	});
+
+	it('with no clipboard at all, copy and empty refuse and leaving does nothing', async () => {
+		const keeper = createPhraseClipboard(() => undefined);
+		await assert.rejects(keeper.copy('x'));
+		await assert.rejects(keeper.empty());
+		assert.doesNotThrow(() => keeper.leave());
+	});
+
+	it('the line after the tap keeps its final size while the clipboard is being emptied', () => {
+		const clearing = renderToStaticMarkup(React.createElement(PhraseClipboardLine, { t, phrase: { ...phrase, copied: 'yes', clipboard: 'clearing' } }));
+		assert.ok(clearing.includes('encrypt.clipboardCleared'), 'the likely answer holds the space');
+		assert.match(clearing, /visibility:\s*hidden/);
+		assert.match(clearing, /aria-hidden="true"/);
+		assert.equal(clearing.includes('role="status"'), false, 'and nobody hears it before it is true');
+		const cleared = renderToStaticMarkup(React.createElement(PhraseClipboardLine, { t, phrase: { ...phrase, copied: 'yes', clipboard: 'cleared' } }));
+		assert.match(cleared, /role="status"/);
+		assert.equal(/visibility/.test(cleared), false);
+		assert.equal(renderToStaticMarkup(React.createElement(PhraseClipboardLine, { t, phrase })), '', 'never copied: no line');
+	});
+
+	it("says what it can't empty, and keeps the copied line short enough for the space it has", () => {
+		const en = require('../src/locales/en.json');
+		const es = require('../src/locales/es.json');
+		for (const [name, messages] of [['en', en], ['es', es]]) {
+			// Two lines on a phone: the line keeps 42px, and I've saved it sits under it.
+			for (const key of ['copied']) {
+				assert.ok(messages.encrypt[key].length <= 70, `${name} encrypt.${key} is ${messages.encrypt[key].length} characters`);
+				assert.ok(messages.newPhrase[key].length <= 70, `${name} newPhrase.${key} is ${messages.newPhrase[key].length} characters`);
+			}
+			assert.match(messages.encrypt.clipboardCleared, /Win\+V/, `${name}: the clipboard history is named`);
+		}
+		assert.equal(/clear/i.test(en.encrypt.copied), false, 'the copied line promises no clearing');
 	});
 });
