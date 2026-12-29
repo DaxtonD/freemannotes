@@ -58,6 +58,12 @@ model Workspace {
   /// rooms live in encrypted_room; their document rows stay empty (a trigger refuses content).
   encrypted Boolean @default(false)
 
+  /// Locked by Start over (plan decision 63): the person's identity was reset, and this workspace's keys
+  /// open only with the old one, kept in this archive, until they find their old recovery phrase. Its
+  /// rooms are read-only meanwhile. Null for every other workspace.
+  e2eeLockedArchiveId String? @map("e2ee_locked_archive_id") @db.Uuid
+  e2eeLockedArchive   E2eeIdentityArchive? @relation(fields: [e2eeLockedArchiveId], references: [id], onDelete: SetNull)
+
   /// Timestamps for auditing.
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -93,6 +99,7 @@ model Workspace {
   // rule here has to hold for every name already stored.
   @@unique([ownerUserId, name])
   @@unique([systemKind, ownerUserId])
+  @@index([e2eeLockedArchiveId])
   @@map("workspace")
 }
 
@@ -237,6 +244,7 @@ model User {
   /// Encrypted workspaces (server/e2eeKeys.js): this person's identity and recovery kit, their
   /// devices' public keys, and the workspace keys wrapped for them.
   e2eeIdentity E2eeIdentity?
+  e2eeIdentityArchives E2eeIdentityArchive[]
   e2eeDevices E2eeDevice[]
   e2eePairingSessions E2eePairingSession[]
   browserSignOuts BrowserSignOut[]
@@ -269,6 +277,28 @@ model E2eeIdentity {
   recoveryDeliveries E2eeRecoveryDelivery[]
 
   @@map("e2ee_identity")
+}
+
+/// What Start over keeps of a person's identity (server/e2eeStartOver.js, plan decision 63): exactly what
+/// e2ee_identity held, which the server can't open, and the devices that weren't removed. The workspaces
+/// it locked point here; finding the old phrase opens them again and this row goes.
+model E2eeIdentityArchive {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  identityPublicKey  Bytes    @map("identity_public_key")
+  identityWrapped    Bytes    @map("identity_wrapped")
+  recoveryKit        Bytes    @map("recovery_kit")
+  recoveryGeneration Int      @map("recovery_generation")
+  /// e2ee_device's live rows as they were: keyId, appDeviceId, knownDeviceId, encodedPublicKeys and
+  /// signature (base64url), createdAt.
+  devices            Json     @default("[]")
+  archivedAt         DateTime @default(now()) @map("archived_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaces Workspace[]
+
+  @@index([userId])
+  @@map("e2ee_identity_archive")
 }
 
 /// The recovery master key sealed for one passkey (WebAuthn PRF), so the fingerprint opens the keys

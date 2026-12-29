@@ -126,6 +126,10 @@ export type PreferencesModalProps = {
 	superseded?: readonly string[] | null;
 	onSetUpThisDevice?: (startWith: 'device' | 'phrase') => void;
 	onTypeNewPhrase?: () => void;
+	/** The encrypted workspaces' names, for the list of the ones Start over locked (Encryption). */
+	encryptedWorkspaceNames?: Readonly<Record<string, string>>;
+	/** Opens "I found my old phrase" over Preferences. */
+	onFindOldPhrase?: () => void;
 	isSupporter?: boolean;
 	supporterShowPublic?: boolean;
 	onSupporterVisibilityChange?: (showPublic: boolean) => void;
@@ -142,6 +146,8 @@ type SectionModalProps = {
 	superseded?: readonly string[] | null;
 	onSetUpThisDevice?: (startWith: 'device' | 'phrase') => void;
 	onTypeNewPhrase?: () => void;
+	encryptedWorkspaceNames?: Readonly<Record<string, string>>;
+	onFindOldPhrase?: () => void;
 	/**
 	 * The workspace the USER is looking at, for the maintenance tools.
 	 *
@@ -1024,7 +1030,7 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 					) : props.section === 'lock' ? (
 						<LockSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
 					) : props.section === 'encryption' ? (
-						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} recoveryOutOfDate={props.recoveryOutOfDate} onTypeNewPhrase={props.onTypeNewPhrase} unsignedRemoval={props.unsignedRemoval} superseded={props.superseded} onSetUp={props.onSetUpThisDevice} />
+						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} recoveryOutOfDate={props.recoveryOutOfDate} onTypeNewPhrase={props.onTypeNewPhrase} unsignedRemoval={props.unsignedRemoval} superseded={props.superseded} onSetUp={props.onSetUpThisDevice} encryptedWorkspaceNames={props.encryptedWorkspaceNames} onFindOldPhrase={props.onFindOldPhrase} />
 					) : props.section === 'support' ? (
 						<SupportSection
 							t={props.t}
@@ -1175,6 +1181,8 @@ export function PreferencesModal(props: PreferencesModalProps): React.JSX.Elemen
 					superseded={props.superseded}
 					onSetUpThisDevice={props.onSetUpThisDevice}
 					onTypeNewPhrase={props.onTypeNewPhrase}
+					encryptedWorkspaceNames={props.encryptedWorkspaceNames}
+					onFindOldPhrase={props.onFindOldPhrase}
 					activeWorkspaceId={props.activeWorkspaceId}
 					isGlobalAdmin={props.isGlobalAdmin === true}
 					onClose={() => setActiveSection(null)}

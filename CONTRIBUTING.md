@@ -1243,6 +1243,46 @@ changes". The rules:
 
 Covered by `tests/e2ee-sign-out-removal.test.js` and `tests/encrypted-sign-out-screen.test.js`.
 
+**Start over locks the old workspaces, it doesn't delete them** (`server/e2eeStartOver.js`,
+`src/core/e2ee/oldPhrase.ts`, `src/components/Encryption/StartOverSteps.tsx`). It's for someone who has
+lost the phrase and every device. It takes the account password, against the same five tries as the
+first-setup password, and runs as one transaction. The identity and its live devices are copied into an
+archive, and every encrypted workspace not already locked gets `e2eeLockedArchiveId`. Then the identity,
+its live devices, their copies of workspace keys, the passkeys' copies and any pairing checks are
+deleted. The recovery copies stay, because the old phrase opens them. Start over is refused while an
+encrypted workspace has anyone else in it. The rules:
+
+- **The server enforces "locked", not the device.** The relay opens a locked room read-only, asking
+  `isLockedWorkspace` fresh on every connect (never cached). Posting workspace keys and replaying a
+  create both answer 409 `E2EE_WORKSPACE_LOCKED`. Start over, restore and move all close the open
+  sockets (`lockChanged`), so each comes back through that check. The device's list
+  (`src/core/e2ee/lockedWorkspacesHere.ts`) only decides what to draw.
+- **The locked panel shows on every device**, including one that still holds the old keys. The relay
+  drops that device's edits, so letting it type would lose them.
+- **Finding the phrase.** With nothing set up since, it's a *restore*: the old identity signs
+  `archive-restore` over the person and the archive, and the identity and its devices come back as they
+  were. A removed device stays removed. With encryption set up since, it's a *move*: the old and the
+  current identity both sign `archive-move` over every wrap sent. It takes every locked workspace of
+  that archive or none, re-wraps them under today's recovery key, and is checked against the recovery
+  generation. The two purposes keep a signature for one from being used as the other. The device
+  keeps no key until the server has said yes.
+- **A new phrase skips locked workspaces.** Their recovery copies are under the old key, which no
+  device holds. Both the device and the server skip them, and a change that tries to cover one is
+  refused.
+- **Two start overs keep two archives**, and each phrase opens only its own. A device holding the
+  second set of keys is told so (`OtherKeysHereError`) rather than having them replaced.
+- Deleting a locked workspace goes through the ordinary delete, and deleting the last one of an archive
+  deletes the archive (`forgetEmptyArchive`).
+- **Known gap:** take a device that kept the old keys and turns up after the person has started over
+  and set up again. It can't be set up (it already holds keys), and it can't move the workspaces (it
+  isn't on the new keys). Nothing on it is thrown away.
+
+Covered by `tests/e2ee-start-over.test.js`, `tests/e2ee-old-phrase.test.js`,
+`tests/e2ee-locked-here.test.js` and `tests/encrypted-workspace-locked.test.js`. On a real database,
+`tests/e2ee-start-over-postgres.test.js` covers the migration's checks and the races, with each order
+forced by watching Postgres's own lock queue (`pg_blocking_pids`), not by waiting. Start over checks the
+password before its transaction begins, so a timer says nothing about where it has got to.
+
 **The recovery phrase's Argon2id runs in a worker** (`src/core/crypto/argon2OffThread.ts`). It takes
 64 MiB and a second or two on a phone, every time a phrase is made or typed. `main.tsx` registers the
 worker through `setPassphraseKdfRunner` in `src/core/crypto/recovery.ts`. The crypto code never names

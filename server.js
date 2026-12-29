@@ -88,7 +88,7 @@ const {
 } = require('./server/workspaceMetadataEvents');
 const { announceNoteAccessChanged, resolveDocAccess } = require('./server/noteShareRouter');
 const { resolveNoteRoomAccess } = require('./server/roomAccess');
-const { isWorkspaceEncrypted } = require('./server/encryptedWorkspaces');
+const { isWorkspaceEncrypted, isWorkspaceLocked } = require('./server/encryptedWorkspaces');
 const { createEncryptedRelay, createPrismaEncryptedRoomStore } = require('./server/encryptedRelay');
 const {
 	REGISTRY_CROSSOVER_REASON,
@@ -959,6 +959,12 @@ if (DATABASE_URL.length > 0) {
 					forgetSessionState(userId);
 					closeConnectionsOf(userId, { reason: 'session-ended' });
 				},
+				// Start over locked workspaces, or the old phrase opened them: their sockets reconnect, read-only
+				// or writable again (server/encryptedRelay.js), and every device redraws its list.
+				onLockChanged: (userId, workspaceIds) => {
+					const { accessChanged } = require('./server/liveConnections');
+					for (const workspaceId of workspaceIds) accessChanged(userId, workspaceId);
+				},
 				// The inbox's line for a device set up, or a Not me; then the inbox refreshes.
 				onPairingEnded: (ending) => {
 					const { recordDeviceCheckEnding } = require('./server/deviceCheckActivity');
@@ -1698,6 +1704,7 @@ const encryptedRelay = prisma
 		checkSessionEnded: (session) => whySessionEnded(prisma, session),
 		resolveAccess: (session, raw) => resolveNoteRoomAccess({ prisma, session, raw }),
 		isEncryptedWorkspace: (workspaceId) => isWorkspaceEncrypted(prisma, workspaceId),
+		isLockedWorkspace: (workspaceId) => isWorkspaceLocked(prisma, workspaceId),
 		trackConnection,
 		sessionEndedCode: SESSION_ENDED_CODE,
 		log: (level, message, details) => console[level](`[e2ee] ${message}`, details ? JSON.stringify(details) : ''),

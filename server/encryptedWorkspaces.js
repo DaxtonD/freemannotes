@@ -60,6 +60,18 @@ async function isWorkspaceEncrypted(prisma, workspaceId) {
 	return encrypted;
 }
 
+/**
+ * Whether Start over locked this workspace (server/e2eeStartOver.js, plan decision 63): its keys wait
+ * for the old recovery phrase, and nothing in it changes meanwhile. Asked fresh every time, unlike
+ * isWorkspaceEncrypted: it changes when the person starts over or finds the old phrase.
+ */
+async function isWorkspaceLocked(prisma, workspaceId) {
+	const id = canonicalUuid(workspaceId);
+	if (!id) return false;
+	const row = await prisma.workspace.findUnique({ where: { id }, select: { e2eeLockedArchiveId: true } });
+	return Boolean(row && row.e2eeLockedArchiveId);
+}
+
 async function isRoomEncrypted(prisma, docName) {
 	const workspaceId = roomWorkspaceId(docName);
 	return workspaceId ? isWorkspaceEncrypted(prisma, workspaceId) : false;
@@ -93,5 +105,6 @@ module.exports = {
 	forgetEncryptedWorkspaces,
 	isRoomEncrypted,
 	isWorkspaceEncrypted,
+	isWorkspaceLocked,
 	roomWorkspaceId,
 };

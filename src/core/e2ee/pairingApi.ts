@@ -15,6 +15,7 @@
 import { fetchWithTimeout } from '../network';
 import { type BecomeDeviceApi, generationOf } from './becomeDevice';
 import type { DeviceRecord } from './deviceRemoval';
+import { type ArchiveApi, type LockedArchive, lockedWorkspaceIdsOf } from './oldPhrase';
 import type { PasskeyCopyApi } from './passkeyCopy';
 import type { RecoveryChangeApi } from './recoveryChange';
 
@@ -196,7 +197,60 @@ export function createRecoveryChangeApi(): RecoveryChangeApi {
 			const result = await call<{ generation?: unknown }>('/api/e2ee/recovery', { method: 'POST', body, requestName: 'e2ee-recovery-change' });
 			return { generation: generationOf(result?.generation) };
 		},
+		async readLockedWorkspaceIds() {
+			return lockedWorkspaceIdsOf(await createArchiveApi().listArchives());
+		},
 	};
+}
+
+/**
+ * Start over (server/e2eeStartOver.js, plan decision 63): the person's current keys go and every
+ * encrypted workspace of theirs is kept locked under an archive, for the old phrase to open later.
+ * Takes the account password. Answers the workspaces it locked.
+ */
+export async function postStartOver(password: string): Promise<{ archiveId: string | null; archivedAt: string; lockedWorkspaceIds: string[] }> {
+	const body = await call<{ archiveId?: unknown; archivedAt?: unknown; lockedWorkspaceIds?: unknown }>('/api/e2ee/start-over', { method: 'POST', body: { password }, requestName: 'e2ee-start-over' });
+	return {
+		archiveId: typeof body?.archiveId === 'string' ? body.archiveId : null,
+		archivedAt: typeof body?.archivedAt === 'string' ? body.archivedAt : new Date().toISOString(),
+		lockedWorkspaceIds: idsOf(body?.lockedWorkspaceIds),
+	};
+}
+
+const idsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string').map((v) => v.toLowerCase()) : []);
+
+/** What oldPhrase.ts needs: the locked archives, and opening one (restore, or move into the current keys). */
+export function createArchiveApi(): ArchiveApi {
+	return {
+		async listArchives() {
+			const body = await call<{ currentIdentity?: unknown; archives?: unknown }>('/api/e2ee/archives', { requestName: 'e2ee-archives' });
+			const archives = Array.isArray(body?.archives) ? body.archives.filter(isLockedArchive) : [];
+			return { currentIdentity: body?.currentIdentity === true, archives };
+		},
+		async restoreArchive(archiveId, restoreBody) {
+			const body = await call<{ workspaceIds?: unknown }>(`/api/e2ee/archives/${id(archiveId)}/restore`, { method: 'POST', body: restoreBody, requestName: 'e2ee-archive-restore' });
+			return { workspaceIds: idsOf(body?.workspaceIds) };
+		},
+		async moveArchive(archiveId, moveBody) {
+			const body = await call<{ workspaceIds?: unknown }>(`/api/e2ee/archives/${id(archiveId)}/move`, { method: 'POST', body: moveBody, requestName: 'e2ee-archive-move' });
+			return { workspaceIds: idsOf(body?.workspaceIds) };
+		},
+	};
+}
+
+/** A listed archive in the shape oldPhrase.ts reads; anything else is left out rather than guessed at. */
+function isLockedArchive(value: unknown): value is LockedArchive {
+	const a = value as Partial<LockedArchive> | null;
+	return Boolean(a)
+		&& typeof a!.id === 'string'
+		&& typeof a!.archivedAt === 'string'
+		&& typeof a!.identityPublicKey === 'string'
+		&& typeof a!.identityWrapped === 'string'
+		&& typeof a!.recoveryKit === 'string'
+		&& Number.isSafeInteger(a!.recoveryGeneration)
+		&& Array.isArray(a!.workspaces)
+		&& a!.workspaces.every((w) => Boolean(w) && typeof w.workspaceId === 'string' && Array.isArray(w.keys)
+			&& w.keys.every((k) => Boolean(k) && Number.isSafeInteger(k.epoch) && typeof k.wrapped === 'string'));
 }
 
 /** What becomeDevice.ts needs from the server, over these routes. */

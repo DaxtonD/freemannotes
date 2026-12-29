@@ -15,11 +15,21 @@ function matches(row, where) {
 			if ('gt' in condition && !(value > condition.gt)) return false;
 			if ('lt' in condition && !(value < condition.lt)) return false;
 			if ('lte' in condition && !(value <= condition.lte)) return false;
+			if ('not' in condition && value === condition.not) return false;
 			continue;
 		}
 		if (condition instanceof Date ? value?.getTime() !== condition.getTime() : value !== condition) return false;
 	}
 	return true;
+}
+
+/** Prisma's data, with { increment: n } applied to what's there. */
+function apply(row, data) {
+	for (const [key, value] of Object.entries(data || {})) {
+		if (value && typeof value === 'object' && !(value instanceof Date) && !Buffer.isBuffer(value) && !Array.isArray(value) && 'increment' in value) row[key] = (row[key] ?? 0) + value.increment;
+		else row[key] = value;
+	}
+	return row;
 }
 
 const pick = (row, select) => (row && select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k]])) : row ? { ...row } : null);
@@ -36,7 +46,7 @@ function table(keyOf, defaults = {}) {
 	const flat = (where) => {
 		const out = {};
 		for (const [key, value] of Object.entries(where || {})) {
-			if (value && typeof value === 'object' && !(value instanceof Date) && !Array.isArray(value) && key.includes('_') && !('in' in value || 'gt' in value || 'lt' in value || 'lte' in value)) Object.assign(out, value);
+			if (value && typeof value === 'object' && !(value instanceof Date) && !Array.isArray(value) && key.includes('_') && !('in' in value || 'gt' in value || 'lt' in value || 'lte' in value || 'not' in value)) Object.assign(out, value);
 			else out[key] = value;
 		}
 		return out;
@@ -60,13 +70,13 @@ function table(keyOf, defaults = {}) {
 		update: async ({ where, data }) => {
 			const row = [...rows.values()].find((candidate) => matches(candidate, flat(where)));
 			if (!row) throw new Error('Record to update not found');
-			Object.assign(row, data);
+			apply(row, data);
 			return { ...row };
 		},
 		upsert: async ({ where, create, update }) => {
 			const row = [...rows.values()].find((candidate) => matches(candidate, flat(where)));
 			if (row) {
-				Object.assign(row, update);
+				apply(row, update);
 				return { ...row };
 			}
 			return api.create({ data: create });
@@ -75,11 +85,20 @@ function table(keyOf, defaults = {}) {
 			let count = 0;
 			for (const row of rows.values()) {
 				if (matches(row, flat(where))) {
-					Object.assign(row, data);
+					apply(row, data);
 					count += 1;
 				}
 			}
 			return { count };
+		},
+		delete: async ({ where }) => {
+			for (const [key, row] of rows) {
+				if (matches(row, flat(where))) {
+					rows.delete(key);
+					return { ...row };
+				}
+			}
+			throw new Error('Record to delete does not exist');
 		},
 		deleteMany: async ({ where }) => {
 			let count = 0;
@@ -106,8 +125,11 @@ function makeDb() {
 		userPasskey: table((row) => `${row.userId}|${row.credentialId}`, { prfEnabled: false, transports: [], label: '' }),
 		e2eePasskeyWrap: table((row) => `${row.userId}|${row.credentialId}`, { updatedAt: new Date() }),
 		e2eeRecoveryDelivery: table((row) => `${row.userId}|${row.deviceKeyId}`),
-		// Only what a new recovery phrase asks of it: whether a workspace is still live.
-		workspace: table((row) => row.id, { deletedAt: null }),
+		// What a new phrase and Start over ask of it: whether a workspace is live, encrypted, locked.
+		workspace: table((row) => row.id, { deletedAt: null, encrypted: true, e2eeLockedArchiveId: null }),
+		workspaceMember: table((row) => `${row.userId}|${row.workspaceId}`, { role: 'OWNER' }),
+		e2eeIdentityArchive: table((row) => row.id, { devices: [] }),
+		user: table((row) => row.id, { disabled: false }),
 	};
 	const db = {
 		...tables,
@@ -125,6 +147,61 @@ function makeDb() {
 				throw error;
 			}
 		},
+	};
+	// Start over's archive: its id made here, as the column default does; deleting it unlocks what
+	// pointed at it (ON DELETE SET NULL); its live workspaces as the relation reads them.
+	const createArchive = db.e2eeIdentityArchive.create;
+	db.e2eeIdentityArchive.create = async ({ data, select }) => {
+		const row = await createArchive({ data: { id: require('node:crypto').randomUUID(), archivedAt: new Date(), ...data } });
+		return pick(row, select);
+	};
+	for (const name of ['delete', 'deleteMany']) {
+		const original = db.e2eeIdentityArchive[name];
+		db.e2eeIdentityArchive[name] = async (args) => {
+			const before = new Set(db.e2eeIdentityArchive.rows.keys());
+			const result = await original(args);
+			for (const id of before) {
+				if (db.e2eeIdentityArchive.rows.has(id)) continue;
+				for (const workspace of db.workspace.rows.values()) if (workspace.e2eeLockedArchiveId === id) workspace.e2eeLockedArchiveId = null;
+			}
+			return result;
+		};
+	}
+	const findArchives = db.e2eeIdentityArchive.findMany;
+	db.e2eeIdentityArchive.findMany = async ({ select, ...args } = {}) => {
+		const rows = await findArchives(args);
+		return rows.map((row) => {
+			const out = select ? pick(row, Object.fromEntries(Object.entries(select).filter(([key]) => key !== 'workspaces'))) : row;
+			if (select?.workspaces) {
+				out.workspaces = [...db.workspace.rows.values()]
+					.filter((workspace) => workspace.e2eeLockedArchiveId === row.id && matches(workspace, select.workspaces.where))
+					.map((workspace) => pick(workspace, select.workspaces.select));
+			}
+			return out;
+		});
+	};
+	// A membership filtered by, and joined to, its workspace (`workspace: { is: ... }`).
+	const findMembers = db.workspaceMember.findMany;
+	db.workspaceMember.findMany = async ({ where = {}, select, ...args } = {}) => {
+		const { workspace: workspaceWhere, ...own } = where;
+		const rows = (await findMembers({ where: own, ...args })).filter((row) => {
+			if (!workspaceWhere) return true;
+			const workspace = db.workspace.rows.get(row.workspaceId);
+			return Boolean(workspace) && matches(workspace, workspaceWhere.is);
+		});
+		return rows.map((row) => {
+			const out = select ? pick(row, Object.fromEntries(Object.entries(select).filter(([key]) => key !== 'workspace'))) : row;
+			if (select?.workspace) out.workspace = pick(db.workspace.rows.get(row.workspaceId), select.workspace.select);
+			return out;
+		});
+	};
+	// An identity's passkey copies and waiting deliveries go with it (ON DELETE CASCADE).
+	const deleteIdentity = db.e2eeIdentity.delete;
+	db.e2eeIdentity.delete = async (args) => {
+		const row = await deleteIdentity(args);
+		await db.e2eePasskeyWrap.deleteMany({ where: { userId: row.userId } });
+		await db.e2eeRecoveryDelivery.deleteMany({ where: { userId: row.userId } });
+		return row;
 	};
 	// A passkey's sealed copy goes with it, as the foreign key's ON DELETE CASCADE does.
 	const deletePasskeys = db.userPasskey.deleteMany;

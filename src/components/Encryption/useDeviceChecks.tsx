@@ -16,6 +16,9 @@ import { removeEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
 import { AnswerDeviceRequest } from './AnswerDeviceRequest';
 import { chooseFingerprintWay, type FingerprintWay, type KeyHoldingDevice } from './EncryptedWorkspaceLocked';
 import { SetUpThisDevice } from './SetUpThisDevice';
+import { FindOldPhrase } from './FindOldPhrase';
+import { DeleteLockedWorkspace } from './DeleteLockedWorkspace';
+import { onLockedWorkspacesChanged, readLockedWorkspaces, refreshLockedWorkspaces, type KnownLocked } from '../../core/e2ee/lockedWorkspacesHere';
 import { PAIRING_NEWS_EVENT } from './deviceCheckShared';
 
 // Checks between two of your devices, as App sees them: whether this device holds your keys, the
@@ -44,12 +47,27 @@ type Args = {
 	 * under them along (the other two ways say so on their own done screen).
 	 */
 	onCarriedOver: (workspaceIds: string[]) => void;
+	/** A locked workspace deleted from its panel: before the request, and once it's gone (as the Workspaces window calls them). */
+	onBeforeWorkspaceDelete: (workspaceId: string) => void;
+	onWorkspaceDeleted: (workspaceId: string, nextActiveWorkspaceId: string | null) => void;
 };
 
 type Dialog =
 	| { kind: 'set-up'; startWith: 'device' | 'phrase'; cameFrom: { id: string; name: string } | null }
 	| { kind: 'answer'; request: PairingRequest }
+	| { kind: 'old-phrase'; cameFrom: { id: string; name: string } | null }
+	| { kind: 'delete-locked'; workspaceId: string; name: string }
 	| null;
+
+/** A workspace Start over locked, as its panel needs it. */
+export type ArchivedHere = {
+	archivedAt: string;
+	/**
+	 * Encryption was set up afresh since, and this device isn't one of the new keys' devices: the old
+	 * phrase can't move anything into keys it doesn't hold, so it's set up first.
+	 */
+	needsSetUpFirst: boolean;
+};
 
 export function useDeviceChecks(args: Args) {
 	const keysHere = useKeysHere(args.userId);
@@ -174,6 +192,39 @@ export function useDeviceChecks(args: Args) {
 	// No keys of the person's here: none at all, or only this device's own that lost.
 	const needsSetUp = keysHere === false || superseded !== null;
 
+	// Workspaces Start over locked (plan decision 63): what this device last heard shows at once and
+	// offline; the server is asked on start, back online, and on every check's nudge (Start over and
+	// opening the archive send one). Only for someone with encrypted workspaces.
+	const [locked, setLocked] = React.useState<KnownLocked | null>(() => (args.userId ? readLockedWorkspaces(args.userId) : null));
+	React.useEffect(() => {
+		const userId = args.userId;
+		setLocked(userId ? readLockedWorkspaces(userId) : null);
+		if (!userId) return undefined;
+		return onLockedWorkspacesChanged((changed) => { if (changed === userId) setLocked(readLockedWorkspaces(userId)); });
+	}, [args.userId]);
+	const hasEncrypted = args.encryptedWorkspaces.length > 0;
+	React.useEffect(() => {
+		const userId = args.userId;
+		if (!userId || !args.online || !hasEncrypted) return undefined;
+		const ask = () => void refreshLockedWorkspaces(userId).catch(() => undefined);
+		ask();
+		window.addEventListener(PAIRING_NEWS_EVENT, ask);
+		return () => window.removeEventListener(PAIRING_NEWS_EVENT, ask);
+	}, [args.userId, args.online, hasEncrypted]);
+	const lockedRef = React.useRef(locked);
+	lockedRef.current = locked;
+	// The workspaces a set-up opens: not the locked ones, whose copies are under the archived keys.
+	const unlockedWorkspaceIds = React.useCallback(
+		() => argsRef.current.encryptedWorkspaces.map((workspace) => workspace.id).filter((id) => !lockedRef.current?.workspaces[id.toLowerCase()]),
+		[],
+	);
+	const screenLocked = args.encryptedWorkspaceOnScreen ? locked?.workspaces[args.encryptedWorkspaceOnScreen.toLowerCase()] ?? null : null;
+	// Not known yet whether this device holds keys counts as not: the button waits greyed rather than
+	// being pressed and then refusing.
+	const archivedHere: ArchivedHere | null = screenLocked
+		? { archivedAt: screenLocked.archivedAt, needsSetUpFirst: Boolean(locked?.currentIdentity) && (keysHere !== true || superseded !== null) }
+		: null;
+
 	// Who could send the keys, for the locked panel's line. Asked when it shows and when back online.
 	const wantDevices = Boolean(args.userId) && needsSetUp && args.lockedWorkspaceOpen && args.online;
 	React.useEffect(() => {
@@ -258,7 +309,7 @@ export function useDeviceChecks(args: Args) {
 					appDeviceId: argsRef.current.appDeviceId,
 					credentialId: answer.credentialId,
 					prfSecret: secret,
-					workspaceIds: argsRef.current.encryptedWorkspaces.map((workspace) => workspace.id),
+					workspaceIds: unlockedWorkspaceIds(),
 				});
 				setFingerprintPhase('idle');
 				announceKeysChanged();
@@ -279,7 +330,7 @@ export function useDeviceChecks(args: Args) {
 				secret.fill(0);
 			}
 		});
-	}, [copiedIds, passkeys]);
+	}, [copiedIds, passkeys, unlockedWorkspaceIds]);
 
 	const now = Date.now();
 	const openRequests = requests.filter((request) => Date.parse(request.expiresAt) > now);
@@ -303,7 +354,7 @@ export function useDeviceChecks(args: Args) {
 				userId={args.userId}
 				appDeviceId={args.appDeviceId}
 				startWith={dialog.startWith}
-				workspaceIds={() => argsRef.current.encryptedWorkspaces.map((workspace) => workspace.id)}
+				workspaceIds={unlockedWorkspaceIds}
 				workspaceNames={Object.fromEntries(args.encryptedWorkspaces.map((workspace) => [workspace.id, workspace.name]))}
 				cameFrom={dialog.cameFrom}
 				online={args.online}
@@ -315,6 +366,42 @@ export function useDeviceChecks(args: Args) {
 				onOpenWorkspace={(workspaceId) => leaveThen(() => {
 					setDialog(null);
 					argsRef.current.onOpenWorkspace(workspaceId);
+				})}
+			/>
+		);
+	} else if (dialog?.kind === 'old-phrase' && args.userId) {
+		element = (
+			<FindOldPhrase
+				t={args.t}
+				userId={args.userId}
+				appDeviceId={args.appDeviceId}
+				online={args.online}
+				workspaceNames={Object.fromEntries(args.encryptedWorkspaces.map((workspace) => [workspace.id.toLowerCase(), workspace.name]))}
+				cameFrom={dialog.cameFrom ? { id: dialog.cameFrom.id.toLowerCase(), name: dialog.cameFrom.name } : null}
+				onClose={closeDialog}
+				onKeysArrived={() => {
+					announceKeysChanged();
+					argsRef.current.onKeysArrived();
+				}}
+				onOpenWorkspace={(workspaceId) => leaveThen(() => {
+					setDialog(null);
+					argsRef.current.onOpenWorkspace(workspaceId);
+				})}
+			/>
+		);
+	} else if (dialog?.kind === 'delete-locked' && args.userId) {
+		element = (
+			<DeleteLockedWorkspace
+				t={args.t}
+				userId={args.userId}
+				workspaceId={dialog.workspaceId}
+				name={dialog.name}
+				online={args.online}
+				onClose={closeDialog}
+				onBeforeDelete={(workspaceId) => argsRef.current.onBeforeWorkspaceDelete(workspaceId)}
+				onDeleted={(workspaceId, next) => leaveThen(() => {
+					setDialog(null);
+					argsRef.current.onWorkspaceDeleted(workspaceId, next);
 				})}
 			/>
 		);
@@ -364,8 +451,14 @@ export function useDeviceChecks(args: Args) {
 		/** The locked panel's first way in, and the touch that uses it. */
 		fingerprint,
 		unlockWithFingerprint,
+		/** The encrypted workspace on screen was locked by Start over: its panel says so, whatever keys are here. */
+		archivedHere,
+		/** What's locked, as last heard, for Preferences > Encryption. Null when never told. */
+		locked,
 		answer: (request: PairingRequest) => setDialog({ kind: 'answer', request }),
 		setUp: (startWith: 'device' | 'phrase', cameFrom: { id: string; name: string } | null) => setDialog({ kind: 'set-up', startWith, cameFrom }),
+		findOldPhrase: (cameFrom: { id: string; name: string } | null) => setDialog({ kind: 'old-phrase', cameFrom }),
+		deleteLocked: (workspaceId: string, name: string) => setDialog({ kind: 'delete-locked', workspaceId, name }),
 		element,
 	};
 }

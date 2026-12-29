@@ -167,3 +167,66 @@ describe('on a device that missed a new recovery phrase', () => {
 		assert.ok(text.includes(t('deviceCheck.phraseNeedsConnection')));
 	});
 });
+
+describe('a workspace Start over locked', () => {
+	const archived = (needsSetUpFirst = false) => ({ archivedAt: '2026-12-28T15:00:00Z', needsSetUpFirst });
+	const named = (key) => t(key).replace('{name}', 'Family');
+
+	it('says so whatever keys are here, and offers the old phrase first, then deleting it', () => {
+		// The fingerprint could open the current keys, but those don't open this: it isn't offered.
+		const { buttons, text } = render({ archived: archived(), fingerprint: ready() });
+		assert.deepEqual(buttons.map((b) => b.text), [t('oldPhrase.foundButton'), named('oldPhrase.deleteOpen')]);
+		assert.deepEqual(buttons.map((b) => b.primary), [true, false]);
+		assert.ok(buttons.every((b) => !b.disabled));
+		assert.ok(text.includes(named('oldPhrase.lockedTitle')));
+		assert.ok(text.some((line) => line.startsWith('You started over on ') && line.includes('2026')), 'with the date');
+		assert.ok(text.includes(t('oldPhrase.deleteLine')));
+		assert.ok(!text.includes(t('deviceCheck.lockedBody')));
+	});
+
+	it('takes priority over a device that missed a new phrase', () => {
+		const { buttons } = render({ archived: archived(), outOfDate: true, fingerprint: ready() });
+		assert.equal(buttons[0].text, t('oldPhrase.foundButton'));
+	});
+
+	it('on a device not set up for the current keys: the old phrase waits greyed, saying why, and set-up comes last', () => {
+		const { buttons, text } = render({ archived: archived(true), fingerprint: ready() });
+		assert.deepEqual(buttons.map((b) => b.text), [t('oldPhrase.foundButton'), named('oldPhrase.deleteOpen'), t('oldPhrase.setUpButton')]);
+		assert.deepEqual(buttons.map((b) => b.disabled), [true, false, false]);
+		assert.ok(text.includes(named('oldPhrase.setUpFirstLine')));
+	});
+
+	it('offline: everything stays where it is, greyed, saying why', () => {
+		const { buttons, text } = render({ archived: archived(), online: false, fingerprint: ready() });
+		assert.ok(buttons.every((b) => b.disabled));
+		assert.ok(text.includes(t('deviceCheck.phraseNeedsConnection')));
+		assert.ok(text.includes(t('oldPhrase.deleteNeedsConnection')));
+	});
+
+	it('a date it can\'t read is left out, not shown as "Invalid Date"', () => {
+		const { text } = render({ archived: { archivedAt: 'not a date', needsSetUpFirst: false }, fingerprint: ready() });
+		assert.ok(text.includes(named('oldPhrase.lockedBodyUndated')));
+		assert.ok(!text.some((line) => line.includes('Invalid')));
+	});
+});
+
+describe('the copy for Start over', () => {
+	const es = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'locales', 'es.json'), 'utf8'));
+	const i18n = fs.readFileSync(path.join(__dirname, '..', 'src', 'core', 'i18n.tsx'), 'utf8');
+
+	it('is in English, Spanish and the fallback, key for key, with the same blanks', () => {
+		for (const ns of ['oldPhrase', 'startOver']) {
+			assert.deepEqual(Object.keys(es[ns]).sort(), Object.keys(en[ns]).sort(), `es.${ns}`);
+			for (const [key, value] of Object.entries(en[ns])) {
+				const blanks = (text) => (text.match(/\{\w+\}/g) || []).sort();
+				assert.deepEqual(blanks(es[ns][key]), blanks(value), `es.${ns}.${key} keeps its blanks`);
+				assert.ok(i18n.includes(`\t\t${key}: ${JSON.stringify(value)},`), `fallback ${ns}.${key}`);
+			}
+		}
+	});
+
+	it('the word typed to delete is one word, in both languages', () => {
+		assert.match(en.oldPhrase.deleteWord, /^\S+$/);
+		assert.match(es.oldPhrase.deleteWord, /^\S+$/);
+	});
+});

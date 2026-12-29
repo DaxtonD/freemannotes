@@ -65,6 +65,13 @@ type Props = {
 	 * and stop.
 	 */
 	outOfDate?: boolean;
+	/**
+	 * Start over locked this workspace (plan decision 63): nobody can read or change it until the old
+	 * phrase opens it, or it's deleted. Shown on every device, one still holding the old keys too.
+	 */
+	archived?: { archivedAt: string; needsSetUpFirst: boolean } | null;
+	onFoundPhrase?: () => void;
+	onDelete?: () => void;
 };
 
 function fill(text: string, values: Record<string, string>): string {
@@ -73,6 +80,41 @@ function fill(text: string, values: Record<string, string>): string {
 
 export function EncryptedWorkspaceLocked(props: Props): React.JSX.Element {
 	const { t, fingerprint } = props;
+	if (props.archived) {
+		const { needsSetUpFirst } = props.archived;
+		const date = new Date(props.archived.archivedAt);
+		const when = Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+		const foundLine = !props.online
+			? t('deviceCheck.phraseNeedsConnection')
+			: needsSetUpFirst ? fill(t('oldPhrase.setUpFirstLine'), { name: props.workspaceName }) : '';
+		// Set up this device comes last: it's there only while it's needed, so it can come and go
+		// without moving the two buttons above it.
+		return (
+			<section className={styles.locked} aria-labelledby="encrypted-locked-title">
+				<h2 id="encrypted-locked-title" className={styles.title}>{fill(t('oldPhrase.lockedTitle'), { name: props.workspaceName })}</h2>
+				<p className={styles.lead}>{fill(t(when ? 'oldPhrase.lockedBody' : 'oldPhrase.lockedBodyUndated'), { name: props.workspaceName, date: when })}</p>
+				<div className={styles.lockedGroup}>
+					<button type="button" className={styles.primaryButton} onClick={props.onFoundPhrase} disabled={!props.online || needsSetUpFirst}>
+						{t('oldPhrase.foundButton')}
+					</button>
+					<p className={styles.lockedLine} aria-live="polite">{foundLine}</p>
+				</div>
+				<div className={styles.lockedGroup}>
+					<button type="button" className={styles.secondaryButton} onClick={props.onDelete} disabled={!props.online}>
+						{fill(t('oldPhrase.deleteOpen'), { name: props.workspaceName })}
+					</button>
+					<p className={styles.lockedLine}>{props.online ? t('oldPhrase.deleteLine') : t('oldPhrase.deleteNeedsConnection')}</p>
+				</div>
+				{needsSetUpFirst ? (
+					<div className={styles.lockedGroup}>
+						<button type="button" className={styles.secondaryButton} onClick={props.onUseDevice} disabled={!props.online}>
+							{t('oldPhrase.setUpButton')}
+						</button>
+					</div>
+				) : null}
+			</section>
+		);
+	}
 	if (props.outOfDate) {
 		return (
 			<section className={styles.locked} aria-labelledby="encrypted-locked-title">

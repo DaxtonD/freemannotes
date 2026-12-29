@@ -60,6 +60,7 @@ const MAX_HELD_MESSAGES = 64;
  *   checkSessionEnded: (session: object) => Promise<string | null>,
  *   resolveAccess: (session: object, raw: string) => Promise<{ ok: boolean, docName?: string, workspaceId?: string, readOnly?: boolean, reason?: string }>,
  *   isEncryptedWorkspace: (workspaceId: string) => Promise<boolean>,
+ *   isLockedWorkspace?: (workspaceId: string) => Promise<boolean>,
  *   trackConnection?: (conn: import('ws').WebSocket, entry: object) => void,
  *   log?: (level: 'info' | 'warn' | 'error', message: string, details?: object) => void,
  *   sessionEndedCode?: number,
@@ -73,6 +74,8 @@ function createEncryptedRelay(deps) {
 		checkSessionEnded,
 		resolveAccess,
 		isEncryptedWorkspace,
+		// Start over locked it (server/e2eeStartOver.js): read, never written, until the old phrase opens it.
+		isLockedWorkspace = async () => false,
 		trackConnection = () => {},
 		log = () => {},
 		sessionEndedCode = 4001,
@@ -176,19 +179,22 @@ function createEncryptedRelay(deps) {
 			close(conn, 1008, 'deleted');
 			return null;
 		}
+		// Locked by Start over: a device that kept the old keys can still read it, but nothing changes
+		// until the old phrase opens it again (finding it re-admits everyone: liveConnections.js).
+		const readOnly = access.readOnly === true || (await isLockedWorkspace(access.workspaceId));
 		// The note's row, as soon as someone who can write opens it, as /yjs does: sharing, collaborators
 		// and attachments all look a note up by that row, and a brand-new note used to have none until
 		// its first edit was stored (its own owner got 403 from the collaborator list meanwhile).
 		// Closed while the checks waited (an access change, say): nothing more to do for it.
 		if (conn.readyState !== OPEN) return null;
-		if (!access.readOnly && typeof store.ensureRoomExists === 'function') await store.ensureRoomExists(access.docName, access.workspaceId);
+		if (!readOnly && typeof store.ensureRoomExists === 'function') await store.ensureRoomExists(access.docName, access.workspaceId);
 		if (conn.readyState !== OPEN) return null;
 		const peer = {
 			conn,
 			userId: session.userId,
 			docName: access.docName,
 			workspaceId: access.workspaceId,
-			readOnly: access.readOnly === true,
+			readOnly,
 			room: roomFor(access.docName),
 			helloSeen: false,
 			live: false,

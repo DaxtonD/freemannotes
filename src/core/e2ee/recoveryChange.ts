@@ -54,6 +54,12 @@ export interface RecoveryChangeApi {
 	readDelivery(deviceKeyId: string): Promise<{ generation: number; delivery: { generation: number; sealed: string } | null }>;
 	/** POST /api/e2ee/recovery. */
 	postRecoveryChange(body: unknown): Promise<{ generation: number }>;
+	/**
+	 * GET /api/e2ee/archives: the workspaces Start over locked. Their copies are under the archived
+	 * key, which this device doesn't hold, and a new phrase leaves them where they are (the old phrase
+	 * opens them). Left out, nothing is taken as locked.
+	 */
+	readLockedWorkspaceIds?(): Promise<string[]>;
 }
 
 /** What a delivery is: the person's RMK of one generation. The device making a phrase seals with it; the others open with it. */
@@ -238,9 +244,12 @@ export async function makeNewRecoveryPhrase(args: {
 
 	try {
 		const workspaces: Array<{ workspaceId: string; epoch: number; wrapped: Uint8Array }> = [];
+		// Locked by Start over: under the old phrase, which stays theirs. Asked fresh, as the rest is.
+		const locked = new Set((await args.api.readLockedWorkspaceIds?.()) ?? []);
 		for (const raw of args.workspaceIds) {
 			const workspaceId = String(raw || '').trim().toLowerCase();
 			if (!UUID.test(workspaceId)) throw new CryptoFormatError('new phrase: invalid workspace id');
+			if (locked.has(workspaceId)) continue;
 			const rows = await args.api.readWorkspaceKeys(workspaceId, deviceKeyId);
 			for (const row of rows.filter((r) => r.recipient === RECOVERY_RECIPIENT)) {
 				const descriptor = workspaceKeyDescriptor(workspaceId, row.epoch);

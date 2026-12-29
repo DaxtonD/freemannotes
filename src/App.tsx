@@ -110,6 +110,7 @@ import { useDeviceChecks } from './components/Encryption/useDeviceChecks';
 import { EncryptedWorkspaceLocked } from './components/Encryption/EncryptedWorkspaceLocked';
 import { forgetPasskeyCopies } from './core/e2ee/passkeyCopiesHere';
 import { forgetCachedOwnDevices } from './core/e2ee/ownDevicesHere';
+import { forgetLockedWorkspaces } from './core/e2ee/lockedWorkspacesHere';
 import { useEncryptedSignOut } from './components/Encryption/useEncryptedSignOut';
 import { listNames, PAIRING_NEWS_EVENT } from './components/Encryption/deviceCheckShared';
 import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
@@ -1392,11 +1393,19 @@ export function App(): React.JSX.Element {
 	const openWorkspaceFromDeviceCheckRef = React.useRef<(workspaceId: string) => void>(() => undefined);
 	const signOutOthersFromDeviceCheckRef = React.useRef<() => Promise<boolean>>(async () => false);
 	const openAccountFromDeviceCheckRef = React.useRef<() => void>(() => undefined);
+	const deleteWorkspaceFromDeviceCheckRef = React.useRef<{ before: (workspaceId: string) => void; after: (workspaceId: string, next: string | null) => void }>({
+		before: () => undefined,
+		after: () => undefined,
+	});
 	const encryptedWorkspaceChoices = React.useMemo(
 		() => sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => ({ id: workspace.id, name: workspace.name || '' })),
 		[sidebarWorkspaces],
 	);
 	const encryptedWorkspaceIds = React.useMemo(() => encryptedWorkspaceChoices.map((workspace) => workspace.id), [encryptedWorkspaceChoices]);
+	const encryptedWorkspaceNames = React.useMemo(
+		() => Object.fromEntries(encryptedWorkspaceChoices.map((workspace) => [workspace.id.toLowerCase(), workspace.name])),
+		[encryptedWorkspaceChoices],
+	);
 	const deviceChecks = useDeviceChecks({
 		t,
 		userId: authUserId,
@@ -1419,10 +1428,13 @@ export function App(): React.JSX.Element {
 		onOpenWorkspace: (workspaceId) => openWorkspaceFromDeviceCheckRef.current(workspaceId),
 		onSignOutOthers: () => signOutOthersFromDeviceCheckRef.current(),
 		onOpenAccount: () => openAccountFromDeviceCheckRef.current(),
+		onBeforeWorkspaceDelete: (workspaceId) => deleteWorkspaceFromDeviceCheckRef.current.before(workspaceId),
+		onWorkspaceDeleted: (workspaceId, next) => deleteWorkspaceFromDeviceCheckRef.current.after(workspaceId, next),
 	});
 	// No keys here at all, or keys from before a phrase changed elsewhere and this workspace made since.
 	// Or keys this device made itself offline that lost to another device's, and this workspace isn't one made under them.
-	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && (deviceChecks.keysHere === false || deviceChecks.outOfDateHere || deviceChecks.supersededHere);
+	// Or Start over locked it: then on every device, whatever keys it holds (the relay drops edits to it).
+	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && (deviceChecks.keysHere === false || deviceChecks.outOfDateHere || deviceChecks.supersededHere || deviceChecks.archivedHere !== null);
 	// The server says this device was removed, but no device of the person's signed it, so the keys
 	// stayed (decision 55). Preferences > Encryption keeps saying so; this says it once a session too.
 	const unsignedRemovalHere = deviceChecks.unsignedRemoval;
@@ -5201,6 +5213,7 @@ export function App(): React.JSX.Element {
 			clearCachedAppLock(authUserId);
 			forgetPasskeyCopies(authUserId);
 			forgetCachedOwnDevices(authUserId);
+			forgetLockedWorkspaces(authUserId);
 		}
 		setAuthStatus('unauth');
 		setAuthMode('login');
@@ -5545,6 +5558,11 @@ export function App(): React.JSX.Element {
 			}, 10_000);
 		}
 	}, []);
+	// The locked panel deletes a workspace Start over locked the way the Workspaces window deletes any.
+	deleteWorkspaceFromDeviceCheckRef.current = {
+		before: handleBeforeWorkspaceDelete,
+		after: (deletedWorkspaceId, next) => void handleWorkspaceDeleted(deletedWorkspaceId, next),
+	};
 
 	const handleRemoteWorkspaceRemoval = React.useCallback(
 		(args: { nextActiveWorkspaceId: string | null; hasOtherWorkspaces: boolean }) => {
@@ -12602,6 +12620,9 @@ export function App(): React.JSX.Element {
 						online={!authOfflineMode && connection.state !== 'offline'}
 						fingerprint={deviceChecks.fingerprint}
 						outOfDate={deviceChecks.outOfDateHere}
+						archived={deviceChecks.archivedHere}
+						onFoundPhrase={() => deviceChecks.findOldPhrase(authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
+						onDelete={() => { if (authWorkspaceId) deviceChecks.deleteLocked(authWorkspaceId, activeEncryptedWorkspaceName || t('workspace.unnamed')); }}
 						onUseFingerprint={deviceChecks.unlockWithFingerprint}
 						onUseDevice={() => deviceChecks.setUp('device', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
 						onUsePhrase={() => deviceChecks.setUp('phrase', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
@@ -13436,6 +13457,8 @@ export function App(): React.JSX.Element {
 				superseded={deviceChecks.superseded}
 				onSetUpThisDevice={(startWith) => deviceChecks.setUp(startWith, null)}
 				onTypeNewPhrase={() => deviceChecks.setUp('phrase', null)}
+				encryptedWorkspaceNames={encryptedWorkspaceNames}
+				onFindOldPhrase={() => deviceChecks.findOldPhrase(null)}
 			/>
 
 			{isImportFlowOpen && authUserId ? (

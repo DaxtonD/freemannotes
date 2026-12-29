@@ -10,26 +10,16 @@ const { Readable } = require('node:stream');
 const { makeDb } = require('./e2eeDb');
 const { createE2eeRouter } = require('../../server/e2eeRouter');
 
-// The two workspace queries the key routes make (server/workspaceAccess.js findLiveWorkspaceMembership,
-// server/encryptedWorkspaces.js isWorkspaceEncrypted), on a workspace map and a member list.
+// The workspace queries the key routes make (server/workspaceAccess.js findLiveWorkspaceMembership,
+// server/encryptedWorkspaces.js isWorkspaceEncrypted, Start over's), on the stand-in's own workspace
+// and member tables: one copy of each, so a transaction rolls them back with the rest and Start over's
+// joins see the same rows. `db.workspaces` stays as the tests' handle on the rows.
 function withWorkspaces(db) {
-	db.workspaces = new Map();
-	db.members = [];
-	const pick = (row, select) => (row && select ? Object.fromEntries(Object.keys(select).map((key) => [key, row[key]])) : row ?? null);
-	db.workspace = {
-		findUnique: async ({ where, select }) => pick(db.workspaces.get(where.id), select),
-		// A new recovery phrase asks which of a person's workspaces are still live.
-		findMany: async ({ where, select }) => [...db.workspaces.values()]
-			.filter((row) => (!where?.id?.in || where.id.in.includes(row.id)) && (where?.deletedAt !== null || !row.deletedAt))
-			.map((row) => pick(row, select)),
-	};
-	db.workspaceMember = {
-		findFirst: async ({ where, select }) => {
-			const member = db.members.find((row) => row.userId === where.userId && row.workspaceId === where.workspaceId);
-			if (!member) return null;
-			if (where.workspace?.is?.deletedAt === null && db.workspaces.get(member.workspaceId)?.deletedAt) return null;
-			return pick(member, select);
-		},
+	db.workspaces = db.workspace.rows;
+	db.workspaceMember.findFirst = async ({ where = {}, select } = {}) => {
+		const rows = await db.workspaceMember.findMany({ where });
+		if (rows.length === 0) return null;
+		return select ? Object.fromEntries(Object.keys(select).map((key) => [key, rows[0][key]])) : rows[0];
 	};
 	return db;
 }
@@ -49,8 +39,8 @@ function installRouterBridge({ now = () => Date.now() } = {}) {
 		},
 		/** An encrypted workspace with this person as its owner, as the key routes' membership check needs. */
 		addEncryptedWorkspace(workspaceId, userId) {
-			bridge.db.workspaces.set(workspaceId, { id: workspaceId, encrypted: true, deletedAt: null });
-			bridge.db.members.push({ userId, workspaceId, role: 'OWNER' });
+			bridge.db.workspace.rows.set(workspaceId, { id: workspaceId, encrypted: true, deletedAt: null, e2eeLockedArchiveId: null });
+			bridge.db.workspaceMember.rows.set(`${userId}|${workspaceId}`, { userId, workspaceId, role: 'OWNER' });
 		},
 	};
 	bridge.reset();

@@ -98,6 +98,8 @@ async function makeWorld() {
 	const people = new Map();
 	const memberships = [];
 	const store = memoryStore();
+	// Workspaces Start over locked (server/e2eeStartOver.js): read, never written.
+	const lockedWorkspaces = new Set();
 	// pauseAccessChecks(): a membership lookup reads its answer, then waits to hand it over, the way a
 	// database query that started before a change answers after it.
 	let accessGate = null;
@@ -121,6 +123,7 @@ async function makeWorld() {
 		checkSessionEnded: async () => null,
 		resolveAccess: (session, raw) => resolveNoteRoomAccess({ prisma, session, raw }),
 		isEncryptedWorkspace: async (workspaceId) => workspaceId === encryptedWs,
+		isLockedWorkspace: async (workspaceId) => lockedWorkspaces.has(workspaceId),
 		trackConnection,
 	});
 	const server = http.createServer((req, res) => res.end());
@@ -130,6 +133,7 @@ async function makeWorld() {
 	const world = {
 		encryptedWs,
 		plainWs,
+		lockedWorkspaces,
 		store,
 		relay,
 		port: server.address().port,
@@ -461,6 +465,49 @@ describe('encrypted relay', () => {
 		const awarenessFrame = await cipher.encrypt({ kind: FRAME_KIND.AWARENESS, content: false, epoch: 0, writerKeyId: randomBytes(16), plaintext: Buffer.from('x') });
 		wrongKind.send(MESSAGE.UPDATE, { ref: 1 }, awarenessFrame);
 		assert.equal((await wrongKind.closed).code, 1003);
+	});
+
+	// Start over (server/e2eeStartOver.js): a device that kept the old keys may still read, nothing changes.
+	it('opens a workspace Start over locked read-only, for its owner too, and lets it write again once opened', { timeout: 10_000 }, async () => {
+		const world = await makeWorld();
+		const owner = world.person('OWNER');
+		const before = world.client(owner);
+		await waitFor(() => before.synced, 'synced');
+		type(before, 'written before');
+		await waitFor(() => world.store.rooms.get(world.room)?.lastSeq === 1, 'stored');
+
+		// Locked: the open socket is checked again (server.js onLockChanged) and comes back read-only.
+		world.lockedWorkspaces.add(world.encryptedWs);
+		accessChanged(owner.userId, world.encryptedWs);
+		await waitFor(() => before.synced && before.readOnly === true, 'back, read-only');
+		assert.equal(text(before), 'written before', 'still readable');
+
+		// A doctored app writing anyway is disconnected, and nothing is stored.
+		const raw = world.raw(owner);
+		await raw.opened;
+		raw.send(MESSAGE.HELLO, { v: 1, generation: 0, after: 0 });
+		await waitFor(() => raw.received.some((m) => m.type === MESSAGE.SYNCED), 'raw synced');
+		assert.equal(raw.received.find((m) => m.type === MESSAGE.SYNCED).head.readOnly, true);
+		const doc = new Y.Doc();
+		doc.getText('body').insert(0, 'not while locked');
+		const cipher = new RoomCipher(world.room, () => world.noteKey);
+		raw.send(MESSAGE.UPDATE, { ref: 1 }, await cipher.encrypt({ kind: FRAME_KIND.UPDATE, content: false, epoch: 0, writerKeyId: randomBytes(16), plaintext: Y.encodeStateAsUpdate(doc) }));
+		assert.deepEqual(await raw.closed, { code: 1008, reason: 'read-only' });
+		assert.equal(world.store.rooms.get(world.room).lastSeq, 1);
+		// A brand-new note in it isn't given a row either: nothing in a locked workspace is made.
+		const fresh = world.raw(owner, `${world.encryptedWs}:note-new`);
+		await fresh.opened;
+		fresh.send(MESSAGE.HELLO, { v: 1, generation: 0, after: 0 });
+		await waitFor(() => fresh.received.some((m) => m.type === MESSAGE.SYNCED), 'fresh synced');
+		assert.equal(world.store.anchored.includes(`${world.encryptedWs}:note-new`), false);
+		fresh.socket.close();
+
+		// The old phrase opened it: checked again, it writes.
+		world.lockedWorkspaces.delete(world.encryptedWs);
+		accessChanged(owner.userId, world.encryptedWs);
+		await waitFor(() => before.synced && before.readOnly === false, 'writable again');
+		type(before, ', and after');
+		await waitFor(() => world.store.rooms.get(world.room).lastSeq === 2, 'stored again');
 	});
 
 	it('closes a removed member\'s socket, and keeps them out when it reconnects', async () => {

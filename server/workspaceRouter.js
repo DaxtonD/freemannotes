@@ -44,6 +44,7 @@ const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles
 const { accessChanged } = require('./liveConnections');
 const { E2eeRequestError, parseCreatePayload, writeWorkspaceKeys } = require('./e2eeKeys');
 const { isSetupGrantValid } = require('./e2eeSetupGrant');
+const { forgetEmptyArchive } = require('./e2eeStartOver');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -325,12 +326,16 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						if (requestedId) {
 							const existing = await tx.workspace.findUnique({
 								where: { id: requestedId },
-								select: { ...workspaceSelect, deletedAt: true },
+								select: { ...workspaceSelect, deletedAt: true, e2eeLockedArchiveId: true },
 							});
 							if (existing && !existing.deletedAt && existing.ownerUserId === session.userId) {
 								// A replay has to ask for the same thing it asked for the first time.
 								if (existing.encrypted !== encrypted) {
 									throw new E2eeRequestError('a workspace with this id already exists', 409, 'WORKSPACE_EXISTS');
+								}
+								// Locked by Start over: its keys wait for the old phrase, and no new ones go in beside them.
+								if (existing.e2eeLockedArchiveId) {
+									throw new E2eeRequestError('this workspace is locked until your old recovery phrase opens it', 409, 'E2EE_WORKSPACE_LOCKED');
 								}
 								await tx.workspaceMember.upsert({
 									where: { userId_workspaceId: { userId: session.userId, workspaceId: existing.id } },
@@ -338,7 +343,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 									create: { userId: session.userId, workspaceId: existing.id, role: 'OWNER' },
 								});
 								if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: existing.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId, mayCreateIdentity: () => isSetupGrantValid(tx, { userId: session.userId, grant: e2eePayload.setup?.grant }) });
-								const { deletedAt: _deletedAt, ...workspace } = existing;
+								const { deletedAt: _deletedAt, e2eeLockedArchiveId: _locked, ...workspace } = existing;
 								return { workspace, createdNew: false };
 							}
 						}
@@ -518,7 +523,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					const result = await prisma.$transaction(async (tx) => {
 						const workspace = await tx.workspace.findFirst({
 							where: { id: workspaceId, deletedAt: null },
-							select: { id: true, ownerUserId: true, systemKind: true, name: true },
+							select: { id: true, ownerUserId: true, systemKind: true, name: true, e2eeLockedArchiveId: true },
 						});
 						if (!workspace) {
 							return { missing: true, forbidden: false };
@@ -548,6 +553,9 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 							where: { activeWorkspaceId: workspaceId },
 							data: { activeWorkspaceId: null },
 						});
+
+						// The last workspace a Start over locked: its old keys open nothing now (e2eeStartOver.js).
+						if (workspace.e2eeLockedArchiveId) await forgetEmptyArchive(tx, workspace.e2eeLockedArchiveId);
 
 						const nextActiveWorkspaceId = await resolveLiveWorkspaceId(
 							tx,

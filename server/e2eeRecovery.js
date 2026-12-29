@@ -255,11 +255,15 @@ async function replaceRecovery(prisma, { userId, raw }) {
 		// new phrase until then. Its recovery copy goes now instead: it's sealed under the old key, and
 		// the old phrase shouldn't open anything, a deleted workspace included.
 		const workspaceIds = [...new Set(recoveryRows.map((row) => row.workspaceId))];
-		const live = workspaceIds.length > 0 ? await tx.workspace.findMany({ where: { id: { in: workspaceIds }, deletedAt: null }, select: { id: true } }) : [];
+		const live = workspaceIds.length > 0 ? await tx.workspace.findMany({ where: { id: { in: workspaceIds }, deletedAt: null }, select: { id: true, e2eeLockedArchiveId: true } }) : [];
 		const liveIds = new Set(live.map((workspace) => workspace.id));
 		const deletedIds = workspaceIds.filter((workspaceId) => !liveIds.has(workspaceId));
 		if (deletedIds.length > 0) await tx.e2eeWorkspaceKey.deleteMany({ where: { userId, recipient: RECOVERY_RECIPIENT, workspaceId: { in: deletedIds } } });
-		const have = new Set(recoveryRows.filter((row) => liveIds.has(row.workspaceId)).map((row) => `${row.workspaceId}|${row.epoch}`));
+		// Locked by Start over: sealed under the OLD identity's key, which this device doesn't hold and
+		// the old phrase still opens. Neither asked for nor touched; finding that phrase moves them
+		// (server/e2eeStartOver.js). Counting them would refuse every new phrase until then.
+		const lockedIds = new Set(live.filter((workspace) => workspace.e2eeLockedArchiveId).map((workspace) => workspace.id));
+		const have = new Set(recoveryRows.filter((row) => liveIds.has(row.workspaceId) && !lockedIds.has(row.workspaceId)).map((row) => `${row.workspaceId}|${row.epoch}`));
 		if (!sameKeys(have, new Set(replacement.workspaces.keys()))) {
 			throw new E2eeRequestError('your encrypted workspaces changed while this was being made', 409, 'E2EE_WORKSPACES_CHANGED');
 		}
@@ -271,6 +275,8 @@ async function replaceRecovery(prisma, { userId, raw }) {
 		}
 
 		for (const { workspaceId, epoch, wrapped } of replacement.workspaces.values()) {
+			// The set matched, so a locked workspace can't be in it; said here too, so it can never be overwritten.
+			if (lockedIds.has(workspaceId)) continue;
 			await tx.e2eeWorkspaceKey.updateMany({ where: { workspaceId, userId, recipient: RECOVERY_RECIPIENT, epoch }, data: { wrapped } });
 		}
 		await tx.e2eeRecoveryDelivery.deleteMany({ where: { userId } });

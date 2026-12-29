@@ -9,8 +9,10 @@ import { listOwnKeyDevices, revokeOwnDevice, type OwnKeyDevice } from '../../cor
 import { NoKeysHereError, removeOwnDevice } from '../../core/e2ee/deviceRemoval';
 import { onPasskeyCopiesChanged, readCachedPasskeyCopies, refreshPasskeyCopies, type KnownPasskeyCopies } from '../../core/e2ee/passkeyCopiesHere';
 import { deviceKeyIdHere } from '../../core/e2ee/workspaceKeys';
-import { NEW_RECOVERY_PHRASE_HISTORY_KEY } from '../../core/overlayHistory';
+import { NEW_RECOVERY_PHRASE_HISTORY_KEY, START_OVER_HISTORY_KEY } from '../../core/overlayHistory';
+import { onLockedWorkspacesChanged, readLockedWorkspaces, refreshLockedWorkspaces, type KnownLocked } from '../../core/e2ee/lockedWorkspacesHere';
 import { NewRecoveryPhraseSteps } from '../Encryption/NewRecoveryPhraseSteps';
+import { StartOverSteps } from '../Encryption/StartOverSteps';
 import { listNames } from '../Encryption/deviceCheckShared';
 import styles from './EncryptionSection.module.css';
 
@@ -21,6 +23,8 @@ import styles from './EncryptionSection.module.css';
 //   - Your fingerprint: which of the lock's passkeys also open them (a sealed copy of the keys, made
 //     after an unlock with it on a device that has them; e2ee/passkeyCopy.ts), and which can't.
 //   - Recovery phrase: making a new one (NewRecoveryPhraseSteps), which takes over the section.
+//   - After those, when they apply: the workspaces Start over locked, with "I found my old phrase";
+//     and Start over itself (StartOverSteps, plan decision 63) on a device holding none of the keys.
 //
 // Everything is drawn from what was last known (the device list, the lock's passkeys and the copies
 // are all kept on this device), so it shows offline and nothing jumps down when the server answers.
@@ -46,6 +50,10 @@ type Props = {
 	superseded?: readonly string[] | null;
 	/** Opens setting up this device, from another device or with the phrase, over Preferences. */
 	onSetUp?: (startWith: 'device' | 'phrase') => void;
+	/** The encrypted workspaces' names by lower-case id, for the ones Start over locked. */
+	encryptedWorkspaceNames?: Readonly<Record<string, string>>;
+	/** Opens "I found my old phrase", over Preferences. */
+	onFindOldPhrase?: () => void;
 };
 
 /** Whether a lock passkey also opens the encrypted workspaces. */
@@ -62,7 +70,7 @@ function fill(text: string, values: Record<string, string>): string {
 	return Object.entries(values).reduce((out, [key, value]) => out.split(`{${key}}`).join(value), text);
 }
 
-export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds, recoveryOutOfDate, onTypeNewPhrase, unsignedRemoval, superseded, onSetUp }: Props): React.JSX.Element {
+export function EncryptionSection({ t, authUserId, connectionState, encryptedWorkspaceIds, recoveryOutOfDate, onTypeNewPhrase, unsignedRemoval, superseded, onSetUp, encryptedWorkspaceNames, onFindOldPhrase }: Props): React.JSX.Element {
 	const online = connectionState !== 'offline';
 	const [devices, setDevices] = React.useState<OwnKeyDevice[] | null>(() => (authUserId ? readCachedOwnDevices(authUserId) : null));
 	const [devicesState, setDevicesState] = React.useState<'loading' | 'ready' | 'failed'>('loading');
@@ -73,6 +81,8 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 	const [removing, setRemoving] = React.useState<string | null>(null);
 	const [note, setNote] = React.useState<{ kind: 'done' | 'failed'; text: string } | null>(null);
 	const [makingPhrase, setMakingPhrase] = React.useState(false);
+	const [startingOver, setStartingOver] = React.useState(false);
+	const [locked, setLocked] = React.useState<KnownLocked | null>(() => (authUserId ? readLockedWorkspaces(authUserId) : null));
 	const workspaceIdsRef = React.useRef<readonly string[]>([]);
 	workspaceIdsRef.current = encryptedWorkspaceIds ?? [];
 
@@ -80,15 +90,20 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 		if (!authUserId) return;
 		setLock(readCachedAppLock(authUserId));
 		setCopies(readCachedPasskeyCopies(authUserId));
+		setLocked(readLockedWorkspaces(authUserId));
 		const stopLock = onAppLockChanged((userId) => {
 			if (userId === authUserId) setLock(readCachedAppLock(authUserId));
 		});
 		const stopCopies = onPasskeyCopiesChanged((userId) => {
 			if (userId === authUserId) setCopies(readCachedPasskeyCopies(authUserId));
 		});
+		const stopLocked = onLockedWorkspacesChanged((userId) => {
+			if (userId === authUserId) setLocked(readLockedWorkspaces(authUserId));
+		});
 		return () => {
 			stopLock();
 			stopCopies();
+			stopLocked();
 		};
 	}, [authUserId]);
 
@@ -109,6 +124,8 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 		}
 		// Lands in the cache, and so in `copies`, through its event.
 		void refreshPasskeyCopies(authUserId).catch(() => undefined);
+		// The same for what Start over locked, and so `locked`.
+		void refreshLockedWorkspaces(authUserId).catch(() => undefined);
 	}, [authUserId, online]);
 
 	React.useEffect(() => { void load(); }, [load]);
@@ -116,6 +133,8 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 	// The phone's Back button walks back through a new phrase's screens instead of leaving Preferences.
 	const closePhrase = React.useCallback(() => setMakingPhrase(false), []);
 	const phraseBack = useBackButtonLayer(NEW_RECOVERY_PHRASE_HISTORY_KEY, makingPhrase, closePhrase);
+	const closeStartOver = React.useCallback(() => setStartingOver(false), []);
+	const startOverBack = useBackButtonLayer(START_OVER_HISTORY_KEY, startingOver, closeStartOver);
 
 	const nameOf = (device: OwnKeyDevice) => describeDevice(device.appDeviceId) || t('encryptionPrefs.unnamedDevice');
 	const remove = async (device: OwnKeyDevice) => {
@@ -161,6 +180,24 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 						workspaceIds={() => workspaceIdsRef.current}
 						onClose={(changed) => {
 							setMakingPhrase(false);
+							if (changed) void load();
+						}}
+					/>
+				</BackButtonTargetProvider>
+			</div>
+		);
+	}
+
+	if (startingOver) {
+		return (
+			<div className={styles.section}>
+				<BackButtonTargetProvider value={startOverBack.targetRef}>
+					<StartOverSteps
+						t={t}
+						userId={authUserId}
+						online={online}
+						onClose={(changed) => {
+							setStartingOver(false);
 							if (changed) void load();
 						}}
 					/>
@@ -215,6 +252,14 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 
 	// Anyone with keys anywhere: this device, another of theirs, or a server that counts a phrase.
 	const hasKeys = holdsKeysHere || (devices?.length ?? 0) > 0 || typeof copies?.generation === 'number';
+
+	// What Start over locked (plan decision 63). With encryption set up afresh since, the old phrase
+	// moves them into keys this device must hold, so a device without them is set up first.
+	const lockedIds = Object.keys(locked?.workspaces ?? {}).sort((a, b) => (encryptedWorkspaceNames?.[a] || '').localeCompare(encryptedWorkspaceNames?.[b] || ''));
+	const lockedNeedsSetUp = Boolean(locked?.currentIdentity) && !holdsKeysHere;
+	// Start over, for someone with no way in left: offered only on a device that holds none of their
+	// keys, and only when there are keys of theirs on the server to start over from.
+	const showStartOver = !holdsKeysHere && (hasKeys || locked?.currentIdentity === true);
 
 	return (
 		<div className={styles.section}>
@@ -326,6 +371,49 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 					</p>
 				</section>
 			) : null}
+
+			{/* The last two can arrive after the rest is drawn (the server's answer), so they come last: nothing above them moves. */}
+			{lockedIds.length > 0 ? (
+				<section className={styles.group}>
+					<h3 className={styles.groupTitle}>{t('startOver.lockedTitle')}</h3>
+					<p className={styles.text}>{t('startOver.lockedIntro')}</p>
+					<ul className={styles.list}>
+						{lockedIds.map((id) => (
+							<li key={id} className={styles.row}>
+								<div className={styles.rowText}>
+									<span className={styles.name}>{encryptedWorkspaceNames?.[id] || t('workspace.unnamed')}</span>
+									<span className={styles.meta}>{fill(t('startOver.lockedOn'), { date: dateOf(locked?.workspaces[id]?.archivedAt) })}</span>
+								</div>
+							</li>
+						))}
+					</ul>
+					{onFindOldPhrase ? (
+						<button type="button" className={styles.actionButton} onClick={onFindOldPhrase} disabled={!online || lockedNeedsSetUp}>
+							{t('oldPhrase.foundButton')}
+						</button>
+					) : null}
+					<p className={styles.statusLine} role="status">
+						{!online ? t('deviceCheck.phraseNeedsConnection') : lockedNeedsSetUp ? t('startOver.lockedSetUpFirst') : ''}
+					</p>
+				</section>
+			) : null}
+
+			{showStartOver ? (
+				<section className={styles.group}>
+					<h3 className={styles.groupTitle}>{t('startOver.groupTitle')}</h3>
+					<p className={styles.text}>{t('startOver.groupBody')}</p>
+					<p className={styles.note}>{t('startOver.groupBreach')}</p>
+					<button type="button" className={styles.actionButton} onClick={() => setStartingOver(true)} disabled={!online}>
+						{t('startOver.open')}
+					</button>
+					<p className={styles.statusLine} role="status">{online ? '' : t('startOver.needsConnection')}</p>
+				</section>
+			) : null}
 		</div>
 	);
+}
+
+function dateOf(iso: string | undefined): string {
+	const date = new Date(iso || '');
+	return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }

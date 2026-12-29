@@ -17,6 +17,7 @@ import {
 } from '../../core/workspaceMetadataStore';
 import { getWorkspaceDisplayName, isPersonalWorkspace } from '../../core/workspaceDisplay';
 import { fetchWithTimeout } from '../../core/network';
+import { deleteWorkspaceOnServer } from '../../core/workspaceDelete';
 import { checkCryptoSupport } from '../../core/crypto/primitives';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
 import { hasEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
@@ -798,26 +799,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				// the fetch Promise resolves, creating a race where clearActiveWorkspaceState
 				// disables WebSocket sync before the workspace switch completes.
 				props.onBeforeWorkspaceDelete?.(workspace.id);
-				const data = await fetchJson<{ deletedWorkspaceId: string; activeWorkspaceId: string | null }>(
-					`/api/workspaces/${encodeURIComponent(workspace.id)}`,
-					{
-						method: 'DELETE',
-						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({ deviceId }),
-					}
-				);
-				if (props.authUserId) {
-					await removeCachedWorkspace({
-						workspaceId: workspace.id,
-						userId: props.authUserId,
-						deviceId,
-					});
-					await cacheActiveWorkspaceSelection({
-						userId: props.authUserId,
-						deviceId,
-						activeWorkspaceId: data.activeWorkspaceId ?? null,
-					});
-				}
+				const data = await deleteWorkspaceOnServer({ workspaceId: workspace.id, userId: props.authUserId ?? null, deviceId });
 				setWorkspaces((prev) => prev.filter((entry) => entry.id !== workspace.id));
 				setActiveWorkspaceId(data.activeWorkspaceId ?? null);
 				setRenameId((current) => (current === workspace.id ? null : current));

@@ -125,12 +125,34 @@ export function SetUpThisDevice(props: Props): React.JSX.Element {
 		return (
 			<PhraseEntry
 				t={t}
-				userId={props.userId}
-				appDeviceId={props.appDeviceId}
 				online={props.online}
-				workspaceIds={props.workspaceIds}
 				onClose={props.onClose}
-				onDone={finish}
+				title={t('deviceCheck.setUpTitle')}
+				heading={t('deviceCheck.phraseTitle')}
+				lead={t('deviceCheck.phraseLead')}
+				note={t('deviceCheck.phraseNoWay')}
+				openLabel={t('deviceCheck.phraseOpen')}
+				open={async (words) => {
+					// A device that already has keys (one that missed a new phrase) takes the new phrase's key
+					// and the workspaces made since: what the done screen lists is what really opened.
+					const result = await openWithPhrase({
+						store: deviceKeyStore(),
+						becomeApi: createBecomeDeviceApi(),
+						recoveryApi: createRecoveryChangeApi(),
+						userId: props.userId,
+						appDeviceId: props.appDeviceId,
+						words,
+						workspaceIds: props.workspaceIds(),
+					});
+					return () => finish({ opened: result.opened, failed: result.failed, carriedOver: result.carriedOver });
+				}}
+				problemOf={(error) => {
+					if (error instanceof WrongPhraseError) return { line: t('deviceCheck.phraseWrong'), wrong: true };
+					if (error instanceof PairingUnreachableError) return { line: t('deviceCheck.phraseNeedsConnection') };
+					if (error instanceof NoIdentityError) return { line: t('deviceCheck.noIdentity') };
+					console.warn('[e2ee] setting up with the phrase failed', error);
+					return { line: t('deviceCheck.phraseFailed') };
+				}}
 			/>
 		);
 	}
@@ -257,16 +279,26 @@ function DoneScreen(props: { t: (key: string) => string; result: SetUpResult; na
 	);
 }
 
-type PhraseProblem = null | 'wrong' | 'offline' | 'no-identity' | 'failed';
+/** What went wrong, as the line under the words; `wrong` marks every field as the mistake. */
+export type PhraseProblem = { line: string; wrong?: boolean };
 
-function PhraseEntry(props: {
+/**
+ * Six words typed in to open something: setting this device up with the phrase, and opening the
+ * workspaces Start over locked with the old one (FindOldPhrase.tsx). `open` gets the words normalised
+ * and resolves with what to do once the fields are emptied (move to a done screen); whatever it
+ * throws, `problemOf` turns into the line under the words.
+ */
+export function PhraseEntry(props: {
 	t: (key: string) => string;
-	userId: string;
-	appDeviceId: string;
 	online: boolean;
-	workspaceIds: () => readonly string[];
 	onClose: () => void;
-	onDone: (result: SetUpResult) => void;
+	title: string;
+	heading: string;
+	lead: string;
+	note: string;
+	openLabel: string;
+	open: (words: string[]) => Promise<() => void>;
+	problemOf: (error: unknown) => PhraseProblem;
 }): React.JSX.Element {
 	const { t } = props;
 	const [words, setWords] = React.useState<string[]>(() => Array.from({ length: PHRASE_WORD_COUNT }, () => ''));
@@ -274,7 +306,7 @@ function PhraseEntry(props: {
 	const locked = useAppLockShowing();
 	const [touched, setTouched] = React.useState<boolean[]>(() => Array.from({ length: PHRASE_WORD_COUNT }, () => false));
 	const [working, setWorking] = React.useState(false);
-	const [problem, setProblem] = React.useState<PhraseProblem>(null);
+	const [problem, setProblem] = React.useState<PhraseProblem | null>(null);
 
 	const isWrongWord = (index: number) => touched[index] && words[index].trim() !== '' && !isPhraseWord(words[index]);
 	const notAWord = words.findIndex((_, index) => isWrongWord(index));
@@ -301,58 +333,40 @@ function PhraseEntry(props: {
 		setWorking(true);
 		setProblem(null);
 		try {
-			// A device that already has keys (one that missed a new phrase) takes the new phrase's key
-			// and the workspaces made since: what the done screen lists is what really opened.
-			const result = await openWithPhrase({
-				store: deviceKeyStore(),
-				becomeApi: createBecomeDeviceApi(),
-				recoveryApi: createRecoveryChangeApi(),
-				userId: props.userId,
-				appDeviceId: props.appDeviceId,
-				words: words.map(normalizeTypedWord),
-				workspaceIds: props.workspaceIds(),
-			});
+			const then = await props.open(words.map(normalizeTypedWord));
 			setWords([]);
-			props.onDone({ opened: result.opened, failed: result.failed, carriedOver: result.carriedOver });
+			then();
 		} catch (error) {
-			if (error instanceof WrongPhraseError) setProblem('wrong');
-			else if (error instanceof PairingUnreachableError) setProblem('offline');
-			else if (error instanceof NoIdentityError) setProblem('no-identity');
-			else {
-				console.warn('[e2ee] setting up with the phrase failed', error);
-				setProblem('failed');
-			}
+			setProblem(props.problemOf(error));
 		} finally {
 			setWorking(false);
 		}
 	};
 
 	let line = '';
-	if (!props.online || problem === 'offline') line = t('deviceCheck.phraseNeedsConnection');
+	if (!props.online) line = t('deviceCheck.phraseNeedsConnection');
 	else if (working) line = t('deviceCheck.phraseOpening');
-	else if (problem === 'wrong') line = t('deviceCheck.phraseWrong');
-	else if (problem === 'no-identity') line = t('deviceCheck.noIdentity');
-	else if (problem === 'failed') line = t('deviceCheck.phraseFailed');
+	else if (problem) line = problem.line;
 	else if (notAWord >= 0) line = fill(t('deviceCheck.phraseNotAWord'), { n: String(notAWord + 1) });
 
 	return (
 		<DeviceCheckShell
-			title={t('deviceCheck.setUpTitle')}
+			title={props.title}
 			closeLabel={t('common.cancel')}
 			onClose={props.onClose}
 			closeDisabled={working}
 			footer={(
 				<button type="button" className={styles.primaryButton} onClick={() => void open()} disabled={!complete || working || !props.online}>
-					{t('deviceCheck.phraseOpen')}
+					{props.openLabel}
 				</button>
 			)}
 		>
-			<h3 className={styles.title}>{t('deviceCheck.phraseTitle')}</h3>
-			<p className={styles.lead}>{t('deviceCheck.phraseLead')}</p>
+			<h3 className={styles.title}>{props.heading}</h3>
+			<p className={styles.lead}>{props.lead}</p>
 			<form className={styles.words} onSubmit={(event) => { event.preventDefault(); void open(); }} translate="no">
 				{words.map((word, index) => {
 					const id = `recovery-word-${index}`;
-					const wrong = isWrongWord(index) || problem === 'wrong';
+					const wrong = isWrongWord(index) || Boolean(problem?.wrong);
 					return (
 						<div key={index} className={styles.wordField}>
 							<label className={styles.wordLabel} htmlFor={id}>{fill(t('deviceCheck.wordLabel'), { n: String(index + 1) })}</label>
@@ -377,7 +391,7 @@ function PhraseEntry(props: {
 				<button type="submit" hidden tabIndex={-1} />
 			</form>
 			<p className={styles.errorLine} aria-live="polite">{line}</p>
-			<p className={styles.note}>{t('deviceCheck.phraseNoWay')}</p>
+			<p className={styles.note}>{props.note}</p>
 		</DeviceCheckShell>
 	);
 }
