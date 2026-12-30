@@ -21,6 +21,7 @@ import { NotificationsSection } from './NotificationsSection';
 import { StorageSection } from './StorageSection';
 import { SupportSection } from './SupportSection';
 import { BUG_REPORT_URL } from '../../core/projectLinks';
+import { getEncryptedWorkspacesEnabled } from '../../core/instanceConfig';
 import styles from './PreferencesModal.module.css';
 
 type ConnectionState = 'connected' | 'connecting' | 'offline';
@@ -759,10 +760,11 @@ function AboutSectionContent(props: {
 	);
 }
 
-function getVisibleSections(installAvailable: boolean, importAvailable: boolean): readonly SectionConfig[] {
+function getVisibleSections(installAvailable: boolean, importAvailable: boolean, encryptionAvailable: boolean): readonly SectionConfig[] {
 	return sections.filter((section) => {
 		if (section.id === 'install' && !installAvailable) return false;
 		if (section.id === 'import' && !importAvailable) return false;
+		if (section.id === 'encryption' && !encryptionAvailable) return false;
 		return true;
 	});
 }
@@ -957,7 +959,8 @@ function ImportSectionContent(props: { t: (key: string) => string; onImportReque
 }
 
 function SectionModal(props: SectionModalProps): React.JSX.Element {
-	const sectionConfig = getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested)).find((item) => item.id === props.section);
+	// Only the open section's title: an open section was listed, so encryption counts as available here.
+	const sectionConfig = getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested), true).find((item) => item.id === props.section);
 	const sectionTitle = sectionConfig ? props.t(sectionConfig.labelKey) : props.t('prefs.title');
 	// Only a press that starts and ends beside the window closes it (core/backdropDismiss.ts).
 	const backdrop = useBackdropDismiss(props.onClose);
@@ -1055,7 +1058,14 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 
 export function PreferencesModal(props: PreferencesModalProps): React.JSX.Element | null {
 	const [activeSection, setActiveSection] = React.useState<PreferencesSection | null>(null);
-	const visibleSections = React.useMemo(() => getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested)), [props.installAvailable, props.onImportRequested]);
+	// Encryption is listed when this server makes encrypted workspaces (ENCRYPTED_WORKSPACES), or when
+	// the person has some already: switching the server off never hides what they need to manage them.
+	const hasEncryptedWorkspaces = (props.encryptedWorkspaceIds?.length ?? 0) > 0;
+	const encryptionAvailable = React.useMemo(() => getEncryptedWorkspacesEnabled() || hasEncryptedWorkspaces, [props.isOpen, hasEncryptedWorkspaces]);
+	const visibleSections = React.useMemo(
+		() => getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested), encryptionAvailable),
+		[encryptionAvailable, props.installAvailable, props.onImportRequested],
+	);
 
 	useBodyScrollLock(props.isOpen, { disableTouchAction: false });
 

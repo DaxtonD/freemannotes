@@ -58,7 +58,7 @@ export type EncryptedCreateOutcome =
 	| { kind: 'needs-connection' }
 	/** The first one's pass ran out (half an hour) or was refused: ask for the password again. Nothing was made. */
 	| { kind: 'password-needed' }
-	| { kind: 'refused'; status: number; message: string };
+	| { kind: 'refused'; status: number; message: string; code?: string };
 
 /** Why the server gave no pass for the first-setup password. */
 export class SetupGrantError extends Error {
@@ -196,12 +196,19 @@ export async function sendEncryptedCreate(args: {
 		if (!args.queued) await args.store.deleteWorkspaceKeys(args.userId, args.workspaceId.toLowerCase());
 		return { kind: 'recovery-changed' };
 	}
+	const refused: EncryptedCreateOutcome = {
+		kind: 'refused',
+		status: response.status,
+		message: typeof body?.error === 'string' ? body.error : `Request failed (${response.status})`,
+		...(typeof body?.code === 'string' ? { code: body.code } : {}),
+	};
 	if (args.queued) {
-		// In use here already: keep the key, and with it every note written under it. It stays queued.
-		return { kind: 'refused', status: response.status, message: typeof body?.error === 'string' ? body.error : `Request failed (${response.status})` };
+		// In use here already: keep the key, and with it every note written under it. It stays queued,
+		// ENCRYPTION_OFF included: it goes through once the server makes encrypted workspaces again.
+		return refused;
 	}
 	// Refused: the transaction rolled back, so the server keeps nothing of this key. Neither should
 	// this device (the next attempt uses a new workspace id).
 	await args.store.deleteWorkspaceKeys(args.userId, args.workspaceId.toLowerCase());
-	return { kind: 'refused', status: response.status, message: typeof body?.error === 'string' ? body.error : `Request failed (${response.status})` };
+	return refused;
 }

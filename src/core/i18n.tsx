@@ -2180,6 +2180,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		setUpElsewhereBody: "You made your recovery phrase on another device. This device can't make encrypted workspaces until it has been checked from that one, and checking a device isn't ready yet.",
 		identityExists: "You made a recovery phrase on another device a moment ago, so this one can't make its own. Nothing was made.",
 		identityExistsKept: "This device made its own keys while offline, and another of your devices set up first. Set this device up in Preferences › Encryption, then make the workspace.",
+		switchedOff: "This server doesn't make encrypted workspaces at the moment, so nothing was made. Make an ordinary one, or ask whoever runs the server.",
 		keysUnavailable: "This device couldn't make or read its encryption keys. Nothing was made.",
 		recoveryChanged: "Your recovery phrase was changed on another device, and this one doesn't have the new key yet, so nothing was made. Type the new phrase in Preferences › Encryption, then make it again.",
 		coveredTitle: "Your recovery phrase covers it",

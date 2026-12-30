@@ -23,6 +23,7 @@ import { deviceKeyStore } from '../../core/e2ee/keyStore';
 import { hasEncryptionKeysHere } from '../../core/e2ee/workspaceKeys';
 import { fetchOwnEncryptionStatus, sendEncryptedCreate } from '../../core/e2ee/encryptedWorkspaceApi';
 import { rememberEncryptedWorkspaces } from '../../core/e2ee/encryptedWorkspaceSet';
+import { getEncryptedWorkspacesEnabled } from '../../core/instanceConfig';
 import { announceKeysChanged } from '../../core/e2ee/keysHere';
 import { EncryptedWorkspaceSteps, type FirstTimeState } from '../Encryption/EncryptedWorkspaceSteps';
 import { WorkspaceRow } from './WorkspaceRow';
@@ -243,6 +244,11 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	const [creating, setCreating] = React.useState(false);
 	// "Encrypt it", off by default (decided 2026-12-26): an ordinary workspace stays one quick step.
 	const [encryptOn, setEncryptOn] = React.useState(false);
+	// Whether this server makes encrypted workspaces at all (ENCRYPTED_WORKSPACES; encryption isn't
+	// finished, so it's off on production). Read when the window opens and again when New workspace
+	// does, and held for that screen, so the switch can't turn up under a name being typed. Opening the
+	// window starts the config load, so it's there by the time New workspace is tapped.
+	const encryptionOffered = React.useMemo(() => getEncryptedWorkspacesEnabled(), [props.isOpen, creating]);
 	// Read again each time Encrypt is switched, so a lock switched on meanwhile in Preferences counts.
 	const lockOn = React.useMemo(() => (props.authUserId ? readCachedAppLock(props.authUserId).enabled : false), [props.authUserId, encryptOn]);
 	// Whether this browser can make the keys at all; null until checked.
@@ -506,6 +512,14 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 					// over, so that's where this points). Back to the name, saying why.
 					setEncryptedStep(null);
 					setError(props.t(outcome.kept ? 'encrypt.identityExistsKept' : 'encrypt.identityExists'));
+					return;
+				}
+				if (outcome.kind === 'refused' && outcome.code === 'ENCRYPTION_OFF') {
+					// The server stopped making encrypted workspaces since this device last asked. Nothing
+					// was made; back to the name, where an ordinary one is one tap away.
+					setEncryptedStep(null);
+					setEncryptOn(false);
+					setError(props.t('encrypt.switchedOff'));
 					return;
 				}
 				setError(
@@ -911,7 +925,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 							onSubmit={(event) => {
 								event.preventDefault();
 								if (!nameTyped) return;
-								if (encryptOn) void continueEncrypted();
+								if (encryptOn && encryptionOffered) void continueEncrypted();
 								else void createWorkspace();
 							}}
 						>
@@ -928,7 +942,10 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 								autoFocus
 							/>
 							{/* Switching it changes only the line under it and the button's words; nothing moves
-							    (canvas screens 1b and 1c). */}
+							    (canvas screens 1b and 1c). Not there at all on a server that doesn't make encrypted
+							    workspaces: the same on every visit, so nothing moves either. */}
+							{encryptionOffered ? (
+							<>
 							<button
 								type="button"
 								role="switch"
@@ -959,6 +976,8 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 								    same line, so switching Encrypt still changes nothing but this line and the button. */}
 								{encryptOn && cryptoSupported !== false && !lockOn ? ` ${props.t('encrypt.lockTip')}` : null}
 							</p>
+							</>
+							) : null}
 							{/* Right under the name, not at the bottom of the screen: on a phone the keyboard
 							    covers the bottom. */}
 							<button type="submit" className={styles.primaryButton} disabled={busy || refreshing || checkingEncryption || !nameTyped}>
@@ -966,7 +985,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 									? props.t('common.loading')
 									: checkingEncryption
 										? props.t('encrypt.checking')
-										: encryptOn
+										: encryptOn && encryptionOffered
 											? props.t('encrypt.continue')
 											: props.t('workspace.create')}
 							</button>

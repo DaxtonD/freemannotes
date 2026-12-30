@@ -318,6 +318,17 @@
     Required="false"
     Mask="false">false</Config>
 
+  <!-- End-to-end encrypted workspaces are still being built: off unless this is a test server. -->
+  <Config
+    Name="Encrypted Workspaces (Test Servers Only)"
+    Target="ENCRYPTED_WORKSPACES"
+    Default="false"
+    Description="End-to-end encrypted workspaces are still being built. Leave this 'false' unless this is a test server. 'true' lets people make new encrypted workspaces. Turning it off again never locks anyone out: encrypted workspaces already made keep working, only new ones are refused."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false">false</Config>
+
   <!-- Force HTTPS-only cookies. Set to 'true' when serving over HTTPS (reverse proxy).
        Leave empty for auto-detection based on the request protocol. -->
   <Config

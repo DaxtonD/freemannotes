@@ -2449,6 +2449,7 @@
     "setUpElsewhereBody": "Creaste tu frase de recuperación en otro dispositivo. Este no puede crear espacios de trabajo cifrados hasta que se compruebe desde aquel, y la comprobación de dispositivos aún no está lista.",
     "identityExists": "Acabas de crear una frase de recuperación en otro dispositivo, así que este no puede crear la suya. No se ha creado nada.",
     "identityExistsKept": "Este dispositivo creó sus propias claves sin conexión, y otro de tus dispositivos se configuró antes. Configura este dispositivo en Preferencias › Cifrado y luego crea el espacio de trabajo.",
+    "switchedOff": "Este servidor no crea espacios de trabajo cifrados por ahora, así que no se creó nada. Crea uno normal, o pregunta a quien administra el servidor.",
     "keysUnavailable": "Este dispositivo no pudo crear ni leer sus claves de cifrado. No se ha creado nada.",
     "recoveryChanged": "Tu frase de recuperación se cambió en otro dispositivo, y este todavía no tiene la clave nueva, así que no se creó nada. Escribe la frase nueva en Preferencias › Cifrado y vuelve a crearlo.",
     "coveredTitle": "Tu frase de recuperación también lo cubre",

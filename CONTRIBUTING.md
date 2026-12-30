@@ -1141,6 +1141,14 @@ that fails if it's broken:
   caller's `mayCreateIdentity` says a live pass from the password came with the request
   (`server/e2eeSetupGrant.js`), and says no when the caller says nothing. A new way to create an
   identity goes through the same check. `tests/e2ee-setup-grant.test.js` covers it.
+- **A server only makes new ones when it's switched on.** Encryption isn't finished (plan phases 6 to
+  8), so `ENCRYPTED_WORKSPACES` (`server/encryptionSwitch.js`) is off by default, and on only for a test
+  server. Off, a new encrypted create is refused with 409 `ENCRYPTION_OFF`, after the replay check so a
+  create that already went through still finds its workspace. `/api/config` says `encryptedWorkspaces`,
+  and the app offers "Encrypt it" only then, and lists Preferences › Encryption only then or when the
+  person has encrypted workspaces already. **Off must never take anything away:** don't gate the relay,
+  keys, pairing, recovery, Start over or sign-out on it, or switching a server off would lock people out of
+  their notes. A queued create refused this way keeps its key and stays queued.
 - **Nobody else gets in yet.** That means no share links, no workspace invitations, and no inviting
   someone to a single note. Each is answered 409 `WORKSPACE_ENCRYPTED` by its route (`shareRouter.js`,
   `inviteRouter.js`, `noteShareRouter.js` on create and on accept), before the person is looked up. That

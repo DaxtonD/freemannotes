@@ -204,6 +204,24 @@ describe('sending an encrypted create', () => {
 		assert.ok(await keys.openWorkspaceKey(store, userId, workspaceId));
 	});
 
+	// The server stopped making encrypted workspaces (ENCRYPTED_WORKSPACES off) since this device asked.
+	it('"switched off" says so by its code; a new one drops its key, a queued one keeps it and waits', async () => {
+		const store = createMemoryKeyStore();
+		const userId = randomUUID();
+		const fresh = randomUUID();
+		const queued = randomUUID();
+		const OFF = { error: 'encrypted workspaces are switched off on this server', code: 'ENCRYPTION_OFF' };
+		answer(409, OFF);
+		const made = await sendEncryptedCreate({ store, userId, workspaceId: fresh, name: 'Family', appDeviceId: 'p', phraseWords: WORDS });
+		assert.deepEqual(made, { kind: 'refused', status: 409, message: OFF.error, code: 'ENCRYPTION_OFF' });
+		assert.equal(await keys.openWorkspaceKey(store, userId, fresh), null);
+		answer(409, OFF);
+		const waiting = await sendEncryptedCreate({ store, userId, workspaceId: queued, name: 'Trip', appDeviceId: 'p', phraseWords: WORDS, queued: true });
+		assert.equal(waiting.kind, 'refused');
+		assert.equal(waiting.code, 'ENCRYPTION_OFF');
+		assert.ok(await keys.openWorkspaceKey(store, userId, queued), 'its notes are under this key');
+	});
+
 	it('says which recovery phrase the recovery copy is under', async () => {
 		const store = createMemoryKeyStore();
 		const userId = randomUUID();

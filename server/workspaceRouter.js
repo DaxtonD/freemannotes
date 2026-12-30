@@ -45,6 +45,7 @@ const { accessChanged } = require('./liveConnections');
 const { E2eeRequestError, parseCreatePayload, writeWorkspaceKeys } = require('./e2eeKeys');
 const { isSetupGrantValid } = require('./e2eeSetupGrant');
 const { forgetEmptyArchive } = require('./e2eeStartOver');
+const { isEncryptedCreationEnabled } = require('./encryptionSwitch');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -348,6 +349,12 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 							}
 						}
 
+						// Encryption isn't finished, so a server only makes NEW encrypted workspaces when it's
+						// switched on (server/encryptionSwitch.js). Here, after the replay above: a create that
+						// already went through still finds its workspace with the switch off.
+						if (encrypted && !isEncryptedCreationEnabled()) {
+							throw new E2eeRequestError('encrypted workspaces are switched off on this server', 409, 'ENCRYPTION_OFF');
+						}
 						const workspace = await tx.workspace.create({
 							data: { id: requestedId || undefined, name: wsName, ownerUserId: session.userId, encrypted },
 							select: workspaceSelect,
