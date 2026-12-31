@@ -1,7 +1,7 @@
 import React from 'react';
 import { useBackdropDismiss } from '../../core/backdropDismiss';
 import type { LocaleCode } from '../../core/i18n';
-import type { ThemeId } from '../../core/theme';
+import { sortThemesLightestFirst, type ThemeId } from '../../core/theme';
 import type { NoteCardBannerTitlePosition } from '../../core/deviceAppearancePreferences';
 import { doesBannerColorCard, setBannerColorsCard } from '../../core/noteBannerCardColors';
 import { areDefaultNoteBannersEnabled, setDefaultNoteBannersEnabled } from '../../core/noteBannerDefaults';
@@ -223,9 +223,29 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 		setCategory(getThemeCategory(props.themeId));
 	}, [props.isOpen, props.themeId]);
 
+	// Lightest first in every family. They used to come in whatever order each family was defined:
+	// Catppuccin light to dark, Gruvbox dark to light, Earth and Nord mixed.
 	const themesInCategory = React.useMemo(() => {
-		return props.themeOptions.filter((theme) => getThemeCategory(theme.id) === category);
+		return sortThemesLightestFirst(props.themeOptions.filter((theme) => getThemeCategory(theme.id) === category));
 	}, [category, props.themeOptions]);
+
+	// The chosen theme is in view whenever the list appears: on opening, and on switching family.
+	// The list scrolls, not the window, and never on a tap: picking a theme must not move the list
+	// under the finger. A layout effect, so the list is already in place when it's painted.
+	const themeListRef = React.useRef<HTMLDivElement | null>(null);
+	React.useLayoutEffect(() => {
+		if (!props.isOpen || activePane !== 'theme') return;
+		const list = themeListRef.current;
+		const active = list?.querySelector<HTMLElement>('[aria-current="true"]');
+		if (!list || !active) return;
+		const listRect = list.getBoundingClientRect();
+		const itemRect = active.getBoundingClientRect();
+		const itemTop = itemRect.top - listRect.top + list.scrollTop;
+		const visible = itemTop >= list.scrollTop && itemTop + itemRect.height <= list.scrollTop + list.clientHeight;
+		if (!visible) list.scrollTop = Math.max(0, itemTop - (list.clientHeight - itemRect.height) / 2);
+		// themeId left out on purpose: a tap changes it, and a tap mustn't scroll anything.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [props.isOpen, activePane, category]);
 
 	const activateDisplaySizePane = () => {
 		const initial = {
@@ -275,7 +295,7 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 				</header>
 
 				<div className={styles.subBody}>
-					<div className={styles.appearanceLayout}>
+					<div className={`${styles.appearanceLayout}${activePane === 'theme' ? ` ${styles.appearanceLayoutFill}` : ''}`}>
 						<nav className={styles.appearanceNav} aria-label={props.t('prefs.appearance')}>
 							<button
 								type="button"
@@ -320,7 +340,7 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 										</select>
 									</label>
 
-									<div className={styles.themeList} role="list" aria-label={props.t('prefs.theme')}>
+									<div ref={themeListRef} className={styles.themeList} role="list" aria-label={props.t('prefs.theme')}>
 										{themesInCategory.map((theme) => {
 											const isActive = theme.id === props.themeId;
 											return (

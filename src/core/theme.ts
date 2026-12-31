@@ -1358,6 +1358,34 @@ export function getTheme(themeId: ThemeId): ThemeDefinition {
 	return THEMES.find((theme) => theme.id === themeId) ?? THEMES.find((theme) => theme.id === fallbackThemeId)!;
 }
 
+/**
+ * How light a theme's app background is (WCAG relative luminance, 0 black to 1 white), or 0 when
+ * it isn't a plain #rrggbb colour. Appearance lists each family lightest first by this, so the order
+ * is the same in every family and a theme added later lands in the right place without anyone
+ * remembering to put it there.
+ */
+export function getThemeBackgroundLuminance(themeId: string): number {
+	const hex = /^#([0-9a-f]{6})$/i.exec(String(THEMES.find((theme) => theme.id === themeId)?.variables['--color-app-bg'] ?? '').trim());
+	if (!hex) return 0;
+	const value = parseInt(hex[1], 16);
+	const [r, g, b] = [(value >> 16) & 255, (value >> 8) & 255, value & 255].map((channel) => {
+		const s = channel / 255;
+		return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+	});
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Lightest background first. Themes with the same background (one variant in different accent
+ * colours) keep the order they're defined in, so each accent stays where it always was.
+ */
+export function sortThemesLightestFirst<T extends { id: string }>(themes: readonly T[]): T[] {
+	return themes
+		.map((theme, index) => ({ theme, index, luminance: getThemeBackgroundLuminance(theme.id) }))
+		.sort((a, b) => b.luminance - a.luminance || a.index - b.index)
+		.map(({ theme }) => theme);
+}
+
 function normalizeStoredThemeId(raw: unknown): ThemeId | null {
 	const match = typeof raw === 'string' ? THEMES.find((theme) => theme.id === raw) : null;
 	return (match?.id ?? null) as ThemeId | null;

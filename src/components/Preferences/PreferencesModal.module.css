@@ -981,6 +981,22 @@
 		min-height: 0;
 	}
 
+	/* Appearance takes the whole screen here, so on the Theme pane the list runs down to the bottom
+	   and scrolls inside itself, instead of stopping at 360px with empty screen under it. Only that
+	   pane: Display size is longer than the screen and scrolls as a whole. */
+	.appearanceLayoutFill {
+		flex: 1 1 auto;
+	}
+
+	.appearanceLayoutFill .appearanceContent {
+		min-height: 0;
+	}
+
+	.themeList {
+		min-height: 0;
+		max-height: none;
+	}
+
 	.appearanceNav {
 		width: 100%;
 		flex-direction: row;
