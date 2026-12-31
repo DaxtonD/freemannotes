@@ -1,13 +1,27 @@
 import React from 'react';
 import { useBackdropDismiss } from '../../core/backdropDismiss';
 import type { LocaleCode } from '../../core/i18n';
-import { sortThemesLightestFirst, type ThemeId } from '../../core/theme';
+import { applyTheme, getTheme, isLightTheme, previewCustomTheme, sortThemesLightestFirst, type ThemeId } from '../../core/theme';
+import {
+	CUSTOM_THEME_DARK_START,
+	CUSTOM_THEME_ID,
+	CUSTOM_THEME_LIGHT_START,
+	customThemeFromVariables,
+	deriveCustomTheme,
+	isHexColor,
+	readCustomTheme,
+	sameCustomTheme,
+	writeCustomTheme,
+	type CustomThemeColors,
+	type CustomThemeKey,
+} from '../../core/customTheme';
+import { CustomThemeEditor, type CustomThemeStatus } from './CustomThemeEditor';
 import type { NoteCardBannerTitlePosition } from '../../core/deviceAppearancePreferences';
 import { doesBannerColorCard, setBannerColorsCard } from '../../core/noteBannerCardColors';
 import { areDefaultNoteBannersEnabled, setDefaultNoteBannersEnabled } from '../../core/noteBannerDefaults';
 import styles from './PreferencesModal.module.css';
 
-type ThemeCategory = 'built-in' | 'earth' | 'nord' | 'catppuccin' | 'gruvbox' | 'everforest' | 'rose-pine' | 'tokyo-night';
+type ThemeCategory = 'built-in' | 'earth' | 'nord' | 'catppuccin' | 'gruvbox' | 'everforest' | 'rose-pine' | 'tokyo-night' | 'custom';
 type AppearancePane = 'theme' | 'language' | 'display-size';
 
 type ThemeOption = { id: ThemeId; label: string };
@@ -26,6 +40,7 @@ type SliderFieldProps = {
 };
 
 function getThemeCategory(themeId: ThemeId): ThemeCategory {
+	if (themeId === CUSTOM_THEME_ID) return 'custom';
 	if (themeId.startsWith('earth-')) return 'earth';
 	if (themeId.startsWith('nord')) return 'nord';
 	if (themeId.startsWith('catppuccin-')) return 'catppuccin';
@@ -247,6 +262,85 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [props.isOpen, activePane, category]);
 
+	// "Your theme" (core/customTheme.ts). The colours being picked are shown on the whole app as they're
+	// picked, while "Your theme" is the family on show; saved only by Save, on this device only. Moving to
+	// another family, or closing the window any way at all, puts the real theme back if it wasn't saved.
+	const showingCustom = props.isOpen && category === 'custom';
+	const [customDraft, setCustomDraft] = React.useState<CustomThemeColors | null>(null);
+	const [customAdvanced, setCustomAdvanced] = React.useState(false);
+	const [customStatus, setCustomStatus] = React.useState<CustomThemeStatus>(null);
+	const themeIdRef = React.useRef(props.themeId);
+	themeIdRef.current = props.themeId;
+	const previewingRef = React.useRef(false);
+
+	// Where "Your theme" starts when nothing is saved yet: the theme in use, its own colours.
+	const customStart = React.useCallback((): CustomThemeColors => {
+		const fromCurrent = props.themeId === CUSTOM_THEME_ID ? null : customThemeFromVariables(getTheme(props.themeId).variables);
+		return fromCurrent ?? (isLightTheme(props.themeId) ? CUSTOM_THEME_LIGHT_START : CUSTOM_THEME_DARK_START);
+	}, [props.themeId]);
+
+	React.useEffect(() => {
+		if (!showingCustom) {
+			setCustomDraft(null);
+			setCustomAdvanced(false);
+			setCustomStatus(null);
+			return;
+		}
+		setCustomDraft((draft) => draft ?? readCustomTheme() ?? customStart());
+	}, [showingCustom, customStart]);
+
+	// A colour picker reports every step of a drag, and each preview restyles the whole app, so at most
+	// one a frame: on a phone with a full grid, every step would stutter.
+	React.useEffect(() => {
+		if (showingCustom && customDraft) {
+			previewingRef.current = true;
+			const frame = window.requestAnimationFrame(() => previewCustomTheme(customDraft));
+			return () => window.cancelAnimationFrame(frame);
+		}
+		if (previewingRef.current) {
+			previewingRef.current = false;
+			applyTheme(themeIdRef.current);
+		}
+	}, [showingCustom, customDraft]);
+
+	// Gone altogether (signed out with it open): the real theme back too.
+	React.useEffect(() => () => {
+		if (previewingRef.current) applyTheme(themeIdRef.current);
+	}, []);
+
+	const savedCustom = React.useMemo(() => (showingCustom ? readCustomTheme() : null), [showingCustom, customStatus, props.themeId]);
+	const customUndoTarget = savedCustom ?? (showingCustom ? customStart() : null);
+	const canUndoCustom = Boolean(customDraft && customUndoTarget && !sameCustomTheme(customDraft, customUndoTarget));
+	const canSaveCustom = Boolean(customDraft && (!sameCustomTheme(customDraft, savedCustom) || props.themeId !== CUSTOM_THEME_ID));
+
+	const setCustomBaseColor = (key: CustomThemeKey, value: string) => {
+		if (!isHexColor(value)) return;
+		setCustomStatus(null);
+		setCustomDraft((draft) => (draft
+			? deriveCustomTheme({
+				'--color-app-bg': draft['--color-app-bg'],
+				'--color-surface': draft['--color-surface'],
+				'--color-text': draft['--color-text'],
+				'--color-accent': draft['--color-accent'],
+				[key]: value.toLowerCase(),
+			})
+			: draft));
+	};
+	const setCustomDerivedColor = (key: CustomThemeKey, value: string) => {
+		if (!isHexColor(value)) return;
+		setCustomStatus(null);
+		setCustomDraft((draft) => (draft ? { ...draft, [key]: value.toLowerCase() } : draft));
+	};
+	const saveCustom = () => {
+		if (!customDraft) return;
+		if (!writeCustomTheme(customDraft)) {
+			setCustomStatus('not-saved');
+			return;
+		}
+		setCustomStatus('saved');
+		props.onThemeChange(CUSTOM_THEME_ID);
+	};
+
 	const activateDisplaySizePane = () => {
 		const initial = {
 			noteCardFontScale: props.noteCardFontScale,
@@ -337,8 +431,34 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 											<option value="everforest">{props.t('prefs.themeCategoryEverforest')}</option>
 											<option value="rose-pine">{props.t('prefs.themeCategoryRosePine')}</option>
 											<option value="tokyo-night">{props.t('prefs.themeCategoryTokyoNight')}</option>
+											<option value="custom">{props.t('prefs.themeCategoryCustom')}</option>
 										</select>
 									</label>
+
+									{category === 'custom' ? (
+										customDraft ? (
+											<CustomThemeEditor
+												t={props.t}
+												draft={customDraft}
+												advanced={customAdvanced}
+												onAdvancedChange={setCustomAdvanced}
+												onBaseColorChange={setCustomBaseColor}
+												onDerivedColorChange={setCustomDerivedColor}
+												onStartFrom={(which) => {
+													setCustomStatus(null);
+													setCustomDraft(which === 'light' ? CUSTOM_THEME_LIGHT_START : CUSTOM_THEME_DARK_START);
+												}}
+												onUndo={() => {
+													setCustomStatus(null);
+													if (customUndoTarget) setCustomDraft(customUndoTarget);
+												}}
+												canUndo={canUndoCustom}
+												onSave={saveCustom}
+												canSave={canSaveCustom}
+												status={customStatus}
+											/>
+										) : null
+									) : (
 
 									<div ref={themeListRef} className={styles.themeList} role="list" aria-label={props.t('prefs.theme')}>
 										{themesInCategory.map((theme) => {
@@ -357,6 +477,7 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 											);
 										})}
 									</div>
+								)}
 								</>
 							) : null}
 

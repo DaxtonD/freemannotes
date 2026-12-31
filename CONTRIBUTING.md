@@ -42,6 +42,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
 - [Default Note Banners](#default-note-banners)
 - [PDF Markup: Count Circuits, Phase Colours, Ctrl+Click](#pdf-markup-count-circuits-phase-colours-ctrlclick)
 - [PDF Markup: Custom Colours and Placing Symbols](#pdf-markup-custom-colours-and-placing-symbols)
+- [Your Own Theme](#your-own-theme)
 - [PDF Viewer: Drawing Pages](#pdf-viewer-drawing-pages)
 - [Photos as Documents](#photos-as-documents)
 - [Share Links](#share-links)
@@ -1425,6 +1426,17 @@ A note nobody gave a banner shows one anyway (`src/core/noteBannerDefaults.ts`).
 - the Space handling.
 
 Space is already the hold-to-pan key in markup mode (`spaceHeldRef`), so **a Space press is a turn only if no pointer went down while it was held**, decided on keyup. That keyup calls `preventDefault`, because a toolbar button that still has focus would otherwise be clicked by the same Space. With the select tool, the tap turns whatever is mid-drag through `rotateDragRef`, which the drawing hook fills in, or else the selection (`markupTurn.ts`). Phones get the toolbar's Turn button instead. Press-and-hold-to-place was ruled out, because it fights one-finger scrolling.
+
+## Your Own Theme
+
+Appearance › Theme › Your theme (`src/core/customTheme.ts`, `Preferences/CustomThemeEditor.tsx`). Someone picks four colours (background, cards, text, accent) and the other nine of a theme's 13 are worked out the way the built-in themes are built. "Show every colour" lets each of the nine be set too, and changing one of the four works the nine out again. The rules:
+
+- **It's kept on this device only** (`freemannotes.customTheme.v1`), for any account on it. The server stores each device's theme choice by name, so it can say `custom` to a device that has no colours (cleared browser data). `getTheme`, `isLightTheme` and the stored-theme readers fall back to a built-in theme then, never a half-coloured page. **Check a theme id from anywhere else with `isUsableThemeId`, not `THEMES.some`**: the old check threw "Your theme" away, and the server's previous theme came back on the next sign-in.
+- **Only `#rrggbb` reaches a CSS variable.** A stored set with one bad or missing colour is ignored whole.
+- **The whole app previews the colours while they're picked**, through the same `applyThemeDefinition` as any theme (`previewCustomTheme`), at most once a frame, since a picker reports every step of a drag. Moving to another family, or closing the window any way, puts the real theme back if it wasn't saved. Save asks the browser, and says so if it refused (a private window, full storage).
+- Every built-in theme sets the same 13 variables, so switching back after a preview leaves nothing behind. A theme added with fewer would break that.
+
+Covered by `tests/custom-theme.test.js`. The theme lists themselves run lightest first in every family (`sortThemesLightestFirst`, `tests/theme-order.test.js`).
 
 ## PDF Viewer: Drawing Pages
 

@@ -1,4 +1,5 @@
 import { resolveHighlightPresetVariables } from './highlightColors';
+import { CUSTOM_THEME_ID, customThemeVariables, isCustomThemeLight, readCustomTheme, type CustomThemeColors } from './customTheme';
 
 export type ThemeDefinition = {
 	id: string;
@@ -1351,10 +1352,20 @@ const LIGHT_THEME_IDS: ReadonlySet<string> = new Set([
 
 /** Returns true if the given theme has a light background. */
 export function isLightTheme(themeId: ThemeId): boolean {
+	if (themeId === CUSTOM_THEME_ID) {
+		const colors = readCustomTheme();
+		return colors ? isCustomThemeLight(colors) : LIGHT_THEME_IDS.has(fallbackThemeId);
+	}
 	return LIGHT_THEME_IDS.has(themeId);
 }
 
 export function getTheme(themeId: ThemeId): ThemeDefinition {
+	// "Your theme" (core/customTheme.ts) lives on this device only. Gone (cleared browser data, another
+	// device that was told "custom" by the server): the fallback, never a half-coloured page.
+	if (themeId === CUSTOM_THEME_ID) {
+		const colors = readCustomTheme();
+		if (colors) return { id: CUSTOM_THEME_ID, labelKey: 'prefs.themeCategoryCustom', variables: customThemeVariables(colors) };
+	}
 	return THEMES.find((theme) => theme.id === themeId) ?? THEMES.find((theme) => theme.id === fallbackThemeId)!;
 }
 
@@ -1387,8 +1398,19 @@ export function sortThemesLightestFirst<T extends { id: string }>(themes: readon
 }
 
 function normalizeStoredThemeId(raw: unknown): ThemeId | null {
+	// "Your theme" counts only while its colours are on this device.
+	if (raw === CUSTOM_THEME_ID) return readCustomTheme() ? CUSTOM_THEME_ID : null;
 	const match = typeof raw === 'string' ? THEMES.find((theme) => theme.id === raw) : null;
 	return (match?.id ?? null) as ThemeId | null;
+}
+
+/**
+ * A theme this device can draw: a built-in one, or "Your theme" while its colours are here. For a
+ * theme id that came from somewhere else (the server, a pending sync), instead of checking THEMES,
+ * which would throw "Your theme" away and put the old one back.
+ */
+export function isUsableThemeId(raw: unknown): raw is ThemeId {
+	return normalizeStoredThemeId(raw) !== null;
 }
 
 export function getStoredThemeId(): ThemeId {
@@ -1450,12 +1472,22 @@ function toAndroidStandaloneThemeColor(color: string): string {
 }
 
 export function applyTheme(themeId: ThemeId): void {
+	applyThemeDefinition(getTheme(themeId), isLightTheme(themeId));
+}
+
+/**
+ * "Your theme" while it's being picked, before it's saved: the same path as any theme, browser bar,
+ * status-bar icons and highlight colours included. Cancelling puts the real theme back with applyTheme.
+ */
+export function previewCustomTheme(colors: CustomThemeColors): void {
+	applyThemeDefinition({ id: CUSTOM_THEME_ID, labelKey: 'prefs.themeCategoryCustom', variables: customThemeVariables(colors) }, isCustomThemeLight(colors));
+}
+
+function applyThemeDefinition(theme: ThemeDefinition, prefersLightChrome: boolean): void {
 	if (typeof document === 'undefined') return;
 	const root = document.documentElement;
-	const theme = getTheme(themeId);
 	const appBackground = theme.variables['--color-app-bg'] || '#f5f7fb';
 	const surfaceColor = theme.variables['--color-surface'] || appBackground;
-	const prefersLightChrome = isLightTheme(themeId);
 	root.setAttribute('data-theme', theme.id);
 	for (const [key, value] of Object.entries(theme.variables)) {
 		root.style.setProperty(key, value);

@@ -346,6 +346,133 @@
 	outline-offset: -2px;
 }
 
+/* "Your theme" (CustomThemeEditor.tsx): the pickers scroll inside their own box, like the theme
+   list beside them; the status line, the note and the buttons stay put under it. */
+.customTheme {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.customThemeScroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	max-height: 360px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-surface-2);
+	padding: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.customThemeRow {
+	display: grid;
+	grid-template-columns: 1fr auto auto;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-surface);
+}
+
+.customThemeLabel {
+	font-size: 15px;
+	font-weight: 600;
+	color: var(--color-text);
+}
+
+.customThemeHex {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 13px;
+	color: var(--color-text-muted);
+}
+
+.customThemeSwatch {
+	width: 44px;
+	height: 32px;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: 8px;
+	background: none;
+	cursor: pointer;
+}
+
+.customThemeToggle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 4px;
+	font-size: 14px;
+	color: var(--color-text);
+	cursor: pointer;
+}
+
+.customThemeNote {
+	margin: 0;
+	padding: 0 4px;
+	font-size: 13px;
+	color: var(--color-text-muted);
+}
+
+/* Two lines' worth, said or not, so a warning arriving never moves the buttons. */
+.customThemeStatus {
+	margin: 0;
+	padding: 0 4px;
+	min-height: 2.6em;
+	font-size: 13px;
+	color: var(--color-text-muted);
+}
+
+.customThemeStatusWarn {
+	color: var(--color-danger, #d9534f);
+}
+
+.customThemeStarts {
+	display: flex;
+	gap: 8px;
+	padding: 4px 0 2px;
+}
+
+.customThemeActions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.customThemeSecondary,
+.customThemePrimary {
+	border-radius: 8px;
+	padding: 8px 16px;
+	font-size: 14px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.customThemeSecondary {
+	border: 1px solid var(--color-border);
+	background: var(--color-button-bg);
+	color: var(--color-button-text);
+}
+
+.customThemePrimary {
+	border: 1px solid color-mix(in srgb, var(--color-accent) 44%, transparent);
+	background: var(--color-accent);
+	color: var(--color-accent-contrast, white);
+}
+
+.customThemeSecondary:disabled,
+.customThemePrimary:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
 .subModalBody {
 	display: flex;
 	flex-direction: column;
@@ -992,7 +1119,8 @@
 		min-height: 0;
 	}
 
-	.themeList {
+	.themeList,
+	.customThemeScroll {
 		min-height: 0;
 		max-height: none;
 	}

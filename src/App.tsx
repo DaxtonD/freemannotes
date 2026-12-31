@@ -104,7 +104,7 @@ import { type LocaleCode, useI18n } from './core/i18n';
 import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
 import { getNotePinPrefsSnapshot, moveUserNotePinPreference, replaceUserNotePinPrefs, resolveUserNotePinned, setUserNotePinnedOnDoc, setUserNotePinPreferenceScope } from './core/notePinPreferences';
 import { seedNoteCardCompletedExpandedByNoteId } from './core/noteCardCompletedExpansion';
-import { applyTheme, getStoredThemeId, getStoredThemeIdForUser, isLightTheme, persistThemeId, persistThemeIdForUser, THEMES, type ThemeId } from './core/theme';
+import { applyTheme, getStoredThemeId, getStoredThemeIdForUser, isLightTheme, isUsableThemeId, persistThemeId, persistThemeIdForUser, THEMES, type ThemeId } from './core/theme';
 import { activateWorkspace, fetchUserPreferences, flushUserPreferences, updateUserPreferences, type UserDevicePreferences } from './core/userDevicePreferencesApi';
 import { useConnectionStatus } from './core/useConnectionStatus';
 import { changePassword } from './core/changePassword';
@@ -1336,6 +1336,13 @@ export function App(): React.JSX.Element {
 		[authUserId, deviceId, startupHydration.deviceAppearance, startupHydration.userId]
 	);
 	const [themeId, setThemeId] = React.useState<ThemeId>(() => getStoredThemeIdForUser(cachedAuth?.userId ?? null));
+	// Bumped when "Your theme" is saved again while it's already the theme: the id doesn't change, but
+	// its colours (and whether it's light) did, so whatever reads them has to look again.
+	const [themeRevision, setThemeRevision] = React.useState(0);
+	const handleThemeChange = React.useCallback((nextThemeId: ThemeId) => {
+		setThemeId(nextThemeId);
+		setThemeRevision((revision) => revision + 1);
+	}, []);
 	const [noteCardFontScalePref, setNoteCardFontScalePref] = React.useState(
 		() => cachedDeviceAppearancePrefs?.noteCardFontScale ?? getDefaultNoteCardFontScale()
 	);
@@ -3610,7 +3617,7 @@ export function App(): React.JSX.Element {
 				return null;
 			}
 		})();
-		if (pendingTheme && THEMES.some((theme) => theme.id === pendingTheme)) {
+		if (pendingTheme && isUsableThemeId(pendingTheme)) {
 			const nextThemeId = pendingTheme as ThemeId;
 			applyTheme(nextThemeId);
 			persistThemeId(nextThemeId);
@@ -3628,7 +3635,7 @@ export function App(): React.JSX.Element {
 		const pref = await fetchUserPreferences(deviceId);
 		if (!pref || pref.userId !== userId) return;
 		prefetchedAuthPreferencesRef.current = pref;
-		if (pref.theme && THEMES.some((theme) => theme.id === pref.theme)) {
+		if (pref.theme && isUsableThemeId(pref.theme)) {
 			const nextThemeId = pref.theme as ThemeId;
 			applyTheme(nextThemeId);
 			persistThemeId(nextThemeId);
@@ -9083,7 +9090,8 @@ export function App(): React.JSX.Element {
 
 	const fabIconSrc = React.useMemo(() => {
 		return isLightTheme(themeId) ? FAB_LIGHT_ICON_SRC : FAB_DARK_ICON_SRC;
-	}, [themeId]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [themeId, themeRevision]);
 	const isIosStandalonePwa = isMobileViewport && detectIosStandaloneDisplayMode();
 	const isAndroidStandalonePwa = isMobileViewport && detectAndroidStandaloneDisplayMode();
 
@@ -9148,7 +9156,8 @@ export function App(): React.JSX.Element {
 
 	const headerIconSrc = React.useMemo(() => {
 		return isLightTheme(themeId) ? APP_HEADER_LIGHT_ICON_SRC : APP_HEADER_DARK_ICON_SRC;
-	}, [themeId]);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [themeId, themeRevision]);
 
 	// Debounce the header "connecting" state so brief workspace-switch
 	// reconnects (WS providers torn down and rebuilt) don't flash a loading
@@ -13303,7 +13312,7 @@ export function App(): React.JSX.Element {
 				onBack={backToPreferencesFromAppearance}
 				t={t}
 				themeId={themeId}
-				onThemeChange={setThemeId}
+				onThemeChange={handleThemeChange}
 				themeOptions={themeOptions}
 				language={locale}
 				onLanguageChange={(next) => setLocale(next as LocaleCode)}
