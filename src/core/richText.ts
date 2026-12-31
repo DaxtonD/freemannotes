@@ -31,6 +31,7 @@ import { getExternalLinkRel, getExternalLinkTarget } from './externalLinks';
 import { ReferenceExtension } from './extensions/ReferenceExtension';
 import { MarkdownShortcuts } from './extensions/MarkdownShortcuts';
 import { NoteFindMarks } from './noteFindMarks';
+import { liftTaskItemOnDeleteBackward } from './taskItemDeleteBackward';
 import { createMarkdownParser } from './markdown/markdownParser';
 import { highlightStyleAttribute } from './highlightColors';
 
@@ -1425,6 +1426,14 @@ const MobileSafeTaskItem = TaskItem.extend({
 	addProseMirrorPlugins() {
 		return [
 			...(this.parent?.() ?? []),
+			// A phone's delete key at the start of an item removes its checkbox (core/taskItemDeleteBackward.ts).
+			new Plugin({
+				props: {
+					handleDOMEvents: {
+						beforeinput: (view, event) => liftTaskItemOnDeleteBackward(view, event as InputEvent),
+					},
+				},
+			}),
 			new Plugin({
 				/**
 				 * CRDT text-concatenation guard for concurrent checklist item replacement.

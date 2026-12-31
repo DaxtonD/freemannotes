@@ -46,6 +46,7 @@ import type { EditorToolbarMode } from '../../core/deviceAppearancePreferences';
 import { formatInsertableDate } from '../../core/editorDateInsert';
 import { promptForDateToInsert } from '../../core/editorDatePicker';
 import { isMediaDockTabTap } from './mediaDockTabs';
+import { toggleCodeBlockOnLines } from '../../core/codeBlockLine';
 import { createRichTextExtensions, getMarkdownPasteHtml, TASK_ITEM_CHECKBOX_TOGGLE_META, type RichTextVariant } from '../../core/richText';
 import { setNoteFind } from '../../core/noteFindMarks';
 import { ReferenceSuggestionKey } from '../../core/extensions/ReferenceExtension';
@@ -353,6 +354,23 @@ function runRichTextCommand(editor: Editor | null | undefined, commandName: stri
 	} catch {
 		// Editor was destroyed or the command is unavailable.
 	}
+}
+
+// The code button: just the cursor's line (or the selected lines) when the paragraph holds several
+// lines, so an empty line between two lines of text doesn't take the line under it into the code
+// block too (core/codeBlockLine.ts). Anything else, turning code back into text included, is the
+// stock command.
+function toggleCodeBlockByLine(editor: Editor | null | undefined): void {
+	if (!editor) return;
+	try {
+		if (toggleCodeBlockOnLines(editor.state, editor.view.dispatch)) {
+			editor.commands.focus();
+			return;
+		}
+	} catch {
+		// Editor mid-destroy: the stock command below no-ops the same way.
+	}
+	runRichTextCommand(editor, 'toggleCodeBlock');
 }
 
 function withWholeEditorSelection(editor: Editor | null | undefined, callback: (editor: Editor) => void): void {
@@ -1504,7 +1522,7 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 				case 'insert':
 					return (
 						<>
-							<button type="button" className={`${styles.formatButton}${condensedSubButtonClass}${resolvedToolbarState.isCodeBlock ? ` ${styles.formatButtonActive}` : ''}`} aria-label={t('editors.codeBlock')} title={t('editors.codeBlock')} onMouseDown={preventToolbarFocusSteal} onPointerDown={preventToolbarFocusSteal} onClick={() => runRichTextCommand(props.editor, 'toggleCodeBlock')}>
+							<button type="button" className={`${styles.formatButton}${condensedSubButtonClass}${resolvedToolbarState.isCodeBlock ? ` ${styles.formatButtonActive}` : ''}`} aria-label={t('editors.codeBlock')} title={t('editors.codeBlock')} onMouseDown={preventToolbarFocusSteal} onPointerDown={preventToolbarFocusSteal} onClick={() => toggleCodeBlockByLine(props.editor)}>
 								<FontAwesomeIcon icon={faCode} />
 							</button>
 							<button type="button" className={`${styles.formatButton}${condensedSubButtonClass}`} aria-label={t('editors.horizontalRule')} title={t('editors.horizontalRule')} onMouseDown={preventToolbarFocusSteal} onPointerDown={preventToolbarFocusSteal} onClick={() => runRichTextCommand(props.editor, 'setHorizontalRule')}>
@@ -1871,7 +1889,7 @@ export function RichTextToolbar(props: RichTextToolbarProps): React.JSX.Element 
 							</>
 						) : null}
 						<div className={styles.formatDivider} aria-hidden="true" />
-						<button type="button" className={`${styles.formatButton}${compactButtonClass}${resolvedToolbarState.isCodeBlock ? ` ${styles.formatButtonActive}` : ''}`} aria-label={t('editors.codeBlock')} title={t('editors.codeBlock')} onMouseDown={preventToolbarFocusSteal} onPointerDown={preventToolbarFocusSteal} onClick={() => runRichTextCommand(props.editor, 'toggleCodeBlock')}>
+						<button type="button" className={`${styles.formatButton}${compactButtonClass}${resolvedToolbarState.isCodeBlock ? ` ${styles.formatButtonActive}` : ''}`} aria-label={t('editors.codeBlock')} title={t('editors.codeBlock')} onMouseDown={preventToolbarFocusSteal} onPointerDown={preventToolbarFocusSteal} onClick={() => toggleCodeBlockByLine(props.editor)}>
 							<FontAwesomeIcon icon={faCode} />
 						</button>
 						<button type="button" className={`${styles.formatButton}${compactButtonClass}`} aria-label={t('editors.horizontalRule')} title={t('editors.horizontalRule')} onMouseDown={preventToolbarFocusSteal} onPointerDown={preventToolbarFocusSteal} onClick={() => runRichTextCommand(props.editor, 'setHorizontalRule')}>
