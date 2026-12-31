@@ -2095,6 +2095,14 @@ export function App(): React.JSX.Element {
 			recordHistoryNote(`goBack: top entry isn't ours ${describeHistoryEntry(window.history.state)}, nothing stepped back`);
 			return false;
 		}
+		// The root guard isn't a window: it's what keeps Back inside the app. Stepping back over it
+		// lands below the app and asks "Press back again to exit", which is what accepting a workspace
+		// invitation from the bell did (the workspace switch closes the sidebar whether it's open or
+		// not, and the sidebar wasn't). Nothing is open on top of it, so there's nothing to go back from.
+		if ((window.history.state as OverlayHistoryState).kind === 'root') {
+			recordHistoryNote('goBack: top entry is the root guard, nothing stepped back');
+			return false;
+		}
 		// Prevent queuing multiple history.back() from rapid taps; the guard
 		// is cleared in the popstate handler once navigation completes.
 		if (isNavigatingBackRef.current) {
