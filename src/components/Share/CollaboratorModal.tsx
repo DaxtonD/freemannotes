@@ -34,7 +34,7 @@ import {
 	type NoteShareLink,
 	type ShareExpiryDays,
 } from '../../core/shareLinks';
-import { isSharingRefusal, onDroppedSharingChange, sharingRefusalMessageKey } from '../../core/sharingRefusal';
+import { isEncryptedSharingTarget, isSharingRefusal, onDroppedSharingChange, sharingRefusalMessageKey } from '../../core/sharingRefusal';
 import { useI18n } from '../../core/i18n';
 import { describeKnownPersonHow, listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
 import { getMentionPeople } from '../../core/mentionPeople';
@@ -748,6 +748,10 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 	// unresolved=true unconditionally used to flash the full owner accordion at every viewer who
 	// opened a shared note, every single time.
 	const showManageSections = snapshot.canManage || (!accessResolved && Boolean(props.offlineCanManageHint));
+	// A note in an encrypted workspace can't be shared yet (no links, no invitations): everything stays
+	// where it always is, greyed, with the reason above the buttons, so the window looks the same in
+	// every workspace and nobody has to tap to find out. The server refuses it as well.
+	const sharingNotYet = isEncryptedSharingTarget('note', props.docId);
 
 	if (!props.isOpen) return null;
 
@@ -782,7 +786,7 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 												<label className={styles.field}>
 													<span>{t('share.identifierPlaceholder')}</span>
 													<div className={styles.inputWithSuggestions}>
-														<input id="collaborator-identifier" name="collaborator-identifier" type="text" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} data-bwignore="true" className={styles.input} value={identifier} onChange={(event) => { setIdentifier(event.target.value); setDismissSuggestions(false); }} onFocus={() => { setIdentifierFocused(true); setDismissSuggestions(false); }} onBlur={() => setIdentifierFocused(false)} placeholder={t('share.identifierPlaceholder')} disabled={busy} />
+														<input id="collaborator-identifier" name="collaborator-identifier" type="text" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} data-bwignore="true" className={styles.input} value={identifier} onChange={(event) => { setIdentifier(event.target.value); setDismissSuggestions(false); }} onFocus={() => { setIdentifierFocused(true); setDismissSuggestions(false); }} onBlur={() => setIdentifierFocused(false)} placeholder={t('share.identifierPlaceholder')} disabled={busy || sharingNotYet} />
 														{showPriorCollaboratorSuggestions ? (
 															<PriorCollaboratorSuggestions
 																items={filteredPriorCollaborators}
@@ -797,13 +801,14 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 												</label>
 												<label className={styles.field}>
 													<span>{t('share.requiredRole')}</span>
-													<select className={styles.select} value={role} onChange={(event) => setRole(event.target.value === 'VIEWER' ? 'VIEWER' : 'EDITOR')} disabled={busy}>
+													<select className={styles.select} value={role} onChange={(event) => setRole(event.target.value === 'VIEWER' ? 'VIEWER' : 'EDITOR')} disabled={busy || sharingNotYet}>
 														<option value="EDITOR">{t('share.roleEditor')}</option>
 														<option value="VIEWER">{t('share.roleViewer')}</option>
 													</select>
 												</label>
+												{sharingNotYet ? <p className={styles.rowMeta}>{t('share.encryptedNotYet')}</p> : null}
 												<div className={styles.inlineActions}>
-													<button type="button" className={styles.primaryButton} onClick={() => void handleInvite()} disabled={busy || !identifier.trim()}>
+													<button type="button" className={styles.primaryButton} onClick={() => void handleInvite()} disabled={busy || sharingNotYet || !identifier.trim()}>
 														{busy ? t('common.loading') : t('share.sendInvite')}
 													</button>
 												</div>
@@ -863,7 +868,7 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 												<div className={styles.fieldGrid}>
 													<label className={styles.field}>
 														<span>{t('share.requiredRole')}</span>
-														<select className={styles.select} value={shareRole} onChange={(event) => setShareRole((event.target.value as NoteShareRole) || '')} disabled={busy}>
+														<select className={styles.select} value={shareRole} onChange={(event) => setShareRole((event.target.value as NoteShareRole) || '')} disabled={busy || sharingNotYet}>
 															<option value="">{t('share.selectRole')}</option>
 															<option value="VIEWER">{t('share.roleViewer')}</option>
 															<option value="EDITOR">{t('share.roleEditor')}</option>
@@ -871,15 +876,16 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 													</label>
 													<label className={styles.field}>
 														<span>{t('share.expiration')}</span>
-														<select className={styles.select} value={expiryDays} onChange={(event) => setExpiryDays(Number(event.target.value) as ShareExpiryDays)} disabled={busy}>
+														<select className={styles.select} value={expiryDays} onChange={(event) => setExpiryDays(Number(event.target.value) as ShareExpiryDays)} disabled={busy || sharingNotYet}>
 															<option value={1}>{t('share.expiration1Day')}</option>
 															<option value={7}>{t('share.expiration7Days')}</option>
 															<option value={30}>{t('share.expiration30Days')}</option>
 														</select>
 													</label>
 												</div>
+												{sharingNotYet ? <p className={styles.rowMeta}>{t('share.encryptedNotYet')}</p> : null}
 												<div className={styles.inlineActions}>
-													<button type="button" className={styles.primaryButton} onClick={() => void handleGenerateShareLink()} disabled={busy || !shareRole}>
+													<button type="button" className={styles.primaryButton} onClick={() => void handleGenerateShareLink()} disabled={busy || sharingNotYet || !shareRole}>
 														{busy ? t('common.loading') : t('share.generateLink')}
 													</button>
 												</div>
@@ -1064,7 +1070,7 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 								<button type="button" className={styles.primaryButton} onClick={() => void handleCopyShareLink()} disabled={!shareLink.shareUrl || busy}>
 									{t('share.copy')}
 								</button>
-								<button type="button" className={styles.primaryButton} onClick={() => void handleGenerateShareLink()} disabled={busy || !shareRole}>
+								<button type="button" className={styles.primaryButton} onClick={() => void handleGenerateShareLink()} disabled={busy || sharingNotYet || !shareRole}>
 									{busy ? t('common.loading') : t('share.refresh')}
 								</button>
 								<button type="button" className={styles.secondaryButton} onClick={() => setShareQrModalOpen(false)}>

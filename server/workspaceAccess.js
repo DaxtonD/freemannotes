@@ -18,9 +18,10 @@ const { findPreferredWorkspaceMembership } = require('./systemWorkspaces');
 const MEMBERSHIP_CACHE_TTL_MS = 30_000;
 const _membershipCache = new Map();
 // Bumped by every invalidation. A lookup only caches what it found if nothing was invalidated while
-// it waited on the database, so an answer read before a change is never kept after it. One counter
-// for every pair, so it never grows; all it costs is that a lookup overlapping somebody else's change
-// isn't cached that once.
+// it waited on the database: one that started before a removal and answered after it would
+// otherwise put "still a member" back for 30 seconds, and the removed person's sockets, closed by
+// that removal, would reconnect straight through it. One counter for every pair, so it never grows;
+// all it costs is that a lookup overlapping somebody else's change isn't cached that once.
 let _membershipGeneration = 0;
 
 // Keyed on the standard spelling of each id (server/canonicalUuid.js). The database finds the same

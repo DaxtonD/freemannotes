@@ -38,6 +38,9 @@ async function unusedInvitesOf(tx, { workspaceId, userId }) {
 async function removeWorkspaceMember(prisma, { workspaceId, userId, actorUserId }) {
 	const result = await prisma.$transaction(async (tx) => {
 		await tx.workspaceMember.delete({ where: { userId_workspaceId: { userId, workspaceId } } });
+		// An encrypted workspace's key, wrapped for them, goes with them (encrypted-workspaces-plan.md,
+		// decision 36). A copy still in a device's memory is what key rotation, later, is for.
+		await tx.e2eeWorkspaceKey.deleteMany({ where: { workspaceId, userId } });
 
 		const now = new Date();
 		const links = await tx.shareAccessToken.findMany({

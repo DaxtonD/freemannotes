@@ -204,6 +204,9 @@ function getSessionFromRequest(req) {
 			userId,
 			role: String(payload.role || 'USER'),
 			workspaceId: payload.workspaceId ? String(payload.workspaceId) : undefined,
+			// Which browser this sign-in is (server/knownDevice.js), so removing one device can sign out
+			// just that one (server/sessionState.js). Cookies made before it was added have none.
+			knownDeviceId: typeof payload.kd === 'string' && payload.kd ? payload.kd : undefined,
 			// When the cookie was made, in seconds. server/sessionState.js refuses ones older than the
 			// account's cut-off, so nothing here alone says a session is still good.
 			issuedAt: Number(payload.iat) || 0,

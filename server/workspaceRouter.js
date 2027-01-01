@@ -42,6 +42,10 @@ const {
 } = require('./workspaceAccess');
 const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
 const { accessChanged } = require('./liveConnections');
+const { E2eeRequestError, parseCreatePayload, writeWorkspaceKeys } = require('./e2eeKeys');
+const { isSetupGrantValid } = require('./e2eeSetupGrant');
+const { forgetEmptyArchive } = require('./e2eeStartOver');
+const { isEncryptedCreationEnabled } = require('./encryptionSwitch');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -209,13 +213,14 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 							userId: session.userId,
 							role: session.role,
 							workspaceId: activeWorkspaceId || undefined,
+							kd: session.knownDeviceId,
 						});
 						appendSetCookie(res, makeSessionCookie(newJwt, { secure }));
 					}
 
 					const memberships = await prisma.workspaceMember.findMany({
 						where: { userId: session.userId, workspace: { is: { deletedAt: null } } },
-						select: { role: true, workspace: { select: { id: true, name: true, ownerUserId: true, systemKind: true, createdAt: true, updatedAt: true } } },
+						select: { role: true, workspace: { select: { id: true, name: true, ownerUserId: true, systemKind: true, encrypted: true, createdAt: true, updatedAt: true } } },
 						orderBy: { workspaceId: 'asc' },
 					});
 
@@ -254,6 +259,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 								ownerEmail: ownerProfile ? ownerProfile.email : null,
 								ownerProfileImage: ownerProfile ? ownerProfile.profileImage : null,
 								systemKind: m.workspace.systemKind,
+								encrypted: m.workspace.encrypted === true,
 								createdAt: m.workspace.createdAt.toISOString(),
 								updatedAt: m.workspace.updatedAt.toISOString(),
 							};
@@ -292,6 +298,19 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						jsonResponse(res, 400, { error: 'Invalid workspace name' });
 						return;
 					}
+					// Encrypted is decided now and never changes (a trigger refuses). Its keys come in the same
+					// request and go in the same transaction (server/e2eeKeys.js, plan decision 32).
+					const encrypted = body.encrypted === true;
+					let e2eePayload = null;
+					if (encrypted) {
+						try {
+							e2eePayload = parseCreatePayload(body.e2ee);
+						} catch (err) {
+							if (!(err instanceof E2eeRequestError)) throw err;
+							jsonResponse(res, err.status, { error: err.message, code: err.code });
+							return;
+						}
+					}
 					// The requested id is left out: replaying an offline create whose answer got lost finds its own
 					// workspace by name, and that's not a clash (the transaction checks the id is yours).
 					const conflictingWorkspace = await findCaseInsensitiveWorkspaceNameConflict(wsName, {
@@ -303,29 +322,47 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						return;
 					}
 
+					const workspaceSelect = { id: true, name: true, ownerUserId: true, systemKind: true, encrypted: true, createdAt: true, updatedAt: true };
 					const created = await prisma.$transaction(async (tx) => {
 						if (requestedId) {
 							const existing = await tx.workspace.findUnique({
 								where: { id: requestedId },
-								select: { id: true, name: true, ownerUserId: true, systemKind: true, createdAt: true, updatedAt: true, deletedAt: true },
+								select: { ...workspaceSelect, deletedAt: true, e2eeLockedArchiveId: true },
 							});
 							if (existing && !existing.deletedAt && existing.ownerUserId === session.userId) {
+								// A replay has to ask for the same thing it asked for the first time.
+								if (existing.encrypted !== encrypted) {
+									throw new E2eeRequestError('a workspace with this id already exists', 409, 'WORKSPACE_EXISTS');
+								}
+								// Locked by Start over: its keys wait for the old phrase, and no new ones go in beside them.
+								if (existing.e2eeLockedArchiveId) {
+									throw new E2eeRequestError('this workspace is locked until your old recovery phrase opens it', 409, 'E2EE_WORKSPACE_LOCKED');
+								}
 								await tx.workspaceMember.upsert({
 									where: { userId_workspaceId: { userId: session.userId, workspaceId: existing.id } },
 									update: { role: 'OWNER' },
 									create: { userId: session.userId, workspaceId: existing.id, role: 'OWNER' },
 								});
-								return { workspace: existing, createdNew: false };
+								if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: existing.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId, mayCreateIdentity: () => isSetupGrantValid(tx, { userId: session.userId, grant: e2eePayload.setup?.grant }) });
+								const { deletedAt: _deletedAt, e2eeLockedArchiveId: _locked, ...workspace } = existing;
+								return { workspace, createdNew: false };
 							}
 						}
 
+						// Encryption isn't finished, so a server only makes NEW encrypted workspaces when it's
+						// switched on (server/encryptionSwitch.js). Here, after the replay above: a create that
+						// already went through still finds its workspace with the switch off.
+						if (encrypted && !isEncryptedCreationEnabled()) {
+							throw new E2eeRequestError('encrypted workspaces are switched off on this server', 409, 'ENCRYPTION_OFF');
+						}
 						const workspace = await tx.workspace.create({
-							data: { id: requestedId || undefined, name: wsName, ownerUserId: session.userId },
-							select: { id: true, name: true, ownerUserId: true, systemKind: true, createdAt: true, updatedAt: true },
+							data: { id: requestedId || undefined, name: wsName, ownerUserId: session.userId, encrypted },
+							select: workspaceSelect,
 						});
 						await tx.workspaceMember.create({
 							data: { userId: session.userId, workspaceId: workspace.id, role: 'OWNER' },
 						});
+						if (encrypted) await writeWorkspaceKeys(tx, { userId: session.userId, workspaceId: workspace.id, payload: e2eePayload, knownDeviceId: session.knownDeviceId, mayCreateIdentity: () => isSetupGrantValid(tx, { userId: session.userId, grant: e2eePayload.setup?.grant }) });
 						return { workspace, createdNew: true };
 					});
 					// One made offline has its id already, so the app may have asked for it before now.
@@ -334,6 +371,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					jsonResponse(res, 201, {
 						workspace: {
 							...created.workspace,
+							encrypted: created.workspace.encrypted === true,
 							createdAt: created.workspace.createdAt.toISOString(),
 							updatedAt: created.workspace.updatedAt.toISOString(),
 						},
@@ -351,6 +389,11 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						}
 					}
 				} catch (err) {
+					// Nothing was made: the keys and the workspace share one transaction.
+					if (err instanceof E2eeRequestError) {
+						jsonResponse(res, err.status, { error: err.message, code: err.code });
+						return;
+					}
 					if (String(err.code || '') === 'P2002') {
 						jsonResponse(res, 409, { error: 'Workspace name already exists' });
 						return;
@@ -487,7 +530,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					const result = await prisma.$transaction(async (tx) => {
 						const workspace = await tx.workspace.findFirst({
 							where: { id: workspaceId, deletedAt: null },
-							select: { id: true, ownerUserId: true, systemKind: true, name: true },
+							select: { id: true, ownerUserId: true, systemKind: true, name: true, e2eeLockedArchiveId: true },
 						});
 						if (!workspace) {
 							return { missing: true, forbidden: false };
@@ -517,6 +560,9 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 							where: { activeWorkspaceId: workspaceId },
 							data: { activeWorkspaceId: null },
 						});
+
+						// The last workspace a Start over locked: its old keys open nothing now (e2eeStartOver.js).
+						if (workspace.e2eeLockedArchiveId) await forgetEmptyArchive(tx, workspace.e2eeLockedArchiveId);
 
 						const nextActiveWorkspaceId = await resolveLiveWorkspaceId(
 							tx,
@@ -564,6 +610,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 						userId: session.userId,
 						role: session.role,
 						workspaceId: result.nextActiveWorkspaceId || undefined,
+						kd: session.knownDeviceId,
 					});
 					appendSetCookie(res, makeSessionCookie(newJwt, { secure }));
 
@@ -645,7 +692,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					}
 
 					const secure = isSecureRequest(req);
-					const newJwt = signSession({ userId: session.userId, role: session.role, workspaceId });
+					const newJwt = signSession({ userId: session.userId, role: session.role, workspaceId, kd: session.knownDeviceId });
 					appendSetCookie(res, makeSessionCookie(newJwt, { secure }));
 
 					jsonResponse(res, 200, { activeWorkspaceId: workspaceId });

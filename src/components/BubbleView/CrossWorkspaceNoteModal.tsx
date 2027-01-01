@@ -22,6 +22,7 @@ import { canArchiveNote } from '../../core/noteArchive';
 import { useI18n } from '../../core/i18n';
 import { readNoteMetadataState } from '../../services/noteService';
 import { resolveUserNotePinned, setUserNotePinnedOnDoc } from '../../core/notePinPreferences';
+import { isEncryptedDocHere } from '../../core/e2ee/encryptedWorkspaceSet';
 import type { ThemeId } from '../../core/theme';
 import styles from './CrossWorkspaceNoteModal.module.css';
 
@@ -144,6 +145,14 @@ export function CrossWorkspaceNoteModal({
 		const beginHydration = (): void => {
 			if (hydrationStarted || settled) return;
 			hydrationStarted = true;
+			// An encrypted workspace's note: this device's copy only. /yjs would hand the server the
+			// whole note in plain text on connecting, and its edits belong on the relay, which the note's
+			// own workspace connects when it's opened (they're kept in the same IndexedDB room till then).
+			if (isEncryptedDocHere(roomName)) {
+				if (docHasRenderableContent(ydoc, noteId)) settle();
+				else settleMissing();
+				return;
+			}
 			// Start websocket sync once local IndexedDB has had a chance to hydrate.
 			ws = new WebsocketProvider(websocketUrl, roomName, ydoc, { connect: true });
 			providersRef.current = { ydoc, idb, ws };

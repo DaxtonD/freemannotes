@@ -21,6 +21,12 @@ type InstanceConfig = {
 	documentConversion: boolean;
 	/** Largest document the server accepts (DOCUMENT_UPLOAD_MAX_MB). */
 	documentUploadMaxBytes: number;
+	/**
+	 * The server makes new encrypted workspaces (ENCRYPTED_WORKSPACES, server/encryptionSwitch.js).
+	 * False until it says so: encryption isn't finished, and a server that never answered offers no
+	 * switch. It only decides whether the switch is offered; the server is what refuses.
+	 */
+	encryptedWorkspaces: boolean;
 };
 
 const defaultConfig: InstanceConfig = {
@@ -28,6 +34,7 @@ const defaultConfig: InstanceConfig = {
 	imageCaptureJpegQuality: DEFAULT_IMAGE_CAPTURE_JPEG_QUALITY,
 	documentConversion: false,
 	documentUploadMaxBytes: DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES,
+	encryptedWorkspaces: false,
 };
 
 const positiveNumber = (value: unknown, fallback: number): number => (
@@ -48,6 +55,7 @@ function readPersistedConfig(): InstanceConfig | null {
 			imageCaptureJpegQuality,
 			documentConversion: (parsed as { documentConversion?: unknown }).documentConversion === true,
 			documentUploadMaxBytes: positiveNumber((parsed as { documentUploadMaxBytes?: unknown }).documentUploadMaxBytes, DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES),
+			encryptedWorkspaces: (parsed as { encryptedWorkspaces?: unknown }).encryptedWorkspaces === true,
 		};
 	} catch {
 		return null;
@@ -85,6 +93,7 @@ function ensureInstanceConfigLoaded(): void {
 					: defaultConfig.imageCaptureJpegQuality,
 				documentConversion: (data as { documentConversion?: unknown }).documentConversion === true,
 				documentUploadMaxBytes: positiveNumber((data as { documentUploadMaxBytes?: unknown }).documentUploadMaxBytes, DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES),
+				encryptedWorkspaces: (data as { encryptedWorkspaces?: unknown }).encryptedWorkspaces === true,
 			};
 			cachedConfig = next;
 			writePersistedConfig(next);
@@ -115,4 +124,10 @@ export function getDocumentConversionEnabled(): boolean {
 export function getDocumentUploadMaxBytes(): number {
 	ensureInstanceConfigLoaded();
 	return cachedConfig.documentUploadMaxBytes;
+}
+
+/** Whether to offer "Encrypt it" for a new workspace. The server refuses one anyway when it's off. */
+export function getEncryptedWorkspacesEnabled(): boolean {
+	ensureInstanceConfigLoaded();
+	return cachedConfig.encryptedWorkspaces;
 }

@@ -1,6 +1,7 @@
 import { listNoteLinks, syncNoteLinks, type NoteLinkRecord } from './noteLinkApi';
 import type { ExtractedNoteLink } from './noteLinks';
 import { requestPwaBackgroundSync } from './pwa';
+import { isEncryptedDocHere } from './e2ee/encryptedWorkspaceSet';
 
 // Offline-aware link-preview store:
 // - remembers resolved previews per note
@@ -466,6 +467,12 @@ export async function flushQueuedNoteLinkSync(userId: string): Promise<void> {
 		try {
 			const snapshots = await readQueuedSnapshotsByUser(normalizedUserId);
 			for (const snapshot of snapshots.sort((left, right) => left.updatedAt.localeCompare(right.updatedAt))) {
+				// Queued before this device knew the note's workspace is encrypted: never sent, so it
+				// goes. The links themselves are in the note.
+				if (isEncryptedDocHere(snapshot.docId)) {
+					await deleteQueuedSnapshot(snapshot.id).catch(() => undefined);
+					continue;
+				}
 				try {
 					const response = await syncNoteLinks(snapshot.docId, snapshot.links);
 					// Server sync returns hydrated rows. Use 'remote' reason so that
@@ -496,6 +503,9 @@ export async function syncNoteLinksForDoc(args: {
 }): Promise<void> {
 	const docId = String(args.docId || '').trim();
 	if (!docId) return;
+	// An encrypted workspace's note: no previews yet, so nothing is queued or sent. The server would
+	// fetch the links and keep them, readable (encryptedWorkspaceSet.ts, plan phase 7).
+	if (isEncryptedDocHere(docId)) return;
 	const userId = String(args.userId || '').trim();
 	if (!userId) {
 		// Unauthenticated or pre-session flows still get optimistic local preview placeholders.

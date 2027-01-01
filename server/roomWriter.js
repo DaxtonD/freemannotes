@@ -15,6 +15,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const Y = require('yjs');
+const { assertRoomNotEncrypted, assertWorkspaceNotEncrypted } = require('./encryptedWorkspaces');
 
 const MAX_ATTEMPTS = 8;
 
@@ -23,6 +24,10 @@ function createRoomWriter({ prisma, persistence }) {
 	const queues = new Map();
 
 	async function apply(docId, workspaceId, change) {
+		// This builds the change as plaintext Yjs, which an encrypted room must never hold. Both ids are
+		// checked: the room's own prefix and the workspace the caller says it's writing into.
+		await assertRoomNotEncrypted(prisma, docId, 'change a note itself');
+		await assertWorkspaceNotEncrypted(prisma, workspaceId, 'change a note itself');
 		for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
 			const row = await prisma.document.findUnique({ where: { docId }, select: { state: true, stateVector: true } });
 			const doc = new Y.Doc();

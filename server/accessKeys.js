@@ -135,7 +135,7 @@ function describeKey(row, status) {
 	};
 }
 
-const WORKSPACE_FIELDS = { name: true, ownerUserId: true, systemKind: true, deletedAt: true };
+const WORKSPACE_FIELDS = { name: true, ownerUserId: true, systemKind: true, deletedAt: true, encrypted: true };
 const WITH_WORKSPACE = { workspace: { select: WORKSPACE_FIELDS } };
 const EDITOR_ROLES = ['OWNER', 'ADMIN', 'EDITOR'];
 
@@ -143,13 +143,21 @@ const EDITOR_ROLES = ['OWNER', 'ADMIN', 'EDITOR'];
  * The workspaces this person could make a key for: ones they can edit, and not "Shared with me",
  * which holds other people's notes rather than notes of its own.
  */
-async function listKeyWorkspaces(prisma, userId) {
+async function editableWorkspaces(prisma, userId) {
 	const memberships = await prisma.workspaceMember.findMany({
 		where: { userId, role: { in: EDITOR_ROLES }, workspace: { is: { deletedAt: null } } },
 		select: { workspaceId: true, workspace: { select: WORKSPACE_FIELDS } },
 	});
-	const workspaces = memberships
-		.filter((membership) => membership.workspace && membership.workspace.systemKind !== 'SHARED_WITH_ME')
+	return memberships.filter((membership) => membership.workspace && membership.workspace.systemKind !== 'SHARED_WITH_ME');
+}
+
+/**
+ * The workspaces a key can be made for. Not an encrypted one (encrypted-workspaces-plan.md, decision
+ * 8): the server can't read its notes, so a key, which works through the server, couldn't either.
+ */
+async function listKeyWorkspaces(prisma, userId) {
+	const workspaces = (await editableWorkspaces(prisma, userId))
+		.filter((membership) => membership.workspace.encrypted !== true)
 		.map((membership) => ({ id: membership.workspaceId, ...describeWorkspace(membership.workspace), ownedByYou: membership.workspace.ownerUserId === userId }));
 	// Names are unique per owner, so this list can hold your "Family" and someone else's. The app
 	// tells those apart by owner, which it can only do with the owner's name (members already see it
@@ -189,8 +197,12 @@ async function createKey(prisma, { userId, workspaceId, name, password }) {
 	if (typeof password !== 'string' || !password || !(await bcrypt.compare(password, user.passwordHash))) {
 		throw new AccessKeyError(403, 'PASSWORD_WRONG', 'That password is not right. A key can only be made with the account password.');
 	}
-	if (!(await listKeyWorkspaces(prisma, userId)).some((workspace) => workspace.id === workspaceId)) {
+	const target = (await editableWorkspaces(prisma, userId)).find((membership) => membership.workspaceId === workspaceId);
+	if (!target) {
 		throw new AccessKeyError(403, 'CANNOT_EDIT_WORKSPACE', 'You can only make a key for a workspace you can edit.');
+	}
+	if (target.workspace.encrypted === true) {
+		throw new AccessKeyError(409, 'WORKSPACE_ENCRYPTED', "Keys can't be made for an encrypted workspace: the server can't read its notes, so a key couldn't either.");
 	}
 	const active = await prisma.accessKey.count({ where: { userId, revokedAt: null } });
 	if (active >= MAX_ACTIVE_KEYS) {

@@ -18,7 +18,9 @@ const {
 const { extractDocumentTextInWorker } = require('./documentTextExtraction');
 const { buildLinkSeed, isLikelyBadPreviewImageUrl, resolveNoteLinkPreview } = require('./noteLinkPreview');
 const { fetchUserUrl } = require('./outboundFetch');
+const { isEncryptedCreationEnabled } = require('./encryptionSwitch');
 const { resolveDocAccess, resolveDocRoomId } = require('./noteShareRouter');
+const { isRoomEncrypted } = require('./encryptedWorkspaces');
 const { listForManyDocs, readListManyDocIds } = require('./attachmentListMany');
 const { listManifestDocuments } = require('./noteDocumentManifest');
 const { createGotenbergConverter, describeConverterHealth, isConvertibleDocumentExtension } = require('./documentConverter');
@@ -150,16 +152,33 @@ function formatCollaboratorLabel(user) {
 	return name || email;
 }
 
-function decodeCollectionRegistryState(state) {
+/**
+ * A registry's rows, or null when its stored state is empty or unreadable. Empty is normal for an
+ * encrypted workspace (its registries live in the relay, where this can't read them), and these only
+ * name things in search results, so "no names" is the right answer either way.
+ */
+function readRegistryRows(state, arrayName) {
+	if (!state || state.length === 0) return null;
 	const doc = new Y.Doc();
-	Y.applyUpdate(doc, new Uint8Array(state));
-	const rows = doc.getArray('collections').toArray();
+	try {
+		Y.applyUpdate(doc, new Uint8Array(state));
+		// Plain objects, read before the doc goes.
+		return doc.getArray(arrayName).toJSON();
+	} catch {
+		return null;
+	} finally {
+		doc.destroy();
+	}
+}
+
+function decodeCollectionRegistryState(state) {
+	const rows = readRegistryRows(state, 'collections');
+	if (!rows) return new Map();
 	const collections = rows.map((row) => ({
-		id: typeof row.get('id') === 'string' ? String(row.get('id')).trim() : '',
-		name: typeof row.get('name') === 'string' ? String(row.get('name')).trim() : '',
-		parentId: typeof row.get('parentId') === 'string' ? String(row.get('parentId')).trim() || null : null,
+		id: typeof row?.id === 'string' ? row.id.trim() : '',
+		name: typeof row?.name === 'string' ? row.name.trim() : '',
+		parentId: typeof row?.parentId === 'string' ? row.parentId.trim() || null : null,
 	})).filter((row) => row.id && row.name);
-	doc.destroy();
 	const byId = new Map(collections.map((collection) => [collection.id, collection]));
 	const cache = new Map();
 	const visit = (collectionId, seen = new Set()) => {
@@ -181,28 +200,40 @@ function decodeCollectionRegistryState(state) {
 }
 
 function decodeLabelRegistryState(state) {
-	const doc = new Y.Doc();
-	Y.applyUpdate(doc, new Uint8Array(state));
-	const rows = doc.getArray('labels').toArray();
+	const rows = readRegistryRows(state, 'labels');
 	const labels = new Map();
+	if (!rows) return labels;
 	for (const row of rows) {
-		const id = typeof row.get('id') === 'string' ? String(row.get('id')).trim() : '';
-		const name = typeof row.get('name') === 'string' ? String(row.get('name')).trim() : '';
+		const id = typeof row?.id === 'string' ? row.id.trim() : '';
+		const name = typeof row?.name === 'string' ? row.name.trim() : '';
 		if (!id || !name) continue;
 		labels.set(id, name);
 	}
-	doc.destroy();
 	return labels;
 }
 
-async function ensureMediaAccess(prisma, session, rawDocId, { requireEdit = false, debugTraceId = null, debugContext = 'note-media' } = {}) {
-	const access = await resolveDocAccess(prisma, session, rawDocId, {
+/**
+ * Who may read or change a note's photos, documents and link previews. Every route that writes
+ * (upload, import from a URL, a new version, link previews, rename, delete) asks with requireEdit,
+ * and those are refused for a note in an encrypted workspace: the server would hold a readable copy
+ * of a photo, run text recognition on it, convert a document, fetch a link, all things an encrypted
+ * workspace promises it never sees (attack review 2026-12-27; encrypted attachments are phase 7).
+ * Asked only after the access check, so who may not open the note learns nothing about it.
+ */
+async function ensureMediaAccess(prisma, session, rawDocId, { requireEdit = false, debugTraceId = null, debugContext = 'note-media', resolve = resolveDocAccess } = {}) {
+	const access = await resolve(prisma, session, rawDocId, {
 		debugTraceId,
 		context: debugContext,
 	});
 	if (!access) return { error: { status: 403, body: { error: 'Forbidden' } }, access: null };
 	if (requireEdit && access.accessRole !== 'EDITOR' && access.canManage !== true) {
 		return { error: { status: 403, body: { error: 'Forbidden' } }, access: null };
+	}
+	if (requireEdit && (await isRoomEncrypted(prisma, access.docId || rawDocId))) {
+		return {
+			error: { status: 409, body: { error: "This note is in an end-to-end encrypted workspace, so photos, documents and link previews can't be added to it yet.", code: 'WORKSPACE_ENCRYPTED' } },
+			access: null,
+		};
 	}
 	return { error: null, access };
 }
@@ -1388,8 +1419,17 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 					}) : [];
 					const titleByDocId = new Map();
 					for (const doc of docs) {
-						const snapshot = decodeDocumentState(doc.state);
-						titleByDocId.set(doc.docId, snapshot.title || '(untitled)');
+						// An encrypted note's row is empty by design (its content lives in the relay, where
+						// this can't read it), and one row that won't decode mustn't fail everyone's list.
+						let title = '';
+						if (doc.state && doc.state.length > 0) {
+							try {
+								title = decodeDocumentState(doc.state).title;
+							} catch {
+								// Left untitled.
+							}
+						}
+						titleByDocId.set(doc.docId, title || '(untitled)');
 					}
 					const failures = failedLinks.map((link) => {
 						const context = docContext.get(link.docId) || docs.find((doc) => doc.docId === link.docId);
@@ -2140,6 +2180,9 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 				// Whether office files will get a PDF copy (Gotenberg configured). Clients use it to
 				// choose between "preparing PDF" and the text view.
 				documentConversion: conversionQueue.enabled,
+				// Whether new encrypted workspaces can be made here (ENCRYPTED_WORKSPACES,
+				// server/encryptionSwitch.js). The app only offers the switch when this is true.
+				encryptedWorkspaces: isEncryptedCreationEnabled(),
 			});
 			return true;
 		}
@@ -2315,7 +2358,9 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 					const results = [];
 					for (const row of docs) {
 						if (
+							// Empty: an encrypted note (its content is in the relay; the device searches it).
 							!row.state ||
+							row.state.length === 0 ||
 							row.docId === '__notes_registry__' ||
 							row.docId.endsWith(':__notes_registry__') ||
 							row.docId === COLLECTIONS_REGISTRY_DOC_ID ||
@@ -2324,8 +2369,16 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 							row.docId.endsWith(`:${LABELS_REGISTRY_DOC_ID}`)
 						) continue;
 						const decodeStartedAt = performance.now();
-						const snapshot = decodeDocumentState(row.state);
-						decodeMs += performance.now() - decodeStartedAt;
+						let snapshot;
+						try {
+							snapshot = decodeDocumentState(row.state);
+						} catch (decodeErr) {
+							// One unreadable note costs that note, not the whole search.
+							console.warn(`[note-media] search: could not read ${row.docId}:`, decodeErr.message);
+							continue;
+						} finally {
+							decodeMs += performance.now() - decodeStartedAt;
+						}
 						if (snapshot.trashed) continue;
 						const collectionPathById = collectionPathsByWorkspaceId.get(row.workspaceId) || new Map();
 						const labelNamesById = labelNamesByWorkspaceId.get(row.workspaceId) || new Map();
@@ -2464,8 +2517,13 @@ module.exports = {
 	// broadcast to every connected client - and that deserves assertions of its own rather than
 	// being reachable only through a full router with a database behind it.
 	publishNoteMediaMetadataChange,
+	// Exported for tests: nothing is written for a note in an encrypted workspace.
+	ensureMediaAccess,
 	// Exported for tests: who may write to which note, as search reports it (canEdit).
 	buildAccessibleDocContext,
+	// Exported for tests: an encrypted workspace's empty registries name nothing and fail nothing.
+	decodeCollectionRegistryState,
+	decodeLabelRegistryState,
 	// Exported for tests: an upload nobody may make is never written to disk.
 	receiveDocumentUpload,
 	// Exported for tests: the same photo sent twice is saved once.

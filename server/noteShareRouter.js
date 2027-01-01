@@ -3,6 +3,7 @@
 const Y = require('yjs');
 const { readJsonBody: readCappedJsonBody, JSON_BODY_MAX_BYTES } = require('./jsonBody');
 const { enforceSameOrigin } = require('./auth');
+const { EncryptedWorkspaceError, encryptedWorkspaceResponse, isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { findLiveWorkspaceMembership, resolveLiveWorkspaceId } = require('./workspaceAccess');
 const {
 	ensureSharedWithMeWorkspace,
@@ -749,6 +750,15 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged: publishMeta
 						return;
 					}
 
+					// A note in an encrypted workspace can't be shared on its own yet: its key can only
+					// go to the owner's own devices until the device check reaches other people (plan
+					// phase 6), so the invitation would open nothing. Before the person is looked up, so
+					// the answer says nothing about who has an account.
+					if (await isWorkspaceEncrypted(prisma, access.sourceWorkspaceId)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(String(access.sourceWorkspaceId), 'share its notes one at a time yet')));
+						return;
+					}
+
 					// A name only finds someone this person already knows (server/knownPeople.js).
 					const invitee = await resolveInviteeForInviter(prisma, body.identifier, session.userId);
 					if (invitee && invitee.ambiguous) {
@@ -952,6 +962,13 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged: publishMeta
 					});
 					if (drawingDocument && String(drawingDocument.workspaceId) !== drawingRoom.sourceWorkspaceId) {
 						jsonResponse(res, 404, { error: 'Attached drawing not found' });
+						return;
+					}
+					// Below creates the drawing as an empty PLAINTEXT room, and the check above it read the
+					// parent note; an encrypted workspace gets a parent-to-drawing link table instead
+					// (plan decision 16).
+					if (await isWorkspaceEncrypted(prisma, drawingRoom.sourceWorkspaceId)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(drawingRoom.sourceWorkspaceId, 'share an attached drawing this way')));
 						return;
 					}
 
@@ -1446,6 +1463,13 @@ function createNoteShareRouter({ prisma, onWorkspaceMetadataChanged: publishMeta
 								console.warn('[note-share] decline publish failed:', publishErr.message);
 							}
 						}
+						return;
+					}
+
+					// One made before sharing from encrypted workspaces was refused: accepting it would open
+					// nothing. Left as it is, so it can still be declined.
+					if (await isWorkspaceEncrypted(prisma, invitation.sourceWorkspaceId)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(String(invitation.sourceWorkspaceId), 'share its notes one at a time yet')));
 						return;
 					}
 

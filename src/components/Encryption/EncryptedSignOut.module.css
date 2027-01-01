@@ -1,0 +1,35 @@
+/* Signing out with encrypted workspaces here (EncryptedSignOut.tsx). The rest is DeviceCheck.module.css. */
+
+.dangerButton {
+	min-height: 48px;
+	padding: 0 18px;
+	border: 0;
+	border-radius: 12px;
+	background: var(--color-danger);
+	color: #fff;
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.dangerButton:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* Said once, in red, when the phrase is the only way back. */
+.onlyWay {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.45;
+	font-weight: 600;
+	color: var(--color-danger);
+}
+
+/* The typed words' place: the same height whether it holds the field or says everything was sent. */
+.loseBox {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-height: 84px;
+}

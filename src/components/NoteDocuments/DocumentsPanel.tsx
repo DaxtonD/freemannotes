@@ -42,6 +42,7 @@ import {
 	retryQueuedNoteDocument,
 	scheduleQueuedNoteDocumentFlush,
 } from '../../core/noteDocumentStore';
+import { useIsEncryptedDoc } from '../../core/e2ee/useEncryptedDoc';
 import styles from './DocumentsPanel.module.css';
 import viewerStyles from './PdfViewer.module.css';
 import { saveBlobToDevice } from './saveBlobToDevice';
@@ -388,6 +389,9 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 	const { t } = useI18n();
 	const { docId, authUserId, isPendingNew, onShowBriefDialog } = props;
 	const canEdit = props.canEdit === true;
+	// An encrypted workspace's note can't have documents yet: no Add, and the empty panel says why
+	// (e2ee/encryptedWorkspaceSet.ts).
+	const encryptedNote = useIsEncryptedDoc(docId);
 	const websocketUrl = useDocumentManager().getWebsocketUrl();
 	const [documents, setDocuments] = React.useState<readonly NoteDocumentRecord[]>(() => getCachedNoteDocuments(docId));
 	const [browserOnline, setIsOnline] = React.useState(readIsOnline);
@@ -606,7 +610,7 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 		return <DocumentsUnsavedNotePanel />;
 	}
 
-	const canAdd = canEdit && Boolean(authUserId);
+	const canAdd = canEdit && Boolean(authUserId) && !encryptedNote;
 	const summary = documents.length === 0
 		? t('documents.emptyTitle')
 		: documents.length === 1
@@ -750,7 +754,7 @@ export function DocumentsPanel(props: DocumentsPanelProps): React.JSX.Element {
 			{documents.length === 0 ? (
 				<div className={styles.empty}>
 					<p className={styles.emptyTitle}>{t('documents.emptyTitle')}</p>
-					<p className={styles.emptyBody}>{t('documents.emptyBody')}</p>
+					<p className={styles.emptyBody}>{encryptedNote ? t('encrypt.noDocumentsYet') : t('documents.emptyBody')}</p>
 				</div>
 			) : viewMode === 'card' ? (
 				<ul className={styles.grid}>

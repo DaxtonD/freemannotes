@@ -17,6 +17,7 @@
  */
 
 import type { CachedWorkspaceListItem } from './workspaceMetadataStore';
+import { isEncryptedWorkspaceHere } from './e2ee/encryptedWorkspaceSet';
 
 const STORAGE_KEY_PREFIX = 'freemannotes.workspaceListCache.v1.';
 
@@ -32,10 +33,14 @@ export function readWorkspaceListLocalCache(userId: string): readonly CachedWork
 		const parsed: unknown = JSON.parse(raw);
 		if (!Array.isArray(parsed)) return [];
 		// Basic validation: each entry must have at least an id and name string.
-		return (parsed as unknown[]).filter(
-			(v): v is CachedWorkspaceListItem =>
-				typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).id === 'string' && typeof (v as Record<string, unknown>).name === 'string',
-		);
+		return (parsed as unknown[])
+			.filter(
+				(v): v is CachedWorkspaceListItem =>
+					typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).id === 'string' && typeof (v as Record<string, unknown>).name === 'string',
+			)
+			// What the device knows is encrypted stays so, whatever the cached server answer said
+			// (e2ee/encryptedWorkspaceSet.ts).
+			.map((workspace) => (workspace.encrypted !== true && isEncryptedWorkspaceHere(workspace.id, userId) ? { ...workspace, encrypted: true } : workspace));
 	} catch {
 		return [];
 	}

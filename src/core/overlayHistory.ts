@@ -117,6 +117,14 @@ export function isNoteEditorMediaDockHistoryState(value: unknown): boolean {
 
 /** The Workspaces window's New workspace screen (WorkspaceSwitcherModal.tsx). */
 export const WORKSPACE_CREATE_HISTORY_KEY = '__workspaceCreate';
+/** Setting up a device for encrypted workspaces, or answering one (Encryption/useDeviceChecks.tsx). */
+export const DEVICE_CHECK_HISTORY_KEY = '__deviceCheck';
+/** Making a new recovery phrase, inside Preferences > Encryption (Encryption/NewRecoveryPhraseSteps.tsx). */
+export const NEW_RECOVERY_PHRASE_HISTORY_KEY = '__newRecoveryPhrase';
+/** Signing out with encrypted workspaces on this device (Encryption/useEncryptedSignOut.tsx). */
+export const ENCRYPTED_SIGN_OUT_HISTORY_KEY = '__encryptedSignOut';
+/** Start over, inside Preferences > Encryption (Encryption/StartOverSteps.tsx). */
+export const START_OVER_HISTORY_KEY = '__e2eeStartOver';
 
 /**
  * Returns true for history markers pushed by coarse-pointer card-action modals
@@ -145,6 +153,10 @@ export function isMobileDismissLayerHistoryState(value: unknown): boolean {
 	if (state.__shareDestination === true) return true;
 	// Screens inside a window, through core/backButtonLayer.ts.
 	if (state[WORKSPACE_CREATE_HISTORY_KEY] === true) return true;
+	if (state[DEVICE_CHECK_HISTORY_KEY] === true) return true;
+	if (state[NEW_RECOVERY_PHRASE_HISTORY_KEY] === true) return true;
+	if (state[ENCRYPTED_SIGN_OUT_HISTORY_KEY] === true) return true;
+	if (state[START_OVER_HISTORY_KEY] === true) return true;
 	const chipOverlay = state.__chipOverlay;
 	return chipOverlay === 'collaborator' || chipOverlay === 'attachments';
 }

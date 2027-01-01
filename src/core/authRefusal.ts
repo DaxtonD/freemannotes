@@ -20,6 +20,8 @@ const MESSAGE_KEYS = new Map([
 	['SIGNED_OUT_PASSWORD_CHANGED', 'auth.signedOutPasswordChanged'],
 	['SIGNED_OUT_ADMIN_RESET', 'auth.signedOutAdminReset'],
 	['SIGNED_OUT_ELSEWHERE', 'auth.signedOutElsewhere'],
+	// Removed in Preferences > Encryption on another of your devices (encrypted-workspaces-plan.md, 49a).
+	['SIGNED_OUT_DEVICE_REMOVED', 'auth.signedOutDeviceRemoved'],
 	['ACCOUNT_DISABLED', 'auth.accountDisabled'],
 	['ACCOUNT_GONE', 'auth.accountGone'],
 	// Signing up on a server that doesn't take strangers (AUTH_ALLOW_REGISTER).

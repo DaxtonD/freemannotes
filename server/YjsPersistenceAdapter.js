@@ -42,6 +42,7 @@ const RICH_TEXT_FRAGMENT_KEY = 'contentRich';
 const REGISTRY_SUFFIX_RE = /^__|__$/;
 // PDF markup rooms ("markup:<versionId>") are saved in their own table, not the `document` table.
 const { isMarkupRoomName, parseMarkupRoomName, loadMarkupState, saveMarkupState } = require('./markupRooms');
+const { assertRoomNotEncrypted, isRoomEncrypted } = require('./encryptedWorkspaces');
 
 /**
  * An empty Yjs document encodes to 2 bytes. Anything at or below this held nothing at all.
@@ -444,6 +445,11 @@ class YjsPersistenceAdapter {
 	async bindState(docName, yDoc) {
 		// Markup rooms have no workspace; resolving one here would fall back to the legacy default workspace.
 		if (isMarkupRoomName(docName)) return this._bindMarkupState(docName, yDoc);
+		// An encrypted room is never a Yjs document on the server (plan decision 14): its document row is
+		// an empty anchor and its content lives in encrypted_room. The /yjs upgrade already refuses these;
+		// this is the lock behind that door. Throwing marks the room failed in server.js, which then
+		// neither serves it nor saves it.
+		await assertRoomNotEncrypted(this._prisma, docName, 'open this note as a plain document');
 		const workspaceId = await this._workspaceIdForDocName(docName);
 
 		// Track the active doc for debounced writes.
@@ -820,6 +826,13 @@ class YjsPersistenceAdapter {
 	 */
 	async _persistDoc(docName, yDoc) {
 		if (isMarkupRoomName(docName)) return this._persistMarkupDoc(docName, yDoc);
+		// Every save comes through here (debounce, last disconnect, shutdown sweep). An encrypted room
+		// can't be bound in the first place (bindState), so reaching this is a bug: refuse loudly
+		// rather than write plaintext (the database trigger would refuse it too).
+		if (await isRoomEncrypted(this._prisma, docName)) {
+			console.error(`[persist] refused to save encrypted room ${docName} as plaintext`);
+			return;
+		}
 		const workspaceId = await this._workspaceIdForDocName(docName);
 
 		/**

@@ -36,7 +36,7 @@ const crypto = require('crypto');
 const { clientAddresses } = require('./clientAddress');
 const { isValidEmail } = require('./emailAddress');
 const { readJsonBody: readBody } = require('./jsonBody');
-const { rememberDevice } = require('./knownDevice');
+const { readKnownDevice, rememberDevice } = require('./knownDevice');
 const { loginGuard } = require('./loginGuard');
 const { createRateLimiter } = require('./rateLimit');
 const { isSmtpConfigured, sendNotificationEmail } = require('./mailer');
@@ -335,13 +335,14 @@ function createApiAuthRouter({ prisma }) {
 					}
 
 					const secure = isSecureRequest(req);
+					const knownDeviceId = rememberDevice(req, res, result.user.id);
 					const sessionJwt = signSession({
 						userId: result.user.id,
 						role: result.user.role,
 						workspaceId: result.workspace.id,
+						kd: knownDeviceId,
 					});
 					appendSetCookie(res, makeSessionCookie(sessionJwt, { secure }));
-					rememberDevice(req, res, result.user.id);
 
 					jsonResponse(res, 201, {
 						user: {
@@ -449,13 +450,14 @@ function createApiAuthRouter({ prisma }) {
 					});
 
 					const secure = isSecureRequest(req);
+					const knownDeviceId = rememberDevice(req, res, user.id);
 					const sessionJwt = signSession({
 						userId: user.id,
 						role: user.role,
 						workspaceId: membership.workspaceId,
+						kd: knownDeviceId,
 					});
 					appendSetCookie(res, makeSessionCookie(sessionJwt, { secure }));
-					rememberDevice(req, res, user.id);
 
 					jsonResponse(res, 200, {
 						user: { id: user.id, email: user.email, name: user.name, role: user.role },
@@ -634,6 +636,7 @@ function createApiAuthRouter({ prisma }) {
 						userId: session.userId,
 						role: session.role,
 						workspaceId: session.workspaceId,
+						kd: session.knownDeviceId || readKnownDevice(req, session.userId) || undefined,
 					}), { secure: isSecureRequest(req) }));
 					jsonResponse(res, 200, { ok: true });
 					sessionsEnded(session.userId, 'SIGNED_OUT_ELSEWHERE');
@@ -706,6 +709,7 @@ function createApiAuthRouter({ prisma }) {
 						userId: session.userId,
 						role: session.role,
 						workspaceId: session.workspaceId,
+						kd: session.knownDeviceId || readKnownDevice(req, session.userId) || undefined,
 					}), { secure: isSecureRequest(req) }));
 					jsonResponse(res, 200, { ok: true });
 					sessionsEnded(user.id, 'SIGNED_OUT_PASSWORD_CHANGED');
@@ -879,18 +883,25 @@ function createApiAuthRouter({ prisma }) {
 					// cookie/JWT window so active users do not age out after a fixed number
 					// of days. Non-expiring sessions only need a cookie rewrite when the
 					// role/workspace payload changes.
-					const shouldRefreshSession = roleChanged || workspaceChanged || !SESSION_IS_NON_EXPIRING;
+					// The browser id this session already carries stays: a request leaving out the
+					// known-device cookie only gets that cookie back, never a new id. Otherwise one request
+					// would move a session off the id its device was registered under, and removing that
+					// device later would sign out nobody (server/sessionState.js, plan decision 49a).
+					const knownDeviceId = rememberDevice(req, res, user.id, session.knownDeviceId);
+					// A cookie without the browser's id (made before it was carried) gets one, so removing
+					// this device later can sign it out. Only ever filled in, never replaced.
+					const browserMissing = !session.knownDeviceId;
+					const shouldRefreshSession = roleChanged || workspaceChanged || browserMissing || !SESSION_IS_NON_EXPIRING;
 					if (shouldRefreshSession) {
 						const secure = isSecureRequest(req);
 						const sessionJwt = signSession({
 							userId: user.id,
 							role: user.role,
 							workspaceId: effectiveWorkspaceId || undefined,
+							kd: session.knownDeviceId || knownDeviceId,
 						});
 						appendSetCookie(res, makeSessionCookie(sessionJwt, { secure }));
 					}
-					// For everybody who was signed in already when this came along.
-					rememberDevice(req, res, user.id);
 
 					jsonResponse(res, 200, {
 						authenticated: true,

@@ -15,7 +15,8 @@ const { randomUUID } = require('node:crypto');
 const { createWorkspaceRouter } = require('../server/workspaceRouter');
 
 function makeWorld(existing = []) {
-	const rows = new Map(existing.map((ws) => [ws.id, { systemKind: null, deletedAt: null, createdAt: new Date(), updatedAt: new Date(), ...ws }]));
+	// encrypted defaults to false, as the column does: a replay must ask for what it asked for first.
+	const rows = new Map(existing.map((ws) => [ws.id, { systemKind: null, deletedAt: null, encrypted: false, createdAt: new Date(), updatedAt: new Date(), ...ws }]));
 	const members = [];
 	const pick = (row, select) => (row && select ? Object.fromEntries(Object.keys(select).map((k) => [k, row[k]])) : row ?? null);
 	const prisma = {
@@ -53,7 +54,7 @@ function makeWorld(existing = []) {
 						throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
 					}
 				}
-				const row = { id, name: data.name, ownerUserId: data.ownerUserId, systemKind: null, deletedAt: null, createdAt: new Date(), updatedAt: new Date() };
+				const row = { id, name: data.name, ownerUserId: data.ownerUserId, systemKind: null, deletedAt: null, encrypted: data.encrypted === true, createdAt: new Date(), updatedAt: new Date() };
 				rows.set(id, row);
 				return pick(row, select);
 			},
@@ -178,5 +179,91 @@ describe('workspace names are per owner', () => {
 		assert.equal(clash.status, 409, "the owner already has a Holidays");
 		const fine = await send(router, { method: 'PATCH', url: `/api/workspaces/${family.id}`, userId: admin, body: { name: 'Camping' } });
 		assert.equal(fine.status, 200, "the admin's own Camping is no clash for the owner's workspace");
+	});
+});
+
+// Encryption isn't finished, so a server only makes NEW encrypted workspaces when ENCRYPTED_WORKSPACES
+// says so (server/encryptionSwitch.js). Off never takes anything away: a replay of one made while it
+// was on still finds its workspace.
+describe('the encrypted-workspaces switch', () => {
+	const { isEncryptedCreationEnabled } = require('../server/encryptionSwitch');
+	const { randomBytes } = require('node:crypto');
+	const blob = (n) => randomBytes(n).toString('base64url');
+	// A later encrypted workspace's keys (the person has an identity and this device already).
+	const e2ee = () => ({ workspaceKey: { forDevice: blob(1250), forRecovery: blob(80) }, deviceKeyId: randomBytes(16).toString('hex'), recoveryGeneration: 0 });
+	/** The few key tables writeWorkspaceKeys touches for someone already set up. */
+	function withKeyTables(prisma) {
+		prisma.keys = [];
+		prisma.e2eeIdentity = { findUnique: async () => ({ identityPublicKey: Buffer.alloc(32) }), updateMany: async () => ({ count: 1 }) };
+		prisma.e2eeDevice = { findUnique: async () => ({ revokedAt: null }) };
+		prisma.e2eeWorkspaceKey = { findUnique: async () => null, create: async ({ data }) => { prisma.keys.push(data); return data; } };
+		return prisma;
+	}
+	async function withSwitch(value, run) {
+		const before = process.env.ENCRYPTED_WORKSPACES;
+		if (value === undefined) delete process.env.ENCRYPTED_WORKSPACES;
+		else process.env.ENCRYPTED_WORKSPACES = value;
+		try {
+			await run();
+		} finally {
+			if (before === undefined) delete process.env.ENCRYPTED_WORKSPACES;
+			else process.env.ENCRYPTED_WORKSPACES = before;
+		}
+	}
+
+	it('is off unless it says 1, true, on or yes', () => {
+		for (const on of ['1', 'true', 'on', 'yes', 'ON', ' True ']) assert.equal(isEncryptedCreationEnabled({ ENCRYPTED_WORKSPACES: on }), true, on);
+		for (const off of [undefined, '', '0', 'false', 'off', 'no', 'enabled', 'onn']) assert.equal(isEncryptedCreationEnabled({ ENCRYPTED_WORKSPACES: off }), false, String(off));
+	});
+
+	it('off: a new encrypted workspace is refused, and nothing of it is kept', () => withSwitch(undefined, async () => {
+		const prisma = withKeyTables(makeWorld());
+		const router = createWorkspaceRouter({ prisma });
+		const answer = await send(router, { userId: randomUUID(), body: { id: randomUUID(), name: 'Family', encrypted: true, e2ee: e2ee() } });
+		assert.equal(answer.status, 409);
+		assert.equal(answer.body.code, 'ENCRYPTION_OFF');
+		assert.equal(prisma.rows.size, 0);
+		assert.equal(prisma.members.length, 0);
+		assert.equal(prisma.keys.length, 0);
+	}));
+
+	it('off: an ordinary workspace is made as always', () => withSwitch('0', async () => {
+		const prisma = makeWorld();
+		const router = createWorkspaceRouter({ prisma });
+		const answer = await send(router, { userId: randomUUID(), body: { id: randomUUID(), name: 'Groceries' } });
+		assert.equal(answer.status, 201);
+		assert.equal(answer.body.workspace.encrypted, false);
+	}));
+
+	it('off: a replay of one made while it was on still finds its workspace', () => withSwitch(undefined, async () => {
+		const owner = randomUUID();
+		const id = randomUUID();
+		const prisma = withKeyTables(makeWorld([{ id, name: 'Family', ownerUserId: owner, encrypted: true }]));
+		const router = createWorkspaceRouter({ prisma });
+		const answer = await send(router, { userId: owner, body: { id, name: 'Family', encrypted: true, e2ee: e2ee() } });
+		assert.equal(answer.status, 201, `got ${answer.body && answer.body.code}`);
+		assert.equal(answer.body.workspace.id, id);
+		assert.equal(prisma.rows.size, 1);
+	}));
+
+	it('on: a new encrypted workspace is made, with its keys', () => withSwitch('on', async () => {
+		const prisma = withKeyTables(makeWorld());
+		const router = createWorkspaceRouter({ prisma });
+		const answer = await send(router, { userId: randomUUID(), body: { id: randomUUID(), name: 'Family', encrypted: true, e2ee: e2ee() } });
+		assert.equal(answer.status, 201, `got ${answer.body && answer.body.code}`);
+		assert.equal(answer.body.workspace.encrypted, true);
+		assert.equal(prisma.keys.length, 2, "this device's copy and the recovery copy");
+	}));
+
+	it('the app is told, and offers the switch only when the server says so', () => {
+		const fs = require('node:fs');
+		const path = require('node:path');
+		const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', ...parts), 'utf8');
+		assert.ok(read('server', 'noteMediaRouter.js').includes('encryptedWorkspaces: isEncryptedCreationEnabled(),'), '/api/config carries it');
+		const config = read('src', 'core', 'instanceConfig.ts');
+		assert.ok(config.includes('encryptedWorkspaces: false,'), 'off until the server says otherwise');
+		const window = read('src', 'components', 'Workspaces', 'WorkspaceSwitcherModal.tsx');
+		assert.ok(window.includes('{encryptionOffered ? ('), 'the switch is drawn only when offered');
+		assert.ok(window.includes('if (encryptOn && encryptionOffered) void continueEncrypted();'), 'and Make only goes encrypted when offered');
 	});
 });

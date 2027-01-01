@@ -49,6 +49,12 @@ type GlobalSearchResultsProps = {
 	 * empty, open search bar behind whatever was opened, which came back when it was closed.
 	 */
 	onOpenLinkMatch: (url: string) => void;
+	/**
+	 * The open workspace's name when it's encrypted. The server can't read its notes, so what's
+	 * found there comes from this device's copies, and the panel says so from the start (it doesn't
+	 * wait on any result, so it never pushes the list down when it appears).
+	 */
+	encryptedWorkspaceName?: string | null;
 };
 
 const foldForCompare = (value: string | null | undefined): string => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -148,6 +154,9 @@ export function GlobalSearchResults(props: GlobalSearchResultsProps) {
 						) : null}
 					</div>
 				</div>
+				{props.encryptedWorkspaceName ? (
+					<p className="global-search-results-scope">{t('search.encryptedScope').split('{name}').join(props.encryptedWorkspaceName)}</p>
+				) : null}
 				{showSearchFacetBar ? (
 					<div className="global-search-facets-bar">
 						<button

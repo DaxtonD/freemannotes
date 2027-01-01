@@ -309,9 +309,12 @@ export function useShareIntoNote(args: Args): ShareIntoNote {
 
 				const userId = argsRef.current.authUserId;
 				if (userId) {
-					await queueShareDraftFiles({ userId, docId: target.docId, draft: current }).catch((error) => {
+					const files = await queueShareDraftFiles({ userId, docId: target.docId, draft: current }).catch((error) => {
 						console.warn('[share] could not keep the shared files', error);
+						return null;
 					});
+					// An encrypted workspace's note: the text went in, the photos and documents didn't.
+					if (files?.filesRefused) argsRef.current.showBriefDialog(t('encrypt.noFilesFromShare'));
 				}
 				if (signal.aborted) return;
 				rememberShareDestination(userId, {

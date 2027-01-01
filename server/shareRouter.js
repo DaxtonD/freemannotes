@@ -13,6 +13,7 @@ const { findLiveWorkspace, findLiveWorkspaceMembership, invalidateMembershipCach
 const { CANNOT_MANAGE_SHARING, normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
 const { planNoteDrawings, restoreDrawings } = require('./attachedDrawingAccess');
 const { removedSinceLinkWasMade } = require('./noteShareLifecycle');
+const { EncryptedWorkspaceError, encryptedWorkspaceResponse, isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 
 function jsonResponse(res, status, body) {
 	const json = JSON.stringify(body);
@@ -182,7 +183,21 @@ const LINK_REFUSALS = {
 	LINK_MAKER_GONE: [410, 'The person who made this link can no longer share this. Ask somebody who can for a new one.'],
 	LINK_TARGET_GONE: [410, 'What this link opened no longer exists'],
 	ACCESS_ENDED: [403, 'You are no longer on this note, so this link will not open it. Ask for a new link or an invitation.'],
+	LINK_ENCRYPTED: [409, 'This link is for an end-to-end encrypted workspace, and share links do not work for those yet.'],
 };
+
+/**
+ * No share links into an end-to-end encrypted workspace, or to a note in one, until people other
+ * than its owner can be given its keys (plan phase 6). Whoever used one would be let in with no key
+ * to read anything, and the app has told the owner links don't work there. Making one is refused
+ * (createShareLink) and so is using one (readShareMetadata), in case one was made before this check.
+ */
+async function isLinkIntoEncryptedWorkspace(prisma, workspaceIds) {
+	for (const workspaceId of workspaceIds) {
+		if (workspaceId && (await isWorkspaceEncrypted(prisma, workspaceId))) return true;
+	}
+	return false;
+}
 
 function linkRefusal(code, entityType = null) {
 	const [statusCode, error] = LINK_REFUSALS[code];
@@ -206,6 +221,7 @@ async function readShareMetadata(prisma, token) {
 	if (share.entityType === 'WORKSPACE') {
 		const workspace = await findLiveWorkspace(prisma, share.entityId, { id: true, name: true });
 		if (!workspace) return gone;
+		if (await isLinkIntoEncryptedWorkspace(prisma, [workspace.id])) return { refusal: linkRefusal('LINK_ENCRYPTED', share.entityType) };
 		if (!(await makerMayStillShare(prisma, share))) return { refusal: linkRefusal('LINK_MAKER_GONE', share.entityType) };
 		return {
 			share,
@@ -220,8 +236,13 @@ async function readShareMetadata(prisma, token) {
 		select: { docId: true, workspaceId: true, state: true },
 	});
 	if (!document) return gone;
-	if (!(await makerMayStillShare(prisma, share))) return { refusal: linkRefusal('LINK_MAKER_GONE', share.entityType) };
 	const room = splitDocRoomId(document.docId);
+	// Both the row's workspace and the one the room's name gives: they agree for every real note,
+	// and asking about both costs nothing (the answer is cached), so a mismatch fails closed.
+	if (await isLinkIntoEncryptedWorkspace(prisma, [String(document.workspaceId || ''), room ? room.sourceWorkspaceId : ''])) {
+		return { refusal: linkRefusal('LINK_ENCRYPTED', share.entityType) };
+	}
+	if (!(await makerMayStillShare(prisma, share))) return { refusal: linkRefusal('LINK_MAKER_GONE', share.entityType) };
 	return {
 		share,
 		entityType: 'NOTE',
@@ -451,6 +472,14 @@ function createShareRouter({ prisma, persistence = null }) {
 			label = workspace.name;
 		}
 
+		// After the role check on purpose, so somebody who can't share it doesn't learn from this
+		// whether a workspace is encrypted. Before the reuse below, so a link made before this check
+		// isn't handed out again either.
+		if (await isLinkIntoEncryptedWorkspace(prisma, [sourceWorkspaceId])) {
+			jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(String(sourceWorkspaceId), 'make share links for it yet')));
+			return;
+		}
+
 		// Reuse a live link rather than minting another. Creation used to be unconditional, so the
 		// same person asking for the same link from a second device — or after clearing site data —
 		// silently created a second token for the same note. The list below could then show links
@@ -523,13 +552,18 @@ function createShareRouter({ prisma, persistence = null }) {
 		if (legacyCreateMatch && method === 'POST') {
 			if (!enforceSameOrigin(req, res)) return true;
 			(async () => {
-				const body = await readJsonBody(req);
-				await createShareLink(req, res, {
-					entityType: 'NOTE',
-					entityId: decodeURIComponent(legacyCreateMatch[1]),
-					permission: body && typeof body === 'object' ? body.permission : null,
-					expiresInDays: body && typeof body === 'object' ? body.expiresInDays : null,
-				});
+				try {
+					const body = await readJsonBody(req);
+					await createShareLink(req, res, {
+						entityType: 'NOTE',
+						entityId: decodeURIComponent(legacyCreateMatch[1]),
+						permission: body && typeof body === 'object' ? body.permission : null,
+						expiresInDays: body && typeof body === 'object' ? body.expiresInDays : null,
+					});
+				} catch (err) {
+					console.error('[share] create link error:', err.message);
+					if (!res.headersSent) jsonResponse(res, 500, { error: 'Internal server error' });
+				}
 			})();
 			return true;
 		}
@@ -607,12 +641,17 @@ function createShareRouter({ prisma, persistence = null }) {
 		if (pathname === '/api/share-links' && method === 'POST') {
 			if (!enforceSameOrigin(req, res)) return true;
 			(async () => {
-				const body = await readJsonBody(req);
-				if (!body || typeof body !== 'object') {
-					jsonResponse(res, 400, { error: 'Request body must be a JSON object' });
-					return;
+				try {
+					const body = await readJsonBody(req);
+					if (!body || typeof body !== 'object') {
+						jsonResponse(res, 400, { error: 'Request body must be a JSON object' });
+						return;
+					}
+					await createShareLink(req, res, body);
+				} catch (err) {
+					console.error('[share] create link error:', err.message);
+					if (!res.headersSent) jsonResponse(res, 500, { error: 'Internal server error' });
 				}
-				await createShareLink(req, res, body);
 			})();
 			return true;
 		}

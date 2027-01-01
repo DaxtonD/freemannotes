@@ -100,8 +100,23 @@ import {
 } from './core/deviceAppearancePreferences';
 import { useDocumentManager } from './core/DocumentManagerContext';
 import { fetchWithTimeout } from './core/network';
+import { deviceKeyStore } from './core/e2ee/keyStore';
+import { onKeysChanged } from './core/e2ee/keysHere';
+import { encryptedWorkspacesHere, isEncryptedDocHere, rememberEncryptedWorkspaces, setEncryptedWorkspaceOwner } from './core/e2ee/encryptedWorkspaceSet';
+import { sendEncryptedCreate } from './core/e2ee/encryptedWorkspaceApi';
+import { createRoomKeyResolver } from './core/e2ee/roomKeys';
+import { createBecomeDeviceApi } from './core/e2ee/pairingApi';
+import { useDeviceChecks } from './components/Encryption/useDeviceChecks';
+import { EncryptedWorkspaceLocked } from './components/Encryption/EncryptedWorkspaceLocked';
+import { forgetPasskeyCopies } from './core/e2ee/passkeyCopiesHere';
+import { forgetCachedOwnDevices } from './core/e2ee/ownDevicesHere';
+import { forgetLockedWorkspaces } from './core/e2ee/lockedWorkspacesHere';
+import { useEncryptedSignOut } from './components/Encryption/useEncryptedSignOut';
+import { listNames, PAIRING_NEWS_EVENT } from './components/Encryption/deviceCheckShared';
+import { flushEncryptedTrash, reportEncryptedTrash } from './core/e2ee/encryptedTrashReporter';
+import { reconcileEncryptedTrash } from './core/e2ee/encryptedTrashReconcile';
 import { type LocaleCode, useI18n } from './core/i18n';
-import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
+import { addNoteDrawingId, clearNoteDocPendingNew, initChecklistNoteDoc, initDrawingNoteDoc, initTextNoteDoc, makeNoteId, readArchiveState, readTrashState, readDrawingLinkState, readNoteFromDoc, removeNoteDrawingId, setNoteCreatedBy, setNoteDocPendingNew, setNoteReminder } from './core/noteModel';
 import { getNotePinPrefsSnapshot, moveUserNotePinPreference, replaceUserNotePinPrefs, resolveUserNotePinned, setUserNotePinnedOnDoc, setUserNotePinPreferenceScope } from './core/notePinPreferences';
 import { seedNoteCardCompletedExpandedByNoteId } from './core/noteCardCompletedExpansion';
 import { applyTheme, getStoredThemeId, getStoredThemeIdForUser, isLightTheme, isUsableThemeId, persistThemeId, persistThemeIdForUser, THEMES, type ThemeId } from './core/theme';
@@ -332,7 +347,7 @@ import { CrossWorkspaceNoteModal } from './components/BubbleView/CrossWorkspaceN
 import { DrawingEditorLoader } from './components/Editors/DrawingEditorLoader';
 import { hasDrawingContent } from './components/NoteDocuments/markup/drawingPages';
 import { type EditorMode, type SidebarView, type CollaboratorModalState, type NoteAttachmentBrowserState, type OverlaySnapshot, OVERLAY_HISTORY_KEY, type OverlayHistoryState, EMPTY_OVERLAY_SNAPSHOT, stripRestoredOverlayToCurrentView, isOverlayHistoryState, SS_OVERLAY_KEY, isMoreMenuHistoryState, isNoteImageUploadHistoryState, isNoteImageViewerHistoryState, isNotePdfViewerHistoryState, isNoteEditorMediaDockHistoryState, isMobileDismissLayerHistoryState, hasOverlaySnapshotContent, shouldUseMobileOverlayHistory } from './core/overlayHistory';
-import { type GlobalUserRole, normalizeGlobalUserRole, readAuthCache, writeAuthCache, clearAuthCache, readAuthTimeoutRecoveryAttempted, markAuthTimeoutRecoveryAttempted, isOwnRequestTimeout } from './core/authCache';
+import { type GlobalUserRole, normalizeGlobalUserRole, readAuthCache, writeAuthCache, clearAuthCache, saysSignedOut, readAuthTimeoutRecoveryAttempted, markAuthTimeoutRecoveryAttempted, isOwnRequestTimeout } from './core/authCache';
 import { type SidebarCollaboratorEntry, type ToggleableSortMode, type SidebarFilterReminderMode, type SidebarFilterSortMode, SIDEBAR_COLLECTION_INDENT_CAP, isToggleableSortMode, isSidebarFilterReminderMode, isSidebarFilterSortMode, getSortDirectionMarker, buildWorkspaceCollaboratorEntries, getCompressedSidebarCollectionPrefix, scrollExpandedCollectionNodeIntoView, clampMobileSidebarProgress, getMobileSidebarWidth } from './components/Sidebar/sidebarHelpers';
 import { OverflowMarqueeText, ScrollingScopeChipLabel } from './components/shared/OverflowMarqueeText';
 import { closeBackdropFromPointerEvent } from './core/backdropPointer';
@@ -836,6 +851,68 @@ export function App(): React.JSX.Element {
 	const [sidebarWorkspaces, setSidebarWorkspaces] = React.useState<readonly SidebarWorkspaceListItem[]>(
 		() => startupHydration.workspaceList.length > 0 ? startupHydration.workspaceList : readWorkspaceListLocalCache(cachedAuth?.userId ?? ''),
 	);
+	// Encrypted workspaces' rooms go through the relay, never /yjs. DocumentManager is told during
+	// this FIRST render, from the list seeded just above, because an effect would be too late:
+	// React runs children's effects before this component's, and the grid asks for rooms in its own.
+	// Safe during render: the set only grows, and nothing is connected yet the first time. Later
+	// changes go through the effect below.
+	const encryptionSeededRef = React.useRef(false);
+	if (!encryptionSeededRef.current) {
+		encryptionSeededRef.current = true;
+		// The device's own list first (e2ee/encryptedWorkspaceSet.ts): what it knows is encrypted never
+		// waits for, or depends on, the server's list.
+		setEncryptedWorkspaceOwner(authUserId);
+		manager.markEncryptedWorkspaces([
+			...encryptedWorkspacesHere(),
+			...sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id),
+		]);
+		if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()));
+	}
+	// Whose list is loaded follows who's signed in, and every workspace this device holds a key for
+	// is on it. Before the effect below, so a list arriving with the sign-in is kept as theirs.
+	React.useEffect(() => {
+		setEncryptedWorkspaceOwner(authUserId);
+		if (!authUserId) return;
+		let alive = true;
+		const fromKeys = () => {
+			void deviceKeyStore().listWorkspaceIds(authUserId)
+				.then((workspaceIds) => { if (alive) rememberEncryptedWorkspaces(workspaceIds, authUserId); })
+				.catch(() => undefined);
+		};
+		fromKeys();
+		const stopKeys = onKeysChanged(fromKeys);
+		return () => {
+			alive = false;
+			stopKeys();
+		};
+	}, [authUserId]);
+	React.useEffect(() => {
+		manager.markEncryptedWorkspaces(sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => workspace.id));
+	}, [manager, sidebarWorkspaces]);
+	// The open workspace's name when it's encrypted: search says it covers only this device's notes.
+	const activeEncryptedWorkspaceName = React.useMemo(() => {
+		const active = sidebarWorkspaces.find((workspace) => workspace.id === authWorkspaceId);
+		return active?.encrypted ? active.name || null : null;
+	}, [authWorkspaceId, sidebarWorkspaces]);
+	// Whether the list has said anything about the open workspace yet, encrypted or not.
+	const activeWorkspaceListed = sidebarWorkspaces.some((workspace) => workspace.id === authWorkspaceId);
+	React.useEffect(() => {
+		manager.setEncryptedRoomKeyResolver(authUserId ? createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()) : null);
+	}, [authUserId, manager]);
+	// Trash and restore in an encrypted workspace: the server can't read that out of the note, so it's
+	// told, and stamps the time itself (encryptedTrashReporter.ts). Whatever waited offline goes now,
+	// and whenever the connection comes back.
+	React.useEffect(() => {
+		if (!authUserId) return;
+		const unsubscribe = manager.subscribeEncryptedNoteTrash((roomName, trashed) => reportEncryptedTrash(authUserId, roomName, trashed));
+		const flush = () => void flushEncryptedTrash(authUserId);
+		flush();
+		window.addEventListener('online', flush);
+		return () => {
+			unsubscribe();
+			window.removeEventListener('online', flush);
+		};
+	}, [authUserId, manager]);
 	// Piece three of four. This was the one that actually explained the "sometimes it
 	// flashes, sometimes it just gets stuck at the wrong folder" intermittent nonsense —
 	// pieces one and two above weren't enough on their own. Seeded from the same
@@ -1310,6 +1387,72 @@ export function App(): React.JSX.Element {
 	const pendingNewNoteCollectionSeedRef = React.useRef<Map<string, { collectionId: string; label: string }>>(new Map());
 	const previousSelectedNoteIdRef = React.useRef<string | null>(null);
 	const deviceId = startupHydration.deviceId;
+	// Checks between two of your devices: an encrypted workspace's keys for a device that has none, and
+	// answering such a request here (components/Encryption/useDeviceChecks.tsx). Two callbacks are
+	// defined further down and reach it through refs.
+	const openWorkspaceFromDeviceCheckRef = React.useRef<(workspaceId: string) => void>(() => undefined);
+	const signOutOthersFromDeviceCheckRef = React.useRef<() => Promise<boolean>>(async () => false);
+	const openAccountFromDeviceCheckRef = React.useRef<() => void>(() => undefined);
+	const deleteWorkspaceFromDeviceCheckRef = React.useRef<{ before: (workspaceId: string) => void; after: (workspaceId: string, next: string | null) => void }>({
+		before: () => undefined,
+		after: () => undefined,
+	});
+	const encryptedWorkspaceChoices = React.useMemo(
+		() => sidebarWorkspaces.filter((workspace) => workspace.encrypted).map((workspace) => ({ id: workspace.id, name: workspace.name || '' })),
+		[sidebarWorkspaces],
+	);
+	const encryptedWorkspaceIds = React.useMemo(() => encryptedWorkspaceChoices.map((workspace) => workspace.id), [encryptedWorkspaceChoices]);
+	const encryptedWorkspaceNames = React.useMemo(
+		() => Object.fromEntries(encryptedWorkspaceChoices.map((workspace) => [workspace.id.toLowerCase(), workspace.name])),
+		[encryptedWorkspaceChoices],
+	);
+	const deviceChecks = useDeviceChecks({
+		t,
+		userId: authUserId,
+		appDeviceId: deviceId,
+		online: !authOfflineMode && connection.state !== 'offline',
+		encryptedWorkspaces: encryptedWorkspaceChoices,
+		lockedWorkspaceOpen: Boolean(activeEncryptedWorkspaceName),
+		encryptedWorkspaceOnScreen: activeEncryptedWorkspaceName !== null ? authWorkspaceId : null,
+		onKeysArrived: () => {
+			// Rooms that were waiting for a key get another go.
+			if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()));
+			// And the queue: a set-up over keys this device made offline, which lost to another device's,
+			// carries the workspaces made under them over, and they're sent now rather than at the next reconnect.
+			void syncPendingWorkspaceMutationsRef.current().catch(() => undefined);
+		},
+		onCarriedOver: (workspaceIds) => {
+			const names = workspaceIds.map((id) => encryptedWorkspaceChoices.find((workspace) => workspace.id === id)?.name || t('workspace.unnamed'));
+			showBriefDialog(t(names.length > 1 ? 'encryptionPrefs.carriedOverMany' : 'encryptionPrefs.carriedOver').split('{names}').join(listNames(names)), 12000);
+		},
+		onOpenWorkspace: (workspaceId) => openWorkspaceFromDeviceCheckRef.current(workspaceId),
+		onSignOutOthers: () => signOutOthersFromDeviceCheckRef.current(),
+		onOpenAccount: () => openAccountFromDeviceCheckRef.current(),
+		onBeforeWorkspaceDelete: (workspaceId) => deleteWorkspaceFromDeviceCheckRef.current.before(workspaceId),
+		onWorkspaceDeleted: (workspaceId, next) => deleteWorkspaceFromDeviceCheckRef.current.after(workspaceId, next),
+	});
+	// No keys here at all, or keys from before a phrase changed elsewhere and this workspace made since.
+	// Or keys this device made itself offline that lost to another device's, and this workspace isn't one made under them.
+	// Or Start over locked it: then on every device, whatever keys it holds (the relay drops edits to it).
+	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && (deviceChecks.keysHere === false || deviceChecks.outOfDateHere || deviceChecks.supersededHere || deviceChecks.archivedHere !== null);
+	// The server says this device was removed, but no device of the person's signed it, so the keys
+	// stayed (decision 55). Preferences > Encryption keeps saying so; this says it once a session too.
+	const unsignedRemovalHere = deviceChecks.unsignedRemoval;
+	React.useEffect(() => {
+		if (!unsignedRemovalHere || !authUserId) return;
+		const noticeKey = `freemannotes.unsignedRemovalNotice.v1:${authUserId}`;
+		try {
+			if (sessionStorage.getItem(noticeKey)) return;
+			sessionStorage.setItem(noticeKey, '1');
+		} catch {
+			return;
+		}
+		showBriefDialog(t('encryptionPrefs.unsignedRemoval'), 9000);
+	}, [unsignedRemovalHere, authUserId, showBriefDialog, t]);
+	const refreshDeviceRequests = deviceChecks.refreshRequests;
+	React.useEffect(() => {
+		if (isShareNotificationsOpen) refreshDeviceRequests();
+	}, [isShareNotificationsOpen, refreshDeviceRequests]);
 	const authStatusRef = React.useRef(authStatus);
 	authStatusRef.current = authStatus;
 	const gridReadyRef = React.useRef(gridReady);
@@ -1564,7 +1707,9 @@ export function App(): React.JSX.Element {
 			noteId: entry.noteId,
 			workspaceId: entry.workspaceId,
 			reminderAt: entry.reminderAt,
-			noteTitle: entry.noteTitle,
+			// Not kept for an encrypted note: it's never sent (pushApi drops it), and this queue
+			// outlives a sign-out, unlike the note itself.
+			noteTitle: isEncryptedDocHere(entry.docId) ? undefined : entry.noteTitle,
 			updatedAt: new Date().toISOString(),
 		};
 		const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -1960,6 +2105,14 @@ export function App(): React.JSX.Element {
 		// re-reads the same window rather than skipping notes it never saw.
 		if (authOfflineMode) return;
 		if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+		// The server can't describe notes it can't read: an encrypted workspace's cards are drawn once
+		// they decrypt here (plan section 1b), and the server refuses the request anyway.
+		if (activeEncryptedWorkspaceName) return;
+		// Which is only known once the open workspace is in the list. A start with nothing cached
+		// (first sign-in on this device, storage cleared) has an empty list until the server answers,
+		// and asked anyway, for an encrypted workspace, only to be refused. Every other start has the
+		// list from the cache before the first render, so nothing waits.
+		if (!activeWorkspaceListed) return;
 		let cancelled = false;
 		void (async () => {
 			const result = await seedWorkspaceDigest({ workspaceId: authWorkspaceId, deviceId });
@@ -1976,7 +2129,7 @@ export function App(): React.JSX.Element {
 		return () => {
 			cancelled = true;
 		};
-	}, [authOfflineMode, authStatus, authWorkspaceId, deviceId]);
+	}, [activeEncryptedWorkspaceName, activeWorkspaceListed, authOfflineMode, authStatus, authWorkspaceId, deviceId]);
 	const exitBackPressRef = React.useRef({ count: 0, lastAt: 0 });
 	// Guard: prevent queuing multiple history.back() calls from rapid taps.
 	// Reset in the popstate handler once the navigation actually completes.
@@ -2217,6 +2370,7 @@ export function App(): React.JSX.Element {
 			'push'
 		);
 	}, [commitOverlaySnapshot, getOverlaySnapshot]);
+	openAccountFromDeviceCheckRef.current = openUserFromPreferences;
 
 	const backToPreferencesFromAppearance = React.useCallback(() => {
 		if (goBackIfOverlayHistory()) return;
@@ -2444,8 +2598,14 @@ export function App(): React.JSX.Element {
 	}, [authUserId, finishLeavingSharedNote, showBriefDialog, t]);
 
 	const openNoteImageModal = React.useCallback((noteId: string, docId: string, title?: string, noteType?: 'text' | 'checklist' | 'drawing') => {
+		// Every Add image goes through here (card menu, editor, attachment window). An encrypted
+		// workspace's note can't have photos yet, and saying why beats a window that can't upload.
+		if (isEncryptedDocHere(docId)) {
+			showBriefDialog(t('encrypt.noPhotosYet'));
+			return;
+		}
 		setNoteImageModalState({ noteId, docId, title: title || '', noteType });
-	}, []);
+	}, [showBriefDialog, t]);
 
 	const closeNoteImageModal = React.useCallback(() => {
 		setNoteImageModalState(null);
@@ -2762,7 +2922,7 @@ export function App(): React.JSX.Element {
 	// as both a pending invitation AND an unread inbox item in the same count, in the
 	// same panel. If you ever find yourself adding one of these to the other, the two
 	// surfaces have stopped meaning different things and the confusion is back.
-	const totalNotificationCount = pendingShareNotificationCount + pendingReminderNotificationCount + ((hasAppUpdateNotification || hasAppUpdatedNotification) ? 1 : 0) + (importCompletedNotification ? 1 : 0);
+	const totalNotificationCount = pendingShareNotificationCount + pendingReminderNotificationCount + ((hasAppUpdateNotification || hasAppUpdatedNotification) ? 1 : 0) + (importCompletedNotification ? 1 : 0) + deviceChecks.requests.length;
 	const inboxBadgeCount = inboxUnreadCount + pendingSelfMentions.length;
 	// Rendered in three places (both header variants plus the inbox entry in the view
 	// picker), so it lives here rather than being copy-pasted and drifting apart.
@@ -4144,6 +4304,8 @@ export function App(): React.JSX.Element {
 					if (!isExplicitUnauth && allowOfflineRestore && restoreCachedAuthSession()) {
 						return;
 					}
+					// The server's own "not signed in" (not a proxy's page): an offline start must not bring it back.
+					if (saysSignedOut({ status: res.status, contentType, userId: null })) clearAuthCache();
 					setAuthStatus('unauth');
 					setAuthUserId(null);
 					setAuthUserRole(null);
@@ -4166,6 +4328,9 @@ export function App(): React.JSX.Element {
 					const { t: translate, locale: currentLocale } = authRefusalTextRef.current;
 					const endedBecause = describeAuthRefusal(body, translate, currentLocale);
 					if (endedBecause) setAuthError(endedBecause);
+					// Signed out means signed out, offline too: without this the next start with no
+					// connection restored the session from the cache and opened everything (attack review H3).
+					if (saysSignedOut({ status: res.status, contentType, userId: null })) clearAuthCache();
 					setAuthStatus('unauth');
 					setAuthUserId(null);
 					setAuthUserRole(null);
@@ -4434,6 +4599,7 @@ export function App(): React.JSX.Element {
 			if (signingOutOtherDevicesRef.current === request) signingOutOtherDevicesRef.current = null;
 		}
 	}, []);
+	signOutOthersFromDeviceCheckRef.current = signOutOtherDevices;
 
 	const refreshAuthenticatedProfile = React.useCallback(async (): Promise<string | null> => {
 		if (authStatus !== 'authed') return null;
@@ -5042,7 +5208,7 @@ export function App(): React.JSX.Element {
 		} catch { /* ignore */ }
 	}, [dismissPwaInstallPrompt, showBriefDialog, t]);
 
-	const signOut = React.useCallback(async () => {
+	const signOut = React.useCallback(async (options?: { alreadySignedOutOnServer?: boolean }) => {
 		// Logout is best-effort: even if the request fails (offline), we clear local
 		// auth state and disable websocket sync.
 		let loggedOutOnServer = false;
@@ -5052,10 +5218,18 @@ export function App(): React.JSX.Element {
 		} catch {
 			// ignore
 		}
+		// Removing this device from the person's encrypted-workspace devices already signed its browser
+		// out on the server, so the logout above may have been refused as signed out.
+		if (options?.alreadySignedOutOnServer === true) loggedOutOnServer = true;
 		// The fingerprint lock's copy of the setting goes only when the server really signed this
 		// device out. Otherwise the sign-in cookie survives, and the next start must still find the
 		// lock on rather than open straight into the notes.
-		if (authUserId && loggedOutOnServer) clearCachedAppLock(authUserId);
+		if (authUserId && loggedOutOnServer) {
+			clearCachedAppLock(authUserId);
+			forgetPasskeyCopies(authUserId);
+			forgetCachedOwnDevices(authUserId);
+			forgetLockedWorkspaces(authUserId);
+		}
 		setAuthStatus('unauth');
 		setAuthMode('login');
 		setAuthUserId(null);
@@ -5071,6 +5245,7 @@ export function App(): React.JSX.Element {
 		clearAuthCache();
 		manager.setActiveWorkspaceId(null);
 		manager.setWebsocketEnabled(false, 'signOut');
+		manager.forgetEncryptedWorkspaces();
 		cancelSyncOutboxWorker(authUserId);
 		setIsUserOpen(false);
 		setUserModalBusy(false);
@@ -5130,9 +5305,23 @@ export function App(): React.JSX.Element {
 		setNoteGridCollaboratorFilter(null);
 	}, [authUserId, manager]);
 
+	// A chosen sign-out with encrypted workspaces here says what it takes off the device first
+	// (canvas board 5); from the fingerprint lock, its screen is drawn inside the lock.
+	const encryptedSignOut = useEncryptedSignOut({
+		t,
+		userId: authUserId,
+		deviceId,
+		online: !authOfflineMode && connection.state !== 'offline',
+		keysHere: deviceChecks.keysHere,
+		encryptedWorkspaces: encryptedWorkspaceChoices,
+		rooms: manager,
+		signOut,
+	});
+	const startEncryptedSignOut = encryptedSignOut.start;
+
 	// Offline uploads survive sign-out (they only send for the same person), but they won't
 	// go anywhere until that person is back, so say so before signing out.
-	const confirmAndSignOut = React.useCallback(async () => {
+	const confirmAndSignOut = React.useCallback(async (options?: { fromLock?: boolean }) => {
 		if (authUserId) {
 			const waiting = await Promise.all([
 				hasQueuedNoteImageUploads(authUserId).catch(() => false),
@@ -5151,8 +5340,8 @@ export function App(): React.JSX.Element {
 				if (hasUnsyncedMarkup() && !window.confirm(t('prefs.signOutUnsyncedMarkupConfirm'))) return;
 			}
 		}
-		await signOut();
-	}, [authUserId, signOut, t]);
+		await startEncryptedSignOut({ fromLock: options?.fromLock === true });
+	}, [authUserId, startEncryptedSignOut, t]);
 
 	const clearActiveWorkspaceState = React.useCallback(
 		(opts?: { preserveAuthCache?: boolean }) => {
@@ -5384,6 +5573,11 @@ export function App(): React.JSX.Element {
 			}, 10_000);
 		}
 	}, []);
+	// The locked panel deletes a workspace Start over locked the way the Workspaces window deletes any.
+	deleteWorkspaceFromDeviceCheckRef.current = {
+		before: handleBeforeWorkspaceDelete,
+		after: (deletedWorkspaceId, next) => void handleWorkspaceDeleted(deletedWorkspaceId, next),
+	};
 
 	const handleRemoteWorkspaceRemoval = React.useCallback(
 		(args: { nextActiveWorkspaceId: string | null; hasOtherWorkspaces: boolean }) => {
@@ -5440,6 +5634,63 @@ export function App(): React.JSX.Element {
 
 		for (const mutation of pending) {
 			try {
+				if (mutation.kind === 'create' && mutation.encrypted) {
+					// The device's own queue says encrypted, which settles it (encryptedWorkspaceSet.ts).
+					rememberEncryptedWorkspaces([mutation.workspaceId], authUserId);
+					// Rebuilt from this device's keys, which give the same workspace key every time
+					// (encrypted-workspaces-plan.md, decision 40), so the server gets the key the notes use.
+					const outcome = await sendEncryptedCreate({
+						store: deviceKeyStore(),
+						userId: authUserId,
+						workspaceId: mutation.workspaceId,
+						name: mutation.workspaceName || '',
+						appDeviceId: deviceId,
+						queued: true,
+					});
+					if (outcome.kind === 'identity-exists') {
+						// Another device set up first, while this one was offline. Its notes are under keys only this
+						// device has, so it stays, queued and readable here, until the device is set up, which carries
+						// it over (Preferences > Encryption says so too). Said once a session, not on every reconnect.
+						const noticeKey = `freemannotes.queuedSupersededNotice.v1:${authUserId}:${mutation.workspaceId}`;
+						let said = true;
+						try {
+							said = Boolean(sessionStorage.getItem(noticeKey));
+							if (!said) sessionStorage.setItem(noticeKey, '1');
+						} catch {
+							said = false;
+						}
+						if (!said) showBriefDialog(t('encrypt.queuedSuperseded').split('{name}').join(listNames([mutation.workspaceName || t('workspace.unnamed')])), 12000);
+						throw new Error(outcome.kind);
+					}
+					// Not made yet, but in use here: it stays queued, keys and notes with it.
+					if (outcome.kind === 'unreachable' || outcome.kind === 'refused' || outcome.kind === 'recovery-changed') {
+						throw new Error(outcome.kind === 'refused' ? outcome.message : outcome.kind);
+					}
+					if (outcome.kind === 'created') {
+						await cacheWorkspaceDetails({
+							workspace: {
+								id: mutation.workspaceId,
+								name: typeof outcome.workspace.name === 'string' ? outcome.workspace.name : mutation.workspaceName || '',
+								ownerUserId: authUserId,
+								encrypted: true,
+								createdAt: typeof outcome.workspace.createdAt === 'string' ? outcome.workspace.createdAt : mutation.createdAt,
+								updatedAt: typeof outcome.workspace.updatedAt === 'string' ? outcome.workspace.updatedAt : mutation.updatedAt,
+							},
+							userId: authUserId,
+							role: 'OWNER',
+						});
+					} else {
+						// This device can't make it any more: its keys are gone (signed out since). It never reached
+						// the server, so it leaves the list.
+						console.warn('[workspace] queued encrypted workspace dropped:', outcome.kind);
+						await removeCachedWorkspace({ workspaceId: mutation.workspaceId, userId: authUserId, deviceId });
+						// Said, not just done: a workspace vanishing from the list with no word is exactly
+						// the kind of thing people come back asking about.
+						showBriefDialog(t('encrypt.queuedDropped').split('{name}').join(mutation.workspaceName || t('workspace.unnamed')), 9000);
+					}
+					await removePendingWorkspaceMutation({ userId: authUserId, deviceId, workspaceId: mutation.workspaceId, kind: 'create' });
+					continue;
+				}
 				if (mutation.kind === 'create') {
 					const res = await fetch('/api/workspaces', {
 						method: 'POST',
@@ -5542,7 +5793,7 @@ export function App(): React.JSX.Element {
 		} else if (authWorkspaceId && !mergedSnapshot.workspaces.some((workspace) => workspace.id === authWorkspaceId)) {
 			clearActiveWorkspaceState({ preserveAuthCache: true });
 		}
-	}, [authStatus, authUserId, deviceId, authWorkspaceId, handleWorkspaceActivated, clearActiveWorkspaceState]);
+	}, [authStatus, authUserId, deviceId, authWorkspaceId, handleWorkspaceActivated, clearActiveWorkspaceState, showBriefDialog, t]);
 
 	const syncPendingWorkspaceMutationsRef = React.useRef(syncPendingWorkspaceMutations);
 
@@ -8187,6 +8438,10 @@ export function App(): React.JSX.Element {
 							}
 							return;
 						}
+						if (payload.type === 'workspace-metadata-changed' && payload.reason === 'e2ee-pairing') {
+							window.dispatchEvent(new Event(PAIRING_NEWS_EVENT));
+							return;
+						}
 						if (payload.type === 'workspace-metadata-changed' && payload.reason === 'inbox_updated') {
 							bumpInboxRefreshToken();
 							return;
@@ -8524,9 +8779,12 @@ export function App(): React.JSX.Element {
 				pendingNewNoteCollectionSeedRef.current.delete(noteId);
 			}
 			if (opts?.prefill && authUserId && authWorkspaceId) {
-				await queueShareDraftFiles({ userId: authUserId, docId: `${authWorkspaceId}:${noteId}`, draft: opts.prefill }).catch((error) => {
+				const files = await queueShareDraftFiles({ userId: authUserId, docId: `${authWorkspaceId}:${noteId}`, draft: opts.prefill }).catch((error) => {
 					console.warn('[share] could not keep the shared files', error);
+					return null;
 				});
+				// A new note in an encrypted workspace: its photos and documents weren't kept.
+				if (files?.filesRefused) showBriefDialog(t('encrypt.noFilesFromShare'));
 			}
 			openNoteEditor(noteId, opts?.replaceTop ? { replaceTop: true } : undefined);
 		},
@@ -9285,6 +9543,7 @@ export function App(): React.JSX.Element {
 			setIsFabOpen(false);
 		}
 	}, [activateWorkspaceFromSidebar, authWorkspaceId, goBackIfOverlayHistory]);
+	openWorkspaceFromDeviceCheckRef.current = handleQuickSwitchWorkspace;
 
 	const clearReminderSidebarFilter = React.useCallback(() => {
 		setActiveReminderFilter('all');
@@ -10762,6 +11021,49 @@ export function App(): React.JSX.Element {
 		}
 	}, [authOfflineMode, authUserId, authWorkspaceId, bumpCollaborationRefreshToken, manager, moveNoteModalState, removeManualRoomAlias, showBriefDialog, t]);
 
+	// An encrypted workspace's trash can't be listed by the server (it can't read which notes are
+	// trashed, and /api/trash/empty refuses), so this device lists it from its own copies. The rest is
+	// the same as for any workspace: each one is deleted for good below, the server's rows go with a
+	// tombstone, and the note list changes through the relay (encrypted-workspaces-plan.md, 45c).
+	const listEncryptedTrashHere = React.useCallback(async (): Promise<{ deletedCount: number; noteIds: string[] }> => {
+		const order = await manager.getNoteOrder();
+		const ids = order.toArray().filter((id): id is string => typeof id === 'string' && id.length > 0 && !id.startsWith('shared-placement:'));
+		const noteIds: string[] = [];
+		for (const id of ids) {
+			// No socket each: only this device's copy is being read.
+			const doc = await manager.getDocWithSync(id, { connect: false });
+			if (readTrashState(doc).trashed) noteIds.push(id);
+		}
+		return { deletedCount: noteIds.length, noteIds };
+	}, [manager]);
+	// Once per encrypted workspace per session, when it's open and online: make the server's trash
+	// stamps match this device's copies (encryptedTrashReconcile.ts). Copies with nothing in them yet
+	// can't say, and are left out.
+	const reconciledTrashWorkspacesRef = React.useRef(new Set<string>());
+	React.useEffect(() => {
+		if (!authUserId || !authWorkspaceId || !activeEncryptedWorkspaceName || authOfflineMode) return;
+		if (reconciledTrashWorkspacesRef.current.has(authWorkspaceId)) return;
+		reconciledTrashWorkspacesRef.current.add(authWorkspaceId);
+		const workspaceId = authWorkspaceId;
+		void reconcileEncryptedTrash({
+			userId: authUserId,
+			workspaceId,
+			readLocal: async () => {
+				const order = await manager.getNoteOrder();
+				const ids = order.toArray().filter((id): id is string => typeof id === 'string' && id.length > 0 && !id.startsWith('shared-placement:'));
+				const states = [];
+				for (const id of ids) {
+					const doc = await manager.getDocWithSync(id, { connect: false });
+					const known = doc.getMap('metadata').size > 0;
+					states.push({ room: `${workspaceId}:${id}`, trashed: known ? readTrashState(doc).trashed : null });
+				}
+				return states;
+			},
+		}).catch(() => {
+			// Not this time: the next session tries again.
+			reconciledTrashWorkspacesRef.current.delete(workspaceId);
+		});
+	}, [activeEncryptedWorkspaceName, authOfflineMode, authUserId, authWorkspaceId, manager]);
 	const handleEmptyTrashNow = React.useCallback(async () => {
 		if (authStatus !== 'authed' || authOfflineMode || typeof navigator !== 'undefined' && navigator.onLine === false) {
 			showBriefDialog(t('app.emptyTrashOfflineUnavailable'));
@@ -10770,7 +11072,7 @@ export function App(): React.JSX.Element {
 		if (!window.confirm(t('app.emptyTrashConfirm'))) return;
 		setEmptyTrashBusy(true);
 		try {
-			const result = await emptyTrashNow();
+			const result = activeEncryptedWorkspaceName ? await listEncryptedTrashHere() : await emptyTrashNow();
 			await Promise.all(result.noteIds.map((noteId) => manager.permanentlyDeleteNote(noteId).catch(() => undefined)));
 			// Emptying the trash by hand went through the client only. The SCHEDULED cleanup in
 			// server/trashCleanup.js always deleted the row properly, so this path was the
@@ -10796,7 +11098,7 @@ export function App(): React.JSX.Element {
 		} finally {
 			setEmptyTrashBusy(false);
 		}
-	}, [authOfflineMode, authStatus, manager, showBriefDialog, t]);
+	}, [activeEncryptedWorkspaceName, authOfflineMode, authStatus, listEncryptedTrashHere, manager, showBriefDialog, t]);
 
 	const selectedNoteRoomId = React.useMemo(() => {
 		if (!selectedNoteId) return '';
@@ -11199,6 +11501,7 @@ export function App(): React.JSX.Element {
 				variantClassName={variantClassName}
 				search={globalSearch}
 				themeId={themeId}
+				encryptedWorkspaceName={activeEncryptedWorkspaceName}
 				onSelectResult={(result, query) => void handleSearchResultSelect(result, query)}
 				onOpenDocumentMatch={openSearchDocumentMatch}
 				onOpenImageMatch={openSearchImageMatch}
@@ -11434,13 +11737,15 @@ export function App(): React.JSX.Element {
 	// The fingerprint lock: a child component (its hooks are its own) drawn above everything. First
 	// child of a fragment in all three views below, so going from a share link or invitation into the
 	// app keeps the same gate, and an unlock there isn't asked for again.
-	const appLockGate = authUserId ? <AppLockGate key={authUserId} userId={authUserId} t={t} onSignOut={() => void confirmAndSignOut()} /> : null;
+	const appLockGate = authUserId ? <AppLockGate key={authUserId} userId={authUserId} t={t} onSignOut={() => void confirmAndSignOut({ fromLock: true })} signOutScreen={encryptedSignOut.lockElement} /> : null;
 
 	if (externalRoute?.kind === 'share') return <>{appLockGate}{shareRouteView}</>;
 
 	if (externalRoute?.kind === 'invite') return <>{appLockGate}{inviteRouteView}</>;
 
-	const canCreateNotesInActiveWorkspace = Boolean(authWorkspaceId && activeWorkspaceSystemKind !== 'SHARED_WITH_ME' && canEditActiveWorkspace);
+	// Not in an encrypted workspace this device has no keys for: a note made there could never be
+	// sent, and the panel in the grid's place is offering the way in.
+	const canCreateNotesInActiveWorkspace = Boolean(authWorkspaceId && activeWorkspaceSystemKind !== 'SHARED_WITH_ME' && canEditActiveWorkspace && !encryptedWorkspaceLockedHere);
 	const canCreateNotesInCurrentContext = viewMode === 'bubble'
 		? Boolean(bubbleSelectedWorkspace?.id && bubbleSelectedWorkspace.systemKind !== 'SHARED_WITH_ME' && canEditBubbleSelectedWorkspace)
 		: canCreateNotesInActiveWorkspace;
@@ -12323,8 +12628,25 @@ export function App(): React.JSX.Element {
 						) : null}
 					</section>
 
+				{/* An encrypted workspace without its keys here says so in the grid's place, and offers the two ways in. */}
+				{isNoteGridSurfaceActive && encryptedWorkspaceLockedHere ? (
+					<EncryptedWorkspaceLocked
+						t={t}
+						workspaceName={activeEncryptedWorkspaceName || t('workspace.unnamed')}
+						devices={deviceChecks.devices}
+						online={!authOfflineMode && connection.state !== 'offline'}
+						fingerprint={deviceChecks.fingerprint}
+						outOfDate={deviceChecks.outOfDateHere}
+						archived={deviceChecks.archivedHere}
+						onFoundPhrase={() => deviceChecks.findOldPhrase(authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
+						onDelete={() => { if (authWorkspaceId) deviceChecks.deleteLocked(authWorkspaceId, activeEncryptedWorkspaceName || t('workspace.unnamed')); }}
+						onUseFingerprint={deviceChecks.unlockWithFingerprint}
+						onUseDevice={() => deviceChecks.setUp('device', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
+						onUsePhrase={() => deviceChecks.setUp('phrase', authWorkspaceId ? { id: authWorkspaceId, name: activeEncryptedWorkspaceName || '' } : null)}
+					/>
+				) : null}
 				{/* NoteGrid stays mounted in bubble/inbox mode (display:none) so DocumentManager keeps docs loaded. */}
-				<div style={{ display: isNoteGridSurfaceActive ? undefined : 'none', position: 'relative' }}>
+				<div style={{ display: isNoteGridSurfaceActive && !encryptedWorkspaceLockedHere ? undefined : 'none', position: 'relative' }}>
 					<NoteGrid
 						key={stableWorkspaceKeyRef.current}
 						// Width behavior (desktop vs mobile, portrait/landscape) is centralized in NoteGrid.
@@ -13146,6 +13468,14 @@ export function App(): React.JSX.Element {
 				onSupporterVisibilityChange={(showPublic) => setAuthSupporterShowPublic(showPublic)}
 				onInboxCleared={bumpInboxRefreshToken}
 				onImportRequested={() => setIsImportFlowOpen(true)}
+				encryptedWorkspaceIds={encryptedWorkspaceIds}
+				recoveryOutOfDate={deviceChecks.recoveryOutOfDate}
+				unsignedRemoval={deviceChecks.unsignedRemoval}
+				superseded={deviceChecks.superseded}
+				onSetUpThisDevice={(startWith) => deviceChecks.setUp(startWith, null)}
+				onTypeNewPhrase={() => deviceChecks.setUp('phrase', null)}
+				encryptedWorkspaceNames={encryptedWorkspaceNames}
+				onFindOldPhrase={() => deviceChecks.findOldPhrase(null)}
 			/>
 
 			{isImportFlowOpen && authUserId ? (
@@ -13353,9 +13683,16 @@ export function App(): React.JSX.Element {
 				workspaceName={sendInviteContext?.kind === 'workspace' ? sendInviteContext.workspaceName : activeWorkspaceName}
 			/>
 
+			{deviceChecks.element}
+			{encryptedSignOut.element}
 			<ShareNotificationsModal
 				isOpen={isShareNotificationsOpen}
 				onClose={() => setIsShareNotificationsOpen(false)}
+				deviceRequests={deviceChecks.requests}
+				onAnswerDeviceRequest={(request) => {
+					setIsShareNotificationsOpen(false);
+					deviceChecks.answer(request);
+				}}
 				authUserId={authUserId}
 				sharedFolderNames={sharedFolderNames}
 				failedLinkNotifications={failedLinkNotifications}
@@ -13529,6 +13866,7 @@ export function App(): React.JSX.Element {
 						manager.setWebsocketEnabled(true, 'onWorkspaceActivationComplete');
 					}
 				}}
+				onEncryptedWorkspaceCreated={(workspaceId) => manager.markEncryptedWorkspaces([workspaceId])}
 			/>
 
 			<UserManagementModal

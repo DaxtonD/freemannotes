@@ -9,6 +9,13 @@ const { createRateLimiter } = require('./rateLimit');
 const { findLiveWorkspace, findLiveWorkspaceMembership, invalidateMembershipCache } = require('./workspaceAccess');
 const { normalizeWorkspaceRole: normalizeStoredWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
 const { changeWorkspaceMemberRole, removeWorkspaceMember } = require('./workspaceMembers');
+const { EncryptedWorkspaceError, encryptedWorkspaceResponse, isWorkspaceEncrypted } = require('./encryptedWorkspaces');
+
+// Nobody is invited into an end-to-end encrypted workspace until its keys can be given to people
+// other than its owner (plan phase 6): a new member would get in with nothing to read anything with,
+// and the app has told the owner invitations don't work there yet. Sending one is refused, and so is
+// accepting one, in case it was sent before this check. Taking people out and changing their role
+// still work: those only ever take access away or keep it as it is.
 
 // Per person. Both need you to be signed in, so there's no need to go by address, and counting invites
 // per workspace would let somebody send as many emails as they liked by making more workspaces.
@@ -258,6 +265,11 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 					}
 					if (workspace.systemKind === 'PERSONAL' || LEGACY_PERSONAL_NAME_RE.test(workspace.name)) {
 						jsonResponse(res, 403, { error: 'Personal workspace cannot be shared' });
+						return;
+					}
+					// Before looking anybody up, so no email goes out and nobody is told about it.
+					if (await isWorkspaceEncrypted(prisma, workspace.id)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(workspace.id, 'invite people into it yet')));
 						return;
 					}
 					const workspaceLabel = getWorkspaceDisplayName(workspace.name);
@@ -606,6 +618,12 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 					}
 					if (normalizeEmail(user.email) !== normalizeEmail(invite.email)) {
 						jsonResponse(res, 403, { error: 'Invite email does not match current user' });
+						return;
+					}
+					// After the email check, so only the person it was sent to learns this. Left unused:
+					// once the workspace can take new people it is theirs to accept, if it hasn't expired.
+					if (await isWorkspaceEncrypted(prisma, workspace.id)) {
+						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(workspace.id, 'add people to it yet')));
 						return;
 					}
 

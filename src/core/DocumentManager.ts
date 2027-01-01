@@ -1,6 +1,10 @@
 import * as Y from 'yjs';
 import { IndexeddbPersistence } from './yIndexeddb';
 import { WebsocketProvider } from 'y-websocket';
+import { EncryptedRoomConnection, type EncryptedRoomKeys } from './encryptedRelay/EncryptedRoomConnection';
+import { deviceRelaySyncStateStore } from './encryptedRelay/relaySyncStateStore';
+import { flushEncryptedWorkspace, whenStorageLoaded } from './encryptedRelay/encryptedWorkspaceFlush';
+import { encryptedWorkspacesHere, isEncryptedWorkspaceHere, onEncryptedWorkspacesChanged, rememberEncryptedWorkspaces } from './e2ee/encryptedWorkspaceSet';
 import { touchUpdatedAt, setNoteArchived, setNoteTrashed, readTrashState, setNoteCollection, setNoteLabelIds, readCollectionState, readDrawingLinkState, readLabelState } from './noteModel';
 import { RICHTEXT_INTERNAL_ORIGIN } from './richText';
 import { NOTE_ORDER_RECONCILE_ORIGIN } from './pendingNoteChanges';
@@ -25,6 +29,7 @@ import {
 	isRoomOfflineEditTrackingInitialised,
 	markRoomOfflineEdit,
 	markRoomOfflineEditTrackingInitialised,
+	readRoomsWithOfflineEdits,
 } from './roomOfflineEditMarkers';
 import { recordSyncBreadcrumb } from './syncBreadcrumbs';
 import { LIST_REFUSED_CLOSE_REASON, isUnscopedRoomName, namesAWorkspace } from './roomNames';
@@ -57,6 +62,17 @@ import {
 const NOTES_REGISTRY_ID = '__notes_registry__';
 const NOTES_LIST_KEY = 'notesList';
 const NOTE_ORDER_KEY = 'noteOrder';
+
+/**
+ * How long the flush started on leaving an encrypted workspace keeps its relay connections open.
+ * Nothing waits on it, so this is a cap on held sockets, not a correctness timer: a room's mark clears
+ * only on the relay's acknowledgement, and anything not acknowledged when this runs out stays marked
+ * for the next flush (a reconnect, the next start, or opening the workspace again). So a slow link
+ * keeps edits marked a little longer and never loses them. A minute covers opening the workspace key
+ * plus a handshake on a weak phone signal with room to spare, without holding a socket per owing room
+ * for the rest of the session.
+ */
+const ENCRYPTED_BACKGROUND_FLUSH_MS = 60_000;
 
 type LocalMoveCollectionMapping = {
 	collectionId: string | null;
@@ -148,6 +164,22 @@ export class DocumentManager {
 	private readonly providers = new Map<string, IndexeddbPersistence>();
 	private readonly websocketProviders = new Map<string, WebsocketProvider>();
 	private readonly externalRoomAliases = new Map<string, string>();
+	// Workspaces whose rooms go through the encrypted relay (/e2ee) instead of /yjs
+	// (encrypted-workspaces-plan.md). Only ever grows while signed in: a workspace can't stop being
+	// encrypted, and a list that's briefly empty while it loads must not send an encrypted room back
+	// to /yjs. Told by the app from the workspace list; also learned from the server's 1008
+	// 'encrypted-room' when a room got to /yjs before the list said.
+	private readonly encryptedWorkspaceIds = new Set<string>();
+	// Opens a room's key on this device (src/core/e2ee/workspaceKeys.ts), set by the app once
+	// it knows who's signed in. Null: encrypted rooms wait, unconnected, until it's set.
+	private encryptedRoomKeys: ((roomName: string) => Promise<EncryptedRoomKeys | null>) | null = null;
+	/** Encrypted workspaces with a background flush running, by lower-cased id (flushEncryptedWorkspaceEdits). */
+	private readonly encryptedFlushes = new Map<string, Promise<void>>();
+	/** Those flushes' temporary room copies' storage: paused and resumed with every room's (setStoragePaused). */
+	private readonly flushStorages = new Set<IndexeddbPersistence>();
+	// Told when an encrypted note is trashed or restored here: the server can't read that out of the
+	// note, so the app passes it on (src/core/e2ee/encryptedTrashReporter.ts, plan decision 45b).
+	private readonly encryptedTrashSubscribers = new Set<(roomName: string, trashed: boolean) => void>();
 	private readonly connectionSubscribers = new Set<() => void>();
 	// Notified when the server slams a room shut with 1008. Normally that means access was
 	// revoked and there is nothing to do, but an attached drawing can be refused simply
@@ -393,6 +425,10 @@ export class DocumentManager {
 
 		initIndexedDbDebugLogging();
 
+		// The device's list of encrypted workspaces grew (another tab, the key store, a create): any
+		// of their rooms already on /yjs move across now. One manager per page, so never unsubscribed.
+		onEncryptedWorkspacesChanged(() => this.markEncryptedWorkspaces(encryptedWorkspacesHere()));
+
 		// Pre-seed workspace so room names use the correct prefix from the start.
 		const initialWs = typeof options?.initialWorkspaceId === 'string' ? options.initialWorkspaceId.trim() : '';
 		if (initialWs.length > 0) {
@@ -574,6 +610,7 @@ export class DocumentManager {
 		});
 
 		recordSyncDiagLifecycle(`workspace-switch to=${next === null ? 'null (logout)' : next.slice(0, 8)} docs=${this.docs.size}`);
+		const previousWorkspaceId = this.activeWorkspaceId;
 		if (next === null) {
 			// Logout / auth loss: full tear-down to free all resources.
 			this.teardownAllRooms();
@@ -601,6 +638,15 @@ export class DocumentManager {
 				this.docCleanup.get(roomName)?.();
 				this.docCleanup.delete(roomName);
 				const wsProvider = this.websocketProviders.get(roomName);
+				// An encrypted room's relay knows whether the server holds everything this device has.
+				// An edit it sent that isn't acknowledged yet was made while connected, so nothing marked
+				// it: mark it now, or once this connection goes nothing would know the room still owes
+				// the server something (flushEncryptedWorkspaceEdits sends it).
+				if ((wsProvider as unknown) instanceof EncryptedRoomConnection && (wsProvider as unknown as EncryptedRoomConnection).hasPendingChanges) {
+					markRoomOfflineEdit(roomName);
+					const owingWorkspaceId = this.workspaceIdForRoom(roomName);
+					if (owingWorkspaceId) markWorkspaceOfflineEdit(owingWorkspaceId);
+				}
 				this.websocketProviders.delete(roomName);
 				this.websocketReadyPromises.delete(roomName);
 				try {
@@ -636,6 +682,12 @@ export class DocumentManager {
 		// Null workspace means logout / auth loss — skip registry re-init.
 		if (next) {
 			this.initializeRegistry();
+		}
+		// Leaving an encrypted workspace with edits the server doesn't have yet: send them now rather
+		// than at the next start or reconnect. The relay needs no server session for it, unlike /yjs,
+		// which is why other workspaces wait for flushPreviousWorkspaceEdits. Nothing waits on this.
+		if (next && previousWorkspaceId && this.browserOnline && this.isEncryptedWorkspace(previousWorkspaceId)) {
+			void this.flushEncryptedWorkspaceEdits(previousWorkspaceId, ENCRYPTED_BACKGROUND_FLUSH_MS);
 		}
 	}
 
@@ -738,6 +790,100 @@ export class DocumentManager {
 
 		this.updateConnectionState();
 		this.emitConnectionStatus();
+	}
+
+	/**
+	 * These workspaces are encrypted: their rooms connect through the relay. Additive (see the field);
+	 * a room already on /yjs for one of them is moved across.
+	 */
+	public markEncryptedWorkspaces(workspaceIds: Iterable<string>): void {
+		let added = false;
+		const learned: string[] = [];
+		for (const id of workspaceIds) {
+			const normalized = String(id || '').trim().toLowerCase();
+			if (!normalized) continue;
+			learned.push(normalized);
+			if (this.encryptedWorkspaceIds.has(normalized)) continue;
+			this.encryptedWorkspaceIds.add(normalized);
+			added = true;
+		}
+		// The device's own list, which outlives this page and any later "not encrypted" from the
+		// server (e2ee/encryptedWorkspaceSet.ts). Its change announcement lands back here, harmlessly.
+		rememberEncryptedWorkspaces(learned);
+		if (!added) return;
+		let moved = false;
+		for (const [roomName, provider] of [...this.websocketProviders]) {
+			if (!this.isEncryptedRoom(roomName) || (provider as unknown) instanceof EncryptedRoomConnection) continue;
+			this.detachWebsocketProvider(roomName, { deferEmit: true });
+			moved = true;
+		}
+		if (moved) this.reconcileRoomConnections();
+	}
+
+	/** Signing out: the next person's workspaces are their own business. */
+	public forgetEncryptedWorkspaces(): void {
+		this.encryptedWorkspaceIds.clear();
+		this.encryptedRoomKeys = null;
+	}
+
+	/** Hear about trash and restore in encrypted rooms on this device. Returns the unsubscribe. */
+	public subscribeEncryptedNoteTrash(listener: (roomName: string, trashed: boolean) => void): () => void {
+		this.encryptedTrashSubscribers.add(listener);
+		return () => this.encryptedTrashSubscribers.delete(listener);
+	}
+
+	/** How this device opens an encrypted room's key; set once someone is signed in. */
+	public setEncryptedRoomKeyResolver(resolver: ((roomName: string) => Promise<EncryptedRoomKeys | null>) | null): void {
+		this.encryptedRoomKeys = resolver;
+		if (!resolver) return;
+		// Rooms that were waiting for a key get another go.
+		for (const [roomName, provider] of this.websocketProviders) {
+			if ((provider as unknown) instanceof EncryptedRoomConnection && this.websocketEnabled && this.shouldRoomConnect(roomName)) {
+				(provider as unknown as EncryptedRoomConnection).connect();
+			}
+		}
+	}
+
+	private isEncryptedRoom(roomName: string): boolean {
+		return this.isEncryptedWorkspace(this.workspaceIdForRoom(roomName));
+	}
+
+	/**
+	 * Told by the app this page, or on the device's own list from before (encryptedWorkspaceSet.ts).
+	 * Either is enough: a room that belongs on the relay must never go to /yjs, which hands the
+	 * server the whole note on connecting.
+	 */
+	private isEncryptedWorkspace(workspaceId: string | null | undefined): boolean {
+		const normalized = String(workspaceId || '').trim().toLowerCase();
+		if (!normalized) return false;
+		return this.encryptedWorkspaceIds.has(normalized) || isEncryptedWorkspaceHere(normalized);
+	}
+
+	/** `wss://host/e2ee/<room>`: the relay lives beside /yjs on the same server. */
+	private relayUrlFor(roomName: string): string {
+		try {
+			const base = new URL(this.websocketUrl);
+			return `${base.protocol}//${base.host}/e2ee/${roomName}`;
+		} catch {
+			return `${this.websocketUrl.replace(/\/yjs$/, '')}/e2ee/${roomName}`;
+		}
+	}
+
+	/**
+	 * An encrypted room's connection. Shaped like y-websocket's provider (EncryptedRoomConnection.ts
+	 * says what it does and doesn't have), so everything below manages it like any other room. Stored
+	 * in websocketProviders under that type for the same reason.
+	 */
+	private createEncryptedConnection(roomName: string, doc: Y.Doc): WebsocketProvider {
+		const connection = new EncryptedRoomConnection({
+			url: this.relayUrlFor(roomName),
+			roomId: roomName,
+			doc,
+			resolveKeys: () => (this.encryptedRoomKeys ? this.encryptedRoomKeys(roomName) : Promise.resolve(null)),
+			syncState: deviceRelaySyncStateStore(),
+			connect: this.websocketEnabled,
+		});
+		return connection as unknown as WebsocketProvider;
 	}
 
 	public setExternalRoomAliases(aliases: Readonly<Record<string, string>>): void {
@@ -1099,7 +1245,9 @@ export class DocumentManager {
 				this.startedEmptyRooms.add(roomName);
 				// Somebody opening this one note shouldn't wait behind a hundred others: it gets its
 				// live connection. Everybody else's copy comes in bulk.
-				if (options?.connect === false) this.firstLoad?.add(roomName);
+				// Not an encrypted room: the server can't hand those out in bulk (it can't read them), so
+				// they go straight to their relay connection.
+				if (options?.connect === false && !this.isEncryptedRoom(roomName)) this.firstLoad?.add(roomName);
 				this.queueConnectionStatus();
 			}
 		}
@@ -1339,6 +1487,15 @@ export class DocumentManager {
 		const room = this.roomNameFor(key);
 		const wasStub = !this.hasPersistedNoteContent(doc);
 		this.applyNoteState(doc, action);
+		if ((action === 'trash' || action === 'restore') && this.isEncryptedRoom(room)) {
+			for (const listener of this.encryptedTrashSubscribers) {
+				try {
+					listener(room, action === 'trash');
+				} catch (err) {
+					console.warn('[e2ee] trash listener failed', err);
+				}
+			}
+		}
 		if (!wasStub) {
 			// It knew everything already, so nothing can undo it. Drop any older intent for this room.
 			forgetStubAction(room);
@@ -2261,13 +2418,14 @@ export class DocumentManager {
 		//     tower switch without making the user wait too long.
 		//   disableBc: false (default) — BroadcastChannel remains enabled
 		//     for same-origin same-browser cross-tab sync (instant, no WS).
-		if (roomName.includes('__notes_registry__')) {
-		}
-		const wsProvider = new WebsocketProvider(this.websocketUrl, roomName, doc, {
-			connect: this.websocketEnabled,
-			resyncInterval: 30_000,
-			maxBackoffTime: 5_000,
-		});
+		const encrypted = this.isEncryptedRoom(roomName);
+		const wsProvider = encrypted
+			? this.createEncryptedConnection(roomName, doc)
+			: new WebsocketProvider(this.websocketUrl, roomName, doc, {
+				connect: this.websocketEnabled,
+				resyncInterval: 30_000,
+				maxBackoffTime: 5_000,
+			});
 
 		recordSyncDiagWsCreated(roomName, this.websocketEnabled);
 		logClientEvent('WS_LIFECYCLE', { ...peekNoteDebugContext(roomName), event: 'ws-provider-create' });
@@ -2291,6 +2449,44 @@ export class DocumentManager {
 				code: (event as any)?.code ?? null,
 				reason: (event as any)?.reason ?? null,
 			});
+			if ((event as any)?.code === 1008 && (event as any)?.reason === 'encrypted-room' && !encrypted) {
+				// Not a refusal: this workspace is encrypted and the room belongs on the relay. Move it
+				// across once this handler has unwound. Never torn down for it.
+				const workspaceId = this.workspaceIdForRoom(roomName);
+				if (workspaceId) setTimeout(() => this.markEncryptedWorkspaces([workspaceId]), 0);
+				this.updateConnectionState();
+				this.emitConnectionStatus();
+				return;
+			}
+			if ((event as any)?.code === 1008 && encrypted && (event as any)?.reason === 'deleted' && !this.isRegistryRoom(roomName)) {
+				// The note was deleted: by someone's delete-forever, or the auto-delete after its time in
+				// the trash (plan decision 45d). The server can't edit an encrypted note list, so this
+				// device takes it out of the open workspace's list itself. Not while it holds unsent edits
+				// to it: those stay, visible, rather than vanish with the note.
+				//
+				// And only for a note already in the trash HERE (attack review M7). The close is the
+				// server's word, and the server is who encryption doesn't trust: taking its word would let
+				// it delete any note from every device's list. Both real deletions start in the trash, and
+				// the device that deleted it forever also takes it out of the list itself, which reaches
+				// this device through the relay. So a note not trashed here stays, with its copy open;
+				// its edits are marked unsent from now on, which is the truth. Not destroyed either: the
+				// next open would be refused again, round and round.
+				const doc = this.docs.get(roomName);
+				if (!doc || !readTrashState(doc).trashed) {
+					console.warn(`[e2ee] the server says ${roomName} was deleted, but it isn't in the trash here: keeping it`);
+					this.updateConnectionState();
+					this.emitConnectionStatus();
+					return;
+				}
+				const workspaceId = this.workspaceIdForRoom(roomName);
+				if (workspaceId && workspaceId === this.activeWorkspaceId && !hasRoomOfflineEdit(roomName)) {
+					const noteId = roomName.slice(workspaceId.length + 1);
+					setTimeout(() => {
+						void this.deleteNote(noteId, true).catch((err) => console.warn(`[e2ee] could not drop deleted note ${roomName}`, err));
+					}, 0);
+					return;
+				}
+			}
 			if ((event as any)?.code === 1008 && (event as any)?.reason === LIST_REFUSED_CLOSE_REASON) {
 				// Not an access refusal: this device's copy of the list holds another workspace's
 				// entries, and the server won't take it. Unwound after this handler, like the teardown below.
@@ -2354,7 +2550,9 @@ export class DocumentManager {
 				//
 				// Now we ask, and only when we are actually owing something — so the common case
 				// costs no frames. The marker is cleared in the reply handler, or not at all.
-				if (hasRoomOfflineEdit(roomName)) this.requestSyncConfirmation(roomName, wsProvider);
+				// An encrypted room needs no question: the relay acknowledges every update, and its
+				// `confirmed` (below) clears the marker.
+				if (hasRoomOfflineEdit(roomName) && !encrypted) this.requestSyncConfirmation(roomName, wsProvider);
 				const syncedWorkspaceId = this.workspaceIdForRoom(roomName);
 				if (syncedWorkspaceId && syncedWorkspaceId === this.activeWorkspaceId) {
 					// Only for the active workspace. A non-active one stays marked until a real
@@ -2379,9 +2577,17 @@ export class DocumentManager {
 		// Register our confirmation reply on THIS provider's own handler table. y-websocket does
 		// `this.messageHandlers = messageHandlers.slice()` per instance, so this adds a type
 		// without patching the library and without touching how sync or awareness are handled.
-		wsProvider.messageHandlers[SYNC_CONFIRM_STATE_MESSAGE_TYPE] = (_encoder, decoder) => {
-			this.handleSyncConfirmation(roomName, wsProvider, decoder);
+		if (!encrypted) {
+			wsProvider.messageHandlers[SYNC_CONFIRM_STATE_MESSAGE_TYPE] = (_encoder, decoder) => {
+				this.handleSyncConfirmation(roomName, wsProvider, decoder);
+			};
+		}
+		// The relay says when the server holds everything this device has: evidence, so the unsent-edit
+		// marker clears on it (the y-websocket path gets the same from handleSyncConfirmation).
+		const onConfirmed = (): void => {
+			if (hasRoomOfflineEdit(roomName)) clearRoomOfflineEdit(roomName, 'relay-acknowledged');
 		};
+		if (encrypted) (wsProvider as any).on?.('confirmed', onConfirmed);
 
 		(wsProvider as any).on?.('status', onStatus);
 		(wsProvider as any).on?.('connection-close', onConnectionClose);
@@ -2395,6 +2601,7 @@ export class DocumentManager {
 			(wsProvider as any).off?.('connection-close', onConnectionClose);
 			(wsProvider as any).off?.('connection-error', onConnectionError);
 			(wsProvider as any).off?.('sync', onSync);
+			(wsProvider as any).off?.('confirmed', onConfirmed);
 		});
 		if (!this.websocketReadyPromises.has(roomName)) {
 			this.websocketReadyPromises.set(roomName, this.waitForWebsocketConnected(wsProvider));
@@ -2927,7 +3134,7 @@ export class DocumentManager {
 		if (this.storagePaused === paused) return;
 		this.storagePaused = paused;
 		let held = 0;
-		for (const provider of this.providers.values()) {
+		for (const provider of [...this.providers.values(), ...this.flushStorages]) {
 			held += provider.heldUpdates;
 			if (paused) provider.pause();
 			else provider.resume();
@@ -3071,6 +3278,17 @@ export class DocumentManager {
 
 		const handler = (tx: Y.Transaction): void => {
 			if (!tx.local) return;
+			// An encrypted room's relay sends every local change whatever its origin, and until it says
+			// the server holds it the change exists only here. Signing out deletes encrypted rooms from the
+			// device, so it has to know: a connection that looks fine can be half dead, and a page can close
+			// before the acknowledgement comes back (attack review M1). Marked quietly, cleared on the
+			// relay's `confirmed`; the offline case below marks it the usual way. The workspace isn't marked
+			// here: that would cost an activate call on every startup, and the room's mark is enough to keep
+			// the edit (it earns the room a socket, and signing out lists it).
+			if (tx.changed.size > 0) {
+				const live = this.websocketProviders.get(roomName) as unknown;
+				if (live instanceof EncryptedRoomConnection && live.wsconnected && !live.readOnly) markRoomOfflineEdit(roomName, { quiet: true });
+			}
 			if (tx.origin === this.internalOrigin) return;
 			if (tx.origin === this.accessOrigin) return;
 			if (tx.origin === this.updatedAtOrigin) return;
@@ -3189,6 +3407,37 @@ export class DocumentManager {
 	}
 
 	/**
+	 * A chosen sign-out with encrypted workspaces on this device (encrypted-workspaces-plan.md phase 5,
+	 * canvas board 5): their rooms leave the device entirely. Every open room of theirs is closed,
+	 * unsent edits or not (the person was shown them and typed that they accept losing them), then
+	 * every IndexedDB copy whose name starts with one of the workspace ids is deleted. `knownRoomNames`
+	 * covers a browser that can't list its databases. Nothing of any other workspace is touched.
+	 *
+	 * A copy another tab still holds open is deleted once that tab lets go of it.
+	 */
+	public async removeLocalWorkspaceData(workspaceIds: readonly string[], knownRoomNames: readonly string[] = []): Promise<void> {
+		const prefixes = workspaceIds.map((id) => `${String(id || '').trim().toLowerCase()}:`).filter((prefix) => prefix.length > 1);
+		if (prefixes.length === 0) return;
+		const belongs = (name: string) => prefixes.some((prefix) => name.toLowerCase().startsWith(prefix));
+		for (const roomName of [...this.docs.keys()]) {
+			if (!belongs(roomName)) continue;
+			// destroyRoom keeps a room with unsent edits; these are being given up on purpose.
+			clearRoomOfflineEdit(roomName, 'sign-out-removal');
+			this.destroyRoom(roomName, 'sign-out-removal');
+		}
+		let listed: string[] = [];
+		try {
+			if (typeof (globalThis as any).indexedDB !== 'undefined' && typeof (indexedDB as any).databases === 'function') {
+				listed = ((await (indexedDB as any).databases()) as { name?: string }[]).map((db) => db.name ?? '');
+			}
+		} catch {
+			// Can't list them: the known names below still go.
+		}
+		const names = new Set([...listed, ...knownRoomNames].filter(belongs));
+		await Promise.all([...names].map((name) => this.deleteIndexedDbDatabase(name)));
+	}
+
+	/**
 	 * The server refused this device's copy of a list because it holds entries of another
 	 * workspace's list (server/registryCrossover.js). Kept, it would be offered again on every
 	 * connect and refused every time, so it goes, along with any changes it hadn't sent: those are
@@ -3292,6 +3541,11 @@ export class DocumentManager {
 		// Never flush the currently-active workspace — its rooms are managed by the
 		// normal WS providers and opening a second set of providers would cause conflicts.
 		if (previousWorkspaceId === this.activeWorkspaceId) return;
+		// An encrypted workspace's rooms only go through the relay; /yjs, which the rest of this drives,
+		// refuses them.
+		if (this.isEncryptedWorkspace(previousWorkspaceId)) {
+			return this.flushEncryptedWorkspaceEdits(previousWorkspaceId, timeoutMs);
+		}
 
 		// Discover which y-indexeddb databases (= Yjs rooms) exist for the previous
 		// workspace by enumerating IndexedDB database names with the workspace prefix.
@@ -3390,6 +3644,68 @@ export class DocumentManager {
 	}
 
 	/**
+	 * flushPreviousWorkspaceEdits for an encrypted workspace, through the relay instead of /yjs. Also
+	 * started the moment someone leaves one (setActiveWorkspaceId), since the relay needs no server
+	 * session for it. The rules (only marked rooms, marks clear on the relay's acknowledgement, a copy
+	 * connects only once fully loaded, the deadline only bounds the wait) are in
+	 * encryptedRelay/encryptedWorkspaceFlush.ts.
+	 *
+	 * One flush per workspace at a time; a second call joins the first.
+	 */
+	private flushEncryptedWorkspaceEdits(workspaceId: string, timeoutMs: number): Promise<void> {
+		const key = workspaceId.toLowerCase();
+		const running = this.encryptedFlushes.get(key);
+		if (running) return running;
+		const flush = this.runEncryptedWorkspaceFlush(workspaceId, timeoutMs)
+			.catch((error) => {
+				console.warn(`[e2ee] background flush of ${workspaceId} failed; its edits stay marked`, error);
+			})
+			.finally(() => {
+				if (this.encryptedFlushes.get(key) === flush) this.encryptedFlushes.delete(key);
+			});
+		this.encryptedFlushes.set(key, flush);
+		return flush;
+	}
+
+	private async runEncryptedWorkspaceFlush(workspaceId: string, timeoutMs: number): Promise<void> {
+		if (!this.websocketUrl) return;
+		// Its open rooms already send for themselves.
+		if (workspaceId === this.activeWorkspaceId) return;
+		const result = await flushEncryptedWorkspace(workspaceId, timeoutMs, {
+			roomsWithUnsentEdits: () => readRoomsWithOfflineEdits(),
+			clearRoomMark: (roomName) => clearRoomOfflineEdit(roomName, 'relay-acknowledged-flush'),
+			clearWorkspaceMark: (id) => clearWorkspaceOfflineEdit(id),
+			openCopy: (roomName) => {
+				const doc = this.docs.get(roomName);
+				if (!doc) return null;
+				return { doc, ready: this.readyPromises.get(roomName) ?? null, connected: this.websocketProviders.has(roomName) };
+			},
+			newCopy: (roomName) => {
+				// Paused with every other room while the page is hidden, so a copy of the app frozen in
+				// the background can't be frozen holding this note's storage (yIndexeddb.ts).
+				const doc = new Y.Doc();
+				const storage = new IndexeddbPersistence(roomName, doc, { paused: this.storagePaused });
+				this.flushStorages.add(storage);
+				const destroy = (): void => {
+					this.flushStorages.delete(storage);
+					storage.destroy();
+				};
+				return { doc, storage: { loaded: whenStorageLoaded(storage as any), destroy } };
+			},
+			connect: (roomName, doc) =>
+				new EncryptedRoomConnection({
+					url: this.relayUrlFor(roomName),
+					roomId: roomName,
+					doc,
+					resolveKeys: () => (this.encryptedRoomKeys ? this.encryptedRoomKeys(roomName) : Promise.resolve(null)),
+					syncState: deviceRelaySyncStateStore(),
+					connect: true,
+				}),
+		});
+		if (result.rooms > 0) recordSyncDiagLifecycle(`encrypted-flush ws=${workspaceId.slice(0, 8)} rooms=${result.rooms} sent=${result.sent}`);
+	}
+
+	/**
 	 * Pull a workspace's full dataset (registry + all notes) from the server into
 	 * IndexedDB so it is available offline, even if the user has never visited it.
 	 *
@@ -3418,6 +3734,8 @@ export class DocumentManager {
 	): Promise<void> {
 		if (!workspaceId || !this.websocketUrl) return;
 		if (workspaceId === this.activeWorkspaceId) return;
+		// Same as flushPreviousWorkspaceEdits: /yjs can't carry an encrypted workspace's rooms.
+		if (this.isEncryptedWorkspace(workspaceId)) return;
 
 		const tempDocs: Y.Doc[] = [];
 		const tempIdbProviders: IndexeddbPersistence[] = [];

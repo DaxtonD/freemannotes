@@ -36,6 +36,7 @@ import {
 	type AppLockSettings,
 	type FingerprintAvailability,
 } from '../../core/appLock';
+import { useKeysHere } from '../../core/e2ee/keysHere';
 import prefStyles from './PreferencesModal.module.css';
 import styles from './LockSection.module.css';
 
@@ -61,7 +62,7 @@ const AFTER_CHOICES: readonly { value: AppLockAfter; labelKey: string }[] = [
 ];
 
 /** A change that undoes the lock, held until the fingerprint or the password says go. */
-type Loosening = { kind: 'off' } | { kind: 'remove'; id: string };
+type Loosening = { kind: 'off' } | { kind: 'remove'; id: string; password?: string };
 
 function describeFailure(error: unknown, t: (key: string) => string): string {
 	if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError')) return t('appLock.cancelled');
@@ -70,6 +71,7 @@ function describeFailure(error: unknown, t: (key: string) => string): string {
 		if (error.code === 'PASSWORD_WRONG') return t('appLock.passwordWrong');
 		if (error.code === 'TOO_MANY_REQUESTS') return t('appLock.passwordTooMany');
 		if (error.code === 'TOO_MANY_PASSKEYS') return t('appLock.tooManyDevices');
+		if (error.code === 'PASSWORD_NEEDED') return t('appLock.passkeyRemoveNeedsPassword');
 	}
 	return t('appLock.changeFailed');
 }
@@ -82,9 +84,19 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 	const [missing, setMissing] = React.useState(false);
 	const [busy, setBusy] = React.useState(false);
 	const [message, setMessage] = React.useState<string | null>(null);
+	// Whether this device opens encrypted workspaces: then switching on also says the fingerprint opens
+	// them (canvas board 9), since its copy of the keys is made at the next unlock here.
+	const keysHere = useKeysHere(authUserId);
+	const sayEncryptedToo = () => {
+		if (keysHere === true) setMessage(t('appLock.encryptedToo'));
+	};
 	// Waiting for the password, after the fingerprint was cancelled or this device has none.
 	const [awaitingPassword, setAwaitingPassword] = React.useState<Loosening | null>(null);
 	const [password, setPassword] = React.useState('');
+	// The passkey waiting for the password because it also opens the encrypted workspaces (decision
+	// 55): the server won't remove it on the fingerprint alone, so its keys copy can't be stripped
+	// by whoever happens to hold a signed-in phone.
+	const [keysPasswordFor, setKeysPasswordFor] = React.useState<string | null>(null);
 
 	React.useEffect(() => {
 		let cancelled = false;
@@ -165,6 +177,7 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 				return;
 			}
 			store(await updateAppLock({ enabled: true }));
+			sayEncryptedToo();
 		});
 
 	const tryItNow = () =>
@@ -189,15 +202,33 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 				throw error;
 			}
 			setMissing(false);
-			if (!on) store(await updateAppLock({ enabled: true }));
+			if (!on) {
+				store(await updateAppLock({ enabled: true }));
+				sayEncryptedToo();
+			}
 		});
+
+	/** Remove a passkey; one holding a copy of the encryption keys asks for the password instead. */
+	const removePasskeyOrAsk = async (id: string, typedPassword?: string) => {
+		try {
+			store(await removeAppLockPasskey(id, typedPassword));
+			setKeysPasswordFor(null);
+		} catch (error) {
+			if (error instanceof AppLockRequestError && error.code === 'PASSWORD_NEEDED') {
+				setPassword('');
+				setKeysPasswordFor(id);
+				return;
+			}
+			throw error;
+		}
+	};
 
 	const apply = async (change: Loosening) => {
 		if (change.kind === 'off') {
 			store(await updateAppLock({ enabled: false }));
 			// Nothing left to set up for: the box goes with the lock.
 			setMissing(false);
-		} else store(await removeAppLockPasskey(change.id));
+		} else await removePasskeyOrAsk(change.id, change.password);
 	};
 
 	const loosen = (change: Loosening) =>
@@ -216,11 +247,24 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 		event.preventDefault();
 		const change = awaitingPassword;
 		if (!change) return;
+		const typed = password;
 		void run(async () => {
-			await checkAppLockPassword(password);
+			await checkAppLockPassword(typed);
 			setPassword('');
 			setAwaitingPassword(null);
-			await apply(change);
+			// Already typed: a passkey that also opens the encrypted workspaces needs nothing more.
+			await apply(change.kind === 'remove' ? { ...change, password: typed } : change);
+		});
+	};
+
+	const removeWithKeysPassword = (event: React.FormEvent) => {
+		event.preventDefault();
+		const id = keysPasswordFor;
+		if (!id) return;
+		const typed = password;
+		void run(async () => {
+			await removePasskeyOrAsk(id, typed);
+			setPassword('');
 		});
 	};
 
@@ -232,7 +276,7 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 	// While the lock is on, removing a passkey is undoing it; while it's off there's nothing to undo.
 	const removeDevice = (id: string) => {
 		if (on) void loosen({ kind: 'remove', id });
-		else void run(async () => store(await removeAppLockPasskey(id)));
+		else void run(async () => removePasskeyOrAsk(id));
 	};
 
 	const unavailableReason =
@@ -329,6 +373,39 @@ export function LockSection({ t, authUserId, connectionState }: Props): React.JS
 							className={styles.button}
 							onClick={() => {
 								setAwaitingPassword(null);
+								setPassword('');
+							}}
+							disabled={busy}
+						>
+							{t('common.cancel')}
+						</button>
+					</div>
+				</form>
+			) : keysPasswordFor ? (
+				<form className={styles.passwordForm} onSubmit={removeWithKeysPassword}>
+					<label htmlFor="lock-keys-password" className={styles.passwordLabel}>
+						{t('appLock.passkeyRemoveNeedsPassword')}
+					</label>
+					{/* new-password for the same reason as above: one tap must not be the whole check. */}
+					<input
+						id="lock-keys-password"
+						type="password"
+						autoComplete="new-password"
+						autoFocus
+						className={styles.passwordInput}
+						value={password}
+						onChange={(event) => setPassword(event.target.value)}
+						disabled={busy}
+					/>
+					<div className={styles.row}>
+						<button type="submit" className={styles.button} disabled={busy || !password}>
+							{t('appLock.confirm')}
+						</button>
+						<button
+							type="button"
+							className={styles.button}
+							onClick={() => {
+								setKeysPasswordFor(null);
 								setPassword('');
 							}}
 							disabled={busy}

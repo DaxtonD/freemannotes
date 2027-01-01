@@ -1,9 +1,9 @@
 'use strict';
 
-// Who may open a live note room, and whether read-only. Kept out of server.js's upgrade handler so it
-// can be tested on its own, and so anything else that opens note rooms uses this same function
-// rather than a copy. Two copies of an access check drift apart, and the 2026-12-23 audit is what
-// that looks like.
+// Who may open a live note room, and whether read-only. Both doors use this one function: /yjs for
+// ordinary rooms and /e2ee for encrypted ones (server/encryptedRelay.js), so the two can never
+// disagree about who gets in. Two copies of an access check drift apart, and the 2026-12-23 audit is
+// what that looks like.
 //
 // Moved out of server.js's upgrade handler (2026-12-26) with one addition: a room must spell its
 // workspace id the standard way. Markup rooms keep their own check (server/markupRooms.js), because

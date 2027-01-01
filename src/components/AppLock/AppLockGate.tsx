@@ -38,19 +38,23 @@ import {
 	fingerprintAvailability,
 	hasCachedAppLock,
 	isFreshSignIn,
+	markNow,
 	onAppLockChanged,
 	onFingerprintVerified,
 	readCachedAppLock,
 	readThisDeviceCredentialId,
 	rememberThisDevicePasskey,
+	setAppLockShowing,
 	shouldAskStraightAway,
 	shouldLockOnReturn,
 	shouldLockOnStart,
 	thisDevicePasskey,
+	type AwayMark,
 	verifyFingerprint,
 	writeCachedAppLock,
 	type FingerprintAvailability,
 } from '../../core/appLock';
+import { keepPasskeyCopiesFor } from '../../core/e2ee/passkeyCopiesHere';
 import styles from './AppLockGate.module.css';
 
 type Props = {
@@ -58,6 +62,11 @@ type Props = {
 	t: (key: string) => string;
 	/** The normal sign-out, which warns with the browser's own dialog if anything is still waiting to be sent. */
 	onSignOut: () => void;
+	/**
+	 * Signing out with encrypted workspaces here asks first (canvas board 5). Started from this screen,
+	 * that screen is drawn inside the lock, since the lock makes everything else on the page inert.
+	 */
+	signOutScreen?: React.ReactNode;
 };
 
 type Phase = 'idle' | 'checking' | 'failed';
@@ -76,7 +85,7 @@ type CardPhase = 'offer' | 'checking' | 'works' | 'missing' | 'closed';
  */
 const COVER_PATIENCE_MS = 8_000;
 
-export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element | null {
+export function AppLockGate({ userId, t, onSignOut, signOutScreen }: Props): React.JSX.Element | null {
 	const [freshAtMount] = React.useState(() => isFreshSignIn());
 	const [settings, setSettings] = React.useState(() => readCachedAppLock(userId));
 	const [locked, setLocked] = React.useState(() => shouldLockOnStart(readCachedAppLock(userId), freshAtMount));
@@ -93,7 +102,7 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 	const [cardPhase, setCardPhase] = React.useState<CardPhase>(() => (freshAtMount ? 'offer' : 'closed'));
 	const settingsRef = React.useRef(settings);
 	settingsRef.current = settings;
-	const hiddenAtRef = React.useRef<number | null>(null);
+	const hiddenAtRef = React.useRef<AwayMark | null>(null);
 	// Unlocked by a fingerprint, the password, or a password sign-in, since the lock last showed.
 	const unlockedRef = React.useRef(freshAtMount);
 	const unlockButtonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -127,6 +136,11 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 	React.useEffect(() => {
 		clearFreshSignIn();
 	}, []);
+
+	// Every fingerprint check from here on, wherever it's asked for, also makes sure that passkey has a
+	// copy of this person's encrypted-workspaces keys (src/core/e2ee/passkeyCopy.ts). Here because this
+	// is mounted for exactly as long as someone is signed in.
+	React.useEffect(() => keepPasskeyCopiesFor(userId), [userId]);
 
 	React.useEffect(() => {
 		const host = hostRef.current;
@@ -198,7 +212,7 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 	React.useEffect(
 		() =>
 			onFingerprintVerified(() => {
-				hiddenAtRef.current = document.visibilityState === 'hidden' ? Date.now() : null;
+				hiddenAtRef.current = document.visibilityState === 'hidden' ? markNow() : null;
 			}),
 		[],
 	);
@@ -206,7 +220,7 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 	React.useEffect(() => {
 		const lockIsOn = () => settingsRef.current.enabled && settingsRef.current.passkeys.length > 0;
 		const onHidden = () => {
-			if (hiddenAtRef.current === null) hiddenAtRef.current = Date.now();
+			if (hiddenAtRef.current === null) hiddenAtRef.current = markNow();
 			if (lockIsOn()) setCovered(true);
 		};
 		const onVisibilityChange = () => {
@@ -214,7 +228,7 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 				onHidden();
 				return;
 			}
-			if (shouldLockOnReturn(settingsRef.current, hiddenAtRef.current, Date.now())) showLock();
+			if (shouldLockOnReturn(settingsRef.current, hiddenAtRef.current, markNow())) showLock();
 			hiddenAtRef.current = null;
 			setCovered(false);
 		};
@@ -230,6 +244,13 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 	// The cover on its own is a picture over the notes, not a lock: nothing goes inert, so focus and
 	// the cursor survive a trip to another app.
 	const notesShut = locked || awaitingAnswer;
+
+	// Recovery words leave the page while anything of ours is over it, the cover included (decision
+	// 61). A layout effect, so they're gone before the lock is painted, not a frame after.
+	React.useLayoutEffect(() => {
+		setAppLockShowing(hidden);
+	}, [hidden]);
+	React.useEffect(() => () => setAppLockShowing(false), []);
 
 	// Everything in <body> but the lock goes inert, including anything added while it shows (a viewer
 	// that opens a portal, say). Only attributes set here are put back afterwards.
@@ -477,6 +498,7 @@ export function AppLockGate({ userId, t, onSignOut }: Props): React.JSX.Element 
 			<button type="button" className={styles.signOut} onClick={() => void signOut()} disabled={checking}>
 				{t('appLock.signOut')}
 			</button>
+			{signOutScreen}
 		</div>,
 		host,
 	);

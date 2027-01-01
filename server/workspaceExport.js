@@ -20,6 +20,7 @@
 
 const Y = require('yjs');
 const { attachmentNameExtension } = require('./attachmentNames');
+const { assertRoomNotEncrypted } = require('./encryptedWorkspaces');
 const { loadMarkupState, markupRoomName } = require('./markupRooms');
 const { resolveDocAccess } = require('./noteShareRouter');
 
@@ -157,6 +158,9 @@ async function buildExportNotes({ prisma, persistence, session, docIds, resolveA
 	for (const docId of docIds) {
 		const access = await resolveAccess(prisma, session, docId);
 		if (!access) continue;
+		// After the access check, so it tells nobody anything about a note they can't open, and on
+		// the resolved id, so an unprefixed one is checked too. The device exports encrypted notes.
+		await assertRoomNotEncrypted(prisma, access.docId, 'export its notes (export them from the app instead)');
 		const [state, images, documents] = await Promise.all([
 			readRoomState(prisma, persistence, access.docId),
 			prisma.noteImage.findMany({ where: { docId: access.docId, deletedAt: null }, orderBy: { createdAt: 'asc' } }),

@@ -26,7 +26,8 @@ const recordOf = new WeakMap();
 /**
  * A socket is tracked from the moment we know whose it is, not from when its room is ready: the
  * access check and the room's load both wait on the database, and a change to that person's access
- * while they wait has to reach it too. Until its room is known it is `pending`, and any access change
+ * while they waited used to close nothing, so the socket opened with the access it had a moment
+ * before (found by the server review). Until its room is known it is `pending`, and any access change
  * for that person closes it, whichever workspace: it hasn't been let in anywhere yet, so all that
  * costs is a reconnect, which goes through the check again.
  *

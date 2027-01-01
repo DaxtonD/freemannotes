@@ -1,5 +1,6 @@
 import type { ExtractedNoteLink } from './noteLinks';
 import { fetchWithTimeout } from './network';
+import { refuseIfEncryptedDoc } from './e2ee/encryptedWorkspaceSet';
 
 type HttpError = Error & { status?: number };
 
@@ -76,6 +77,8 @@ export async function listNoteLinks(docId: string): Promise<NoteLinkListResponse
 }
 
 export async function syncNoteLinks(docId: string, links: readonly ExtractedNoteLink[]): Promise<NoteLinkListResponse> {
+	// Never for an encrypted workspace's note: the server would fetch and keep its links, readable.
+	refuseIfEncryptedDoc(docId);
 	return fetchJson('/api/note-links/sync', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },

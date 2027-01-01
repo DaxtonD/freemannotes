@@ -7,10 +7,13 @@
  * a tunnel, with changes waiting to be sent. "Forbidden" doesn't help them, and saying nothing is
  * worse, because then they believe the change went through.
  */
+import { isEncryptedDocHere, isEncryptedWorkspaceHere } from './e2ee/encryptedWorkspaceSet';
+
 export type DroppedSharingChange =
 	| { reason: 'not-allowed' }
 	| { reason: 'person-not-found'; name: string }
-	| { reason: 'person-ambiguous'; name: string };
+	| { reason: 'person-ambiguous'; name: string }
+	| { reason: 'encrypted' };
 
 const DROPPED_EVENT = 'freemannotes:sharing-change-dropped';
 
@@ -34,9 +37,38 @@ export function isPersonAmbiguous(error: unknown): boolean {
 	return codeOf(error) === 'PERSON_AMBIGUOUS';
 }
 
+/**
+ * An end-to-end encrypted workspace: no share links into it or to its notes, and no inviting people
+ * into it, until its keys can be given to people other than its owner (plan phase 6). The server
+ * answers WORKSPACE_ENCRYPTED (server/shareRouter.js, server/inviteRouter.js). The device doesn't
+ * even ask when it already knows the workspace is encrypted (refuseSharingIfEncrypted), so nothing
+ * is queued that could only ever be refused.
+ */
+export function isEncryptedSharingRefusal(error: unknown): boolean {
+	return codeOf(error) === 'WORKSPACE_ENCRYPTED';
+}
+
+export class EncryptedSharingError extends Error {
+	readonly code = 'WORKSPACE_ENCRYPTED';
+	constructor(public readonly entityId: string) {
+		super('This workspace is end-to-end encrypted, so it can\u2019t be shared by link or invitation yet.');
+		this.name = 'EncryptedSharingError';
+	}
+}
+
+/** `id` is a workspace id, or a note's docId ("<workspaceId>:<noteId>") when `kind` is 'note'. */
+export function isEncryptedSharingTarget(kind: 'note' | 'workspace', id: string | null | undefined): boolean {
+	return kind === 'note' ? isEncryptedDocHere(id) : isEncryptedWorkspaceHere(id);
+}
+
+export function refuseSharingIfEncrypted(kind: 'note' | 'workspace', id: string | null | undefined): void {
+	if (isEncryptedSharingTarget(kind, id)) throw new EncryptedSharingError(String(id ?? ''));
+}
+
 /** The copy for a refusal we have our own words for, or null. */
 export function sharingRefusalMessageKey(error: unknown): string | null {
 	if (isSharingRefusal(error)) return 'share.cannotManage';
+	if (isEncryptedSharingRefusal(error)) return 'share.encryptedNotYet';
 	if (isPersonNotFound(error)) return 'share.personNotFound';
 	if (isPersonAmbiguous(error)) return 'share.personAmbiguous';
 	return null;
@@ -57,6 +89,7 @@ export function onDroppedSharingChange(listener: (change: DroppedSharingChange) 
 
 export function describeDroppedSharingChange(change: DroppedSharingChange, t: (key: string) => string): string {
 	if (change.reason === 'not-allowed') return t('share.queuedNotAllowed');
+	if (change.reason === 'encrypted') return t('share.queuedEncrypted');
 	// A function, so a `$&` in what they typed isn't read as an instruction.
 	if (change.reason === 'person-ambiguous') return t('share.queuedPersonAmbiguous').replace('{name}', () => change.name);
 	return t('share.queuedPersonNotFound').replace('{name}', () => change.name);

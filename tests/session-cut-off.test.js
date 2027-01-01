@@ -52,6 +52,7 @@ function setUp() {
 	}
 	world.prisma.userDevicePreference = table([]);
 	world.prisma.passwordResetToken = table([]);
+	world.prisma.browserSignOut = table([]);
 	const router = createApiAuthRouter({ prisma: world.prisma });
 
 	const browser = () => {
@@ -317,5 +318,95 @@ describe('changing your password', () => {
 		later();
 		assert.equal((await laptop.send('POST', 'change-password', { currentPassword: PASSWORD, newPassword: NEW })).status, 200);
 		assert.equal((await laptop.send('POST', 'reset-password', { token, password: 'another-good-one-77' })).status, 400);
+	});
+});
+
+describe('signing out one browser (a removed device)', () => {
+	const payloadOf = (browser) => JSON.parse(Buffer.from(browser.jar.get('freemannotes_session').split('.')[1], 'base64url').toString());
+
+	it('puts the browser in the sign-in cookie, and signs out only that browser', async () => {
+		const phone = app.browser();
+		const laptop = app.browser();
+		await phone.signIn();
+		await laptop.signIn();
+		const kd = payloadOf(laptop).kd;
+		assert.ok(kd, 'the cookie says which browser it is');
+		assert.notEqual(payloadOf(phone).kd, kd, 'and each browser is its own');
+
+		later();
+		await app.prisma.browserSignOut.create({ data: { userId: app.alice.id, knownDeviceId: kd, signedOutAt: new Date(Date.now()) } });
+		sessionState.forgetSessionState(app.alice.id);
+		const answer = await laptop.me();
+		assert.equal(answer.authenticated, false);
+		assert.equal(answer.code, 'SIGNED_OUT_DEVICE_REMOVED');
+		assert.equal((await phone.me()).authenticated, true, 'the other devices carry on');
+
+		later();
+		assert.equal((await laptop.signIn()).status, 200);
+		assert.equal((await laptop.me()).authenticated, true, 'signing in again there works');
+	});
+
+	it('gives a cookie made before browsers were carried its browser on the next check', async () => {
+		const phone = app.browser();
+		await phone.signIn();
+		const { signSession } = require('../server/auth');
+		phone.jar.set('freemannotes_session', signSession({ userId: app.alice.id, role: 'USER' }));
+		assert.equal(payloadOf(phone).kd, undefined);
+		assert.equal((await phone.me()).authenticated, true);
+		assert.ok(payloadOf(phone).kd, 'the refreshed cookie carries it');
+	});
+
+	const knownCookieOf = (browser) => [...browser.jar].find(([name]) => name.includes('_known_'))?.[1] ?? null;
+
+	// A session carried somewhere without its browser's own cookie (copied out of a stolen laptop, say,
+	// or a browser that lost that cookie) used to get a brand-new browser id on its next check, and
+	// then removing the device signed out an id nobody carried any more.
+	it('keeps the browser a session carries when a request leaves the browser cookie out, so removing it still signs it out', async () => {
+		const laptop = app.browser();
+		await laptop.signIn();
+		const kd = payloadOf(laptop).kd;
+		const elsewhere = app.browser();
+		elsewhere.jar.set('freemannotes_session', laptop.jar.get('freemannotes_session'));
+		assert.equal(knownCookieOf(elsewhere), null);
+
+		later();
+		assert.equal((await elsewhere.me()).authenticated, true);
+		assert.equal(payloadOf(elsewhere).kd, kd, 'the same browser id, not a new one');
+		assert.ok(String(knownCookieOf(elsewhere)).startsWith(`${kd}.`), 'the browser cookie comes back for that same id');
+
+		later();
+		await app.prisma.browserSignOut.create({ data: { userId: app.alice.id, knownDeviceId: kd, signedOutAt: new Date(Date.now()) } });
+		sessionState.forgetSessionState(app.alice.id);
+		const answer = await elsewhere.me();
+		assert.equal(answer.authenticated, false, 'removing the device ends the copy too');
+		assert.equal(answer.code, 'SIGNED_OUT_DEVICE_REMOVED');
+		assert.equal((await laptop.me()).authenticated, false);
+	});
+
+	it("keeps the session's browser over a browser cookie that names another, and puts the cookie back in step", async () => {
+		const phone = app.browser();
+		const laptop = app.browser();
+		await phone.signIn();
+		await laptop.signIn();
+		const phoneKd = payloadOf(phone).kd;
+		assert.ok(!String(knownCookieOf(laptop)).startsWith(`${phoneKd}.`));
+		laptop.jar.set('freemannotes_session', phone.jar.get('freemannotes_session'));
+
+		later();
+		assert.equal((await laptop.me()).authenticated, true);
+		assert.equal(payloadOf(laptop).kd, phoneKd);
+		assert.ok(String(knownCookieOf(laptop)).startsWith(`${phoneKd}.`), 'the browser cookie now names the same id');
+	});
+
+	it('keeps the browser when the password is changed and other devices are signed out', async () => {
+		const phone = app.browser();
+		await phone.signIn();
+		const kd = payloadOf(phone).kd;
+		later();
+		await phone.send('POST', 'sign-out-others');
+		assert.equal(payloadOf(phone).kd, kd);
+		later();
+		await phone.send('POST', 'change-password', { currentPassword: PASSWORD, newPassword: 'tractor-lamp-42-river' });
+		assert.equal(payloadOf(phone).kd, kd);
 	});
 });

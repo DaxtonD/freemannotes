@@ -1,7 +1,7 @@
 'use strict';
 
-// Who may open a live note room (server/roomAccess.js). Moved out of server.js's upgrade handler so it
-// could be tested; these pin down what it decided before the move, plus the one rule added with it.
+// Who may open a live note room (server/roomAccess.js). Moved out of server.js's upgrade handler so
+// the encrypted relay uses the very same check; these pin down what it decided before the move.
 //
 // Run individually:  node --test tests/room-access.test.js
 

@@ -1,4 +1,5 @@
 import { fetchJsonWithTimeout } from './network';
+import { refuseIfEncryptedDoc } from './e2ee/encryptedWorkspaceSet';
 import { appendMoveDebugQuery, getMoveDebugTraceIdForDocId } from './moveDebugTrace';
 
 async function fetchJson<T>(
@@ -176,6 +177,8 @@ export async function uploadNoteImages(
 		clientUploadId?: string;
 	} = {},
 ): Promise<NoteImageListResponse> {
+	// Never for an encrypted workspace's note: it would reach the server readable (encryptedWorkspaceSet.ts).
+	refuseIfEncryptedDoc(docId);
 	const formData = new FormData();
 	formData.append('docId', docId);
 	if (options.clientUploadId) formData.append('clientUploadId', options.clientUploadId);
@@ -192,6 +195,8 @@ export async function uploadNoteImages(
 }
 
 export async function importNoteImageUrl(docId: string, imageUrl: string): Promise<{ image: NoteImageRecord }> {
+	// Never for an encrypted workspace's note: it would reach the server readable (encryptedWorkspaceSet.ts).
+	refuseIfEncryptedDoc(docId);
 	return fetchJson('/api/note-media/import-url', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },

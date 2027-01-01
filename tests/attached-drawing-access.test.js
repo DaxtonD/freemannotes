@@ -59,6 +59,8 @@ function makePrisma({ documents, collaborators = [] }) {
 			create: async ({ data }) => data,
 		},
 		workspaceMember: { findFirst: async () => null },
+		// The route asks whether the workspace is encrypted (server/encryptedWorkspaces.js); here it isn't.
+		workspace: { findUnique: async ({ where }) => ({ id: where.id, encrypted: false }) },
 		noteCollaborator: {
 			findFirst: async ({ where }) => collaborators.find((row) => row.docId === where.docId && row.userId === where.userId && !row.revokedAt) || null,
 			findMany: async () => [],

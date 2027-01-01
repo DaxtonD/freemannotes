@@ -31,6 +31,7 @@ const webpush = require('web-push');
 const { canPushTo, getPushChannel, isKnownPushService, isPushConfigured } = require('./pushChannel');
 const { isSmtpConfigured, sendNotificationEmail } = require('./mailer');
 const { decodeDocumentState, normalizeText } = require('./noteSnapshot');
+const { isRoomEncrypted } = require('./encryptedWorkspaces');
 const { findNoteRoomReader } = require('./roomAccess');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 const { canonicalUuid } = require('./canonicalUuid');
@@ -242,6 +243,15 @@ function buildReminderTargetUrl(reminder) {
 
 async function isReminderNoteTrashed(prisma, reminder) {
 	try {
+		// An encrypted note's trashed flag is inside the note, where this can't read it; its device
+		// tells the server instead (server/encryptedNoteFacts.js). Asked first: such a note's stored
+		// state is empty, and reading it below would say "not trashed" whatever the truth.
+		// (One query here rather than encryptedNoteFacts.js, which would pull the room check and the
+		// share router into this module's requires.)
+		const encryptedTrash = prisma.encryptedNoteTrash
+			? await prisma.encryptedNoteTrash.findUnique({ where: { docId: reminder.docId }, select: { docId: true } })
+			: null;
+		if (encryptedTrash) return true;
 		const document = await prisma.document.findUnique({
 			where: { docId: reminder.docId },
 			select: { state: true },
@@ -303,7 +313,11 @@ async function loadReminderMetadata(prisma, reminder) {
 			notePreviewText = '';
 		}
 	}
+	// An encrypted workspace's note: the server never had its title or text (there's no readable
+	// copy to preview), so the notification says what kind of note it is instead of guessing.
+	const encrypted = await isRoomEncrypted(prisma, reminder.docId).catch(() => false);
 	return {
+		encrypted,
 		accessGone: !canRead,
 		workspaceName: workspace ? getWorkspaceDisplayName(workspace.name, workspace.systemKind) : '',
 		userName: user?.name ? String(user.name) : '',
@@ -313,14 +327,17 @@ async function loadReminderMetadata(prisma, reminder) {
 }
 
 function createReminderNotificationPayload(reminder, metadata) {
-	const noteTitle = String(reminder.noteTitle || 'Untitled note').trim() || 'Untitled note';
+	const noteTitle = metadata.encrypted
+		? 'An encrypted note'
+		: String(reminder.noteTitle || 'Untitled note').trim() || 'Untitled note';
 	// Empty when the workspace is no longer theirs to name (loadReminderMetadata): the line goes,
 	// rather than reading "Workspace: Workspace".
 	const workspaceName = String(metadata.workspaceName || '').trim();
 	const reminderAtLabel = formatReminderDateTime(reminder.reminderAt);
 	const noteUrl = buildReminderTargetUrl(reminder);
 	const accessGone = metadata.accessGone === true;
-	const previewText = accessGone ? '' : normalizeText(metadata.notePreviewText || '');
+	// No preview when access is gone (nothing was read), nor for an encrypted note (nothing readable).
+	const previewText = accessGone || metadata.encrypted ? '' : normalizeText(metadata.notePreviewText || '');
 	// Said, so the person isn't left wondering why the note won't open from the link.
 	const accessGoneLine = accessGone ? 'You no longer have access to this note.' : '';
 	const title = noteTitle;
@@ -797,15 +814,25 @@ function shouldSendEmailFallback(subscriptions, platformHint) {
  * @param {import('@prisma/client').PrismaClient} prisma
  * @param {string} userId
  * @param {{ type: string; title: string; body: string; data?: Record<string, unknown> }} payload
+ * @param {{ excludeDeviceId?: string }} [options]  excludeDeviceId: skip that device's subscriptions
+ *   (a device asking the person's OTHER devices for something shouldn't buzz itself).
  * @returns {Promise<{ sent: number; failed: number }>}
  */
-async function sendPushToUser(prisma, userId, payload) {
+async function sendPushToUser(prisma, userId, payload, options = {}) {
 	if (!prisma || !userId) return { sent: 0, failed: 0 };
+	// onlyDeviceIds: just these devices. An empty list means nobody, never everybody.
+	const only = Array.isArray(options.onlyDeviceIds) ? options.onlyDeviceIds.filter(Boolean) : null;
+	if (only && only.length === 0) return { sent: 0, failed: 0 };
 
 	let subscriptions;
 	try {
 		subscriptions = await prisma.pushSubscription.findMany({
-			where: { userId, enabled: true },
+			where: {
+				userId,
+				enabled: true,
+				...(only ? { deviceId: { in: only } } : {}),
+				...(options.excludeDeviceId ? { NOT: { deviceId: options.excludeDeviceId } } : {}),
+			},
 		});
 	} catch {
 		return { sent: 0, failed: 0 };

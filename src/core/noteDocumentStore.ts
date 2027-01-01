@@ -11,6 +11,7 @@ import {
 	type NoteDocumentRecord,
 } from './noteDocumentApi';
 import { requestPwaBackgroundSync } from './pwa';
+import { refuseIfEncryptedDoc } from './e2ee/encryptedWorkspaceSet';
 
 // Offline-first document store:
 // - caches the server's document list per note (IndexedDB + memory)
@@ -793,6 +794,9 @@ export async function queueNoteDocumentsForUpload(args: {
 	const userId = String(args.userId || '').trim();
 	const docId = String(args.docId || '').trim();
 	if (!userId || !docId || !Array.isArray(args.files) || args.files.length === 0) return [];
+	// Not for an encrypted workspace's note: kept here, it would upload unencrypted the moment it
+	// could. Refused before anything is stored, so the caller can say why (encryptedWorkspaceSet.ts).
+	refuseIfEncryptedDoc(docId);
 	const createdAt = nowIso();
 	const rows: QueuedNoteDocumentRow[] = args.files.map((file) => {
 		const extension = getNoteDocumentExtension(file.name, file.type);

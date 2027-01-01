@@ -40,6 +40,13 @@ function makeAccessKeyWorld() {
 			findUnique: async ({ where, select }) => pick(users.get(where.id) ?? null, select),
 			findMany: async ({ where, select }) => (where.id?.in ?? []).map((id) => users.get(id)).filter(Boolean).map((user) => pick(user, select)),
 		},
+		// Every write path asks whether the workspace is encrypted (server/encryptedWorkspaces.js).
+		workspace: {
+			findUnique: async ({ where, select }) => {
+				const row = workspaces.get(where.id);
+				return row ? pick({ encrypted: false, ...row }, select) : null;
+			},
+		},
 		workspaceMember: {
 			findFirst: async ({ where, select }) => {
 				const member = members.find((row) => row.userId === where.userId && row.workspaceId === where.workspaceId);

@@ -51,10 +51,14 @@ stub('../src/core/noteShareCollaboratorStore', {
 stub('../src/core/pwa', { requestPwaBackgroundSync: async () => undefined });
 // Reaches the debug logger, which uses import.meta and can't be loaded from here.
 stub('../src/core/moveDebugTrace', { appendMoveDebugQuery: (url) => url, getMoveDebugTraceIdForDocId: () => null });
+// So does the workspace-invite outbox (syncOutbox.ts), through the logger itself.
+stub('../src/core/debugLogger', new Proxy({}, { get: (_target, key) => (key === '__esModule' ? true : () => undefined) }));
 
-const { flushPendingCollaboratorActions } = require('../src/core/noteShareApi');
-const { flushPendingShareLinkRequests } = require('../src/core/shareLinks');
+const { createNoteShareInvitation, flushPendingCollaboratorActions, queueNoteShareCollaboratorInviteAction } = require('../src/core/noteShareApi');
+const { ensureNoteShareLink, ensureWorkspaceInviteLink, ensureWorkspaceShareLink, flushPendingShareLinkRequests, sendWorkspaceInviteEmail } = require('../src/core/shareLinks');
 const { describeDroppedSharingChange, onDroppedSharingChange, sharingRefusalMessageKey } = require('../src/core/sharingRefusal');
+const { explainShareLinkFailure } = require('../src/core/shareLinkFailure');
+const { rememberEncryptedWorkspaces, setEncryptedWorkspaceOwner } = require('../src/core/e2ee/encryptedWorkspaceSet');
 const { canProbablyManageSharing } = require('../src/core/workspaceRoles');
 
 const REFUSED = { status: 403, body: { error: 'Only the owner…', code: 'CANNOT_MANAGE_SHARING' } };
@@ -131,6 +135,129 @@ describe('a link asked for offline', () => {
 		await flushPendingShareLinkRequests('u1');
 		assert.deepEqual(queued(), ['1']);
 		assert.deepEqual(told, []);
+	});
+});
+
+// No share links and no workspace invitations for an encrypted workspace yet (server/shareRouter.js,
+// server/inviteRouter.js). The device doesn't ask when it knows; when it didn't know, the server's
+// answer ends it like any other "no".
+describe('an encrypted workspace', () => {
+	const ENC = 'enc-ws';
+	const request = (id, entityType, entityId) => ({ id, userId: 'u1', entityType, entityId, permission: 'EDITOR', expiresInDays: 7, createdAt: '' });
+	const queued = () => JSON.parse(storage.get('freemannotes.share.pending-links.v1') || '[]').map((item) => item.id);
+	const ENCRYPTED = { status: 409, body: { error: 'This workspace is end-to-end encrypted…', code: 'WORKSPACE_ENCRYPTED' } };
+	const LINK = { status: 201, body: { shareUrl: 'https://notes.test/share/x', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } };
+	setEncryptedWorkspaceOwner('u1');
+	rememberEncryptedWorkspaces([ENC]);
+
+	it('a link to it queued before the device knew is dropped unasked, said once, and the rest go out', async () => {
+		storage.set('freemannotes.share.pending-links.v1', JSON.stringify([
+			request('1', 'note', `${ENC}:a`), request('2', 'workspace', ENC.toUpperCase()), request('3', 'note', 'ws:b'),
+		]));
+		network.answer = async () => LINK;
+		await flushPendingShareLinkRequests('u1');
+		assert.deepEqual(queued(), []);
+		assert.deepEqual(network.requests, ['POST /api/share-links'], 'only the plain one was asked for');
+		assert.deepEqual(told, [{ reason: 'encrypted' }]);
+	});
+
+	it('the server\'s "encrypted" ends a queued one too, and lets the next one through', async () => {
+		storage.set('freemannotes.share.pending-links.v1', JSON.stringify([request('1', 'note', 'other:a'), request('2', 'note', 'ws:b')]));
+		network.answer = async (_, init) => (JSON.parse(init.body).entityId === 'other:a' ? ENCRYPTED : LINK);
+		await flushPendingShareLinkRequests('u1');
+		assert.deepEqual(queued(), []);
+		assert.equal(network.requests.length, 2);
+		assert.deepEqual(told, [{ reason: 'encrypted' }]);
+	});
+
+	for (const online of [true, false]) {
+		it(`a link or invitation isn't asked for or queued (${online ? 'online' : 'offline'})`, async () => {
+			navigator.onLine = online;
+			try {
+				// A saved invite link from before must not be handed out either.
+				storage.set('freemannotes.share.workspace-invites.v2', JSON.stringify({ [`${ENC}::sam@example.com::EDITOR`]: { inviteUrl: 'https://notes.test/invite/old', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } }));
+				const attempts = [
+					() => ensureNoteShareLink({ userId: 'u1', docId: `${ENC}:a`, permission: 'EDITOR', expiresInDays: 7 }),
+					() => ensureWorkspaceShareLink({ userId: 'u1', workspaceId: ENC, permission: 'EDITOR', expiresInDays: 7 }),
+					() => ensureWorkspaceInviteLink({ workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
+					() => sendWorkspaceInviteEmail({ workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
+				];
+				for (const attempt of attempts) {
+					await assert.rejects(attempt(), (error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet');
+				}
+				assert.deepEqual(network.requests, []);
+				assert.deepEqual(queued(), []);
+			} finally {
+				navigator.onLine = true;
+			}
+		});
+	}
+
+	it('an invitation typed offline isn\'t queued', async () => {
+		const { queueWorkspaceInviteEmail } = require('../src/core/syncOutbox');
+		await assert.rejects(
+			queueWorkspaceInviteEmail({ userId: 'u1', workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
+			(error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet',
+		);
+	});
+
+	// A single note on its own, too (his answer 2026-12-29): not sent, not queued, not from a mention.
+	it('an invitation to one of its notes isn\'t sent, queued, or sent from a mention card', async () => {
+		const { inviteMentionedPerson } = require('../src/core/mentionPeople');
+		const attempts = [
+			() => createNoteShareInvitation({ docId: `${ENC}:a`, identifier: 'sam@example.com', role: 'EDITOR' }),
+			() => queueNoteShareCollaboratorInviteAction({ userId: 'u1', docId: `${ENC}:a`, identifier: 'sam@example.com', role: 'EDITOR' }),
+			() => inviteMentionedPerson(`${ENC}:a`, 'sam@example.com', 'EDITOR'),
+		];
+		for (const attempt of attempts) {
+			await assert.rejects(attempt(), (error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet');
+		}
+		assert.deepEqual(network.requests, []);
+		assert.deepEqual(left(), []);
+	});
+
+	it('a note invitation queued before the device knew is dropped on the server\'s "encrypted", said once, and the next goes out', async () => {
+		queue = [invite('other'), invite('ws:b')];
+		network.answer = async (request, init) => (request.startsWith('POST') && JSON.parse(init.body).docId === 'other' ? ENCRYPTED : OK);
+		await flushPendingCollaboratorActions('u1');
+		assert.deepEqual(left(), []);
+		assert.deepEqual(told, [{ reason: 'encrypted' }]);
+	});
+
+	// Greyed where they always are, with the reason above the buttons, rather than looking normal and
+	// refusing on tap, or vanishing (his answer 2026-12-29). The windows are too big to draw here, so
+	// the lines themselves.
+	it('the share windows grey their invite and link controls in place, with the reason, for an encrypted workspace', () => {
+		const fs = require('node:fs');
+		const path = require('node:path');
+		const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', 'src', 'components', ...parts), 'utf8');
+		const count = (text, needle) => text.split(needle).length - 1;
+		const note = read('Share', 'CollaboratorModal.tsx');
+		assert.ok(note.includes("const sharingNotYet = isEncryptedSharingTarget('note', props.docId);"));
+		assert.equal(count(note, 'disabled={busy || sharingNotYet}'), 4, 'the name, both role pickers and the expiry');
+		assert.equal(count(note, 'disabled={busy || sharingNotYet || !identifier.trim()}'), 1, 'Send invite');
+		assert.equal(count(note, 'disabled={busy || sharingNotYet || !shareRole}'), 2, 'Generate link, and Refresh in the QR window');
+		assert.equal(count(note, "{sharingNotYet ? <p className={styles.rowMeta}>{t('share.encryptedNotYet')}</p> : null}"), 2);
+		const workspace = read('Invites', 'SendInviteModal.tsx');
+		assert.ok(workspace.includes("const sharingNotYet = isEncryptedSharingTarget('workspace', props.workspaceId);"));
+		assert.equal(count(workspace, '&& !sharingNotYet;'), 2, 'Send invite and Generate link');
+		assert.equal(count(workspace, '|| Boolean(actionBusyKey) || sharingNotYet}'), 4, 'the name, both role pickers and the expiry');
+		assert.equal(count(workspace, "{sharingNotYet ? <p className={styles.meta}>{props.t('share.encryptedNotYet')}</p> : null}"), 2);
+		const mention = read('References', 'MentionCard.tsx');
+		assert.ok(mention.includes("const sharingNotYet = Boolean(docId) && isEncryptedSharingTarget('note', docId);"));
+		assert.ok(mention.includes("status?.status === 'none' && invitable && sharingNotYet ?"), 'the mention card greys its Invite first');
+	});
+
+	it('a plain workspace\'s link still goes out', async () => {
+		network.answer = async () => LINK;
+		const link = await ensureNoteShareLink({ userId: 'u1', docId: 'ws:a', permission: 'EDITOR', expiresInDays: 7 });
+		assert.equal(link.shareUrl, 'https://notes.test/share/x');
+	});
+
+	it('has its own words: in the share screens, for a dropped one, and for a link that won\'t open', () => {
+		assert.equal(sharingRefusalMessageKey({ code: 'WORKSPACE_ENCRYPTED' }), 'share.encryptedNotYet');
+		assert.equal(describeDroppedSharingChange({ reason: 'encrypted' }, (key) => key), 'share.queuedEncrypted');
+		assert.deepEqual(explainShareLinkFailure({ code: 'LINK_ENCRYPTED', entityType: 'note' }), { message: null, messageKey: 'share.linkEncrypted', canRetry: false, entityType: 'note' });
 	});
 });
 

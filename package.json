@@ -59,6 +59,8 @@
 		"@headless-tree/core": "^1.6.3",
 		"@headless-tree/react": "^1.6.3",
 		"@hello-pangea/dnd": "^18.0.1",
+		"@noble/hashes": "2.5.1",
+		"@noble/post-quantum": "0.8.1",
 		"@prisma/client": "^5.22.0",
 		"@tanstack/react-virtual": "^3.13.24",
 		"@tiptap/extension-bubble-menu": "^3.35.3",

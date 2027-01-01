@@ -88,6 +88,8 @@ const {
 } = require('./server/workspaceMetadataEvents');
 const { announceNoteAccessChanged, resolveDocAccess } = require('./server/noteShareRouter');
 const { resolveNoteRoomAccess } = require('./server/roomAccess');
+const { isWorkspaceEncrypted, isWorkspaceLocked } = require('./server/encryptedWorkspaces');
+const { createEncryptedRelay, createPrismaEncryptedRoomStore } = require('./server/encryptedRelay');
 const {
 	REGISTRY_CROSSOVER_REASON,
 	applyRegistryUpdate,
@@ -491,6 +493,8 @@ let importRouter = null;
 let accessKeyRouter = null;
 /** @type {ReturnType<import('./server/appLockRouter').createAppLockRouter> | null} */
 let appLockRouter = null;
+/** @type {ReturnType<import('./server/e2eeRouter').createE2eeRouter> | null} */
+let e2eeRouter = null;
 /** @type {ReturnType<import('./server/noteStates').createNoteStatesRouter> | null} */
 let noteStatesRouter = null;
 
@@ -720,6 +724,9 @@ if (DATABASE_URL.length > 0) {
 					// Lets a permanent delete stop the room being flushed back. Same
 					// dependency-injection shape as onWorkspaceMetadataChanged below.
 					onNoteDocumentDeleted: markNoteDocumentDeleted,
+					// An encrypted note's tombstone is written with the delete; this closes the copies that
+					// have its room open on the relay. Looked up when called: the relay is made further down.
+					onEncryptedRoomDeleted: (docName) => encryptedRelay?.roomDeleted(docName),
 					onWorkspaceMetadataChanged: async (event) => {
 						const normalized = normalizeWorkspaceMetadataEvent({
 							...event,
@@ -925,6 +932,72 @@ if (DATABASE_URL.length > 0) {
 		} catch (err) {
 			console.error('[server] Failed to initialize Fingerprint lock router:', err.message);
 			appLockRouter = null;
+		}
+
+		try {
+			const { createE2eeRouter } = require('./server/e2eeRouter');
+			e2eeRouter = createE2eeRouter({
+				prisma,
+				// Wakes the person's other devices for a check between two of them (plan decision 47e).
+				// Names no session: the devices fetch their own requests and messages.
+				onPairingChanged: (userId) => {
+					const normalized = normalizeWorkspaceMetadataEvent({
+						type: 'workspace-metadata-changed',
+						reason: 'e2ee-pairing',
+						workspaceId: null,
+						userIds: [userId],
+						origin: SERVER_INSTANCE_ID,
+					});
+					if (!normalized) return;
+					broadcastWorkspaceMetadataChanged(normalized);
+					if (redis) void publishWorkspaceMetadataEvent(redis, normalized).catch(() => undefined);
+				},
+				// A removed device's browser was signed out (decision 49a): forget the cached answer and
+				// close the account's sockets, so that browser's reconnect is refused and the rest carry on.
+				onDeviceRemoved: (userId) => {
+					const { forgetSessionState } = require('./server/sessionState');
+					forgetSessionState(userId);
+					closeConnectionsOf(userId, { reason: 'session-ended' });
+				},
+				// Start over locked workspaces, or the old phrase opened them: their sockets reconnect, read-only
+				// or writable again (server/encryptedRelay.js), and every device redraws its list.
+				onLockChanged: (userId, workspaceIds) => {
+					const { accessChanged } = require('./server/liveConnections');
+					for (const workspaceId of workspaceIds) accessChanged(userId, workspaceId);
+				},
+				// The inbox's line for a device set up, or a Not me; then the inbox refreshes.
+				onPairingEnded: (ending) => {
+					const { recordDeviceCheckEnding } = require('./server/deviceCheckActivity');
+					void recordDeviceCheckEnding(prisma, ending)
+						.then((activityId) => {
+							if (activityId) broadcastWorkspaceMetadataChanged({ reason: 'inbox_updated', workspaceId: null, userIds: [ending.userId] });
+						})
+						.catch((error) => console.warn('[inbox] device check record failed:', error?.message || error));
+				},
+				// A request is something to answer: it pushes once to the person's devices that hold their
+				// keys, never the one that asked (decision 47g; 51: only the ones that can answer).
+				onPairingRequested: ({ userId, appDeviceId }) => {
+					const { sendPushToUser } = require('./server/pushService');
+					const { answeringAppDeviceIds } = require('./server/e2eePairing');
+					void answeringAppDeviceIds(prisma, userId, appDeviceId)
+						.then((onlyDeviceIds) => sendPushToUser(
+							prisma,
+							userId,
+							{
+								type: 'e2ee-pairing',
+								title: 'Another of your devices wants your encrypted workspaces',
+								body: 'Open Freeman here to compare pictures with it, or say no if it isn\'t yours.',
+								data: { type: 'e2ee-pairing', url: '/' },
+							},
+							{ onlyDeviceIds, excludeDeviceId: appDeviceId || undefined }
+						))
+						.catch((error) => console.warn('[push] e2ee-pairing push failed:', error?.message || error));
+				},
+			});
+			console.info('[server] Encrypted workspaces keys router initialized');
+		} catch (err) {
+			console.error('[server] Failed to initialize encrypted workspaces keys router:', err.message);
+			e2eeRouter = null;
 		}
 
 		try {
@@ -1268,6 +1341,11 @@ const server = http.createServer(async (req, res) => {
 
 		// ── Fingerprint lock: the setting and this person's passkeys ─────
 		if (appLockRouter && appLockRouter(req, res)) {
+			return;
+		}
+
+		// ── Encrypted workspaces: your own keys (ahead of the workspaces router, which shares a prefix) ──
+		if (e2eeRouter && e2eeRouter(req, res)) {
 			return;
 		}
 
@@ -1616,6 +1694,23 @@ metadataWss.on('close', () => {
 	clearInterval(wsPingInterval);
 });
 
+// End-to-end encrypted workspaces: their rooms come through /e2ee and never become a Yjs document on
+// this server (server/encryptedRelay.js, plan decision 14). Who may open a room is the same check as
+// /yjs (server/roomAccess.js). Needs the database; without one there are no encrypted workspaces.
+const encryptedRelay = prisma
+	? createEncryptedRelay({
+		store: createPrismaEncryptedRoomStore(prisma),
+		getSession: getSessionFromRequest,
+		checkSessionEnded: (session) => whySessionEnded(prisma, session),
+		resolveAccess: (session, raw) => resolveNoteRoomAccess({ prisma, session, raw }),
+		isEncryptedWorkspace: (workspaceId) => isWorkspaceEncrypted(prisma, workspaceId),
+		isLockedWorkspace: (workspaceId) => isWorkspaceLocked(prisma, workspaceId),
+		trackConnection,
+		sessionEndedCode: SESSION_ENDED_CODE,
+		log: (level, message, details) => console[level](`[e2ee] ${message}`, details ? JSON.stringify(details) : ''),
+	})
+	: null;
+
 server.on('upgrade', (req, socket, head) => {
 	socket.on('error', () => {
 		// ignore (ECONNRESET etc)
@@ -1624,7 +1719,7 @@ server.on('upgrade', (req, socket, head) => {
 	const url = req.url || '/';
 	// Only our own pages may open a live connection (server/socketOrigin.js). Said in the log, with
 	// what to do, because the only innocent way to land here is a proxy that rewrites Host.
-	if ((url.startsWith('/yjs') || url.startsWith('/ws/metadata')) && !isOwnOrigin(req)) {
+	if ((url.startsWith('/yjs') || url.startsWith('/ws/metadata') || url.startsWith('/e2ee')) && !isOwnOrigin(req)) {
 		console.warn('[ws] refused a connection opened by another site', JSON.stringify({
 			origin: String(req.headers.origin || '').slice(0, 200),
 			host: String(req.headers.host || '').slice(0, 200),
@@ -1645,6 +1740,20 @@ server.on('upgrade', (req, socket, head) => {
 			});
 		} catch {
 			try {
+				socket.destroy();
+			} catch {
+				// ignore
+			}
+		}
+		return;
+	}
+	if (url.startsWith('/e2ee/')) {
+		try {
+			if (!encryptedRelay) throw new Error('no database, so no encrypted workspaces');
+			encryptedRelay.handleUpgrade(req, socket, head);
+		} catch {
+			try {
+				socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
 				socket.destroy();
 			} catch {
 				// ignore
@@ -1937,7 +2046,8 @@ wss.on('connection', (conn, req) => {
 				return;
 			}
 
-			// Who may open this room, and whether read-only (server/roomAccess.js).
+			// Who may open this room, and whether read-only: one check, shared with the encrypted relay
+			// (server/roomAccess.js), so the two doors can't disagree.
 			const access = await resolveNoteRoomAccess({ prisma, session, raw });
 			if (!access.ok) {
 				console.warn(
@@ -1959,6 +2069,20 @@ wss.on('connection', (conn, req) => {
 				return;
 			}
 			const { docName, readOnly } = access;
+			// An encrypted room is never opened here (plan decision 14): it goes through /e2ee, and the
+			// server must never build a Yjs document from one. An app that doesn't know about encryption
+			// lands here; 1008 tells it the room isn't available to it.
+			if (await isWorkspaceEncrypted(prisma, access.workspaceId)) {
+				console.warn('[ws] close encrypted room', JSON.stringify({ userId: session.userId, room: docName }));
+				logEvent('WS_EVENT', {
+					...getRoomDebugContext(docName, { userId: session.userId, workspaceId: session.workspaceId }),
+					event: 'connection-close',
+					reason: 'encrypted room',
+					code: 1008,
+				});
+				conn.close(1008, 'encrypted-room');
+				return;
+			}
 			persistAdapter?.registerDocWorkspace(docName, access.workspaceId);
 			if (clientSessionId) {
 				registerRoomSession(docName, clientSessionId, {
@@ -2084,6 +2208,7 @@ async function gracefulShutdown(signal) {
 		}
 		wss.close();
 		metadataWss.close();
+		encryptedRelay?.close();
 		// Force-close any remaining HTTP keep-alive connections (Node 18.2+).
 		if (typeof server.closeAllConnections === 'function') {
 			server.closeAllConnections();
@@ -2192,6 +2317,8 @@ process.on('uncaughtException', (err) => {
 				redis: redis || null,
 				// The delete route's tombstone, so a room still open can't write a deleted note back.
 				onNoteDocumentDeleted: markNoteDocumentDeleted,
+				// Expired encrypted notes are tombstoned and deleted; this closes their open copies.
+				onEncryptedRoomDeleted: (docName) => encryptedRelay?.roomDeleted(docName),
 				// Default: run every 60 minutes. Can be overridden via env var.
 				intervalMs: Number(process.env.TRASH_CLEANUP_INTERVAL_MS) || 60 * 60 * 1000,
 			});

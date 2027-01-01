@@ -90,6 +90,15 @@ describe('making a key', () => {
 		assert.equal(made.accessKey.workspace.systemKind, 'PERSONAL', 'enough to name it the way the app does');
 	});
 
+	it('not for an encrypted workspace, which the server (and so a key) cannot read', async () => {
+		const world = makeAccessKeyWorld();
+		const user = world.addUser();
+		const family = world.addWorkspace({ encrypted: true });
+		world.addMember(user.id, family.id, 'OWNER');
+		assert.deepEqual(await keys.listKeyWorkspaces(world.prisma, user.id), []);
+		await refused(keys.createKey(world.prisma, { userId: user.id, workspaceId: family.id, name: 'x', password: PASSWORD }), 'WORKSPACE_ENCRYPTED');
+	});
+
 	it('needs a name, and stops at ten working keys', async () => {
 		const { world, user, workspace } = await setUp();
 		await refused(keys.createKey(world.prisma, { userId: user.id, workspaceId: workspace.id, name: '   ', password: PASSWORD }), 'NAME_REQUIRED');

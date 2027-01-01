@@ -264,6 +264,101 @@
 	color: var(--color-text);
 }
 
+/* "Encrypt it": the whole row is the switch, so it's an easy thing to hit with a thumb. */
+.encryptRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 52px;
+	margin-top: 6px;
+	padding: 0 2px;
+	border: 0;
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.encryptRow:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.encryptLabel {
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.encryptState {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+/* A fixed width, so On and Off don't shift the switch sideways. */
+.encryptWord {
+	width: 30px;
+	font-size: 14px;
+	color: var(--color-text-muted);
+	text-align: right;
+}
+
+.encryptWordOn {
+	color: var(--color-accent);
+	font-weight: 600;
+}
+
+.toggle {
+	position: relative;
+	width: 52px;
+	height: 32px;
+	border-radius: 999px;
+	background: var(--color-border);
+	transition: background 180ms;
+}
+
+.toggleOn {
+	background: var(--color-accent);
+}
+
+.toggleThumb {
+	position: absolute;
+	top: 4px;
+	left: 4px;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	background: #fff;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+	transition: transform 180ms;
+}
+
+.toggleOn .toggleThumb {
+	transform: translateX(20px);
+}
+
+/* Room for two lines whatever it says, so the button under it never moves. */
+.encryptLine {
+	margin: 0 0 6px;
+	min-height: 42px;
+	font-size: 14px;
+	line-height: 1.45;
+	color: var(--color-text-muted);
+}
+
+.encryptLineOn {
+	color: var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.toggle,
+	.toggleThumb {
+		transition: none;
+	}
+}
+
 .footer {
 	flex: 0 0 auto;
 	padding: 14px 16px 16px;

@@ -36,12 +36,19 @@ async function readState(prisma, userId) {
 		where: { id: userId },
 		select: { disabled: true, sessionsValidAfter: true, sessionsEndedReason: true, role: true },
 	});
+	// Browsers signed out one at a time (a removed device, decision 49a). Few per account.
+	const signedOutBrowsers = new Map();
+	if (user && prisma.browserSignOut) {
+		const rows = await prisma.browserSignOut.findMany({ where: { userId }, select: { knownDeviceId: true, signedOutAt: true } });
+		for (const row of rows) signedOutBrowsers.set(row.knownDeviceId, Math.floor(row.signedOutAt.getTime() / 1000));
+	}
 	const state = user
 		? {
 			disabled: Boolean(user.disabled),
 			role: String(user.role || 'USER'),
 			validAfterSec: user.sessionsValidAfter ? Math.floor(user.sessionsValidAfter.getTime() / 1000) : 0,
 			reason: REASONS.has(user.sessionsEndedReason) ? user.sessionsEndedReason : 'SIGNED_OUT_ELSEWHERE',
+			signedOutBrowsers,
 		}
 		: null;
 	remembered.delete(userId);
@@ -53,13 +60,16 @@ async function readState(prisma, userId) {
 /**
  * Null when this session may carry on. Otherwise why not, as a code: `ACCOUNT_GONE`,
  * `ACCOUNT_DISABLED`, or one of REASONS.
- * @param {{ userId: string, issuedAt?: number }} session from getSessionFromRequest
+ * @param {{ userId: string, issuedAt?: number, knownDeviceId?: string }} session from getSessionFromRequest
  */
 async function whySessionEnded(prisma, session) {
 	const state = await readState(prisma, session.userId);
 	if (!state) return 'ACCOUNT_GONE';
 	if (state.disabled) return 'ACCOUNT_DISABLED';
 	if (state.validAfterSec && (Number(session.issuedAt) || 0) < state.validAfterSec) return state.reason;
+	// This browser was signed out on its own: sign-ins made there before then are over, later ones aren't.
+	const browserCutOff = session.knownDeviceId ? state.signedOutBrowsers?.get(session.knownDeviceId) : undefined;
+	if (browserCutOff && (Number(session.issuedAt) || 0) < browserCutOff) return 'SIGNED_OUT_DEVICE_REMOVED';
 	return null;
 }
 

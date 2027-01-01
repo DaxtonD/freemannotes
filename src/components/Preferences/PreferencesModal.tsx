@@ -16,10 +16,12 @@ import { clearAllPendingSelfMentions } from '../../core/pendingSelfMentions';
 import { useBubbleMenuEnabled, setBubbleMenuEnabled } from '../../core/useBubbleMenuPreference';
 import { AccessKeysSection } from './AccessKeysSection';
 import { LockSection } from './LockSection';
+import { EncryptionSection } from './EncryptionSection';
 import { NotificationsSection } from './NotificationsSection';
 import { StorageSection } from './StorageSection';
 import { SupportSection } from './SupportSection';
 import { BUG_REPORT_URL } from '../../core/projectLinks';
+import { getEncryptedWorkspacesEnabled } from '../../core/instanceConfig';
 import styles from './PreferencesModal.module.css';
 
 type ConnectionState = 'connected' | 'connecting' | 'offline';
@@ -36,6 +38,7 @@ type PreferencesSection =
 	| 'import'
 	| 'access-keys'
 	| 'lock'
+	| 'encryption'
 	| 'support';
 
 type SectionConfig = {
@@ -54,6 +57,7 @@ const sections: readonly SectionConfig[] = [
 	{ id: 'storage', labelKey: 'prefs.storage' },
 	{ id: 'import', labelKey: 'importExport.prefsTitle' },
 	{ id: 'lock', labelKey: 'prefs.lock' },
+	{ id: 'encryption', labelKey: 'prefs.encryption' },
 	{ id: 'access-keys', labelKey: 'prefs.accessKeys' },
 	{ id: 'support', labelKey: 'prefs.support' },
 ];
@@ -113,6 +117,20 @@ export type PreferencesModalProps = {
 	onSignOut?: () => void;
 	/** Scopes per-login device settings (document storage mode). */
 	authUserId?: string | null;
+	/** The person's encrypted workspaces, for a new recovery phrase (Encryption). */
+	encryptedWorkspaceIds?: readonly string[];
+	/** This device missed a new recovery phrase made elsewhere (Encryption offers to type it). */
+	recoveryOutOfDate?: boolean;
+	/** The server says this device was removed, unsigned (decision 55): Encryption warns. */
+	unsignedRemoval?: boolean;
+	/** This device's keys are its own and lost to another device's: the workspaces made under them (Encryption offers the set-up). */
+	superseded?: readonly string[] | null;
+	onSetUpThisDevice?: (startWith: 'device' | 'phrase') => void;
+	onTypeNewPhrase?: () => void;
+	/** The encrypted workspaces' names, for the list of the ones Start over locked (Encryption). */
+	encryptedWorkspaceNames?: Readonly<Record<string, string>>;
+	/** Opens "I found my old phrase" over Preferences. */
+	onFindOldPhrase?: () => void;
 	isSupporter?: boolean;
 	supporterShowPublic?: boolean;
 	onSupporterVisibilityChange?: (showPublic: boolean) => void;
@@ -123,6 +141,14 @@ export type PreferencesModalProps = {
 type SectionModalProps = {
 	section: PreferencesSection;
 	authUserId?: string | null;
+	encryptedWorkspaceIds?: readonly string[];
+	recoveryOutOfDate?: boolean;
+	unsignedRemoval?: boolean;
+	superseded?: readonly string[] | null;
+	onSetUpThisDevice?: (startWith: 'device' | 'phrase') => void;
+	onTypeNewPhrase?: () => void;
+	encryptedWorkspaceNames?: Readonly<Record<string, string>>;
+	onFindOldPhrase?: () => void;
 	/**
 	 * The workspace the USER is looking at, for the maintenance tools.
 	 *
@@ -734,10 +760,11 @@ function AboutSectionContent(props: {
 	);
 }
 
-function getVisibleSections(installAvailable: boolean, importAvailable: boolean): readonly SectionConfig[] {
+function getVisibleSections(installAvailable: boolean, importAvailable: boolean, encryptionAvailable: boolean): readonly SectionConfig[] {
 	return sections.filter((section) => {
 		if (section.id === 'install' && !installAvailable) return false;
 		if (section.id === 'import' && !importAvailable) return false;
+		if (section.id === 'encryption' && !encryptionAvailable) return false;
 		return true;
 	});
 }
@@ -932,7 +959,8 @@ function ImportSectionContent(props: { t: (key: string) => string; onImportReque
 }
 
 function SectionModal(props: SectionModalProps): React.JSX.Element {
-	const sectionConfig = getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested)).find((item) => item.id === props.section);
+	// Only the open section's title: an open section was listed, so encryption counts as available here.
+	const sectionConfig = getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested), true).find((item) => item.id === props.section);
 	const sectionTitle = sectionConfig ? props.t(sectionConfig.labelKey) : props.t('prefs.title');
 	// Only a press that starts and ends beside the window closes it (core/backdropDismiss.ts).
 	const backdrop = useBackdropDismiss(props.onClose);
@@ -1004,6 +1032,8 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 						<AccessKeysSection t={props.t} connectionState={props.connectionState} />
 					) : props.section === 'lock' ? (
 						<LockSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} />
+					) : props.section === 'encryption' ? (
+						<EncryptionSection t={props.t} authUserId={props.authUserId ?? null} connectionState={props.connectionState} encryptedWorkspaceIds={props.encryptedWorkspaceIds} recoveryOutOfDate={props.recoveryOutOfDate} onTypeNewPhrase={props.onTypeNewPhrase} unsignedRemoval={props.unsignedRemoval} superseded={props.superseded} onSetUp={props.onSetUpThisDevice} encryptedWorkspaceNames={props.encryptedWorkspaceNames} onFindOldPhrase={props.onFindOldPhrase} />
 					) : props.section === 'support' ? (
 						<SupportSection
 							t={props.t}
@@ -1028,7 +1058,14 @@ function SectionModal(props: SectionModalProps): React.JSX.Element {
 
 export function PreferencesModal(props: PreferencesModalProps): React.JSX.Element | null {
 	const [activeSection, setActiveSection] = React.useState<PreferencesSection | null>(null);
-	const visibleSections = React.useMemo(() => getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested)), [props.installAvailable, props.onImportRequested]);
+	// Encryption is listed when this server makes encrypted workspaces (ENCRYPTED_WORKSPACES), or when
+	// the person has some already: switching the server off never hides what they need to manage them.
+	const hasEncryptedWorkspaces = (props.encryptedWorkspaceIds?.length ?? 0) > 0;
+	const encryptionAvailable = React.useMemo(() => getEncryptedWorkspacesEnabled() || hasEncryptedWorkspaces, [props.isOpen, hasEncryptedWorkspaces]);
+	const visibleSections = React.useMemo(
+		() => getVisibleSections(Boolean(props.installAvailable), Boolean(props.onImportRequested), encryptionAvailable),
+		[encryptionAvailable, props.installAvailable, props.onImportRequested],
+	);
 
 	useBodyScrollLock(props.isOpen, { disableTouchAction: false });
 
@@ -1148,6 +1185,14 @@ export function PreferencesModal(props: PreferencesModalProps): React.JSX.Elemen
 				<SectionModal
 					section={activeSection}
 					authUserId={props.authUserId}
+					encryptedWorkspaceIds={props.encryptedWorkspaceIds}
+					recoveryOutOfDate={props.recoveryOutOfDate}
+					unsignedRemoval={props.unsignedRemoval}
+					superseded={props.superseded}
+					onSetUpThisDevice={props.onSetUpThisDevice}
+					onTypeNewPhrase={props.onTypeNewPhrase}
+					encryptedWorkspaceNames={props.encryptedWorkspaceNames}
+					onFindOldPhrase={props.onFindOldPhrase}
 					activeWorkspaceId={props.activeWorkspaceId}
 					isGlobalAdmin={props.isGlobalAdmin === true}
 					onClose={() => setActiveSection(null)}

@@ -109,9 +109,22 @@ function createAppLockRouter({ prisma, now = Date.now }) {
 		return { status: 201, body: { passkey: describePasskey(row), settings: await readSettings(userId) } };
 	}
 
-	async function removePasskey(userId, id) {
+	async function removePasskey(userId, id, body) {
 		if (!UUID_PATTERN.test(id)) return { status: 404, body: { error: 'No such passkey', code: 'NO_SUCH_PASSKEY' } };
 		// Only this person's own; somebody else's is "no such passkey".
+		const passkey = await prisma.userPasskey.findFirst({ where: { id, userId }, select: { credentialId: true } });
+		if (!passkey) return { status: 404, body: { error: 'No such passkey', code: 'NO_SUCH_PASSKEY' } };
+		// One holding a sealed copy of the encryption keys takes that copy with it (by the foreign key),
+		// so removing it needs the password too (decision 55): a stolen session alone could otherwise
+		// strip every way back in but the recovery phrase.
+		const holdsKeys = (await prisma.e2eePasskeyWrap.count({ where: { userId, credentialId: passkey.credentialId } })) > 0;
+		if (holdsKeys) {
+			if (typeof body.password !== 'string' || !body.password) {
+				return { status: 403, body: { error: 'This passkey also opens your encrypted workspaces. Type your password to remove it.', code: 'PASSWORD_NEEDED' } };
+			}
+			const checked = await checkPassword(userId, body);
+			if (checked.status !== 200) return checked;
+		}
 		const { count } = await prisma.userPasskey.deleteMany({ where: { id, userId } });
 		if (count === 0) return { status: 404, body: { error: 'No such passkey', code: 'NO_SUCH_PASSKEY' } };
 		// The last one gone: the lock goes off rather than leaving only the password as a way in.
@@ -147,7 +160,12 @@ function createAppLockRouter({ prisma, now = Date.now }) {
 				sendJson(res, 401, { error: 'Unauthorized' });
 				return;
 			}
-			const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJsonBody(req, { maxBytes: 8 * 1024 });
+			// A DELETE may carry a password (a passkey holding encryption keys); older apps send none.
+			const body = req.method === 'GET'
+				? {}
+				: req.method === 'DELETE'
+					? ((await readJsonBody(req, { maxBytes: 8 * 1024 })) ?? {})
+					: await readJsonBody(req, { maxBytes: 8 * 1024 });
 			if (!body || typeof body !== 'object' || Array.isArray(body)) {
 				sendJson(res, 400, { error: 'Invalid JSON' });
 				return;
@@ -156,7 +174,7 @@ function createAppLockRouter({ prisma, now = Date.now }) {
 			if (route.kind === 'settings' && req.method === 'GET') result = { status: 200, body: await readSettings(userId) };
 			else if (route.kind === 'settings' && req.method === 'PATCH') result = await changeSettings(userId, body);
 			else if (route.kind === 'passkeys' && req.method === 'POST') result = await addPasskey(userId, body);
-			else if (route.kind === 'passkey' && req.method === 'DELETE') result = await removePasskey(userId, route.id);
+			else if (route.kind === 'passkey' && req.method === 'DELETE') result = await removePasskey(userId, route.id, body);
 			else if (route.kind === 'password' && req.method === 'POST') result = await checkPassword(userId, body);
 			else result = { status: 405, body: { error: 'Method not allowed' } };
 			for (const [name, value] of Object.entries(result.headers || {})) res.setHeader(name, value);

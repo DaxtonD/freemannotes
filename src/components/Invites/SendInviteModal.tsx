@@ -33,7 +33,7 @@ import {
 	type WorkspaceMemberRemoval,
 	type WorkspaceMemberRoleChange,
 } from '../../core/syncOutbox';
-import { sharingRefusalMessageKey } from '../../core/sharingRefusal';
+import { isEncryptedSharingTarget, sharingRefusalMessageKey } from '../../core/sharingRefusal';
 import { describeKnownPersonHow, listPriorCollaborators, type PriorCollaboratorUser } from '../../core/priorCollaboratorsApi';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { getWorkspaceMetadataChangedEventName } from '../../core/workspaceMetadataStore';
@@ -277,8 +277,11 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 		};
 	}, [loadInviteState, props.isOpen, props.workspaceId]);
 
-	const canSendInvite = Boolean(props.workspaceId) && identifier.trim().length > 0;
-	const canGenerateShareLink = Boolean(props.workspaceId && linkRole);
+	// An encrypted workspace can't take invitations or share links yet: everything stays where it
+	// always is, greyed, with the reason above the buttons. The server refuses it as well.
+	const sharingNotYet = isEncryptedSharingTarget('workspace', props.workspaceId);
+	const canSendInvite = Boolean(props.workspaceId) && identifier.trim().length > 0 && !sharingNotYet;
+	const canGenerateShareLink = Boolean(props.workspaceId && linkRole) && !sharingNotYet;
 	const statusMessage = error ?? success;
 	const statusClassName = error ? styles.error : styles.success;
 
@@ -325,7 +328,8 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 				setSuccess(props.t('invite.linkReady'));
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : props.t('invite.linkFailed'));
+			const refusal = sharingRefusalMessageKey(err);
+			setError(refusal ? props.t(refusal) : err instanceof Error ? err.message : props.t('invite.linkFailed'));
 		} finally {
 			setBusy(false);
 		}
@@ -551,7 +555,7 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 									<label className={styles.field}>
 										<span>{props.t('invite.identifier')}</span>
 										<div className={styles.inputWithSuggestions}>
-											<input className={styles.input} type="text" value={identifier} onChange={(e) => { setIdentifier(e.target.value); setDismissSuggestions(false); }} onFocus={() => { setIdentifierFocused(true); setDismissSuggestions(false); }} onBlur={() => setIdentifierFocused(false)} placeholder={props.t('share.identifierPlaceholder')} disabled={busy || Boolean(actionBusyKey)} />
+											<input className={styles.input} type="text" value={identifier} onChange={(e) => { setIdentifier(e.target.value); setDismissSuggestions(false); }} onFocus={() => { setIdentifierFocused(true); setDismissSuggestions(false); }} onBlur={() => setIdentifierFocused(false)} placeholder={props.t('share.identifierPlaceholder')} disabled={busy || Boolean(actionBusyKey) || sharingNotYet} />
 											{showPriorCollaboratorSuggestions ? (
 												<PriorCollaboratorSuggestions
 													items={filteredPriorCollaborators}
@@ -566,12 +570,13 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 									</label>
 									<label className={styles.field}>
 										<span>{props.t('invite.role')}</span>
-										<select className={styles.input} value={inviteRole} onChange={(e) => setInviteRole(normalizeWorkspaceInviteRole(e.target.value))} disabled={busy || Boolean(actionBusyKey)}>
+										<select className={styles.input} value={inviteRole} onChange={(e) => setInviteRole(normalizeWorkspaceInviteRole(e.target.value))} disabled={busy || Boolean(actionBusyKey) || sharingNotYet}>
 											<option value="VIEWER">{props.t('share.roleViewer')}</option>
 											<option value="EDITOR">{props.t('invite.roleEditor')}</option>
 											<option value="ADMIN">{props.t('invite.roleAdmin')}</option>
 										</select>
 									</label>
+									{sharingNotYet ? <p className={styles.meta}>{props.t('share.encryptedNotYet')}</p> : null}
 									<div className={styles.inlineActions}>
 										<button type="button" onClick={() => void send()} disabled={busy || Boolean(actionBusyKey) || !canSendInvite}>
 											{busy ? props.t('common.loading') : props.t('invite.send')}
@@ -620,7 +625,7 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 									<div className={styles.fieldGrid}>
 										<label className={styles.field}>
 											<span>{props.t('share.requiredRole')}</span>
-											<select className={styles.input} value={linkRole} onChange={(e) => setLinkRole(e.target.value ? normalizeWorkspaceShareRole(e.target.value) : '')} disabled={busy || Boolean(actionBusyKey)}>
+											<select className={styles.input} value={linkRole} onChange={(e) => setLinkRole(e.target.value ? normalizeWorkspaceShareRole(e.target.value) : '')} disabled={busy || Boolean(actionBusyKey) || sharingNotYet}>
 												<option value="">{props.t('share.selectRole')}</option>
 												<option value="VIEWER">{props.t('share.roleViewer')}</option>
 												<option value="EDITOR">{props.t('invite.roleEditor')}</option>
@@ -629,13 +634,14 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 										</label>
 										<label className={styles.field}>
 											<span>{props.t('share.expiration')}</span>
-											<select className={styles.input} value={expiryDays} onChange={(e) => setExpiryDays(Number(e.target.value) as ShareExpiryDays)} disabled={busy || Boolean(actionBusyKey)}>
+											<select className={styles.input} value={expiryDays} onChange={(e) => setExpiryDays(Number(e.target.value) as ShareExpiryDays)} disabled={busy || Boolean(actionBusyKey) || sharingNotYet}>
 												<option value={1}>{props.t('share.expiration1Day')}</option>
 												<option value={7}>{props.t('share.expiration7Days')}</option>
 												<option value={30}>{props.t('share.expiration30Days')}</option>
 											</select>
 										</label>
 									</div>
+									{sharingNotYet ? <p className={styles.meta}>{props.t('share.encryptedNotYet')}</p> : null}
 									<div className={styles.inlineActions}>
 										<button type="button" onClick={() => void generateWorkspaceShare()} disabled={busy || Boolean(actionBusyKey) || !canGenerateShareLink}>
 											{busy ? props.t('common.loading') : props.t('share.generateLink')}

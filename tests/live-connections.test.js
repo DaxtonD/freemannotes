@@ -1,8 +1,9 @@
 'use strict';
 
-// Whose sockets are open, so a change to their access closes them (server/liveConnections.js),
-// including a socket still being let in, its access check and its room's load waiting on the
-// database, when that person's access changes.
+// Whose sockets are open, so a change to their access closes them (server/liveConnections.js). The
+// case that used to slip through: a socket still being let in, its access check and its room's load
+// waiting on the database, when that person's access changed. Nothing knew it was there, so it
+// opened on the answer from before the change.
 //
 // Run individually:  node --test tests/live-connections.test.js
 

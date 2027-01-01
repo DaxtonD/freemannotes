@@ -1,5 +1,6 @@
 import { forgetWorkspaceShareLinks, normalizeWorkspaceInviteRole, readCachedWorkspaceInviteLink, sendWorkspaceInviteEmail, type WorkspaceInviteLink, type WorkspaceInviteRole } from './shareLinks';
 import { requestPwaBackgroundSync } from './pwa';
+import { refuseSharingIfEncrypted } from './sharingRefusal';
 import { resolveKnownUser, resolveKnownUserProfileImage, updateKnownUserCache } from './userIdentityCache';
 import { getCachedAvatarUrl } from './userAvatarCache';
 import { fetchWithTimeout } from './network';
@@ -722,6 +723,8 @@ export async function queueWorkspaceInviteEmail(args: {
 	if (!args.userId || !workspaceId || !identifier) {
 		throw new Error('Missing invite data');
 	}
+	// Never queued for an encrypted workspace: the server would only refuse it (sharingRefusal.ts).
+	refuseSharingIfEncrypted('workspace', workspaceId);
 	const duplicate = await hasWorkspaceInviteDuplicate(workspaceId, identifier);
 	if (duplicate === 'member') {
 		throw new Error('This user is already a workspace member');

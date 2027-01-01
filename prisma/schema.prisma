@@ -52,6 +52,18 @@ model Workspace {
   ownerUserId String? @map("owner_user_id")
   systemKind  WorkspaceSystemKind? @map("system_kind")
 
+  /// End-to-end encrypted: the server stores this workspace's notes but can't read them
+  /// (encrypted-workspaces-plan.md). Set when the workspace is made and never changed after (a
+  /// trigger refuses), and never on Personal or Shared With Me (a check constraint refuses). Its
+  /// rooms live in encrypted_room; their document rows stay empty (a trigger refuses content).
+  encrypted Boolean @default(false)
+
+  /// Locked by Start over (plan decision 63): the person's identity was reset, and this workspace's keys
+  /// open only with the old one, kept in this archive, until they find their old recovery phrase. Its
+  /// rooms are read-only meanwhile. Null for every other workspace.
+  e2eeLockedArchiveId String? @map("e2ee_locked_archive_id") @db.Uuid
+  e2eeLockedArchive   E2eeIdentityArchive? @relation(fields: [e2eeLockedArchiveId], references: [id], onDelete: SetNull)
+
   /// Timestamps for auditing.
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -76,6 +88,10 @@ model Workspace {
   noteDocuments NoteDocument[]
   noteImports NoteImport[]
   accessKeys AccessKey[]
+  /// An encrypted workspace's key, wrapped for each member's devices and recovery (server/e2eeKeys.js).
+  e2eeKeys E2eeWorkspaceKey[]
+  deletedEncryptedRooms DeletedEncryptedRoom[]
+  encryptedNoteTrash EncryptedNoteTrash[]
   noteTrash NoteTrash[]
 
   // Names are unique per owner, not across the server (two people can each have a "Groceries").
@@ -83,6 +99,7 @@ model Workspace {
   // rule here has to hold for every name already stored.
   @@unique([ownerUserId, name])
   @@unique([systemKind, ownerUserId])
+  @@index([e2eeLockedArchiveId])
   @@map("workspace")
 }
 
@@ -224,8 +241,209 @@ model User {
   noteImports NoteImport[]
   accessKeys AccessKey[]
   passkeys UserPasskey[]
+  /// Encrypted workspaces (server/e2eeKeys.js): this person's identity and recovery kit, their
+  /// devices' public keys, and the workspace keys wrapped for them.
+  e2eeIdentity E2eeIdentity?
+  e2eeIdentityArchives E2eeIdentityArchive[]
+  e2eeDevices E2eeDevice[]
+  e2eePairingSessions E2eePairingSession[]
+  browserSignOuts BrowserSignOut[]
+  e2eeWorkspaceKeys E2eeWorkspaceKey[]
 
   @@map("user")
+}
+
+/// A person's encrypted-workspaces identity (encrypted-workspaces-plan.md, decisions 12, 21, 30).
+/// Everything here is bytes the server can't open: the public half of the identity key, the private
+/// half wrapped under the recovery master key, and the recovery kit (Argon2id settings, salt and the
+/// master key wrapped under the passphrase). Written once, with the person's first encrypted
+/// workspace (decision 34).
+model E2eeIdentity {
+  userId            String   @id @map("user_id") @db.Uuid
+  /// Ed25519 public key, 32 bytes.
+  identityPublicKey Bytes    @map("identity_public_key")
+  /// The identity private key (PKCS#8), wrapped under the recovery master key.
+  identityWrapped   Bytes    @map("identity_wrapped")
+  /// recovery.ts's kit: version, algorithm, Argon2id t/m/p, salt, wrapped recovery master key.
+  recoveryKit        Bytes    @map("recovery_kit")
+  /// How many times a new recovery phrase replaced the recovery master key. Anything sealed under
+  /// an older one is refused (decision 52).
+  recoveryGeneration Int      @default(0) @map("recovery_generation")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  user               User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  passkeyWraps       E2eePasskeyWrap[]
+  recoveryDeliveries E2eeRecoveryDelivery[]
+
+  @@map("e2ee_identity")
+}
+
+/// What Start over keeps of a person's identity (server/e2eeStartOver.js, plan decision 63): exactly what
+/// e2ee_identity held, which the server can't open, and the devices that weren't removed. The workspaces
+/// it locked point here; finding the old phrase opens them again and this row goes.
+model E2eeIdentityArchive {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  identityPublicKey  Bytes    @map("identity_public_key")
+  identityWrapped    Bytes    @map("identity_wrapped")
+  recoveryKit        Bytes    @map("recovery_kit")
+  recoveryGeneration Int      @map("recovery_generation")
+  /// e2ee_device's live rows as they were: keyId, appDeviceId, knownDeviceId, encodedPublicKeys and
+  /// signature (base64url), createdAt.
+  devices            Json     @default("[]")
+  archivedAt         DateTime @default(now()) @map("archived_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaces Workspace[]
+
+  @@index([userId])
+  @@map("e2ee_identity_archive")
+}
+
+/// The recovery master key sealed for one passkey (WebAuthn PRF), so the fingerprint opens the keys
+/// after a cleared browser. The server can't open it. It goes with the passkey (decision 52).
+model E2eePasskeyWrap {
+  userId       String   @map("user_id") @db.Uuid
+  credentialId String   @map("credential_id")
+  /// The recovery generation of the key inside; only the current one is ever kept.
+  generation   Int
+  wrapped      Bytes
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+
+  passkey  UserPasskey  @relation(fields: [userId, credentialId], references: [userId, credentialId], onDelete: Cascade)
+  identity E2eeIdentity @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@id([userId, credentialId])
+  @@map("e2ee_passkey_wrap")
+}
+
+/// After a new recovery phrase: the new recovery master key sealed to one of the person's other
+/// devices, until it picks it up. The latest only (decision 52).
+model E2eeRecoveryDelivery {
+  userId      String   @map("user_id") @db.Uuid
+  deviceKeyId String   @map("device_key_id")
+  generation  Int
+  sealed      Bytes
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  identity E2eeIdentity @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@id([userId, deviceKeyId])
+  @@map("e2ee_recovery_delivery")
+}
+
+/// One device's public keys (X25519 + ML-KEM-768), signed by its person's identity. The server
+/// works out the key id and checks the signature itself (decision 31).
+/// A browser signed out on its own (a removed device, decision 49a): its sign-ins made before then end.
+model BrowserSignOut {
+  userId        String   @map("user_id") @db.Uuid
+  knownDeviceId String   @map("known_device_id")
+  signedOutAt   DateTime @default(now()) @map("signed_out_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, knownDeviceId])
+  @@map("browser_sign_out")
+}
+
+model E2eeDevice {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  /// First 16 bytes of SHA-256 over the label and the encoded keys, as hex: what wraps point at.
+  keyId             String    @map("key_id")
+  /// The app's own device id, so the person's device list can say which device it is.
+  appDeviceId       String    @default("") @map("app_device_id")
+  /// The browser it's in (server/knownDevice.js), from the session cookie: removing the device signs it out.
+  knownDeviceId     String    @default("") @map("known_device_id")
+  /// deviceKeys.ts's encoding: version, algorithm, X25519 public, ML-KEM-768 public (1218 bytes).
+  encodedPublicKeys Bytes     @map("encoded_public_keys")
+  /// The identity's 66-byte signature over the user id and the encoded keys.
+  signature         Bytes
+  createdAt         DateTime  @default(now()) @map("created_at")
+  revokedAt         DateTime? @map("revoked_at")
+  /// The person's identity signature over the removal (decision 55), which every device checks
+  /// before wiping its keys for it. Set with revokedAt; the server never removes a device without one.
+  revocationSignature Bytes? @map("revocation_signature")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, keyId])
+  @@map("e2ee_device")
+}
+
+/// An encrypted workspace's key, wrapped for one of a member's devices or for their recovery
+/// (recipient "recovery"), per epoch (decision 30). Removed when the person leaves or is removed
+/// (decision 36); gone with the workspace.
+model E2eeWorkspaceKey {
+  id           String   @id @default(uuid()) @db.Uuid
+  workspaceId  String   @map("workspace_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  /// A device key id (hex) from e2ee_device, or "recovery".
+  recipient    String
+  epoch        Int      @default(0)
+  /// A sealed key for a device (signed by its sender), or a key wrapped under the recovery master key.
+  wrapped      Bytes
+  senderUserId String   @map("sender_user_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId, recipient, epoch])
+  @@index([userId])
+  @@map("e2ee_workspace_key")
+}
+
+/// A request to check two devices before the keys change hands (plan decision 47). One of the
+/// person's devices asks, another answers, and the server passes the check's messages between them
+/// without being able to use any of them. Lives 10 minutes; single use.
+model E2eePairingSession {
+  /// Made by the server, random.
+  id                String    @id @db.Uuid
+  /// The person. For your own devices both sides are you; phase 6 adds people.
+  userId            String    @map("user_id") @db.Uuid
+  purpose           String    @default("own-device")
+  /// The asking device's app device id, so the push skips it.
+  joinerAppDeviceId String    @default("") @map("joiner_app_device_id")
+  /// What the asking device calls itself, for the request shown on the others.
+  joinerLabel       String    @default("") @map("joiner_label")
+  /// SHA-256 of each side's token. Both sides are the same account, so the token is what tells them apart.
+  joinerTokenHash   Bytes     @map("joiner_token_hash")
+  holderTokenHash   Bytes?    @map("holder_token_hash")
+  /// The device key id of the device that answered.
+  holderDeviceKeyId String?   @map("holder_device_key_id")
+  /// waiting (nobody answered yet), answering, done, aborted.
+  status            String    @default("waiting")
+  /// Why an aborted check stopped: cancelled, mismatch (a picture didn't match), not-me.
+  abortReason       String?   @map("abort_reason")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  expiresAt         DateTime  @map("expires_at")
+
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages E2eePairingMessage[]
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+  @@map("e2ee_pairing_session")
+}
+
+/// One message of a check, in order. Opaque to the server; deleted when the check ends.
+model E2eePairingMessage {
+  sessionId String   @map("session_id") @db.Uuid
+  seq       Int
+  /// joiner or holder.
+  side      String
+  /// commit, key, reveal, encapsulation, confirm, handover, done.
+  type      String
+  body      Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session E2eePairingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, seq])
+  @@map("e2ee_pairing_message")
 }
 
 /// A key that lets a program read and write one workspace's notes as this person (server/accessKeys.js).
@@ -556,10 +774,90 @@ model Document {
   noteLinks NoteLink[]
   noteDocuments NoteDocument[]
   importItems NoteImportItem[]
+  encryptedRoom EncryptedRoom?
+  encryptedTrash EncryptedNoteTrash?
 
   // Index for fast workspace-scoped queries (list all docs in a workspace).
   @@index([workspaceId])
   @@map("document")
+}
+
+/// One room of an encrypted workspace (server/encryptedRelay.js). The server stores and relays its
+/// frames without being able to read them. Its document row stays as the anchor the sharing and
+/// attachment tables point at, with an empty state.
+model EncryptedRoom {
+  /// Its workspace is its document row's: deliberately not copied here, so the two can't disagree.
+  docId String @id @map("doc_id")
+
+  /// The last sequence number handed out; each stored frame gets the next one.
+  lastSeq BigInt @default(0) @map("last_seq")
+
+  /// The latest whole-document snapshot a device posted (an encrypted CHECKPOINT frame), which
+  /// covers every update up to checkpointCoversSeq. The log keeps only what came after it.
+  checkpoint Bytes?
+  checkpointGeneration Int @default(0) @map("checkpoint_generation")
+  checkpointCoversSeq BigInt @default(0) @map("checkpoint_covers_seq")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  document Document @relation(fields: [docId], references: [docId], onDelete: Cascade)
+  updates EncryptedRoomUpdate[]
+
+  @@map("encrypted_room")
+}
+
+/// An encrypted note in the trash, and since when by the SERVER's clock (decisions 15 and 45b). Its
+/// trashed flag lives inside the note where the server can't read it, so the device that trashes or
+/// restores one says so; the server stamps the time itself, since a device could send one in the past
+/// to have the auto-delete remove a note at once. A row exists only while the note is in the trash.
+model EncryptedNoteTrash {
+  docId       String   @id @map("doc_id")
+  workspaceId String   @map("workspace_id") @db.Uuid
+  trashedAt   DateTime @default(now()) @map("trashed_at")
+
+  document  Document  @relation(fields: [docId], references: [docId], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, trashedAt])
+  @@map("encrypted_note_trash")
+}
+
+/// An encrypted note that was deleted. The relay refuses its room from then on: otherwise the next
+/// write from any copy still open (another tab, another device) would rebuild the room and the note
+/// would come back. Ordinary notes get the same from the persistence adapter's tombstone.
+model DeletedEncryptedRoom {
+  docId       String   @id @map("doc_id")
+  workspaceId String   @map("workspace_id") @db.Uuid
+  deletedAt   DateTime @default(now()) @map("deleted_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@map("deleted_encrypted_room")
+}
+
+/// The encrypted updates since an encrypted room's last checkpoint, in order.
+model EncryptedRoomUpdate {
+  docId String @map("doc_id")
+  seq BigInt
+
+  /// Copied from the frame's cleartext header (src/core/crypto/frames.ts), which is all the server
+  /// can read of it.
+  epoch Int
+  writerKeyId Bytes @map("writer_key_id")
+  content Boolean
+
+  /// Who sent it. The server learns who edited what and when (plan section 3 says so out loud).
+  authorUserId String? @map("author_user_id") @db.Uuid
+
+  frame Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+
+  room EncryptedRoom @relation(fields: [docId], references: [docId], onDelete: Cascade)
+
+  @@id([docId, seq])
+  @@map("encrypted_room_update")
 }
 
 model NoteImage {
@@ -853,7 +1151,9 @@ model UserPasskey {
   createdAt    DateTime  @default(now()) @map("created_at")
   lastUsedAt   DateTime? @map("last_used_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Its sealed copy of the encrypted-workspace keys, if it has made one (decision 52).
+  e2eeWrap E2eePasskeyWrap?
 
   @@unique([userId, credentialId])
   @@map("user_passkey")

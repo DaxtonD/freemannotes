@@ -11,6 +11,7 @@ import {
 } from './noteMediaApi';
 import { shouldTreatConnectionAsOffline } from './networkQuality';
 import { requestPwaBackgroundSync } from './pwa';
+import { refuseIfEncryptedDoc } from './e2ee/encryptedWorkspaceSet';
 
 export type QueuedNoteImageStatus = 'pending' | 'failed';
 export type QueuedNoteImageOperation = 'upload' | 'delete' | 'import-url';
@@ -601,6 +602,9 @@ export async function queueNoteImagesForUpload(args: {
 	const userId = String(args.userId || '').trim();
 	const docId = String(args.docId || '').trim();
 	if (!userId || !docId || args.files.length === 0) return [];
+	// Not for an encrypted workspace's note: kept here, it would upload unencrypted the moment it
+	// could. Refused before anything is stored, so the caller can say why (encryptedWorkspaceSet.ts).
+	refuseIfEncryptedDoc(docId);
 	const createdAt = nowIso();
 	const rows = args.files.map((file, index) => ({
 		id: createId('note-image'),
@@ -640,6 +644,8 @@ export async function queueNoteImageUrlForImport(args: {
 	const docId = String(args.docId || '').trim();
 	const imageUrl = String(args.imageUrl || '').trim();
 	if (!userId || !docId || !imageUrl) return null;
+	// The server would fetch the picture and keep it, readable (encryptedWorkspaceSet.ts).
+	refuseIfEncryptedDoc(docId);
 	const createdAt = nowIso();
 	const row: QueuedNoteImageRow = {
 		id: createId('note-image-url'),

@@ -82,7 +82,7 @@ That user can read the app's own code but not change it: if anything ever manage
 
 Send everything to the one port. Five things matter:
 
-1. **WebSockets.** Two paths need upgrades: `/yjs` (notes syncing) and `/ws/metadata` (everything else that updates live, such as the bell, sharing and workspace lists). Without them the app loads but stays stuck reconnecting.
+1. **WebSockets.** Three paths need upgrades: `/yjs` (notes syncing), `/e2ee` (notes in encrypted workspaces) and `/ws/metadata` (everything else that updates live, such as the bell, sharing and workspace lists). Without them the app loads but stays stuck reconnecting. A proxy that upgrades every path (Nginx Proxy Manager's "Websockets Support" switch) covers all three.
 2. **The `Host` header.** Pass the original through, or set `X-Forwarded-Host`. If the app sees a different host from the browser, it refuses to sign anyone in with `Cross-site request blocked`.
 3. **`X-Forwarded-Proto`.** This is how the app knows it's behind HTTPS and marks its cookies Secure. If your proxy can't send it, set `AUTH_COOKIE_SECURE=true`.
 4. **`X-Forwarded-For`.** The proxy has to add the visitor's address to it. Nearly all of them do. nginx doesn't unless you tell it to, and passes on whatever the visitor wrote there instead, so keep that line from the example below. See [Who a Request Is From](#who-a-request-is-from).
@@ -277,6 +277,7 @@ Keep them in `.env.docker` and pass it with `--env-file .env.docker`. Defaults a
 | `AUTH_JWT_SECRET` | *(made for you)* | Signs everyone's session. Leave it empty and the app makes a long random one on first start and keeps it in the database. Set your own only if you need to (two servers sharing sign-ins, say): `openssl rand -hex 32`. Placeholders from the examples and anything under 32 characters are ignored, and the log says so. Anyone who knows it can sign in as anybody, and changing it signs everyone out. See [The Signing Secret](#the-signing-secret) |
 | `AUTH_ALLOW_REGISTER` | `false` | `true` lets anyone with the address sign up. Either way the first account can always be made (it becomes the admin), and admins can invite people |
 | `ALLOW_PRIVATE_NETWORK_FETCH` | `false` | Link previews and "add image from URL" skip addresses on your own network (192.168.x.x, 10.x.x.x, Tailscale, other containers), so nobody with an account can make the server read pages off your router or NAS. `true` lets them through: only if you trust every account. The server itself and cloud metadata addresses stay blocked either way |
+| `ENCRYPTED_WORKSPACES` | `false` | End-to-end encrypted workspaces are still being built: leave it off unless this is a test server. `true` lets people make new encrypted workspaces. Turning it off again never locks anyone out: encrypted workspaces already made keep working, only new ones are refused |
 | `TRUSTED_PROXY_COUNT` | *(automatic)* | How many proxies a visitor passes through before reaching the app. Most setups, Cloudflare included, don't need it. See [Who a Request Is From](#who-a-request-is-from) |
 | `ALLOW_FRAMING_FROM` | *(none)* | Dashboards allowed to show the app in a frame (Homarr, Home Assistant, Organizr), separated by spaces: `https://dash.example.com http://192.168.1.20:7575`. Anything that isn't an address like that is ignored and logged. See [Security Headers](#security-headers) |
 | `AUTH_SESSION_DAYS` | `14` | Days before you have to sign in again, counted from your last visit. `never` keeps you signed in |
@@ -375,7 +376,7 @@ Keep the uploads path on persistent storage. Behind a reverse proxy, see [Revers
 | Signing in does nothing, or you're signed out straight away | `AUTH_COOKIE_SECURE=true` on a plain `http://` address |
 | `Cross-site request blocked` | The proxy isn't passing the original `Host` header on |
 | "Too many attempts from your network" for people who haven't tried | The app is counting visitors together. See [Who a Request Is From](#who-a-request-is-from) |
-| The app loads but keeps reconnecting | WebSockets aren't getting through on `/yjs` and `/ws/metadata` |
+| The app loads but keeps reconnecting | WebSockets aren't getting through on `/yjs`, `/e2ee` and `/ws/metadata` |
 | `ENOTFOUND` or `EAI_AGAIN` in the log | The container can't look up an address. Set `DNS_SERVER_1` and `DNS_SERVER_2`, or `--dns` on Unraid |
 | A large upload fails at the same size every time | The proxy's upload limit, or Cloudflare's 100 MB |
 | `UPLOAD_DIR is not writable` in the log | The folder on the host belongs to somebody else. See [What Persists](#what-persists) |

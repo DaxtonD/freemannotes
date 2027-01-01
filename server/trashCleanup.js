@@ -35,6 +35,7 @@
 
 const Y = require('yjs');
 const { docs: liveDocs } = require('y-websocket/bin/utils');
+const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { canEditWorkspaceContent } = require('./workspaceRoles');
 
 // ── Configuration constants ─────────────────────────────────────────────────
@@ -75,6 +76,60 @@ async function readDeleteAfterDays(prisma, workspaceId) {
 		return DEFAULT_DELETE_AFTER_DAYS;
 	}
 	return pref.deleteAfterDays;
+}
+
+/**
+ * Deletes encrypted notes whose time in the trash has run out (encrypted-workspaces-plan.md, decision
+ * 45d). The server can't read an encrypted note, so it goes by the time it stamped when the device
+ * said "trashed" (encrypted_note_trash, server/encryptedNoteFacts.js). Each note is tombstoned in the
+ * same transaction as its rows go, so no copy still open can write it back, and
+ * `onEncryptedRoomDeleted` closes those copies; their devices then take it out of the note list, which
+ * only a device can edit.
+ *
+ * @returns {Promise<number>} Notes deleted.
+ */
+async function purgeExpiredEncryptedTrash({ prisma, onEncryptedRoomDeleted = null, now = Date.now() }) {
+	if (!prisma.encryptedNoteTrash) return 0;
+	const workspaces = await prisma.encryptedNoteTrash.findMany({ distinct: ['workspaceId'], select: { workspaceId: true } });
+	let deleted = 0;
+	for (const { workspaceId } of workspaces) {
+		let days;
+		try {
+			days = await readDeleteAfterDays(prisma, workspaceId);
+		} catch (err) {
+			console.warn(`[trash-cleanup] could not read the retention for encrypted workspace ${workspaceId}, skipping it:`, err.message);
+			continue;
+		}
+		if (days <= NEVER_DELETE_AFTER_DAYS) continue;
+		const cutoff = new Date(now - days * DAY_MS);
+		const expired = await prisma.encryptedNoteTrash.findMany({
+			where: { workspaceId, trashedAt: { lt: cutoff } },
+			select: { docId: true },
+		});
+		for (const { docId } of expired) {
+			try {
+				await prisma.$transaction(async (tx) => {
+					await tx.deletedEncryptedRoom.upsert({ where: { docId }, create: { docId, workspaceId }, update: {} });
+					await tx.shareAccessToken.deleteMany({ where: { entityType: 'NOTE', entityId: docId } });
+					// Cascades to the trash row and everything the relay stored.
+					await tx.document.deleteMany({ where: { docId, workspaceId } });
+				});
+			} catch (err) {
+				console.warn(`[trash-cleanup] could not delete expired encrypted note ${docId}:`, err.message);
+				continue;
+			}
+			deleted += 1;
+			if (typeof onEncryptedRoomDeleted === 'function') {
+				try {
+					onEncryptedRoomDeleted(docId);
+				} catch (err) {
+					console.warn('[trash-cleanup] could not close a deleted room on the relay:', err.message);
+				}
+			}
+		}
+	}
+	if (deleted > 0) console.info(`[trash-cleanup] deleted ${deleted} expired encrypted note(s)`);
+	return deleted;
 }
 
 /**
@@ -139,7 +194,7 @@ function withTimeout(promise, ms) {
  * @param {() => number} [deps.now] — The clock, for tests.
  * @returns {{ stop: () => void, runNow: () => Promise<number> }}
  */
-function createTrashCleanup({ prisma, adapter = null, redis = null, intervalMs = DEFAULT_CLEANUP_INTERVAL_MS, onNoteDocumentDeleted = null, now = Date.now }) {
+function createTrashCleanup({ prisma, adapter = null, redis = null, intervalMs = DEFAULT_CLEANUP_INTERVAL_MS, onNoteDocumentDeleted = null, onEncryptedRoomDeleted = null, now = Date.now }) {
 	/** @type {ReturnType<typeof setInterval> | null} */
 	let intervalTimer = null;
 
@@ -328,6 +383,8 @@ function createTrashCleanup({ prisma, adapter = null, redis = null, intervalMs =
 		for (const workspace of workspaces) {
 			if (workspace.systemKind === 'SHARED_WITH_ME') continue;
 			try {
+				// Its notes can't be read here; purgeExpiredEncryptedTrash goes by the server's stamps instead.
+				if (await isWorkspaceEncrypted(prisma, workspace.id)) continue;
 				deleted += await cleanWorkspace(workspace.id, cycleStart);
 			} catch (err) {
 				failed += 1;
@@ -342,18 +399,29 @@ function createTrashCleanup({ prisma, adapter = null, redis = null, intervalMs =
 		return deleted;
 	}
 
+	// Both kinds each time: encrypted workspaces by their server-stamped dates, then everything else.
+	async function runAllCleanup() {
+		let encrypted = 0;
+		try {
+			encrypted = await purgeExpiredEncryptedTrash({ prisma, onEncryptedRoomDeleted, now: now() });
+		} catch (err) {
+			console.error('[trash-cleanup] encrypted cycle failed:', err.message);
+		}
+		return encrypted + (await runCleanupCycle());
+	}
+
 	// ── Schedule periodic cleanup ───────────────────────────────────────────
 
 	// Delay the first run to allow the server to finish booting.
 	initialTimer = setTimeout(() => {
 		initialTimer = null;
-		runCleanupCycle().catch((err) => {
+		runAllCleanup().catch((err) => {
 			console.error('[trash-cleanup] Initial cycle failed:', err.message);
 		});
 
 		// Schedule subsequent runs at the configured interval.
 		intervalTimer = setInterval(() => {
-			runCleanupCycle().catch((err) => {
+			runAllCleanup().catch((err) => {
 				console.error('[trash-cleanup] Periodic cycle failed:', err.message);
 			});
 		}, intervalMs);
@@ -384,8 +452,8 @@ function createTrashCleanup({ prisma, adapter = null, redis = null, intervalMs =
 		 * Triggers an immediate cleanup cycle (useful for testing or manual invocation).
 		 * @returns {Promise<number>} Number of notes permanently deleted.
 		 */
-		runNow: runCleanupCycle,
+		runNow: runAllCleanup,
 	};
 }
 
-module.exports = { createTrashCleanup, readDeleteAfterDays };
+module.exports = { createTrashCleanup, purgeExpiredEncryptedTrash, readDeleteAfterDays };

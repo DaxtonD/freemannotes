@@ -32,6 +32,7 @@ Thanks for your interest in helping with Freeman Notes. This document covers how
   - [12. Note-Card Height Diagnostics](#12-note-card-height-diagnostics)
   - [13. Grid Scroll Recorder](#13-grid-scroll-recorder)
   - [14. Sync Timing Probe](#14-sync-timing-probe)
+- [Encrypted Workspaces: What the Server Must Never Do](#encrypted-workspaces-what-the-server-must-never-do)
 - [The Fingerprint Lock](#the-fingerprint-lock)
 - [Access Keys](#access-keys)
 - [Documents and Uploaded Files](#documents-and-uploaded-files)
@@ -239,7 +240,7 @@ The two contain near-identical twins of the same functions (`removeItemAndFocus`
 
 **A see-through overlay can still hold the focus.** The mobile search row is hidden with `opacity: 0` and `pointer-events: none`, which hides it from eyes and taps and from nothing else: closed by the back button, its input kept the focus and the keyboard kept coming back for it. Anything hidden that way and containing an input needs `inert` while hidden, and its close path needs to blur, whichever way it was closed.
 
-One more wrinkle: `npm run dev`'s backend binds to `PORT` from `.env`, which is 27015 if you copied `.env.example`, and only falls back to 27016 when `PORT` isn't set at all. Check your own `.env` before assuming which port the dev backend is listening on, especially if you've pointed a proxy at a specific port from memory. And if your proxy points at the dev server, it needs WebSocket upgrades on `/yjs` and `/ws/metadata`, the same as production.
+One more wrinkle: `npm run dev`'s backend binds to `PORT` from `.env`, which is 27015 if you copied `.env.example`, and only falls back to 27016 when `PORT` isn't set at all. Check your own `.env` before assuming which port the dev backend is listening on, especially if you've pointed a proxy at a specific port from memory. And if your proxy points at the dev server, it needs WebSocket upgrades on `/yjs`, `/e2ee` and `/ws/metadata`, the same as production.
 
 ### Banner Artwork
 
@@ -1038,14 +1039,16 @@ Removing somebody, changing their role or taking a note off them closes their op
 make that hold for a socket that was still connecting when the change landed:
 
 - **A socket is tracked as soon as we know whose it is**, as `pending`, before its access check and
-  its room's load wait on the database (`server.js`'s /yjs handler). Tracked only once its room was
-  ready, it opened on the answer from before the change. A pending socket is closed by an access
-  change in any workspace: it hasn't been let in anywhere yet, so that costs only a reconnect.
+  its room's load wait on the database (both doors: `server.js`'s /yjs handler and
+  `server/encryptedRelay.js`). Tracked only once its room was ready, it opened on the answer from
+  before the change. A pending socket is closed by an access change in any workspace: it hasn't
+  been let in anywhere yet, so that costs only a reconnect.
 - **A membership lookup that overlapped an invalidation isn't cached** (`server/workspaceAccess.js`).
   One that read "member" before a removal and answered after it would otherwise put that answer back
   for 30 seconds, and the reconnect would go straight through it.
 
-`tests/live-connections.test.js` and `tests/workspace-access-cache.test.js` cover it.
+`tests/live-connections.test.js`, the mid-admit test in `tests/encrypted-relay.test.js` and
+`tests/workspace-access-cache.test.js` cover it.
 
 ---
 
@@ -1109,6 +1112,217 @@ What the guard does, and why each part matters:
 
 ---
 
+## Encrypted Workspaces: What the Server Must Never Do
+
+An encrypted workspace's notes are stored on the server but can't be read by it (the design is in the
+maintainers' plan; the parts a contributor needs are here). Five rules follow, and each has a check
+that fails if it's broken:
+
+- **Server code that reads or writes what's inside a note asks first.** `server/encryptedWorkspaces.js`
+  answers "is this workspace encrypted?" (cached; the answer never changes), and anything that would
+  decode or build a note's Yjs state refuses an encrypted workspace with `EncryptedWorkspaceError`,
+  which routes answer as 409 with a sentence the app shows as it is. `tests/encrypted-content-readers.test.js`
+  lists every server file that touches note content and fails when a new one appears, until it's
+  added with what it must do for an encrypted workspace. `tests/encrypted-workspace-guards.test.js`
+  checks the refusals happen before anything is read.
+- **An encrypted room never becomes a Yjs document on the server.** Its notes travel over `/e2ee`
+  (`server/encryptedRelay.js`) as encrypted frames the server stores and relays; `/yjs` refuses them,
+  and `YjsPersistenceAdapter` refuses to bind or save them.
+- **Its `document` row stays empty.** The sharing and attachment tables point at `document.doc_id`, so
+  each encrypted room keeps a row, with an empty `state`; its content lives in `encrypted_room` and
+  `encrypted_room_update`. A database trigger refuses anything else, and others refuse encrypting
+  Personal or Shared With Me, or changing whether a workspace is encrypted after it's made. Prisma
+  doesn't know about triggers: `DB_SCHEMA_SYNC=push` won't create them (deploy, the default, does).
+  `tests/encrypted-relay-postgres.test.js` checks them against a real database when
+  `E2EE_TEST_DATABASE_URL` names a throwaway one (the file says how to get one in Docker).
+- **Who may open a room is decided once.** `/yjs` and `/e2ee` both call `server/roomAccess.js`; don't
+  copy the check.
+- **An account's first encryption identity takes the password.** Whoever stores it owns the account's
+  encryption, so a sign-in cookie alone mustn't be enough. `writeWorkspaceKeys` creates one only when its
+  caller's `mayCreateIdentity` says a live pass from the password came with the request
+  (`server/e2eeSetupGrant.js`), and says no when the caller says nothing. A new way to create an
+  identity goes through the same check. `tests/e2ee-setup-grant.test.js` covers it.
+- **A server only makes new ones when it's switched on.** Encryption isn't finished (plan phases 6 to
+  8), so `ENCRYPTED_WORKSPACES` (`server/encryptionSwitch.js`) is off by default, and on only for a test
+  server. Off, a new encrypted create is refused with 409 `ENCRYPTION_OFF`, after the replay check so a
+  create that already went through still finds its workspace. `/api/config` says `encryptedWorkspaces`,
+  and the app offers "Encrypt it" only then, and lists Preferences › Encryption only then or when the
+  person has encrypted workspaces already. **Off must never take anything away:** don't gate the relay,
+  keys, pairing, recovery, Start over or sign-out on it, or switching a server off would lock people out of
+  their notes. A queued create refused this way keeps its key and stays queued.
+- **Nobody else gets in yet.** That means no share links, no workspace invitations, and no inviting
+  someone to a single note. Each is answered 409 `WORKSPACE_ENCRYPTED` by its route (`shareRouter.js`,
+  `inviteRouter.js`, `noteShareRouter.js` on create and on accept), before the person is looked up. That
+  holds until phase 6, when keys can reach other people. The device doesn't ask when it knows
+  (`refuseSharingIfEncrypted` in `src/core/sharingRefusal.ts`), and drops a queued one the server
+  refuses, saying so. The share windows grey those controls in place with `share.encryptedNotYet` above
+  the buttons, rather than hiding them. Declining, withdrawing and taking people off still work.
+  `tests/encrypted-workspace-sharing.test.js` and `tests/sharing-refusal.test.js` cover it.
+
+The relay's wire format exists twice, `server/encryptedRelayProtocol.js` and
+`src/core/encryptedRelay/protocol.ts`; `tests/encrypted-relay-protocol.test.js` encodes with each and
+decodes with the other. The relay keeps each room's writes in order with an in-process queue, so it
+assumes one server process per database, which is how Freeman runs.
+
+**Keys.** `server/e2eeKeys.js` keeps three kinds of bytes it can't open: a person's identity (public
+key, private key wrapped under their recovery master key, and the recovery kit), their devices' public
+keys, and each workspace's key wrapped per device and for recovery. They're written in the same
+transaction as the encrypted workspace itself (`POST /api/workspaces` with `encrypted: true`), so
+neither exists without the other, and a replayed offline request changes nothing. The server works
+out a device's key id and checks the identity's signature over its keys itself, mirroring
+`src/core/crypto/deviceKeys.ts` and `identityKeys.ts`: `tests/e2ee-keys.test.js` signs with the app's
+code and verifies with the server's, so change both or neither. Reads (`server/e2eeRouter.js`) only
+ever return the caller's own rows, and removing a member deletes their wraps for that workspace.
+
+**Checking two of your devices** (`server/e2eePairing.js`, the check itself in
+`src/core/crypto/ceremony.ts`). One device asks, another of the same person's answers, and the server
+passes the messages between them in a short-lived session. It can't use them: what it could do is
+swap keys in the middle, and the pictures plus a confirmation on both devices catch that. So the
+server's checks keep the session honest rather than secret, and each one is load-bearing:
+
+- Both sides are the same account, so the cookie can't tell them apart. Each side gets a random token
+  (stored only as a SHA-256) and shows it with every message; the first device to answer is the
+  holder, and nobody else can take either side.
+- Messages must come in the check's order, from the right side, at their exact sizes; the hand-over
+  only after both confirms. A session lasts 10 minutes, is single use, and its messages are deleted
+  when it ends. The database checks the same shapes (`20261227010000_e2ee_pairing`).
+- The asking device picks the session id, because its first message (the commitment) binds it.
+- What's handed over is the recovery master key and the identity public key, nothing else. The new
+  device unwraps its identity key and every workspace key from what the server already keeps, signs
+  and registers its own keys (`POST /api/e2ee/devices`, signature checked), and uploads its own
+  sealed copies (`POST /api/workspaces/:id/e2ee-keys`, never over an existing one). Recovery with the
+  phrase ends in the same routine.
+- Removing a device (`POST /api/e2ee/devices/:keyId/revoke`) deletes its copies and ends any check it
+  was answering, and it can never be registered again. It keeps what it already had; only rotating
+  the key cuts that off.
+- Removing a device also signs its browser out. The session cookie carries the browser's id (`kd`,
+  `server/knownDevice.js`), the device row records it, and the removal writes a `browser_sign_out`
+  cut-off for it (`server/sessionState.js`). **A session's `kd` is never replaced after sign-in.**
+  `/api/auth/me` only fills one in for a cookie made before it existed, and otherwise puts the
+  browser cookie back in step with the session's id. Letting a request without the browser cookie
+  pick a new `kd` meant a copied session could step out from under the cut-off.
+  `tests/session-cut-off.test.js` pins it. The limit: a cookie from before `kd` existed gets its id on
+  its first check, wherever that check comes from. "Sign out other devices" and a password change
+  end every session regardless.
+
+Covered by `tests/e2ee-pairing.test.js` (the rules, then the whole check with the real crypto ending
+in a working second device) and `tests/e2ee-pairing-postgres.test.js`.
+
+**Getting back in with a passkey, and a new phrase** (`server/e2eeRecovery.js`,
+`src/core/e2ee/passkeyCopy.ts`). Each of the fingerprint lock's passkeys can hold a sealed copy of the
+recovery master key. It's made with no extra touch: every fingerprint check asks the passkey for its
+PRF secret (`src/core/appLock.ts`), and a device holding the keys that unlocks with a passkey whose
+copy is missing seals one under a key derived from that secret, bound to the person, the passkey and
+the recovery generation. After a cleared browser, "Unlock with fingerprint" opens the copy and ends in
+the same routine as the phrase. The server can't open or forge a copy, since it never sees the secret.
+The rules that hold it together:
+
+- Both writes that change how someone gets back in (a passkey's copy, a new phrase) are signed by the
+  identity key. Without that, a stolen session alone could overwrite a copy or post a junk phrase and
+  destroy the real one.
+- The server counts new phrases (`recovery_generation`), and refuses anything sealed under an older
+  one (409 `E2EE_RECOVERY_CHANGED`). Writers lock the identity row first, so a workspace made at the
+  same moment as a new phrase can't slip in a recovery copy under the replaced key. Each device stores
+  which generation its key belongs to, so it never seals an old key as the current one.
+- Removing a passkey from the lock deletes its copy: a foreign key with `ON DELETE CASCADE`, so no
+  code path can forget.
+- A new phrase must cover every recovery copy the person has, but a deleted workspace's copy isn't
+  counted: the key routes already refuse a deleted workspace, so no device could send it, and the
+  cleanup that removes it runs a day later. The change deletes that copy instead, so the old phrase
+  opens nothing, deleted workspaces included.
+
+Preferences → Encryption (`src/components/Preferences/EncryptionSection.tsx`) says which passkeys
+open the keys and makes a new phrase (`src/components/Encryption/NewRecoveryPhraseSteps.tsx`). That
+flow asks for the fingerprint (or the password, with the lock off) before any words appear, then checks
+this device holds the current key: words shown on a device that can't make them the phrase would be
+saved and then mean nothing. The fingerprint's secret is held until the request is sent, so the
+passkey just touched gets its copy under the new key in the same request. The six words and the
+two-word check are shared with the first encrypted workspace (`recoveryPhraseParts.tsx`): change them
+there, once. That file also handles the clipboard, through `createPhraseClipboard`. "I've saved it" empties it, and so does
+leaving any other way (Cancel, Back, the phone's back button), but only while the words are still in it.
+Only a write that worked changes what it knows, so something copied after the words is left alone. The
+copy never promises more than that: a clipboard history (a phone keyboard's, Windows' Win+V) keeps its
+own copy, and the line after the tap says so.
+
+A device that missed a new phrase (no new key was left for it, which is rare) still opens everything
+it had, but not a workspace made since. The locked panel then shows for that workspace, saying why,
+with the phrase as the only way in. Preferences → Encryption offers the same. Typing the phrase goes
+through `src/core/e2ee/openWithPhrase.ts`, whatever the device holds. Don't treat "this device already
+has keys" as done there: that once told people a workspace had opened when it hadn't.
+
+Covered by `tests/e2ee-recovery.test.js`, `tests/e2ee-recovery-postgres.test.js` (the races, on a real
+database), `tests/e2ee-passkey-copy.test.js`, `tests/e2ee-recovery-change.test.js` and
+`tests/new-recovery-phrase-screens.test.js`.
+
+**Signing out with encrypted workspaces** (`src/core/e2ee/signOutHere.ts`,
+`src/components/Encryption/useEncryptedSignOut.tsx`). A sign-out the person chose takes them off the
+device: every room's IndexedDB copy, the relay positions, the grid's saved titles and order, share
+destinations, a workspace made offline, and the keys. Online, this device is also removed from their
+devices on the server. Changes not sent yet are listed first, and losing them takes typing "lose my
+changes". The rules:
+
+- Only the chosen path (`confirmAndSignOut` in App.tsx) removes anything. Don't call the removal from
+  `signOut()`: a sign-out nobody chose (password changed elsewhere, Sign out other devices) must leave
+  everything here, locked.
+- From the fingerprint lock, the screen is drawn inside the lock (its `signOutScreen` prop), because the
+  lock makes the rest of the page inert. It shows counts, never note titles or workspace names.
+- What hasn't been sent comes from the unsent-edit markers, and the screen updates on
+  `onRoomOfflineEditsChanged`, never on a timer.
+- Encrypted notes' trash states waiting to be sent are kept on purpose (the server still needs them to
+  auto-delete).
+
+Covered by `tests/e2ee-sign-out-removal.test.js` and `tests/encrypted-sign-out-screen.test.js`.
+
+**Start over locks the old workspaces, it doesn't delete them** (`server/e2eeStartOver.js`,
+`src/core/e2ee/oldPhrase.ts`, `src/components/Encryption/StartOverSteps.tsx`). It's for someone who has
+lost the phrase and every device. It takes the account password, against the same five tries as the
+first-setup password, and runs as one transaction. The identity and its live devices are copied into an
+archive, and every encrypted workspace not already locked gets `e2eeLockedArchiveId`. Then the identity,
+its live devices, their copies of workspace keys, the passkeys' copies and any pairing checks are
+deleted. The recovery copies stay, because the old phrase opens them. Start over is refused while an
+encrypted workspace has anyone else in it. The rules:
+
+- **The server enforces "locked", not the device.** The relay opens a locked room read-only, asking
+  `isLockedWorkspace` fresh on every connect (never cached). Posting workspace keys and replaying a
+  create both answer 409 `E2EE_WORKSPACE_LOCKED`. Start over, restore and move all close the open
+  sockets (`lockChanged`), so each comes back through that check. The device's list
+  (`src/core/e2ee/lockedWorkspacesHere.ts`) only decides what to draw.
+- **The locked panel shows on every device**, including one that still holds the old keys. The relay
+  drops that device's edits, so letting it type would lose them.
+- **Finding the phrase.** With nothing set up since, it's a *restore*: the old identity signs
+  `archive-restore` over the person and the archive, and the identity and its devices come back as they
+  were. A removed device stays removed. With encryption set up since, it's a *move*: the old and the
+  current identity both sign `archive-move` over every wrap sent. It takes every locked workspace of
+  that archive or none, re-wraps them under today's recovery key, and is checked against the recovery
+  generation. The two purposes keep a signature for one from being used as the other. The device
+  keeps no key until the server has said yes.
+- **A new phrase skips locked workspaces.** Their recovery copies are under the old key, which no
+  device holds. Both the device and the server skip them, and a change that tries to cover one is
+  refused.
+- **Two start overs keep two archives**, and each phrase opens only its own. A device holding the
+  second set of keys is told so (`OtherKeysHereError`) rather than having them replaced.
+- Deleting a locked workspace goes through the ordinary delete, and deleting the last one of an archive
+  deletes the archive (`forgetEmptyArchive`).
+- **Known gap:** take a device that kept the old keys and turns up after the person has started over
+  and set up again. It can't be set up (it already holds keys), and it can't move the workspaces (it
+  isn't on the new keys). Nothing on it is thrown away.
+
+Covered by `tests/e2ee-start-over.test.js`, `tests/e2ee-old-phrase.test.js`,
+`tests/e2ee-locked-here.test.js` and `tests/encrypted-workspace-locked.test.js`. On a real database,
+`tests/e2ee-start-over-postgres.test.js` covers the migration's checks and the races, with each order
+forced by watching Postgres's own lock queue (`pg_blocking_pids`), not by waiting. Start over checks the
+password before its transaction begins, so a timer says nothing about where it has got to.
+
+**The recovery phrase's Argon2id runs in a worker** (`src/core/crypto/argon2OffThread.ts`). It takes
+64 MiB and a second or two on a phone, every time a phrase is made or typed. `main.tsx` registers the
+worker through `setPassphraseKdfRunner` in `src/core/crypto/recovery.ts`. The crypto code never names
+the worker itself, because only Vite understands `new Worker(new URL(..., import.meta.url))` and the
+tests load that code under ts-node. Without a worker (tests, an old browser, a script that won't
+load) it runs on the page's own thread, as before. The kit's settings are checked before either runs.
+Covered by `tests/argon2-worker.test.js`.
+
+---
+
 ## The Fingerprint Lock
 
 Preferences → Lock asks for a fingerprint (or face, screen lock, PIN) before the app shows anything
@@ -1126,8 +1340,13 @@ verifies nothing and keeps no public keys. Don't describe it anywhere as encrypt
 Things that would be easy to get wrong:
 
 - **Every passkey is made with the PRF extension requested**, and as a discoverable credential with
-  the user id as its handle. Encrypted workspaces will use the same passkeys to unlock their keys
-  after a cleared browser, so keep both when touching `createFingerprintPasskey`.
+  the user id as its handle, and **every check asks it for its PRF secret**
+  (`verifyFingerprintWithSecret`). Encrypted workspaces use that secret to keep and open the
+  passkey's copy of their keys (see "Getting back in with a passkey" above), so keep all three. The
+  secret is released only for an answer the device verified, and goes to one listener
+  (`setFingerprintSecretListener`) whichever screen asked. Never change `PASSKEY_PRF_INPUT`: every
+  copy stops opening. And await nothing before `navigator.credentials.get`, since some browsers
+  refuse a prompt that doesn't come straight from the tap.
 - **"Every time Freeman opens" allows 30 seconds away** (`OPEN_GRACE_MS`): a glance at a
   notification, the share sheet, a file picker or the camera app isn't opening the app. It's a
   human-scale duration, not a network guess.
@@ -2117,6 +2336,27 @@ Three invariants to preserve if you touch this:
   inheriting a clean bill of health from someone else.
 
 Covered by `tests/workspace-offline-edit-markers.test.js`.
+
+**Encrypted workspaces flush through the relay**, not `/yjs` (which refuses their rooms), in
+`src/core/encryptedRelay/encryptedWorkspaceFlush.ts`. `flushPreviousWorkspaceEdits` hands them
+over, and so does leaving one: the relay needs no server session, so there's no reason to wait for
+the next start. The differences from the `/yjs` path, each on purpose:
+
+- **Only marked rooms**, not every room with local data. Every relay connection is its own socket,
+  and the room marks are written in the same place as the workspace's, so a workspace with no
+  marked rooms owes nothing.
+- **A mark clears on the relay's acknowledgement.** The relay acknowledges every update it stores,
+  so this is evidence, where `/yjs` has to ask. A copy connects only once it has loaded in full, so
+  the acknowledgement covers everything the device holds. A room still open in memory (leaving a
+  workspace keeps its copies) is flushed from that copy; any other gets a temporary one, paused
+  with every other room while the page is hidden.
+- **Leaving marks what the relay still owes.** An edit sent while connected and not yet
+  acknowledged was never marked, so `setActiveWorkspaceId` marks any encrypted room whose relay
+  has pending changes before it drops the connection.
+- **A refusal keeps the mark** (a deleted note, a removed member), so the note stays visible with
+  those edits when the workspace is opened again, instead of the device dropping it.
+
+Covered by `tests/encrypted-workspace-flush.test.js`, including a run against a real relay.
 
 ## Connections Are Staggered, and the Window Is Fixed on Purpose
 
