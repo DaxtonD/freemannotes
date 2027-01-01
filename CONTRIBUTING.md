@@ -155,13 +155,26 @@ npm ci --legacy-peer-deps
 
 Keep the `--legacy-peer-deps` flag. The lockfile was made with it, and without it npm adds about 80 peer packages nobody asked for.
 
-**There is one `overrides` entry in `package.json`, and it is deliberate.** `y-websocket` 2.1.0 pins
-`ws` at `^6`, and the 6.2.3 it resolved to carries the same memory-exhaustion advisory as the 8.x
-line the server runs on. The override holds that nested copy at the patched **6.2.7** rather than
-forcing it up to 8.x, because `y-websocket` was written against the v6 API and a major jump inside
-someone else's dependency is a gamble with no upside here — in the browser that copy is never loaded
-at all, since `y-websocket` uses the native `WebSocket` there. If you ever remove the override,
-`npm audit` will start reporting `ws` again and that is the reason why.
+**There are two `overrides` entries in `package.json`, and both are deliberate.**
+`tests/dependency-pins.test.js` reads the lockfile and fails if either is undone, or if any copy of
+`ws` or `domutils` slips back below its patched version.
+
+- **`y-websocket` → `ws` `^6.2.9`.** `y-websocket` 2.1.0 pins `ws` at `^6`, and the v6 line carries
+  the same denial-of-service advisories as the 8.x line the server runs on (the server's own `ws`
+  is held at `^8.23.4` in `dependencies`). The override keeps that nested copy on v6, at the
+  patched **6.2.9**, rather than forcing it up to 8.x, because `y-websocket` was written against the
+  v6 API and a major jump inside someone else's dependency is a gamble with no upside here. In the
+  browser that copy is never loaded at all, since `y-websocket` uses the native `WebSocket` there.
+- **`domutils` `^4.1.2`.** The link-preview article extractor uses `linkedom`, and even the newest
+  `linkedom` still asks for `htmlparser2` 10, which brings `domutils` 3. Every 3.x has advisories for
+  deeply nested documents (quadratic time, stack overflows), and link previews parse pages from any
+  address someone pastes. `htmlparser2` 10 only uses `domutils` for its RSS feed helpers, which
+  nothing here calls, so pinning the fixed 4.x under it changes no parsing. `domutils` 4 is ESM-only;
+  the CommonJS server loads it the same way it already loads `@extractus/article-extractor`, which
+  needs Node 20.19 or later. (An override nested under `linkedom` didn't take: npm marked it and kept
+  the locked 3.2.2. The flat one is what works.) Drop it once `linkedom` moves to `htmlparser2` 12.
+
+If you ever remove one, `npm audit` will start reporting it again, and that is the reason why.
 
 **`xlsx` comes from SheetJS's own CDN, not the npm registry — so install needs `cdn.sheetjs.com`
 reachable.** SheetJS stopped publishing to npm at 0.18.5, and that version has two HIGH advisories
