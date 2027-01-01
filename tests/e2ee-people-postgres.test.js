@@ -418,6 +418,19 @@ describe('people in an encrypted workspace, on PostgreSQL', { skip: !url && 'set
 			assert.equal((await facts(world)).shared, 'never');
 		});
 
+		it('"add me to Recipes too" does not either: history counts from the first invitation, not the join', async () => {
+			const world = await family();
+			const email = (await prisma.user.findUnique({ where: { id: world.jake }, select: { email: true } })).email;
+			// Dan invited him to Family an hour ago; he accepted Recipes first, then Family just now.
+			await prisma.inviteToken.create({
+				data: { email: email.toUpperCase(), workspaceId: world.w, createdByUserId: world.dan, role: 'EDITOR', token: randomBytes(24).toString('hex'), expiresAt: new Date(Date.now() + DAY), used: true, createdAt: new Date(Date.now() - 3600000) },
+			});
+			const recipes = await workspace(world.dan, { name: 'Recipes' });
+			await prisma.workspaceMember.update({ where: { userId_workspaceId: { userId: world.dan, workspaceId: recipes } }, data: { createdAt: daysAgo(400) } });
+			await join(recipes, world.jake, 'VIEWER', new Date(Date.now() - 60000));
+			assert.equal((await facts(world)).shared, 'never');
+		});
+
 		it('a membership from before dates were kept is "undated", never a made-up date', async () => {
 			const world = await family();
 			const recipes = await workspace(world.dan, { name: 'Recipes' });

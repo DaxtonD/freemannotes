@@ -76,21 +76,23 @@ async function awaitingCheck(db, { userId, workspaceId }) {
 }
 
 const latest = (a, b) => (a && b ? (a > b ? a : b) : null);
+const earliest = (a, b) => (a && b ? (a < b ? a : b) : a || b || null);
 
 /**
- * Had these two shared anything before `before` (when the one being checked joined the workspace)?
+ * Had these two shared anything before `before` (when the one being checked was first invited to the
+ * workspace, or joined it if no invitation is on record)?
  * "Shared" is what the check screen promises: they're in a workspace together now, or one of them
  * shared a note with the other and it was accepted, whether or not it's been taken away since.
  *
- * Only what began before they joined counts. Otherwise the invitation itself, or being added to an
- * ordinary workspace alongside it, would make a stranger look familiar. An encrypted workspace counts
+ * Only what began before then counts. Otherwise the invitation itself, or being added to an ordinary
+ * workspace alongside it, would make a stranger look familiar. An encrypted workspace counts
  * only once both of them are in it properly (checked in, or its maker): waiting in two of your
  * workspaces isn't history. A workspace they were both in and one has left isn't counted, as nothing
  * records it; that errs toward showing the advice, which is the safe way.
  *
  * Memberships from before joining dates were recorded have no date. They certainly began before the
- * join (which is recorded), but when exactly isn't known, so then the answer is 'undated' rather than
- * a made-up "since".
+ * invitation (nobody could be invited into an encrypted workspace until after dates were kept), but
+ * when exactly isn't known, so then the answer is 'undated' rather than a made-up "since".
  *
  * @returns {Promise<{ shared: 'never' | 'since' | 'undated', sharedSince: Date | null }>}
  */
@@ -169,9 +171,19 @@ async function checkFacts(db, { callerUserId, workspaceId, subjectUserId }) {
 	});
 	if (!subject) return null;
 
+	// History counts only from before they were first invited here. Joining is later than that, and
+	// "add me to Family, and Recipes too" would otherwise have Recipes accepted a minute before Family
+	// and look like history.
+	const invited = await db.inviteToken.findFirst({
+		where: { workspaceId, email: { equals: subject.email, mode: 'insensitive' } },
+		orderBy: { createdAt: 'asc' },
+		select: { createdAt: true },
+	});
+	const before = earliest(invited?.createdAt, waiting.createdAt);
+
 	const identityKey = subject.e2eeIdentity?.identityPublicKey || null;
 	const [history, trust] = await Promise.all([
-		sharedHistory(db, { userId: callerUserId, otherUserId: subjectUserId, workspaceId, before: waiting.createdAt }),
+		sharedHistory(db, { userId: callerUserId, otherUserId: subjectUserId, workspaceId, before }),
 		identityKey
 			? db.e2eePersonTrust.findUnique({
 				where: { userId_subjectUserId_subjectIdentityKey: { userId: callerUserId, subjectUserId, subjectIdentityKey: Buffer.from(identityKey) } },
