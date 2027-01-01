@@ -1045,6 +1045,47 @@ differently can pass the database check and then slip past the text one.
 
 ---
 
+## Who May Open a Socket
+
+Three doors take live connections: `/ws/metadata`, `/yjs` and `/e2ee/`. `server/socketUpgrade.js`
+is server.js's only `upgrade` listener, and it decides before `ws` reads a single frame:
+
+1. **A path no door serves** gets a 404. It used to be left hanging.
+2. **Another site's page** gets a 403 (`server/socketOrigin.js`).
+3. **A cookie that isn't good for the door** gets a 401: none, not signed by us, expired, or (for
+   `/yjs` and `/e2ee/`) with no workspace in it. It's the same `getSessionFromRequest` and the same
+   rule each connection handler applies, so the two can't disagree. It needs no database.
+
+Only then does `ws` take the socket. The handlers check the sign-in again and do what needs the
+database: 4401 for a cookie signed out elsewhere (still validly signed, so it gets past the door, and
+the app needs that code to say why), then access to the room, then read-only. Don't move those checks
+to the door, and don't drop them from the handlers because the door has them.
+
+Why bother, when the handlers refused a bad cookie anyway: before, they refused it *after* the
+upgrade, so anybody without an account got a WebSocket and `ws`'s frame parser to feed. Four
+advisories against that parser were patched in 1.57.1.
+
+**The app can't see a refusal.** A browser reports a refused upgrade as a plain failed connection
+(1006), the same as a server that's down. So when the metadata socket closes without ever opening,
+the app asks `/api/auth/me` who is signed in (`src/core/signInWatch.ts`):
+
+- Only the server's own answer counts. "Nobody" goes through `probeSession`, which shows the sign-in
+  screen, with the reason when the server gives one.
+- "You are signed in" means a real network problem, so nothing is asked again until a socket opens.
+- No answer (offline, a proxy's error page, a Cloudflare challenge) is never taken as "nobody", and
+  the next failure asks again. A server restarting with a new signing secret fails the first few
+  tries by being down, and the one that can be refused comes after.
+
+Nothing in it is timed. Note rooms don't report to it: a refused room just retries with y-websocket's
+backoff, as it would with the server down, until the metadata socket's answer turns sync off. The
+one gap is a cookie that expires (`AUTH_SESSION_DAYS`) while the metadata socket stays open: rooms
+opened after that retry until the metadata socket next reconnects.
+
+`tests/socket-upgrade.test.js` covers the doors (real server, real cookies, real client) and checks
+server.js has only the one listener; `tests/sign-in-watch.test.js` covers the app's side.
+
+---
+
 ## Taking Access Away Reaches Sockets Still Being Let In
 
 Removing somebody, changing their role or taking a note off them closes their open note sockets

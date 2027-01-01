@@ -265,6 +265,7 @@ import {
 } from './core/markupSync';
 import { acknowledgePwaUpdated, applyPwaUpdate, clearPrivateServiceWorkerCaches, deferPwaUpdate, promptInstallApp, PWA_SYNC_REQUEST_EVENT, setPwaUpdateBlocked, usePwaState } from './core/pwa';
 import { createSocketLiveness } from './core/socketLiveness';
+import { askWhoIsSignedIn, createSignInWatch } from './core/signInWatch';
 import { clearSessionRestoreNote, pageWasRestored, readSessionRestoreNote, setSessionRestoreNote } from './core/sessionRestore';
 import { onPushReceived } from './core/pushManager';
 import { acknowledgeReminderNotifications, fetchFiredReminders, fetchNoteReminderStates, fetchPendingReminderCount, ReminderRefusedError, syncNoteReminder, type FiredReminder, type NoteReminderState } from './core/pushApi';
@@ -8089,6 +8090,16 @@ export function App(): React.JSX.Element {
 			},
 		});
 
+		// A sign-in the server no longer accepts gets no socket at all (server/socketUpgrade.js), which
+		// looks here exactly like a server that's down. So a connection that never opened makes the app
+		// ask who is signed in; only the server saying "nobody" shows the sign-in screen (signInWatch.ts).
+		const signInWatch = createSignInWatch({
+			ask: () => askWhoIsSignedIn(deviceId),
+			onSignedOut: () => {
+				void probeSessionRef.current?.({ allowOfflineRestore: true });
+			},
+		});
+
 		const connect = () => {
 			if (disposed || socket) return;
 			if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -8098,8 +8109,11 @@ export function App(): React.JSX.Element {
 			url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 			const nextSocket = new WebSocket(url.toString());
 			socket = nextSocket;
+			let opened = false;
 
 			nextSocket.addEventListener('open', () => {
+				opened = true;
+				signInWatch.opened();
 				clearReconnectTimer();
 				refreshWorkspaceMetadata(true);
 				catchUpOpenNote();
@@ -8516,6 +8530,7 @@ export function App(): React.JSX.Element {
 						.finally(() => { if (!disposed) scheduleReconnect(); });
 					return;
 				}
+				if (!opened && !disposed) signInWatch.failedBeforeOpen();
 				scheduleReconnect();
 			});
 
@@ -8560,6 +8575,7 @@ export function App(): React.JSX.Element {
 			window.removeEventListener('online', checkConnection);
 			document.removeEventListener('visibilitychange', handleVisible);
 			liveness.stop();
+			signInWatch.stop();
 			clearReconnectTimer();
 			if (refreshMetadataTimer !== null) {
 				window.clearTimeout(refreshMetadataTimer);

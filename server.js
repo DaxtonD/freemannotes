@@ -123,6 +123,7 @@ const { trackConnection, closeConnectionsOf } = require('./server/liveConnection
 // (YjsPersistenceAdapter._recordUpdateAuthor), and so who placed each @mention.
 const yjsConnectionUsers = new WeakMap();
 const { isOwnOrigin } = require('./server/socketOrigin');
+const { createUpgradeHandler, refuseUpgrade } = require('./server/socketUpgrade');
 const { resolveStaticPath } = require('./server/staticPath');
 
 // Signed out (a password reset, "sign out other devices"): close everything that person has open, so
@@ -1711,70 +1712,32 @@ const encryptedRelay = prisma
 	})
 	: null;
 
-server.on('upgrade', (req, socket, head) => {
-	socket.on('error', () => {
-		// ignore (ECONNRESET etc)
-	});
-
-	const url = req.url || '/';
-	// Only our own pages may open a live connection (server/socketOrigin.js). Said in the log, with
-	// what to do, because the only innocent way to land here is a proxy that rewrites Host.
-	if ((url.startsWith('/yjs') || url.startsWith('/ws/metadata') || url.startsWith('/e2ee')) && !isOwnOrigin(req)) {
-		console.warn('[ws] refused a connection opened by another site', JSON.stringify({
-			origin: String(req.headers.origin || '').slice(0, 200),
-			host: String(req.headers.host || '').slice(0, 200),
-			hint: 'If this is your own address, set APP_URL to it (your proxy is changing the Host header).',
-		}));
-		try {
-			socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-			socket.destroy();
-		} catch {
-			// ignore
-		}
-		return;
-	}
-	if (url.startsWith('/ws/metadata')) {
-		try {
+// The only upgrade listener. Origin, then the door's sign-in rule, both before ws reads a frame
+// (server/socketUpgrade.js); the connection handlers below check the sign-in again, with the database.
+server.on('upgrade', createUpgradeHandler({
+	getSession: getSessionFromRequest,
+	isOwnOrigin,
+	routes: {
+		metadata: (req, socket, head) => {
 			metadataWss.handleUpgrade(req, socket, head, (conn) => {
 				metadataWss.emit('connection', conn, req);
 			});
-		} catch {
-			try {
-				socket.destroy();
-			} catch {
-				// ignore
+		},
+		e2ee: (req, socket, head) => {
+			// No database, so no encrypted workspaces.
+			if (!encryptedRelay) {
+				refuseUpgrade(socket, 503);
+				return;
 			}
-		}
-		return;
-	}
-	if (url.startsWith('/e2ee/')) {
-		try {
-			if (!encryptedRelay) throw new Error('no database, so no encrypted workspaces');
 			encryptedRelay.handleUpgrade(req, socket, head);
-		} catch {
-			try {
-				socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
-				socket.destroy();
-			} catch {
-				// ignore
-			}
-		}
-		return;
-	}
-	if (!url.startsWith('/yjs')) return;
-
-	try {
-		wss.handleUpgrade(req, socket, head, (conn) => {
-			wss.emit('connection', conn, req);
-		});
-	} catch {
-		try {
-			socket.destroy();
-		} catch {
-			// ignore
-		}
-	}
-});
+		},
+		yjs: (req, socket, head) => {
+			wss.handleUpgrade(req, socket, head, (conn) => {
+				wss.emit('connection', conn, req);
+			});
+		},
+	},
+}));
 
 metadataWss.on('connection', (conn, req) => {
 	wsAliveMap.set(conn, true);
