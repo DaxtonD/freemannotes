@@ -285,8 +285,11 @@ function createApiAuthRouter({ prisma }) {
 					const result = await prisma.$transaction(async (tx) => {
 						const existingUsers = await tx.user.count();
 						const role = existingUsers === 0 ? 'ADMIN' : 'USER';
+						// Shown to whoever checks this person into an encrypted workspace ("Account made
+						// Jan 1, 2027, by signing up"), so it says only what happened here.
+						const createdVia = existingUsers === 0 ? 'first-account' : registrationInvite ? 'invitation' : 'sign-up';
 						const user = await tx.user.create({
-							data: { email, name, passwordHash, role },
+							data: { email, name, passwordHash, role, createdVia },
 							select: { id: true, email: true, name: true, role: true, disabled: true, createdAt: true },
 						});
 

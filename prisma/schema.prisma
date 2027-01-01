@@ -90,6 +90,10 @@ model Workspace {
   accessKeys AccessKey[]
   /// An encrypted workspace's key, wrapped for each member's devices and recovery (server/e2eeKeys.js).
   e2eeKeys E2eeWorkspaceKey[]
+  /// Who has been checked in to it, checks running for it, and checks it was the occasion for (decision 66).
+  e2eeAdmissions E2eeAdmission[]
+  e2eePairingSessions E2eePairingSession[]
+  e2eeTrustVia E2eePersonTrust[]
   deletedEncryptedRooms DeletedEncryptedRoom[]
   encryptedNoteTrash EncryptedNoteTrash[]
   noteTrash NoteTrash[]
@@ -213,6 +217,10 @@ model User {
   sessionsEndedReason String?    @map("sessions_ended_reason")
   lastLogin           DateTime?  @map("last_login")
   createdAt           DateTime   @default(now()) @map("created_at")
+  /// How the account was made: first-account, invitation (a registration invite), sign-up (open sign-up)
+  /// or admin. Shown on the screen for checking someone into an encrypted workspace. Null for accounts
+  /// made before it was recorded, unless a used registration invite proves it (migration 20270101120000).
+  createdVia          String?    @map("created_via")
   isSupporter         Boolean    @default(false) @map("is_supporter")
   supporterShowPublic Boolean    @default(false) @map("supporter_show_public")
   supporterSince      DateTime?  @map("supporter_since")
@@ -246,9 +254,14 @@ model User {
   e2eeIdentity E2eeIdentity?
   e2eeIdentityArchives E2eeIdentityArchive[]
   e2eeDevices E2eeDevice[]
-  e2eePairingSessions E2eePairingSession[]
+  e2eePairingSessions E2eePairingSession[] @relation("E2eePairingJoiner")
+  e2eePairingSessionsHeld E2eePairingSession[] @relation("E2eePairingHolder")
   browserSignOuts BrowserSignOut[]
   e2eeWorkspaceKeys E2eeWorkspaceKey[]
+  /// People this person has checked, and people who have checked them (plan decision 66).
+  e2eeTrustGiven E2eePersonTrust[] @relation("E2eeTrustGiven")
+  e2eeTrustReceived E2eePersonTrust[] @relation("E2eeTrustReceived")
+  e2eeAdmissionsGiven E2eeAdmission[] @relation("E2eeAdmissionsGiven")
 
   @@map("user")
 }
@@ -399,12 +412,18 @@ model E2eeWorkspaceKey {
 /// A request to check two devices before the keys change hands (plan decision 47). One of the
 /// person's devices asks, another answers, and the server passes the check's messages between them
 /// without being able to use any of them. Lives 10 minutes; single use.
+/// purpose 'person' (decision 66): checking someone into an encrypted workspace. Then userId is the
+/// person being checked in, workspaceId the workspace, and holderUserId whoever answered.
 model E2eePairingSession {
   /// Made by the server, random.
   id                String    @id @db.Uuid
-  /// The person. For your own devices both sides are you; phase 6 adds people.
+  /// The person asking. For your own devices both sides are you.
   userId            String    @map("user_id") @db.Uuid
   purpose           String    @default("own-device")
+  /// 'person' only: the encrypted workspace they're being checked in to.
+  workspaceId       String?   @map("workspace_id") @db.Uuid
+  /// 'person' only: the member who answered. Never the person asking (a check constraint refuses).
+  holderUserId      String?   @map("holder_user_id") @db.Uuid
   /// The asking device's app device id, so the push skips it.
   joinerAppDeviceId String    @default("") @map("joiner_app_device_id")
   /// What the asking device calls itself, for the request shown on the others.
@@ -416,17 +435,72 @@ model E2eePairingSession {
   holderDeviceKeyId String?   @map("holder_device_key_id")
   /// waiting (nobody answered yet), answering, done, aborted.
   status            String    @default("waiting")
-  /// Why an aborted check stopped: cancelled, mismatch (a picture didn't match), not-me.
+  /// Why an aborted check stopped: cancelled, mismatch (a picture didn't match), not-me,
+  /// access-changed (someone was taken out, or stopped being allowed to let people in, mid-check).
   abortReason       String?   @map("abort_reason")
   createdAt         DateTime  @default(now()) @map("created_at")
   expiresAt         DateTime  @map("expires_at")
 
-  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages E2eePairingMessage[]
+  user      User                 @relation("E2eePairingJoiner", fields: [userId], references: [id], onDelete: Cascade)
+  holder    User?                @relation("E2eePairingHolder", fields: [holderUserId], references: [id], onDelete: Cascade)
+  workspace Workspace?           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  messages  E2eePairingMessage[]
 
   @@index([userId, expiresAt])
   @@index([expiresAt])
+  @@index([workspaceId, userId])
   @@map("e2ee_pairing_session")
+}
+
+/// "I checked this person, and this is their identity key" (plan decision 66). Written by the truster's
+/// device after the pictures, signed by the truster's identity over label|userId|subjectUserId|
+/// subjectIdentityKey; every device checks that signature against its own person's identity before
+/// believing a row, so the server can't add one. About the person, not a workspace: nothing removes it
+/// when someone leaves. A new identity (Start over) needs a new check.
+model E2eePersonTrust {
+  id                 String   @id @default(uuid()) @db.Uuid
+  /// Who did the checking.
+  userId             String   @map("user_id") @db.Uuid
+  subjectUserId      String   @map("subject_user_id") @db.Uuid
+  /// The subject's Ed25519 identity public key, as the check showed it. 32 bytes.
+  subjectIdentityKey Bytes    @map("subject_identity_key")
+  /// 66 bytes, by userId's identity.
+  signature          Bytes
+  /// The workspace the check was for, as a note for the person; nothing depends on it.
+  viaWorkspaceId     String?  @map("via_workspace_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  user         User       @relation("E2eeTrustGiven", fields: [userId], references: [id], onDelete: Cascade)
+  subject      User       @relation("E2eeTrustReceived", fields: [subjectUserId], references: [id], onDelete: Cascade)
+  viaWorkspace Workspace? @relation(fields: [viaWorkspaceId], references: [id], onDelete: SetNull)
+
+  /// Named here because Postgres cuts names at 63 characters and Prisma's default is longer.
+  @@unique([userId, subjectUserId, subjectIdentityKey], map: "e2ee_person_trust_subject_key_key")
+  @@index([subjectUserId])
+  @@map("e2ee_person_trust")
+}
+
+/// "This member was checked in to this encrypted workspace, with this identity key, by this person"
+/// (plan decision 66). Signed by the admitter's identity over label|workspaceId|userId|identityKey. It
+/// hangs off the membership row, so removing someone removes it (decision 36) with nothing to forget.
+model E2eeAdmission {
+  workspaceId      String   @map("workspace_id") @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  /// The member's Ed25519 identity public key when they were let in. 32 bytes.
+  identityKey      Bytes    @map("identity_key")
+  /// Null once the admitter's account is gone.
+  admittedByUserId String?  @map("admitted_by_user_id") @db.Uuid
+  /// 66 bytes, by the admitter's identity.
+  signature        Bytes
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  membership WorkspaceMember @relation(fields: [userId, workspaceId], references: [userId, workspaceId], onDelete: Cascade, map: "e2ee_admission_membership_fkey")
+  workspace  Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  admittedBy User?           @relation("E2eeAdmissionsGiven", fields: [admittedByUserId], references: [id], onDelete: SetNull)
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+  @@map("e2ee_admission")
 }
 
 /// One message of a check, in order. Opaque to the server; deleted when the check ends.
@@ -576,9 +650,15 @@ model WorkspaceMember {
   userId      String        @map("user_id") @db.Uuid
   workspaceId String        @map("workspace_id") @db.Uuid
   role        WorkspaceRole @default(VIEWER)
+  /// When they joined. Null for memberships made before it was recorded (migration 20270101120000):
+  /// the check screen then says two people shared a workspace without giving a date.
+  createdAt   DateTime?     @default(now()) @map("created_at")
 
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// At most one (its key is the same pair); a list only because Prisma wants a one-to-one's fields unique
+  /// in the same order on both sides.
+  e2eeAdmissions E2eeAdmission[]
 
   @@unique([userId, workspaceId])
   @@index([workspaceId])

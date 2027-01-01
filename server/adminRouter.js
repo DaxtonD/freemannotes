@@ -628,6 +628,7 @@ function createAdminRouter({ prisma }) {
 								name,
 								passwordHash,
 								role: finalRole,
+								createdVia: 'admin',
 							},
 							select: { id: true, email: true, name: true, role: true },
 						});
