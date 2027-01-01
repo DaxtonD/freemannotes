@@ -2,6 +2,21 @@
 
 Every notable change to this project, logged here in more or less chronological order. Some of these fixes we're proud of. Some of them are here because we broke something first and then had to go fix it, and honesty seemed better than pretending it never happened.
 
+## 1.57.1 - 2027-01-01
+
+Same day, second release. 1.57.0 had been out for about an hour when `npm audit` pointed out that two libraries under it had published holes, so here we are again, still in our pyjamas.
+
+### Fixed
+
+- **The library behind every live connection is patched.** `ws` carries every note sync and every live update between your devices and the server, and the versions we shipped had four published ways for a stranger to knock the server over: make it hold on to memory it should let go, crash it with one malformed frame, keep decompressing past the size limit, or block it while it parses. No account needed, because it happens before anyone signs in. Both copies are updated (the server's own, 8.23.4, and the older one inside `y-websocket`, 6.2.9).
+- **The page parser under link previews is patched.** When you paste a link, the server reads that page to build its preview card, and one library in that chain (`domutils`, three levels down) could be made to take quadratic time, or run out of stack, on a page built to be deeply nested. The damage was already contained: link previews are read in a separate worker that gets stopped if it runs past its time limit, so the worst a nasty page could do was get its own preview thrown away. Still, nobody should need a worker to protect them from a library, so the vulnerable copy is gone. Nothing upstream had fixed it yet, so we pin the fixed version ourselves.
+
+### Behind the scenes
+
+- `npm audit` for production dependencies now reports **0 vulnerabilities**. The four moderate ones left are in build tools (`glob` and `minimatch` under the PWA plugin), which never reach the server or your browser.
+- `tests/dependency-pins.test.js` reads the lockfile and fails if any copy of `ws` or `domutils` slips back below its patched version, or if the pins that hold them disappear. It was checked against 1.57.0's lockfile first and failed on all three counts, as it should. CONTRIBUTING, "Local Setup", explains both pins and when the `domutils` one can go.
+- No database changes, no new settings.
+
 ## 1.57.0 - 2027-01-01
 
 Built between Boxing Day and New Year's Eve, shipped on New Year's Day, which is either dedication or a cry for help. We gave the app a lock, then spent an afternoon finding out that password managers are much better at sharing passkeys than our screens were at explaining it. Then we let you paint the whole thing whatever colour you like, because it's a holiday.
