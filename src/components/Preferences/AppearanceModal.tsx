@@ -3,7 +3,9 @@ import { useBackdropDismiss } from '../../core/backdropDismiss';
 import type { LocaleCode } from '../../core/i18n';
 import { applyTheme, getTheme, isLightTheme, previewCustomTheme, sortThemesLightestFirst, type ThemeId } from '../../core/theme';
 import {
+	CUSTOM_THEME_BASE_KEYS,
 	CUSTOM_THEME_DARK_START,
+	CUSTOM_THEME_DERIVED_KEYS,
 	CUSTOM_THEME_ID,
 	CUSTOM_THEME_LIGHT_START,
 	customThemeFromVariables,
@@ -15,7 +17,8 @@ import {
 	type CustomThemeColors,
 	type CustomThemeKey,
 } from '../../core/customTheme';
-import { CustomThemeEditor, type CustomThemeStatus } from './CustomThemeEditor';
+import { CustomThemeEditor, customThemeLabelKey, type CustomThemeStatus } from './CustomThemeEditor';
+import { CustomThemePicker } from './CustomThemePicker';
 import type { NoteCardBannerTitlePosition } from '../../core/deviceAppearancePreferences';
 import { doesBannerColorCard, setBannerColorsCard } from '../../core/noteBannerCardColors';
 import { areDefaultNoteBannersEnabled, setDefaultNoteBannersEnabled } from '../../core/noteBannerDefaults';
@@ -269,6 +272,10 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 	const [customDraft, setCustomDraft] = React.useState<CustomThemeColors | null>(null);
 	const [customAdvanced, setCustomAdvanced] = React.useState(false);
 	const [customStatus, setCustomStatus] = React.useState<CustomThemeStatus>(null);
+	// The colour the picker is open on (CustomThemePicker), and every colour as it was when it opened,
+	// which is what Cancel puts back.
+	const [pickerKey, setPickerKey] = React.useState<CustomThemeKey | null>(null);
+	const pickerStartRef = React.useRef<CustomThemeColors | null>(null);
 	const themeIdRef = React.useRef(props.themeId);
 	themeIdRef.current = props.themeId;
 	const previewingRef = React.useRef(false);
@@ -284,6 +291,8 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 			setCustomDraft(null);
 			setCustomAdvanced(false);
 			setCustomStatus(null);
+			setPickerKey(null);
+			pickerStartRef.current = null;
 			return;
 		}
 		setCustomDraft((draft) => draft ?? readCustomTheme() ?? customStart());
@@ -331,6 +340,23 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 		setCustomStatus(null);
 		setCustomDraft((draft) => (draft ? { ...draft, [key]: value.toLowerCase() } : draft));
 	};
+	const pickerKeys: readonly CustomThemeKey[] = customAdvanced
+		? [...CUSTOM_THEME_BASE_KEYS, ...CUSTOM_THEME_DERIVED_KEYS]
+		: CUSTOM_THEME_BASE_KEYS;
+	const openCustomPicker = (key: CustomThemeKey) => {
+		pickerStartRef.current = customDraft;
+		setPickerKey(key);
+	};
+	const closeCustomPicker = (keep: boolean) => {
+		const start = pickerStartRef.current;
+		pickerStartRef.current = null;
+		setPickerKey(null);
+		if (!keep && start) setCustomDraft(start);
+	};
+	const setCustomPickedColor = (key: CustomThemeKey, value: string) => {
+		if ((CUSTOM_THEME_BASE_KEYS as readonly CustomThemeKey[]).includes(key)) setCustomBaseColor(key, value);
+		else setCustomDerivedColor(key, value);
+	};
 	const saveCustom = () => {
 		if (!customDraft) return;
 		if (!writeCustomTheme(customDraft)) {
@@ -373,7 +399,8 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 	if (!props.isOpen) return null;
 
 	return (
-		<div className={styles.subOverlay} role="presentation" {...backdrop}>
+		<>
+		<div className={`${styles.subOverlay}${pickerKey ? ` ${styles.subOverlayPeeking}` : ''}`} role="presentation" {...backdrop}>
 			<section
 				className={styles.subModal}
 				role="dialog"
@@ -444,6 +471,7 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 												onAdvancedChange={setCustomAdvanced}
 												onBaseColorChange={setCustomBaseColor}
 												onDerivedColorChange={setCustomDerivedColor}
+												onOpenPicker={openCustomPicker}
 												onStartFrom={(which) => {
 													setCustomStatus(null);
 													setCustomDraft(which === 'light' ? CUSTOM_THEME_LIGHT_START : CUSTOM_THEME_DARK_START);
@@ -620,5 +648,19 @@ export function AppearanceModal(props: AppearanceModalProps): React.JSX.Element 
 				</footer>
 			</section>
 		</div>
+		{pickerKey && customDraft ? (
+			<CustomThemePicker
+				t={props.t}
+				keys={pickerKeys}
+				colorKey={pickerKey}
+				labelOf={(key) => props.t(customThemeLabelKey(key))}
+				draft={customDraft}
+				onColorKeyChange={setPickerKey}
+				onColorChange={setCustomPickedColor}
+				onDone={() => closeCustomPicker(true)}
+				onCancel={() => closeCustomPicker(false)}
+			/>
+		) : null}
+		</>
 	);
 }

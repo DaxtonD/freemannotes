@@ -9,7 +9,8 @@ import styles from './ColorPicker.module.css';
  * shows text on the colour in the ink it will actually get. Nothing is applied until Apply, so a
  * drag across the square is one change to the note (or one preferences save), not hundreds.
  *
- * Used by the editor's highlight menu and by Bubble view's workspace colours. Mount it fresh
+ * Used by the editor's highlight menu, Bubble view's workspace colours, PDF markup's custom colour,
+ * and Your theme (which shows every change live through `onChange`). Mount it fresh
  * (a `key`) for each thing it is opened on; it takes its starting colour once.
  */
 
@@ -28,6 +29,13 @@ type ColorPickerProps = {
 	keepFocus?: boolean;
 	applyLabel: string;
 	onApply: (hex: string) => void;
+	/**
+	 * Every change as it happens, for a picker whose colour shows live (Your theme). Not called for
+	 * the starting colour.
+	 */
+	onChange?: (hex: string) => void;
+	/** False when the caller has its own Done/Cancel row. Enter still applies. */
+	showApply?: boolean;
 };
 
 const FALLBACK_START = '#ffd54f';
@@ -35,7 +43,7 @@ const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
 
 export function ColorPicker(props: ColorPickerProps) {
 	const { t } = useI18n();
-	const { allowHexInput, keepFocus = false, applyLabel, onApply } = props;
+	const { allowHexInput, keepFocus = false, applyLabel, onApply, showApply = true } = props;
 	const [hsv, setHsv] = React.useState<Hsv>(() => rgbToHsv(parseColor(props.initialColor) ?? parseColor(FALLBACK_START)!));
 	// The hex field's own text while somebody is typing in it, so a half-typed "#4a" isn't
 	// overwritten by the colour it doesn't describe yet.
@@ -45,6 +53,16 @@ export function ColorPicker(props: ColorPickerProps) {
 	const hex = toHex(rgb);
 	const ink = readableTextColor(rgb);
 	const pureHue = toHex(hsvToRgb({ h: hsv.h, s: 1, v: 1 }));
+
+	// The colour it opened on counts as already reported, so opening it changes nothing.
+	const onChangeRef = React.useRef(props.onChange);
+	onChangeRef.current = props.onChange;
+	const reportedRef = React.useRef(hex);
+	React.useEffect(() => {
+		if (reportedRef.current === hex) return;
+		reportedRef.current = hex;
+		onChangeRef.current?.(hex);
+	}, [hex]);
 
 	const holdFocus = (event: React.SyntheticEvent): void => {
 		if (keepFocus) event.preventDefault();
@@ -158,7 +176,8 @@ export function ColorPicker(props: ColorPickerProps) {
 						className={styles.hexInput}
 						type="text"
 						value={hexDraft ?? hex}
-						maxLength={7}
+						// Room for a pasted value with spaces around it; normalizeHexColor trims them.
+						maxLength={16}
 						spellCheck={false}
 						autoCapitalize="off"
 						autoComplete="off"
@@ -175,15 +194,17 @@ export function ColorPicker(props: ColorPickerProps) {
 				) : (
 					<span className={styles.hexText} aria-label={t('colorPicker.hex')}>{hex}</span>
 				)}
-				<button
-					type="button"
-					className={styles.apply}
-					onPointerDown={holdFocus}
-					onMouseDown={holdFocus}
-					onClick={() => onApply(hex)}
-				>
-					{applyLabel}
-				</button>
+				{showApply ? (
+					<button
+						type="button"
+						className={styles.apply}
+						onPointerDown={holdFocus}
+						onMouseDown={holdFocus}
+						onClick={() => onApply(hex)}
+					>
+						{applyLabel}
+					</button>
+				) : null}
 			</div>
 		</div>
 	);
