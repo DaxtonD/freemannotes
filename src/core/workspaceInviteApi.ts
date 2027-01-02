@@ -5,6 +5,8 @@ export type WorkspacePendingInvite = {
 	id: string;
 	workspaceId: string;
 	workspaceName: string;
+	/** End-to-end encrypted: whoever accepts is checked in before they can read it. */
+	encrypted?: boolean;
 	role: WorkspaceInviteRole;
 	email: string;
 	createdAt: string;

@@ -169,6 +169,11 @@ describe('checking a person in, device to device, on PostgreSQL', { skip: !url &
 		assert.equal((await before.json()).workspaces.find((row) => row.id === w).waitingForCheck, true, 'the list says he waits');
 		const dansList = await as(dan.id, () => require.cache[networkPath].exports.fetchWithTimeout('/api/workspaces', { method: 'GET' }));
 		assert.equal((await dansList.json()).workspaces.find((row) => row.id === w).waitingForCheck, false, 'not the one who made it');
+		// The admins' members list (server/inviteRouter.js), on the real tables.
+		const { readCheckInState, checkInFields } = require('../server/inviteRouter');
+		const membersSay = async (userId) => checkInFields(await readCheckInState(prisma, w), userId);
+		assert.deepEqual(await membersSay(jake.id), { waitingForCheck: true, checkedInAt: null, checkedInBy: null, checkedInById: null });
+		assert.equal((await membersSay(dan.id)).waitingForCheck, false, 'the maker holds the key, with nobody having let him in');
 		const { joiner, holder } = await check(dan, jake, w);
 		assert.equal(joiner.getSnapshot().state.stage, 'done', JSON.stringify(joiner.getSnapshot()));
 		assert.deepEqual(holder.getSnapshot().state, { stage: 'done' });
@@ -183,6 +188,10 @@ describe('checking a person in, device to device, on PostgreSQL', { skip: !url &
 			return (await response.json()).workspaces.find((row) => row.id === w);
 		};
 		assert.equal((await listed()).waitingForCheck, false, 'let in: Dan sealed the key to his device');
+		const afterwards = await membersSay(jake.id);
+		assert.equal(afterwards.waitingForCheck, false);
+		assert.equal(afterwards.checkedInById, dan.id, 'the members list names who let him in');
+		assert.ok(Number.isFinite(Date.parse(afterwards.checkedInAt)), 'and when');
 		const adopted = await as(jake.id, () => adoptWorkspaceKeys({ store: jake.store, api: createBecomeDeviceApi(), userId: jake.id, workspaceIds: [w] }));
 		assert.deepEqual(adopted, { opened: [w], failed: [] });
 		assert.deepEqual(Buffer.from(await opensHere(jake, w)), Buffer.from(await opensHere(dan, w)), 'the very same key');

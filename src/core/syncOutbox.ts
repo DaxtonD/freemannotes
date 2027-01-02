@@ -1,6 +1,5 @@
 import { forgetWorkspaceShareLinks, normalizeWorkspaceInviteRole, readCachedWorkspaceInviteLink, sendWorkspaceInviteEmail, type WorkspaceInviteLink, type WorkspaceInviteRole } from './shareLinks';
 import { requestPwaBackgroundSync } from './pwa';
-import { refuseSharingIfEncrypted } from './sharingRefusal';
 import { resolveKnownUser, resolveKnownUserProfileImage, updateKnownUserCache } from './userIdentityCache';
 import { getCachedAvatarUrl } from './userAvatarCache';
 import { fetchWithTimeout } from './network';
@@ -45,6 +44,7 @@ type WorkspaceInviteCacheRow = {
 	profileImage?: string | null;
 	role: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER';
 	userId: string | null;
+	checkIn?: MemberCheckIn | null;
 	inviteId: string | null;
 	inviteUrl: string | null;
 	expiresAt: string | null;
@@ -54,6 +54,13 @@ type WorkspaceInviteCacheRow = {
 	updatedAt: string;
 };
 
+/**
+ * A member of an encrypted workspace, as its admins see it (encrypted-workspaces-plan.md decision
+ * 66): still waiting to be checked in, or when they were let in and by whom (null once that
+ * account is gone, or for the owner, whom nobody let in).
+ */
+export type MemberCheckIn = { waiting: boolean; at: string | null; by: string | null; byId: string | null };
+
 export type WorkspaceInviteMember = {
 	id: string;
 	userId: string | null;
@@ -62,6 +69,8 @@ export type WorkspaceInviteMember = {
 	profileImage?: string | null;
 	role: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER';
 	status: 'member';
+	/** Only in an encrypted workspace. */
+	checkIn?: MemberCheckIn | null;
 };
 
 export type WorkspaceInviteItem = {
@@ -90,7 +99,22 @@ type WorkspaceInviteServerMember = {
 	name: string | null;
 	profileImage?: string | null;
 	role: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER';
+	// Encrypted workspaces only (server/inviteRouter.js checkInFields).
+	waitingForCheck?: boolean;
+	checkedInAt?: string | null;
+	checkedInBy?: string | null;
+	checkedInById?: string | null;
 };
+
+function checkInOf(member: WorkspaceInviteServerMember): MemberCheckIn | null {
+	if (typeof member.waitingForCheck !== 'boolean') return null;
+	return {
+		waiting: member.waitingForCheck,
+		at: typeof member.checkedInAt === 'string' ? member.checkedInAt : null,
+		by: typeof member.checkedInBy === 'string' && member.checkedInBy.trim() ? member.checkedInBy : null,
+		byId: typeof member.checkedInById === 'string' && member.checkedInById ? member.checkedInById : null,
+	};
+}
 
 type WorkspaceInviteServerItem = {
 	id: string;
@@ -307,6 +331,7 @@ function mergeWorkspaceInviteRows(rows: readonly WorkspaceInviteCacheRow[]): Wor
 				profileImage: resolveRowProfileImage(row),
 				role: row.role,
 				status: 'member',
+				checkIn: row.checkIn ?? null,
 			});
 			continue;
 		}
@@ -385,6 +410,7 @@ async function replaceServerWorkspaceInviteSnapshot(workspaceId: string, state: 
 				profileImage: member.profileImage ?? null,
 				role: member.role,
 				userId: member.userId ?? null,
+				checkIn: checkInOf(member),
 				inviteId: null,
 				inviteUrl: null,
 				expiresAt: null,
@@ -723,8 +749,8 @@ export async function queueWorkspaceInviteEmail(args: {
 	if (!args.userId || !workspaceId || !identifier) {
 		throw new Error('Missing invite data');
 	}
-	// Never queued for an encrypted workspace: the server would only refuse it (sharingRefusal.ts).
-	refuseSharingIfEncrypted('workspace', workspaceId);
+	// An encrypted workspace takes invitations by email or username: whoever accepts waits to be
+	// checked in before they get anything (plan decision 66). Only share links stay refused there.
 	const duplicate = await hasWorkspaceInviteDuplicate(workspaceId, identifier);
 	if (duplicate === 'member') {
 		throw new Error('This user is already a workspace member');

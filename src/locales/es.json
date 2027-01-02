@@ -2169,6 +2169,7 @@
     "historyUndone": "deshecha"
   },
   "inbox": {
+    "memberAdmitted": "{actorName} registró a {address} en {workspace}. Ya puede leer las notas de {workspace}.",
     "deviceAdded": "{device} se configuró para abrir tus espacios de trabajo cifrados.",
     "deviceRefused": "Dijiste que {device} no era tuyo cuando pidió las claves de tus espacios de trabajo cifrados. No se envió nada.",
     "unnamedDevice": "Un dispositivo",
@@ -2910,6 +2911,18 @@
     "backLater": "Para volver más tarde: {ways}."
   },
   "checkIn": {
+    "thisWorkspace": "este espacio de trabajo",
+    "inviteLine": "{workspace} está cifrado. Cuando acepte la invitación, tendrás que registrarle antes de que pueda abrir nada. Lleva un minuto, por llamada o en persona.",
+    "inviteLineNoName": "Este espacio de trabajo está cifrado. Cuando acepte la invitación, tendrás que registrarle antes de que pueda abrir nada. Lleva un minuto, por llamada o en persona.",
+    "bellInviteLine": "{workspace} está cifrado. Cuando te unas, {person} te registrará antes de que puedas leerlo.",
+    "bellInviteLineNoName": "{workspace} está cifrado. Cuando te unas, alguien que ya está dentro te registrará antes de que puedas leerlo.",
+    "memberWaiting": "Esperando a que le registren",
+    "memberCheckIn": "Registrar",
+    "memberLetIn": "Dejar entrar",
+    "memberCheckedInBy": "Registrado por {name}, {date}",
+    "memberCheckedInByYou": "Registrado por ti, {date}",
+    "memberCheckedIn": "Registrado el {date}",
+    "removeEncrypted": "{name} no recibirá nada nuevo de {workspace}, y {workspace} desaparecerá de sus dispositivos la próxima vez que se conecten. Lo que ya haya leído o copiado se queda con esa persona. Ninguna app puede quitarle a alguien lo que ya tiene.",
     "joinTitle": "Unirte a {name}",
     "setUpFirstTitle": "Primero, configura el cifrado",
     "setUpFirstBody": "{name} está cifrado. Antes de unirte, este dispositivo crea tus claves y recibes una frase de recuperación: la forma de volver a entrar si pierdes todos tus dispositivos.",

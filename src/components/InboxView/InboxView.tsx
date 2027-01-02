@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faAt, faListCheck, faCheckDouble, faBoxArchive, faInbox, faTrashCan, faBell, faUserPlus, faUserMinus, faBan, faRightFromBracket, faKey, faShieldHalved } from '@fortawesome/free-solid-svg-icons';
+import { faAt, faListCheck, faCheckDouble, faBoxArchive, faInbox, faTrashCan, faBell, faUserPlus, faUserMinus, faBan, faRightFromBracket, faKey, faShieldHalved, faUserCheck } from '@fortawesome/free-solid-svg-icons';
 import type { PendingSelfMention } from '../../core/pendingSelfMentions';
 import { useI18n } from '../../core/i18n';
 import { useLiveAvatarUrlLookup } from '../../core/liveUserAvatarCache';
@@ -23,7 +23,9 @@ type ActivityKind =
 	| 'note_share_left'
 	// Checks between your own devices (server/deviceCheckActivity.js): about no note, open nothing.
 	| 'e2ee_device_added'
-	| 'e2ee_device_refused';
+	| 'e2ee_device_refused'
+	// Someone let into an encrypted workspace you're in (server/e2eePeopleNotices.js): opens nothing.
+	| 'encrypted_member_admitted';
 
 interface ActivityActor {
 	id: string;
@@ -46,6 +48,10 @@ interface Activity {
 		mentionExcerpt?: string | null;
 		invitationId?: string | null;
 		deviceLabel?: string | null;
+		// encrypted_member_admitted
+		workspaceName?: string | null;
+		subjectAddress?: string | null;
+		subjectName?: string | null;
 	} | null;
 }
 
@@ -205,6 +211,15 @@ function activityMessage(activity: Activity, authUserId: string | null, t: (key:
 			return t('inbox.deviceAdded').replace('{device}', activity.snapshot?.deviceLabel || t('inbox.unnamedDevice'));
 		case 'e2ee_device_refused':
 			return t('inbox.deviceRefused').replace('{device}', activity.snapshot?.deviceLabel || t('inbox.unnamedDevice'));
+		case 'encrypted_member_admitted': {
+			// The address, not just the name: it's what tells you a new account isn't the one you know.
+			const address = activity.snapshot?.subjectAddress || activity.snapshot?.subjectName || t('inbox.fallbackActor');
+			const workspace = activity.snapshot?.workspaceName || t('checkIn.thisWorkspace');
+			return t('inbox.memberAdmitted')
+				.replace('{actorName}', () => actorName)
+				.replace('{address}', () => address)
+				.replace(/\{workspace\}/g, () => workspace);
+		}
 		default:
 			return t('inbox.unknownActivity').replace('{actorName}', actorName);
 	}
@@ -221,6 +236,7 @@ function activityIcon(kind: ActivityKind) {
 		case 'note_share_left':    return faRightFromBracket;
 		case 'e2ee_device_added':  return faKey;
 		case 'e2ee_device_refused': return faShieldHalved;
+		case 'encrypted_member_admitted': return faUserCheck;
 		default:                   return faAt;
 	}
 }

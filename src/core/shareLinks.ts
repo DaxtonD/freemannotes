@@ -662,8 +662,9 @@ async function requestWorkspaceInviteLink(args: {
 	const identifier = normalizeIdentifier(args.identifier);
 	if (!workspaceId) throw new Error('Missing workspaceId');
 	if (!identifier) throw new Error('Missing identifier');
-	// Before the saved copy too: an invitation into an encrypted workspace can't be accepted yet.
-	refuseSharingIfEncrypted('workspace', workspaceId);
+	// An encrypted workspace takes these: the invitation is for one address, the server checks the
+	// address on accept, and whoever accepts waits to be checked in (plan decision 66). The server
+	// refuses anyone who can't check them in (E2EE_CANT_INVITE). Share links stay refused.
 	if (isOffline()) {
 		const cached = readCachedWorkspaceInviteLink({ workspaceId, identifier, role: args.role });
 		if (cached) return cached;
@@ -711,7 +712,6 @@ export async function ensureWorkspaceInviteLink(args: {
 }): Promise<WorkspaceInviteLink> {
 	const workspaceId = normalizeId(args.workspaceId);
 	const identifier = normalizeIdentifier(args.identifier);
-	refuseSharingIfEncrypted('workspace', workspaceId);
 	const cached = readCachedWorkspaceInviteLink({ workspaceId, identifier, role: args.role });
 	if (!args.forceRefresh && cached && isUsableExpiry(cached.expiresAt)) {
 		return cached;

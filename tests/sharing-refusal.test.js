@@ -171,16 +171,12 @@ describe('an encrypted workspace', () => {
 	});
 
 	for (const online of [true, false]) {
-		it(`a link or invitation isn't asked for or queued (${online ? 'online' : 'offline'})`, async () => {
+		it(`a share link isn't asked for or queued (${online ? 'online' : 'offline'})`, async () => {
 			navigator.onLine = online;
 			try {
-				// A saved invite link from before must not be handed out either.
-				storage.set('freemannotes.share.workspace-invites.v2', JSON.stringify({ [`${ENC}::sam@example.com::EDITOR`]: { inviteUrl: 'https://notes.test/invite/old', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } }));
 				const attempts = [
 					() => ensureNoteShareLink({ userId: 'u1', docId: `${ENC}:a`, permission: 'EDITOR', expiresInDays: 7 }),
 					() => ensureWorkspaceShareLink({ userId: 'u1', workspaceId: ENC, permission: 'EDITOR', expiresInDays: 7 }),
-					() => ensureWorkspaceInviteLink({ workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
-					() => sendWorkspaceInviteEmail({ workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
 				];
 				for (const attempt of attempts) {
 					await assert.rejects(attempt(), (error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet');
@@ -193,12 +189,17 @@ describe('an encrypted workspace', () => {
 		});
 	}
 
-	it('an invitation typed offline isn\'t queued', async () => {
-		const { queueWorkspaceInviteEmail } = require('../src/core/syncOutbox');
-		await assert.rejects(
-			queueWorkspaceInviteEmail({ userId: 'u1', workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' }),
-			(error) => sharingRefusalMessageKey(error) === 'share.encryptedNotYet',
-		);
+	// Phase 6 (plan decision 66): an invitation is for one address, the server checks the address on
+	// accept, and whoever accepts waits to be checked in, so it goes out. The server refuses anyone
+	// who couldn't then check them in (E2EE_CANT_INVITE); the device doesn't guess.
+	it('an invitation into it by email or username goes to the server', async () => {
+		network.answer = async () => ({
+			status: 201,
+			body: { inviteId: 'i1', inviteUrl: 'https://notes.test/invite/x', expiresAt: new Date(Date.now() + 86_400_000).toISOString(), email: 'sam@example.com', role: 'EDITOR' },
+		});
+		const link = await sendWorkspaceInviteEmail({ workspaceId: ENC, identifier: 'sam@example.com', role: 'EDITOR' });
+		assert.equal(link.inviteUrl, 'https://notes.test/invite/x');
+		assert.deepEqual(network.requests, [`POST /api/workspaces/${encodeURIComponent(ENC)}/invites`]);
 	});
 
 	// A single note on its own, too (his answer 2026-12-29): not sent, not queued, not from a mention.
@@ -238,11 +239,13 @@ describe('an encrypted workspace', () => {
 		assert.equal(count(note, 'disabled={busy || sharingNotYet || !identifier.trim()}'), 1, 'Send invite');
 		assert.equal(count(note, 'disabled={busy || sharingNotYet || !shareRole}'), 2, 'Generate link, and Refresh in the QR window');
 		assert.equal(count(note, "{sharingNotYet ? <p className={styles.rowMeta}>{t('share.encryptedNotYet')}</p> : null}"), 2);
+		// The workspace window: invitations open since phase 6, share links still greyed.
 		const workspace = read('Invites', 'SendInviteModal.tsx');
-		assert.ok(workspace.includes("const sharingNotYet = isEncryptedSharingTarget('workspace', props.workspaceId);"));
-		assert.equal(count(workspace, '&& !sharingNotYet;'), 2, 'Send invite and Generate link');
-		assert.equal(count(workspace, '|| Boolean(actionBusyKey) || sharingNotYet}'), 4, 'the name, both role pickers and the expiry');
-		assert.equal(count(workspace, "{sharingNotYet ? <p className={styles.meta}>{props.t('share.encryptedNotYet')}</p> : null}"), 2);
+		assert.ok(workspace.includes("const isEncrypted = isEncryptedSharingTarget('workspace', props.workspaceId);"));
+		assert.equal(count(workspace, '&& !sharingNotYet;'), 1, 'Generate link');
+		assert.equal(count(workspace, '|| Boolean(actionBusyKey) || sharingNotYet}'), 2, 'the link role picker and the expiry');
+		assert.equal(count(workspace, "{sharingNotYet ? <p className={styles.meta}>{props.t('share.encryptedNotYet')}</p> : null}"), 1, 'above the link buttons');
+		assert.ok(workspace.includes("props.t('checkIn.inviteLine')"), 'the invite panel says they are checked in first');
 		const mention = read('References', 'MentionCard.tsx');
 		assert.ok(mention.includes("const sharingNotYet = Boolean(docId) && isEncryptedSharingTarget('note', docId);"));
 		assert.ok(mention.includes("status?.status === 'none' && invitable && sharingNotYet ?"), 'the mention card greys its Invite first');

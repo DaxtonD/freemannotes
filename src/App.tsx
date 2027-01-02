@@ -13730,6 +13730,10 @@ export function App(): React.JSX.Element {
 				authProfileImage={authProfileImage}
 				workspaceId={sendInviteContext?.kind === 'workspace' ? sendInviteContext.workspaceId : authWorkspaceId}
 				workspaceName={sendInviteContext?.kind === 'workspace' ? sendInviteContext.workspaceName : activeWorkspaceName}
+				peopleWaiting={personChecks.awaiting}
+				openingPersonFor={personChecks.openingFor}
+				peopleProblem={personChecks.bellProblem}
+				onCheckPerson={personChecks.checkPerson}
 			/>
 
 			{deviceChecks.element}

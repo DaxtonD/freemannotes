@@ -91,7 +91,39 @@ async function requireWorkspaceAdmin(prisma, userId, workspaceId) {
 	return { ...member, role: normalizeWorkspaceRole(member.role) };
 }
 
+// In an encrypted workspace, who is in and who let them in (encrypted-workspaces-plan.md decision 66).
+// "In" means holding a copy of the workspace's key, as everywhere else (e2eePeople.js); a member
+// without one is waiting to be checked in. The owner holds keys with no admission: nobody let them in.
+async function readCheckInState(prisma, workspaceId) {
+	const [admissions, holders] = await Promise.all([
+		prisma.e2eeAdmission.findMany({
+			where: { workspaceId },
+			select: { userId: true, createdAt: true, admittedByUserId: true, admittedBy: { select: { name: true, email: true } } },
+		}),
+		prisma.e2eeWorkspaceKey.findMany({ where: { workspaceId }, select: { userId: true }, distinct: ['userId'] }),
+	]);
+	return {
+		admissionByUserId: new Map(admissions.map((admission) => [admission.userId, admission])),
+		holderIds: new Set(holders.map((holder) => holder.userId)),
+	};
+}
+
+function checkInFields(checkIns, userId) {
+	const admission = checkIns.admissionByUserId.get(userId) || null;
+	const admitter = admission && admission.admittedBy ? admission.admittedBy : null;
+	return {
+		waitingForCheck: !checkIns.holderIds.has(userId),
+		checkedInAt: admission ? admission.createdAt.toISOString() : null,
+		// Null once the admitter's account is gone: the date still stands.
+		checkedInBy: admitter ? String(admitter.name || admitter.email || '').trim() || null : null,
+		checkedInById: admission ? admission.admittedByUserId || null : null,
+	};
+}
+
 async function listWorkspaceInviteState(prisma, workspaceId, baseUrl) {
+	// Only a workspace's admins read this (requireWorkspaceAdmin), and in an encrypted workspace
+	// they're the people who check others in, so they see who's waiting and who let whom in.
+	const checkIns = await isWorkspaceEncrypted(prisma, workspaceId) ? await readCheckInState(prisma, workspaceId) : null;
 	const [members, invites] = await Promise.all([
 		prisma.workspaceMember.findMany({
 			where: { workspaceId, workspace: { is: { deletedAt: null } } },
@@ -129,6 +161,7 @@ async function listWorkspaceInviteState(prisma, workspaceId, baseUrl) {
 			name: member.user ? member.user.name : null,
 			profileImage: member.user ? member.user.profileImage || null : null,
 			role: normalizeWorkspaceRole(member.role),
+			...(checkIns ? checkInFields(checkIns, member.userId) : {}),
 		})),
 		invites: invites.map((invite) => {
 			const invitee = inviteUserByEmail.get(normalizeEmail(invite.email));
@@ -560,7 +593,8 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged, onJoinedEncryp
 							workspace: { is: { deletedAt: null } },
 						},
 						include: {
-							workspace: { select: { id: true, name: true } },
+							// encrypted so the bell can say, before they accept, that somebody checks them in first.
+							workspace: { select: { id: true, name: true, encrypted: true } },
 							// profileImage so the bell can show who's asking, the way note invitations do.
 							creator: { select: { id: true, name: true, email: true, profileImage: true } },
 						},
@@ -572,6 +606,7 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged, onJoinedEncryp
 							id: invite.id,
 							workspaceId: invite.workspaceId,
 							workspaceName: getWorkspaceDisplayName(invite.workspace ? invite.workspace.name : ''),
+							encrypted: Boolean(invite.workspace && invite.workspace.encrypted),
 							role: normalizeWorkspaceRole(invite.role),
 							email: normalizeEmail(invite.email),
 							createdAt: invite.createdAt.toISOString(),
@@ -718,4 +753,4 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged, onJoinedEncryp
 	};
 }
 
-module.exports = { createInviteRouter };
+module.exports = { createInviteRouter, readCheckInState, checkInFields };

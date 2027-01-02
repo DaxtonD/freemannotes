@@ -39,6 +39,9 @@ import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import { getWorkspaceMetadataChangedEventName } from '../../core/workspaceMetadataStore';
 import { canManageWorkspace, getWorkspaceRoleLabelKey } from '../../core/workspaceRoles';
 import { PriorCollaboratorSuggestions, unknownNameLabel } from '../Share/PriorCollaboratorSuggestions';
+import type { AwaitingPerson } from '../../core/e2ee/personCheckApi';
+import { useWakeOnPeopleNews } from '../Encryption/peopleNews';
+import { MemberCheckInStatus } from './MemberCheckInStatus';
 
 type Props = {
 	isOpen: boolean;
@@ -48,6 +51,13 @@ type Props = {
 	authProfileImage?: string | null;
 	workspaceId: string | null;
 	workspaceName?: string | null;
+	/** People you may check in, from usePersonChecks: a waiting member here gets Check in. */
+	peopleWaiting?: readonly AwaitingPerson[];
+	/** `${workspaceId}|${userId}` of the check screen loading, as the bell has it. */
+	openingPersonFor?: string | null;
+	/** A translation key: the check screen couldn't open. */
+	peopleProblem?: string | null;
+	onCheckPerson?: (person: AwaitingPerson) => void;
 };
 
 function formatExpiry(value: string | null): string {
@@ -277,13 +287,23 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 		};
 	}, [loadInviteState, props.isOpen, props.workspaceId]);
 
-	// An encrypted workspace can't take invitations or share links yet: everything stays where it
-	// always is, greyed, with the reason above the buttons. The server refuses it as well.
-	const sharingNotYet = isEncryptedSharingTarget('workspace', props.workspaceId);
-	const canSendInvite = Boolean(props.workspaceId) && identifier.trim().length > 0 && !sharingNotYet;
+	// An encrypted workspace takes invitations by email or username: whoever accepts waits to be
+	// checked in (plan decision 66), and the invite panel says so. Share links stay off: everything
+	// in that panel stays where it always is, greyed, with the reason above the buttons. The server
+	// refuses both the same way.
+	const isEncrypted = isEncryptedSharingTarget('workspace', props.workspaceId);
+	const sharingNotYet = isEncrypted;
+	const canSendInvite = Boolean(props.workspaceId) && identifier.trim().length > 0;
 	const canGenerateShareLink = Boolean(props.workspaceId && linkRole) && !sharingNotYet;
-	const statusMessage = error ?? success;
-	const statusClassName = error ? styles.error : styles.success;
+	const waitingHere = React.useMemo(
+		() => new Map((props.peopleWaiting ?? []).filter((person) => person.workspaceId === props.workspaceId).map((person) => [person.userId, person])),
+		[props.peopleWaiting, props.workspaceId],
+	);
+	// Someone let in or still waiting, here or on another device: the list says so without a reopen.
+	useWakeOnPeopleNews(Boolean(props.isOpen && props.workspaceId && isEncrypted), () => void loadInviteState(false));
+	const peopleProblem = isEncrypted && props.peopleProblem ? props.t(props.peopleProblem) : null;
+	const statusMessage = error ?? peopleProblem ?? success;
+	const statusClassName = error || peopleProblem ? styles.error : styles.success;
 
 	const filteredPriorCollaborators = React.useMemo(() => {
 		const query = identifier.trim().toLowerCase();
@@ -476,7 +496,13 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 
 	const handleRemoveMember = React.useCallback(async (userId: string | null, name: string) => {
 		if (!props.workspaceId || !userId) return;
-		if (typeof window !== 'undefined' && !window.confirm(props.t('invite.removeMemberConfirm').replace('{name}', () => name))) {
+		// In an encrypted workspace, also what removal can and can't do: it stops what's new, and
+		// the workspace leaves their devices, but nothing takes back what they already have.
+		const question = props.t('invite.removeMemberConfirm').replace('{name}', () => name);
+		const encryptedPart = isEncryptedSharingTarget('workspace', props.workspaceId)
+			? `\n\n${props.t('checkIn.removeEncrypted').replace(/\{name\}/g, () => name).replace(/\{workspace\}/g, () => props.workspaceName || props.t('checkIn.thisWorkspace'))}`
+			: '';
+		if (typeof window !== 'undefined' && !window.confirm(question + encryptedPart)) {
 			return;
 		}
 		const key = `member-remove:${userId}`;
@@ -555,7 +581,7 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 									<label className={styles.field}>
 										<span>{props.t('invite.identifier')}</span>
 										<div className={styles.inputWithSuggestions}>
-											<input className={styles.input} type="text" value={identifier} onChange={(e) => { setIdentifier(e.target.value); setDismissSuggestions(false); }} onFocus={() => { setIdentifierFocused(true); setDismissSuggestions(false); }} onBlur={() => setIdentifierFocused(false)} placeholder={props.t('share.identifierPlaceholder')} disabled={busy || Boolean(actionBusyKey) || sharingNotYet} />
+											<input className={styles.input} type="text" value={identifier} onChange={(e) => { setIdentifier(e.target.value); setDismissSuggestions(false); }} onFocus={() => { setIdentifierFocused(true); setDismissSuggestions(false); }} onBlur={() => setIdentifierFocused(false)} placeholder={props.t('share.identifierPlaceholder')} disabled={busy || Boolean(actionBusyKey)} />
 											{showPriorCollaboratorSuggestions ? (
 												<PriorCollaboratorSuggestions
 													items={filteredPriorCollaborators}
@@ -570,13 +596,19 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 									</label>
 									<label className={styles.field}>
 										<span>{props.t('invite.role')}</span>
-										<select className={styles.input} value={inviteRole} onChange={(e) => setInviteRole(normalizeWorkspaceInviteRole(e.target.value))} disabled={busy || Boolean(actionBusyKey) || sharingNotYet}>
+										<select className={styles.input} value={inviteRole} onChange={(e) => setInviteRole(normalizeWorkspaceInviteRole(e.target.value))} disabled={busy || Boolean(actionBusyKey)}>
 											<option value="VIEWER">{props.t('share.roleViewer')}</option>
 											<option value="EDITOR">{props.t('invite.roleEditor')}</option>
 											<option value="ADMIN">{props.t('invite.roleAdmin')}</option>
 										</select>
 									</label>
-									{sharingNotYet ? <p className={styles.meta}>{props.t('share.encryptedNotYet')}</p> : null}
+									{isEncrypted ? (
+										<p className={styles.meta}>
+											{props.workspaceName
+												? props.t('checkIn.inviteLine').replace(/\{workspace\}/g, () => props.workspaceName as string)
+												: props.t('checkIn.inviteLineNoName')}
+										</p>
+									) : null}
 									<div className={styles.inlineActions}>
 										<button type="button" onClick={() => void send()} disabled={busy || Boolean(actionBusyKey) || !canSendInvite}>
 											{busy ? props.t('common.loading') : props.t('invite.send')}
@@ -687,6 +719,15 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 											<div className={styles.rowCopy}>
 												<div className={styles.rowPrimary}>{member.name || member.email}</div>
 												<div className={styles.rowSecondary}>{member.email}</div>
+												<MemberCheckInStatus
+													t={props.t}
+													checkIn={member.checkIn}
+													authUserId={props.authUserId}
+													waitingPerson={member.userId && props.onCheckPerson ? waitingHere.get(member.userId) ?? null : null}
+													opening={Boolean(member.userId) && props.openingPersonFor === `${props.workspaceId}|${member.userId}`}
+													disabled={Boolean(actionBusyKey) || busy}
+													onCheck={(person) => props.onCheckPerson?.(person)}
+												/>
 											</div>
 										</div>
 										{canManage ? (

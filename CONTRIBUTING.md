@@ -1221,10 +1221,17 @@ that fails if it's broken:
   copy of the key (`addOwnDeviceWrap`) needs you to be the maker or hold an admission for the identity
   you have now (`mayHoldOwnKey`). Setting up encryption to join someone else's workspace is
   `POST /api/e2ee/setup`: the same first setup and password pass as a first workspace, with no workspace.
-  The device still refuses invitations before asking (`refuseSharingIfEncrypted` in
-  `src/core/sharingRefusal.ts`) until the screens for inviting and checking in arrive with the rest of
-  phase 6. `tests/encrypted-workspace-sharing.test.js`, `tests/sharing-refusal.test.js` and
+  On the device, a workspace invitation by email or username goes out and is queued offline like any
+  other (the server decides); share links and single-note invitations are still refused before asking
+  (`refuseSharingIfEncrypted` in `src/core/sharingRefusal.ts`). The invite window says the person is
+  checked in first, and the invitee's bell says so before they accept (`encrypted` on
+  `GET /api/invites`). `tests/encrypted-workspace-sharing.test.js`, `tests/sharing-refusal.test.js` and
   `tests/e2ee-people-postgres.test.js` cover it.
+- **The members list shows who let each person in, or that they're waiting**
+  (`readCheckInState`/`checkInFields` in `server/inviteRouter.js`, drawn by
+  `src/components/Invites/MemberCheckInStatus.tsx`). Only admins read that list. Its Check in button
+  shows only for someone in your own list of people to check in (`GET /api/e2ee/awaiting`), so the list
+  never offers what the server would refuse. `tests/e2ee-member-check-in.test.js` covers it.
 - **Checking a person in is the device check with two people in it** (`server/e2eePersonCheck.js`,
   routes in `server/e2eePeopleRouter.js`). It shares `e2ee_pairing_session` with your own devices'
   checks, as `purpose 'person'`, and **every own-device query in `server/e2eePairing.js` filters on

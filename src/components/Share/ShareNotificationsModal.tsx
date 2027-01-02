@@ -615,6 +615,13 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 										</div>
 									</div>
 									<div className={`${styles.rowMeta} ${styles.notificationMetaCompact}`}>{t('invite.expiresAt')}: {new Date(invite.expiresAt).toLocaleString()}</div>
+									{/* Said before they accept: joining an encrypted workspace means waiting to be checked in. */}
+									{invite.encrypted ? (
+										<div className={`${styles.rowMeta} ${styles.notificationMetaCompact}`}>
+											{(invite.inviter ? t('checkIn.bellInviteLine').replace('{person}', () => inviterName) : t('checkIn.bellInviteLineNoName'))
+												.replace('{workspace}', () => invite.workspaceName)}
+										</div>
+									) : null}
 									<div className={styles.actionRow}>
 										<button type="button" className={styles.primaryButton} onClick={() => void handleAcceptWorkspaceInvite(invite)} disabled={busyId === `workspace:${invite.id}`}>
 											{t('share.accept')}

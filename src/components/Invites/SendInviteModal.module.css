@@ -872,3 +872,16 @@
 		white-space: nowrap;
 	}
 }
+
+/* A member line in an encrypted workspace (MemberCheckInStatus): checked in by whom, or waiting,
+   with Check in beside it. Wraps under the words on a narrow phone rather than squeezing them. */
+.checkInStatus {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+}
+
+.checkInButton {
+	padding: 4px 10px;
+}
