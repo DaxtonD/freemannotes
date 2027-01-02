@@ -1484,7 +1484,8 @@
     "listHint": "Choose a workspace to open it. Rename, export and delete are under More.",
     "yourRole": "Your role",
     "memberSince": "Member since",
-    "encrypted": "Encrypted"
+    "encrypted": "Encrypted",
+    "notEncrypted": "Not encrypted"
   },
   "invite": {
     "title": "Share workspace",
@@ -1580,6 +1581,7 @@
     "share": "Share",
     "title": "Share note",
     "collaborators": "Collaborators",
+    "inWorkspace": "In {workspace}",
     "notifications": "Notifications",
     "notificationsSubtitle": "Review your notifications in one place.",
     "clearNotifications": "Clear notifications",

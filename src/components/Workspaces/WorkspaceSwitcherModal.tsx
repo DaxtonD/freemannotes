@@ -1031,6 +1031,7 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 												workspaceId={ws.id}
 												displayName={displayName}
 												subText={describeWorkspace(ws, isActive, props.authUserId, props.t)}
+												encrypted={ws.systemKind === 'SHARED_WITH_ME' ? null : ws.encrypted === true}
 												isActive={isActive}
 												menuOpen={menuOpenId === ws.id}
 												// Not Personal or Shared with me: the server refuses Shared with me, and Personal is

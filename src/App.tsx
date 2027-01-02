@@ -324,7 +324,8 @@ import { orderWorkspacesByRecency, readWorkspaceRecency, recordWorkspaceVisit } 
 import { captureNoteMorphOrigin, isNoteOpenMorphing, noteMorphSelectionChanged, prefersReducedMotion } from './components/Motion/noteEditorMorph';
 
 const DOCUMENT_VIEWER_STATE_EVENT = 'freemannotes:document-viewer-state';
-import { getWorkspaceDisplayName, isPersonalWorkspace, labelWorkspaceChoices } from './core/workspaceDisplay';
+import { getWorkspaceDisplayName, isPersonalWorkspace, labelWorkspaceChoices, workspaceNameForDoc } from './core/workspaceDisplay';
+import { orderSidebarWorkspaces } from './core/sidebarWorkspaceOrder';
 import { readWorkspaceListLocalCache, writeWorkspaceListLocalCache, clearWorkspaceListLocalCache } from './core/workspaceListLocalCache';
 import { clearWorkspaceSelectionCache, readWorkspaceSelectionCache, writeWorkspaceSelectionCache } from './core/workspaceSelectionCache';
 import { type ViewMode, loadViewMode, saveViewMode } from './core/viewMode';
@@ -8627,31 +8628,15 @@ export function App(): React.JSX.Element {
 		};
 	}, [authOfflineMode, authStatus, authUserId]);
 
-	const sidebarWorkspacesSorted = React.useMemo(() => {
-		// Pin Personal (auto-created at registration, identified by name pattern) and
-		// Shared With Me (systemKind: SHARED_WITH_ME) to the top two positions.
-		// The active user workspace floats to the top of the remaining group.
-		const personalWorkspace = sidebarWorkspaces.find(isPersonalWorkspace) || null;
-		const sharedWorkspace = sidebarWorkspaces.find((workspace) => (workspace.systemKind || '').toUpperCase() === 'SHARED_WITH_ME') || null;
-		const pinnedWorkspaceIds = new Set<string>();
-		if (personalWorkspace) pinnedWorkspaceIds.add(personalWorkspace.id);
-		if (sharedWorkspace) pinnedWorkspaceIds.add(sharedWorkspace.id);
-
-		const remainingWorkspaces = sidebarWorkspaces.filter((workspace) => !pinnedWorkspaceIds.has(workspace.id));
-		if (authWorkspaceId) {
-			const activeRemainingIndex = remainingWorkspaces.findIndex((workspace) => workspace.id === authWorkspaceId);
-			if (activeRemainingIndex > 0) {
-				const [activeRemainingWorkspace] = remainingWorkspaces.splice(activeRemainingIndex, 1);
-				remainingWorkspaces.unshift(activeRemainingWorkspace);
-			}
-		}
-
-		return [
-			...(personalWorkspace ? [personalWorkspace] : []),
-			...(sharedWorkspace ? [sharedWorkspace] : []),
-			...remainingWorkspaces,
-		];
-	}, [authWorkspaceId, sidebarWorkspaces]);
+	// Personal, Shared With Me, then by name; opening a workspace moves nothing (core/sidebarWorkspaceOrder.ts).
+	const sidebarWorkspacesSorted = React.useMemo(
+		() => orderSidebarWorkspaces(sidebarWorkspaces, {
+			isPersonal: isPersonalWorkspace,
+			displayName: (workspace) => getWorkspaceDisplayName(workspace, t),
+			isMine: (workspace) => (workspace.ownerUserId && authUserId ? workspace.ownerUserId === authUserId : normalizeWorkspaceRole(workspace.role) === 'OWNER'),
+		}),
+		[authUserId, sidebarWorkspaces, t]
+	);
 
 	const activateWorkspaceFromSidebar = React.useCallback(
 		async (workspaceId: string, options?: { activeSharedFolder?: string | null; keepOverlays?: boolean }): Promise<void> => {
@@ -9539,6 +9524,8 @@ export function App(): React.JSX.Element {
 			id: workspace.id,
 			name: labels.get(workspace.id) ?? getWorkspaceDisplayName(workspace, t),
 			isActive: workspace.id === (viewMode === 'bubble' ? (bubbleWorkspaceSelectionId || authWorkspaceId) : authWorkspaceId),
+			encrypted: workspace.encrypted === true,
+			encryptionLabel: t(workspace.encrypted === true ? 'workspace.encrypted' : 'workspace.notEncrypted'),
 			style: toWorkspaceBubbleColorStyle(getWorkspaceBubbleColorSchemeOverridden(themeId, workspace.id, bubbleWorkspaceColorOverrides)),
 		}));
 	}, [authUserId, authWorkspaceId, bubbleWorkspaceColorOverrides, bubbleWorkspaceSelectionId, sidebarWorkspacesSorted, t, themeId, viewMode]);
@@ -13886,6 +13873,7 @@ export function App(): React.JSX.Element {
 				docId={collaboratorModalState?.docId ?? null}
 				offlineCanManageHint={canProbablyManageSharing(collaboratorModalState?.docId, sidebarWorkspaces)}
 				noteTitle={collaboratorModalState?.title ?? ''}
+				workspaceName={workspaceNameForDoc(collaboratorModalState?.docId, sidebarWorkspaces, t)}
 				isPendingNew={collaboratorModalNoteIsPendingNew}
 				onAccessRemoved={handleCollaboratorAccessRemoved}
 				onSelfRemoved={handleCollaboratorSelfRemoved}

@@ -129,10 +129,20 @@
 	font: inherit;
 	text-align: left;
 	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 12px;
+	cursor: pointer;
+}
+
+/* The name and the line under it, beside the encrypted / not-encrypted icon. */
+.cardText {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
 	flex-direction: column;
 	justify-content: center;
 	gap: 2px;
-	cursor: pointer;
 }
 
 .openButton:disabled {

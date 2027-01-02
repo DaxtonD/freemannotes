@@ -1,6 +1,7 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faBell, faFileLines, faListCheck, faPenNib } from '@fortawesome/free-solid-svg-icons';
+import { WorkspaceEncryptionIcon } from '../Workspaces/WorkspaceEncryptionIcon';
 
 const POSITION_KEY_PREFIX = 'freemannotes.fabPosition.v1';
 
@@ -60,8 +61,12 @@ function buildDirectionClasses(leftPct: number, topPct: number): string {
 export interface MobileFabWorkspace {
 	id: string;
 	name: string;
-	/** Carries the workspace's Bubble view colour as `--bv-bubble-accent`, for the dot. */
+	/** Carries the workspace's Bubble view colour as `--bv-bubble-accent`, for the icon. */
 	style?: React.CSSProperties;
+	/** Encrypted or not: the folder icon's shape (it replaced the colour dot, and keeps its colour). */
+	encrypted?: boolean;
+	/** What a screen reader hears for the icon: "Encrypted" / "Not encrypted". */
+	encryptionLabel?: string;
 }
 
 export interface MobileFabProps {
@@ -517,7 +522,7 @@ export function MobileFab({
 									aria-pressed={isCurrent}
 									onClick={() => onSelectWorkspace?.(workspace.id)}
 								>
-									<span className="mobile-fab-workspace-dot" aria-hidden="true" />
+									<WorkspaceEncryptionIcon encrypted={workspace.encrypted === true} label={workspace.encryptionLabel} size={15} inheritColor className="mobile-fab-workspace-icon" />
 									<span className="mobile-fab-workspace-name">{workspace.name}</span>
 								</button>
 							);

@@ -44,12 +44,15 @@ import { getWorkspaceMetadataChangedEventName } from '../../core/workspaceMetada
 import { getCachedAvatarUrl } from '../../core/userAvatarCache';
 import { PriorCollaboratorSuggestions } from './PriorCollaboratorSuggestions';
 import styles from './CollaboratorModal.module.css';
+import { EncryptionNameLine } from '../Workspaces/WorkspaceEncryptionIcon';
 
 type Props = {
 	isOpen: boolean;
 	onClose: () => void;
 	authUserId: string | null;
 	docId: string | null;
+	/** The note's workspace as the sidebar names it, or null when it isn't one of yours. */
+	workspaceName?: string | null;
 	offlineCanManageHint?: boolean;
 	noteTitle: string;
 	onChanged?: () => void;
@@ -762,7 +765,16 @@ export function CollaboratorModal(props: Props): React.JSX.Element | null {
 					<header className={styles.collabHeader}>
 						<div className={styles.titleBlock}>
 							<h2 className={styles.title}>{t('share.collaborators')}</h2>
-							<p className={styles.subtitle}>{resolvedNoteTitle}</p>
+							{/* The note's title, with its workspace's icon and which workspace it is (board 17). */}
+							<EncryptionNameLine
+								name={resolvedNoteTitle}
+								encrypted={sharingNotYet}
+								detail={
+									props.workspaceName
+										? `${t('share.inWorkspace').replace(/\{workspace\}/g, () => props.workspaceName as string)} · ${t(sharingNotYet ? 'workspace.encrypted' : 'workspace.notEncrypted')}`
+										: t(sharingNotYet ? 'workspace.encrypted' : 'workspace.notEncrypted')
+								}
+							/>
 						</div>
 						<button type="button" className={styles.iconButton} onClick={props.onClose} aria-label={t('common.close')}>
 							✕

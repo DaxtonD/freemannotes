@@ -1991,6 +1991,14 @@
 	font-weight: 600;
 }
 
+/* The encrypted / not-encrypted folder sits left of the name (WorkspaceEncryptionIcon, board 17),
+   in a space every row keeps, so names line up. The marquee label is built for a flex parent. */
+.sidebar-workspace-item {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
 .sidebar-workspace-manage-top {
 	position: sticky;
 	top: 0;
@@ -4131,12 +4139,10 @@
 	inset: -6px 0;
 }
 
-.mobile-fab-workspace-dot {
-	width: 8px;
-	height: 8px;
+/* The encrypted / not-encrypted folder took the colour dot's place, and keeps its colour. */
+.mobile-fab-workspace-icon {
 	flex: 0 0 auto;
-	border-radius: 50%;
-	background: var(--bv-bubble-accent, var(--color-accent));
+	color: var(--bv-bubble-accent, var(--color-accent));
 }
 
 .mobile-fab-workspace-name {

@@ -9,12 +9,15 @@ import React from 'react';
 import { useConnectionStatus } from '../../core/useConnectionStatus';
 import { useWorkspaceExport } from './useWorkspaceExport';
 import styles from './WorkspaceSwitcherModal.module.css';
+import { WorkspaceEncryptionIcon } from './WorkspaceEncryptionIcon';
 
 type Props = {
 	workspaceId: string;
 	displayName: string;
 	/** "Open now · Owner", "Editor, owned by Kathy", "Notes others shared with you"... */
 	subText: string;
+	/** Encrypted or not, for the icon; null for Shared With Me, which is neither. */
+	encrypted: boolean | null;
 	isActive: boolean;
 	menuOpen: boolean;
 	canRename: boolean;
@@ -80,8 +83,12 @@ export function WorkspaceRow(props: Props): React.JSX.Element {
 				) : (
 					<>
 						<button type="button" className={styles.openButton} onClick={props.onOpen} disabled={props.busy}>
-							<span className={styles.cardName}>{props.displayName}</span>
-							<span className={`${styles.cardSub}${props.isActive ? ` ${styles.cardSubActive}` : ''}`}>{props.subText}</span>
+							{/* The line under the name already says "Encrypted" in words, so the icon needs no label. */}
+							<WorkspaceEncryptionIcon encrypted={props.encrypted} size={22} />
+							<span className={styles.cardText}>
+								<span className={styles.cardName}>{props.displayName}</span>
+								<span className={`${styles.cardSub}${props.isActive ? ` ${styles.cardSubActive}` : ''}`}>{props.subText}</span>
+							</span>
 						</button>
 						<button
 							type="button"

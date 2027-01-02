@@ -68,6 +68,22 @@ export function labelWorkspaceChoices(
 	return labels;
 }
 
+/**
+ * The name of the workspace a note's room belongs to (`<workspaceId>:<noteId>`), as the sidebar
+ * shows it, or null when it isn't one of the person's own (a note shared with them from elsewhere).
+ * The note's Share window says "In Work · Not encrypted" with it.
+ */
+export function workspaceNameForDoc(
+	docId: string | null | undefined,
+	workspaces: readonly (WorkspaceDisplayInput & { id: string })[],
+	t: (key: string) => string
+): string | null {
+	const workspaceId = typeof docId === 'string' ? docId.split(':', 1)[0].trim().toLowerCase() : '';
+	if (!workspaceId) return null;
+	const found = workspaces.find((workspace) => workspace.id.toLowerCase() === workspaceId);
+	return found ? getWorkspaceDisplayName(found, t) : null;
+}
+
 export function getWorkspaceDisplayName(
 	workspace: WorkspaceDisplayInput | null | undefined,
 	t: (key: string) => string

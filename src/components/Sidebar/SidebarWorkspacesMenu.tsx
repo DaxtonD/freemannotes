@@ -6,6 +6,7 @@ import { getWorkspaceDisplayName, isPersonalWorkspace } from '../../core/workspa
 import type { SidebarWorkspaceListItem } from '../../core/workspaceListMapping';
 import { canManageWorkspace, getWorkspaceRoleLabelKey } from '../../core/workspaceRoles';
 import { OverflowMarqueeText } from '../shared/OverflowMarqueeText';
+import { WorkspaceEncryptionIcon } from '../Workspaces/WorkspaceEncryptionIcon';
 import { truncateUiName } from './sidebarHelpers';
 
 type SetState<T> = React.Dispatch<React.SetStateAction<T>>;
@@ -281,6 +282,12 @@ export function SidebarWorkspacesMenu(props: SidebarWorkspacesMenuProps): React.
 								title={workspaceDisplayName}
 								style={{ ['--sidebar-item-index' as const]: itemIndex }}
 							>
+								{/* Encrypted or not (board 17). Shared With Me is neither: its space stays, empty. */}
+								<WorkspaceEncryptionIcon
+									encrypted={ws.systemKind === 'SHARED_WITH_ME' ? null : ws.encrypted === true}
+									label={ws.systemKind === 'SHARED_WITH_ME' ? undefined : t(ws.encrypted === true ? 'workspace.encrypted' : 'workspace.notEncrypted')}
+									size={16}
+								/>
 								<OverflowMarqueeText
 									value={workspaceDisplayName}
 									viewportClassName="sidebar-overflow-label-viewport"

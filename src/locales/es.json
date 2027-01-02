@@ -1484,7 +1484,8 @@
     "listHint": "Elige un espacio de trabajo para abrirlo. Cambiar nombre, exportar y eliminar están en Más.",
     "yourRole": "Tu rol",
     "memberSince": "Miembro desde",
-    "encrypted": "Cifrado"
+    "encrypted": "Cifrado",
+    "notEncrypted": "Sin cifrar"
   },
   "invite": {
     "joinWorkspaceLabel": "Unirse al espacio",
@@ -1583,6 +1584,7 @@
     "share": "Compartir",
     "title": "Compartir nota",
     "collaborators": "Colaboradores",
+    "inWorkspace": "En {workspace}",
     "notifications": "Notificaciones",
     "notificationsSubtitle": "Revisa tus notificaciones en un solo lugar.",
     "clearNotifications": "Borrar notificaciones",

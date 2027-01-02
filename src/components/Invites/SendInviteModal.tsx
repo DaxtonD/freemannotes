@@ -42,6 +42,7 @@ import { PriorCollaboratorSuggestions, unknownNameLabel } from '../Share/PriorCo
 import type { AwaitingPerson } from '../../core/e2ee/personCheckApi';
 import { useWakeOnPeopleNews } from '../Encryption/peopleNews';
 import { MemberCheckInStatus } from './MemberCheckInStatus';
+import { EncryptionNameLine } from '../Workspaces/WorkspaceEncryptionIcon';
 
 type Props = {
 	isOpen: boolean;
@@ -554,7 +555,12 @@ export function SendInviteModal(props: Props): React.JSX.Element | null {
 				<header className={styles.header}>
 					<div className={styles.titleBlock}>
 						<h2 className={styles.title}>{props.t('invite.title')}</h2>
-						<p className={styles.subtitle}>{props.workspaceName || props.t('workspace.unnamed')}</p>
+						{/* The name, large, with the icon and the word under it (board 17). */}
+						<EncryptionNameLine
+							name={props.workspaceName || props.t('workspace.unnamed')}
+							encrypted={isEncrypted}
+							detail={props.t(isEncrypted ? 'workspace.encrypted' : 'workspace.notEncrypted')}
+						/>
 					</div>
 					<button type="button" className={styles.iconButton} onClick={props.onClose} aria-label={props.t('common.close')}>
 						✕

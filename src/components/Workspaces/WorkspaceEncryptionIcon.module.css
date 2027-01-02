@@ -1,0 +1,52 @@
+/* The encrypted / not-encrypted folder beside a workspace's name (WorkspaceEncryptionIcon.tsx). */
+
+.icon {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+}
+
+.icon svg {
+	display: block;
+}
+
+/* Shape tells them apart; colour helps. Both come from the theme, Your theme included. */
+.encrypted {
+	color: var(--color-accent);
+}
+
+.plain {
+	color: var(--color-text-muted);
+}
+
+/* The Share windows' heading. */
+.nameBlock {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.nameLine {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.name {
+	min-width: 0;
+	font-size: 22px;
+	font-weight: 700;
+	line-height: 1.2;
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+
+.detail {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.35;
+}
