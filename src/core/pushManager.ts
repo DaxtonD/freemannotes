@@ -24,6 +24,7 @@
  */
 
 import { fetchVapidPublicKey, savePushSubscription, deletePushSubscription, type PushPlatform } from './pushApi';
+import { rememberPushHere } from './pushHereMemory';
 
 // ── Platform detection ────────────────────────────────────────────────────────
 
@@ -139,6 +140,8 @@ export async function subscribeToPush(deviceId: string): Promise<PushPermissionS
 		p256dh: subJson.keys?.p256dh ?? '',
 		auth: subJson.keys?.auth ?? '',
 	});
+	// For encryption's "turn on notifications" card, which decides without asking the server (pushHere.ts).
+	rememberPushHere(deviceId, true);
 
 	return 'granted';
 }
@@ -155,6 +158,8 @@ export async function unsubscribeFromPush(deviceId: string): Promise<void> {
 			console.warn('[push] Browser unsubscribe failed:', err);
 		}
 	}
+	// Off here as soon as the browser has let go, whether or not the server heard.
+	rememberPushHere(deviceId, false);
 	// Remove from server
 	await deletePushSubscription(deviceId);
 }

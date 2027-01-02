@@ -26,6 +26,8 @@ import { rememberEncryptedWorkspaces } from '../../core/e2ee/encryptedWorkspaceS
 import { getEncryptedWorkspacesEnabled } from '../../core/instanceConfig';
 import { announceKeysChanged } from '../../core/e2ee/keysHere';
 import { EncryptedWorkspaceSteps, type FirstTimeState } from '../Encryption/EncryptedWorkspaceSteps';
+import { EncryptedWorkspaceReady } from '../Encryption/EncryptedWorkspaceReady';
+import { markEncryptionAskedAboutPush, shouldAskAboutPushInFlow } from '../../core/pushHere';
 import { WorkspaceRow } from './WorkspaceRow';
 import styles from './WorkspaceSwitcherModal.module.css';
 
@@ -259,6 +261,9 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 	const [encryptedStep, setEncryptedStep] = React.useState<null | { hasKeysHere: boolean; firstTime: FirstTimeState }>(null);
 	const [checkingEncryption, setCheckingEncryption] = React.useState(false);
 	const [making, setMaking] = React.useState<null | 'keys' | 'workspace'>(null);
+	// "Family is ready", with the ask to turn on notifications: only when this device would be asked
+	// (plan decision 65). Otherwise making one ends on the list as before.
+	const [readyName, setReadyName] = React.useState<string | null>(null);
 	// Why Make didn't go through for the account's first encrypted workspace, said on the check screen
 	// (plan decision 63): no connection (it's never queued), or the password's pass ran out.
 	const [makeProblem, setMakeProblem] = React.useState<null | 'connection' | 'password'>(null);
@@ -338,7 +343,12 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 		setEncryptOn(false);
 		setEncryptedStep(null);
 		setMaking(null);
-	}, [props.isOpen]);
+		// Closed from the ready screen: that was its answer too.
+		setReadyName((current) => {
+			if (current !== null) markEncryptionAskedAboutPush(deviceId);
+			return null;
+		});
+	}, [props.isOpen, deviceId]);
 
 	// Asked once, when New workspace first opens: older browsers lack X25519 or Ed25519 in WebCrypto,
 	// and the switch then stays in place, greyed, saying so.
@@ -477,7 +487,10 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 				// them asks afresh. Without this a device's first encrypted workspace showed as locked,
 				// "this device doesn't have its keys", until the page was reloaded (browser run 2026-12-27).
 				announceKeysChanged();
-				if (outcome.kind === 'created' || outcome.kind === 'unreachable') props.onEncryptedWorkspaceCreated?.(workspaceId);
+				if (outcome.kind === 'created' || outcome.kind === 'unreachable') {
+					props.onEncryptedWorkspaceCreated?.(workspaceId);
+					if (shouldAskAboutPushInFlow(deviceId)) setReadyName(name);
+				}
 				if (outcome.kind === 'created') {
 					const [created] = mapWorkspaces([outcome.workspace]);
 					if (created) await cacheWorkspaceDetails({ workspace: { ...created, encrypted: true }, userId, role: 'OWNER' });
@@ -898,7 +911,18 @@ export function WorkspaceSwitcherModal(props: Props): React.JSX.Element | null {
 
 				{error ? <div className={styles.error}>{error}</div> : null}
 
-				{creating && encryptedStep ? (
+				{readyName !== null ? (
+					<div className={styles.body}>
+						<EncryptedWorkspaceReady
+							t={props.t}
+							name={readyName}
+							onDone={() => {
+								markEncryptionAskedAboutPush(deviceId);
+								setReadyName(null);
+							}}
+						/>
+					</div>
+				) : creating && encryptedStep ? (
 					<div className={styles.body}>
 						<BackButtonTargetProvider value={createBack.targetRef}>
 							<EncryptedWorkspaceSteps

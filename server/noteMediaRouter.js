@@ -18,6 +18,22 @@ const {
 const { extractDocumentTextInWorker } = require('./documentTextExtraction');
 const { buildLinkSeed, isLikelyBadPreviewImageUrl, resolveNoteLinkPreview } = require('./noteLinkPreview');
 const { fetchUserUrl } = require('./outboundFetch');
+
+/** Whether push is what this server delivers to each platform (pushService.getNotificationPolicy). */
+function readPushPlatforms() {
+	try {
+		// Here rather than at the top: pushService sets itself up when first required, and server.js
+		// already has by the time anyone asks for the config.
+		const { getNotificationPolicy } = require('./pushService');
+		const works = (platform) => {
+			const policy = getNotificationPolicy(platform);
+			return policy.effectiveMode === 'push' && policy.canRegisterPush === true;
+		};
+		return { WEB: works('WEB'), ANDROID: works('ANDROID'), IOS: works('IOS') };
+	} catch {
+		return { WEB: false, ANDROID: false, IOS: false };
+	}
+}
 const { isEncryptedCreationEnabled } = require('./encryptionSwitch');
 const { resolveDocAccess, resolveDocRoomId } = require('./noteShareRouter');
 const { isRoomEncrypted } = require('./encryptedWorkspaces');
@@ -2183,6 +2199,10 @@ function createNoteMediaRouter({ prisma, uploadDir, onWorkspaceMetadataChanged =
 				// Whether new encrypted workspaces can be made here (ENCRYPTED_WORKSPACES,
 				// server/encryptionSwitch.js). The app only offers the switch when this is true.
 				encryptedWorkspaces: isEncryptedCreationEnabled(),
+				// Whether this server pushes to each kind of device (its *_NOTIFICATION_MODE and push
+				// keys). Encryption's "turn on notifications" card is decided from this before it draws
+				// (plan decision 65), and stays away where the server sends email or nothing.
+				pushPlatforms: readPushPlatforms(),
 			});
 			return true;
 		}

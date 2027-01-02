@@ -25,6 +25,11 @@ type Props = {
 	onSetUp: () => void;
 	onConfirm: () => void;
 	onTryAgain: () => void;
+	/**
+	 * The ask to turn on notifications (TurnOnNotifications), at the bottom while waiting: they're
+	 * waiting on someone anyway, and a buzz tells them when the check starts (board 16 screen 1).
+	 */
+	notify?: React.ReactNode;
 };
 
 const ENDINGS: Record<string, string> = {
@@ -115,6 +120,7 @@ export function WaitingToBeCheckedIn(props: Props): React.JSX.Element {
 			<p className={styles.lead}>{answered ? t('checkIn.gettingPictures') : named('checkIn.waitingBody', props.askedName)}</p>
 			<p className={styles.lead}>{fill(t('checkIn.waitingAfter'), { name })}</p>
 			<p className={styles.lockedLine} aria-live="polite">{line}</p>
+			{answered ? null : props.notify}
 		</section>
 	);
 }

@@ -10,6 +10,9 @@ import { isPhraseWord, normalizeTypedWord, PHRASE_WORD_COUNT } from '../../core/
 import { SasPicture, sasPictureNameKey } from './sasPictures';
 import { DeviceCheckShell, fill, fillNode, listNames, timeOf, useFlowSnapshot, useWakeOnPairingNews } from './deviceCheckShared';
 import { useAppLockShowing } from './recoveryPhraseParts';
+import { TurnOnNotifications } from './TurnOnNotifications';
+import { getDeviceId } from '../../core/deviceId';
+import { markEncryptionAskedAboutPush } from '../../core/pushHere';
 import styles from './DeviceCheck.module.css';
 
 /** What setting up brought: `carriedOver`, workspaces made here offline under keys that lost, now under the real ones. */
@@ -105,13 +108,19 @@ export function SetUpThisDevice(props: Props): React.JSX.Element {
 
 	if (finished) {
 		const openable = props.cameFrom && finished.opened.includes(props.cameFrom.id) ? props.cameFrom : null;
+		// Leaving the done screen any way is the answer to its "turn on notifications" card (plan
+		// decision 65): the flows don't ask again on this device.
+		const leave = (next: () => void) => () => {
+			markEncryptionAskedAboutPush(getDeviceId());
+			next();
+		};
 		return (
 			<DeviceCheckShell
 				title={t('deviceCheck.setUpTitle')}
 				closeLabel={t('common.close')}
-				onClose={props.onClose}
+				onClose={leave(props.onClose)}
 				footer={(
-					<button type="button" className={styles.primaryButton} onClick={() => (openable ? props.onOpenWorkspace(openable.id) : props.onClose())}>
+					<button type="button" className={styles.primaryButton} onClick={leave(() => (openable ? props.onOpenWorkspace(openable.id) : props.onClose()))}>
 						{openable ? fill(t('deviceCheck.openWorkspace'), { name: openable.name }) : t('common.done')}
 					</button>
 				)}
@@ -275,6 +284,7 @@ function DoneScreen(props: { t: (key: string) => string; result: SetUpResult; na
 				</p>
 			) : null}
 			<p className={styles.lead}>{t('deviceCheck.doneLater')}</p>
+			<TurnOnNotifications t={t} place="device" />
 		</>
 	);
 }

@@ -14,6 +14,7 @@ import { onLockedWorkspacesChanged, readLockedWorkspaces, refreshLockedWorkspace
 import { NewRecoveryPhraseSteps } from '../Encryption/NewRecoveryPhraseSteps';
 import { StartOverSteps } from '../Encryption/StartOverSteps';
 import { listNames } from '../Encryption/deviceCheckShared';
+import { TurnOnNotifications } from '../Encryption/TurnOnNotifications';
 import styles from './EncryptionSection.module.css';
 
 // Preferences > Encryption (canvas board 7, decided 2026-12-27), three parts:
@@ -263,6 +264,9 @@ export function EncryptionSection({ t, authUserId, connectionState, encryptedWor
 
 	return (
 		<div className={styles.section}>
+			{/* Until notifications are on here (plan decision 65). On "this device holds keys", which is
+			    known before this draws, not on the device list, which arrives later and would move it. */}
+			{holdsKeysHere ? <TurnOnNotifications t={t} place="prefs" /> : null}
 			{unsignedRemoval ? <p className={styles.error} role="alert">{t('encryptionPrefs.unsignedRemoval')}</p> : null}
 			{superseded ? (
 				<section className={styles.group}>

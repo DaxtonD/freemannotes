@@ -9,6 +9,7 @@ import { confirmSetup, discardUnconfirmedSetup, prepareJoinSetup } from '../../c
 import { useFlowSnapshot } from './deviceCheckShared';
 import { CheckSomeoneIn } from './CheckSomeoneIn';
 import { JoinEncryptionSteps } from './JoinEncryptionSteps';
+import { TurnOnNotifications } from './TurnOnNotifications';
 import { WaitingToBeCheckedIn } from './WaitingToBeCheckedIn';
 import { useWakeOnPeopleNews } from './peopleNews';
 
@@ -203,6 +204,14 @@ export function usePersonChecks(args: {
 			onSetUp={() => setJoinOpen(true)}
 			onConfirm={() => void flow?.confirm()}
 			onTryAgain={() => setAttempt((n) => n + 1)}
+			notify={(
+				<TurnOnNotifications
+					t={t}
+					place="joining"
+					workspaceName={waiting.name}
+					personName={waiting.ownerUserId && waiting.ownerUserId !== userId ? waiting.ownerName : null}
+				/>
+			)}
 		/>
 	) : null;
 	const element = joinOpen && waiting ? (

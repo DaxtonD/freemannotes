@@ -27,7 +27,14 @@ type InstanceConfig = {
 	 * switch. It only decides whether the switch is offered; the server is what refuses.
 	 */
 	encryptedWorkspaces: boolean;
+	/**
+	 * Whether the server pushes to each kind of device. Null until it has said: nothing offers to
+	 * turn notifications on where it might only fail.
+	 */
+	pushPlatforms: PushPlatforms | null;
 };
+
+export type PushPlatforms = { WEB: boolean; ANDROID: boolean; IOS: boolean };
 
 const defaultConfig: InstanceConfig = {
 	imageCaptureMaxDimensionPx: DEFAULT_IMAGE_CAPTURE_MAX_DIMENSION_PX,
@@ -35,11 +42,18 @@ const defaultConfig: InstanceConfig = {
 	documentConversion: false,
 	documentUploadMaxBytes: DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES,
 	encryptedWorkspaces: false,
+	pushPlatforms: null,
 };
 
 const positiveNumber = (value: unknown, fallback: number): number => (
 	typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 );
+
+function readPushPlatforms(value: unknown): PushPlatforms | null {
+	if (!value || typeof value !== 'object') return null;
+	const record = value as Record<string, unknown>;
+	return { WEB: record.WEB === true, ANDROID: record.ANDROID === true, IOS: record.IOS === true };
+}
 
 function readPersistedConfig(): InstanceConfig | null {
 	try {
@@ -56,6 +70,7 @@ function readPersistedConfig(): InstanceConfig | null {
 			documentConversion: (parsed as { documentConversion?: unknown }).documentConversion === true,
 			documentUploadMaxBytes: positiveNumber((parsed as { documentUploadMaxBytes?: unknown }).documentUploadMaxBytes, DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES),
 			encryptedWorkspaces: (parsed as { encryptedWorkspaces?: unknown }).encryptedWorkspaces === true,
+			pushPlatforms: readPushPlatforms((parsed as { pushPlatforms?: unknown }).pushPlatforms),
 		};
 	} catch {
 		return null;
@@ -94,6 +109,7 @@ function ensureInstanceConfigLoaded(): void {
 				documentConversion: (data as { documentConversion?: unknown }).documentConversion === true,
 				documentUploadMaxBytes: positiveNumber((data as { documentUploadMaxBytes?: unknown }).documentUploadMaxBytes, DEFAULT_DOCUMENT_UPLOAD_MAX_BYTES),
 				encryptedWorkspaces: (data as { encryptedWorkspaces?: unknown }).encryptedWorkspaces === true,
+				pushPlatforms: readPushPlatforms((data as { pushPlatforms?: unknown }).pushPlatforms),
 			};
 			cachedConfig = next;
 			writePersistedConfig(next);
@@ -130,4 +146,10 @@ export function getDocumentUploadMaxBytes(): number {
 export function getEncryptedWorkspacesEnabled(): boolean {
 	ensureInstanceConfigLoaded();
 	return cachedConfig.encryptedWorkspaces;
+}
+
+/** Whether the server pushes to this kind of device; null while it has never said. */
+export function getPushWorksOn(platform: keyof PushPlatforms): boolean | null {
+	ensureInstanceConfigLoaded();
+	return cachedConfig.pushPlatforms ? cachedConfig.pushPlatforms[platform] : null;
 }

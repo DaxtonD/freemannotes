@@ -1,0 +1,52 @@
+/* Encryption's "turn on notifications" card (TurnOnNotifications.tsx, canvas board 16). It sits at the
+   end of whatever it's in, so it coming or going never moves what's above it, and its answer (the
+   green line) takes its place. */
+
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 14px;
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
+	background: var(--color-surface);
+	color: var(--color-text);
+	text-align: left;
+}
+
+.title {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+	line-height: 1.35;
+}
+
+.body {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.45;
+}
+
+.row {
+	display: flex;
+	gap: 10px;
+}
+
+.row > * {
+	flex: 1 1 0;
+}
+
+.on {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.45;
+	color: color-mix(in srgb, #2e9d4f 75%, var(--color-text));
+}
+
+.problem {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--color-text-muted);
+}

@@ -16,6 +16,7 @@ import {
 	reregisterPush,
 	type PushPermissionState,
 } from '../../core/pushManager';
+import { rememberPushHere } from '../../core/pushHereMemory';
 import styles from './NotificationsSection.module.css';
 
 type ConnectionState = 'connected' | 'connecting' | 'offline';
@@ -135,6 +136,8 @@ export function NotificationsSection(props: NotificationsSectionProps): React.JS
 			setStatusError(null);
 			const data = await fetchPushStatus(deviceId, platform);
 			setStatus(data);
+			// The server's word corrects what the device remembers (pushHere.ts), once it's heard.
+			rememberPushHere(deviceId, Boolean(data.subscription?.enabled));
 		} catch (err) {
 			setStatusError(err instanceof Error ? err.message : 'Failed to load push status');
 		} finally {
