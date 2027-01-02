@@ -345,6 +345,7 @@ const FALLBACK_MESSAGES: Dictionary = {
 		customThemeHexField: "{name}, hex value",
 		customThemePrevColor: "Previous colour",
 		customThemeNextColor: "Next colour",
+		customThemeSampleTitle: "Sample window",
 		customThemeSave: "Save",
 		customThemeSaved: "Saved, and in use.",
 		customThemeNotSaved: "This browser wouldn't save it. Your colours are still showing: try again, or check it isn't a private window.",

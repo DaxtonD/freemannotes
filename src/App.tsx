@@ -2888,6 +2888,10 @@ export function App(): React.JSX.Element {
 		Boolean(moveNoteModalState) ||
 		isCollectionManagementOpen ||
 		Boolean(workspaceDeletedNotice);
+	// The sidebar's edge swipe reads this: a drag in an open window (Your theme's colour square starts
+	// at the screen's edge) slid the sidebar in behind it.
+	const isEdgeSwipeBlockedByOverlayRef = React.useRef(isFabBlockedByOverlay);
+	isEdgeSwipeBlockedByOverlayRef.current = isFabBlockedByOverlay;
 	const showMobileFab =
 		isMobileViewport &&
 		viewMode !== 'bubble' &&
@@ -10082,6 +10086,7 @@ export function App(): React.JSX.Element {
 			if (editorModeRef.current !== 'none' || selectedNoteIdRef.current !== null) return false;
 			if (isMobileSidebarOpenRef.current) return false;
 			if (isFabOpenRef.current) return false;
+			if (isEdgeSwipeBlockedByOverlayRef.current) return false;
 			// The image viewer is a full-screen overlay stacked above everything via z-index,
 			// not reflected in editorMode/selectedNoteId above — without this check, a
 			// left-edge swipe used to navigate between images also satisfies this gesture's
@@ -10114,6 +10119,10 @@ export function App(): React.JSX.Element {
 			if (event.touches.length !== 1) return;
 			const touch = event.touches[0];
 			if (touch.clientX > MAX_START_X) return;
+			// Windows that components open for themselves (encryption screens, Your theme's picker)
+			// aren't in App's list above; a touch that starts in one belongs to it.
+			const startedIn = event.target instanceof Element ? event.target : null;
+			if (startedIn?.closest('[role="dialog"], [aria-modal="true"], [data-custom-theme-picker]')) return;
 			const drawer = mobileSidebarRef.current;
 			startX = touch.clientX;
 			startY = touch.clientY;

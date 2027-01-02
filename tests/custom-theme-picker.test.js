@@ -74,6 +74,21 @@ describe('Your theme rows', () => {
 		assert.deepEqual([...order].sort((a, b) => a - b), order, 'rows in the order the picker arrows go through');
 	});
 
+	it('shows the sample window only for the nine colours the grid does not show', () => {
+		const { needsThemeSample } = require('../src/components/Preferences/CustomThemeSample.tsx');
+		for (const key of custom.CUSTOM_THEME_BASE_KEYS) assert.equal(needsThemeSample(key), false, key);
+		for (const key of custom.CUSTOM_THEME_DERIVED_KEYS) assert.equal(needsThemeSample(key), true, key);
+	});
+
+	it('labels each part of the sample with the name of its colour', () => {
+		const { ThemeSample } = require('../src/components/Preferences/CustomThemeSample.tsx');
+		const html = renderToStaticMarkup(React.createElement(ThemeSample, { t }));
+		for (const key of ['prefs.customThemeSampleTitle', 'prefs.customThemeTextMuted', 'prefs.customThemeInputText', 'prefs.customThemeButtonText', 'prefs.customThemeSurface2']) {
+			assert.ok(html.includes(`>${t(key)}<`), key);
+		}
+		assert.ok(html.includes('aria-hidden="true"'), 'decoration only: screen readers get the picker, not the sample');
+	});
+
 	it('paints each swatch in its colour', () => {
 		const html = render(false);
 		for (const key of custom.CUSTOM_THEME_BASE_KEYS) assert.ok(html.includes(`background-color:${draft[key]}`), key);

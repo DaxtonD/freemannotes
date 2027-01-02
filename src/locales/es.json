@@ -267,6 +267,7 @@
     "customThemeHexField": "{name}, valor hexadecimal",
     "customThemePrevColor": "Color anterior",
     "customThemeNextColor": "Color siguiente",
+    "customThemeSampleTitle": "Ventana de ejemplo",
     "customThemeSave": "Guardar",
     "customThemeSaved": "Guardado y en uso.",
     "customThemeNotSaved": "Este navegador no quiso guardarlo. Tus colores siguen a la vista: inténtalo de nuevo, o comprueba que no es una ventana privada.",

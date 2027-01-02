@@ -4,6 +4,7 @@ import { ColorPicker } from '../ColorPicker/ColorPicker';
 import { useBackdropDismiss } from '../../core/backdropDismiss';
 import { useBackButtonLayer, useBackButtonTarget } from '../../core/backButtonLayer';
 import type { CustomThemeColors, CustomThemeKey } from '../../core/customTheme';
+import { needsThemeSample, ThemeSample } from './CustomThemeSample';
 import styles from './CustomThemePicker.module.css';
 
 // Your theme's colour picker. While it's open the Appearance window steps aside (AppearanceModal's
@@ -80,6 +81,7 @@ export function CustomThemePicker(props: {
 	const label = props.labelOf(colorKey);
 	return createPortal(
 		<div className={styles.layer} role="presentation" data-custom-theme-picker="" {...backdrop}>
+			{needsThemeSample(colorKey) ? <ThemeSample t={t} /> : null}
 			<div ref={dockRef} className={styles.dock} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
 				<div className={styles.nav}>
 					<button
