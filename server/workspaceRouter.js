@@ -234,6 +234,12 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 								.filter((ownerId) => ownerId && ownerId !== session.userId)
 						),
 					];
+					// Encrypted workspaces this person is in but not checked in to yet (plan decision 66): the app
+					// shows the waiting panel in the grid's place, and keeps knowing it offline with the rest of the list.
+					const encryptedIds = memberships.filter((m) => m.workspace.encrypted === true).map((m) => m.workspace.id);
+					const heldKeys = encryptedIds.length > 0
+						? new Set((await prisma.e2eeWorkspaceKey.findMany({ where: { userId: session.userId, workspaceId: { in: encryptedIds } }, select: { workspaceId: true } })).map((row) => row.workspaceId))
+						: new Set();
 					const ownerProfileMap = new Map();
 					if (foreignOwnerIds.length > 0) {
 						const owners = await prisma.user.findMany({
@@ -261,6 +267,7 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 								ownerProfileImage: ownerProfile ? ownerProfile.profileImage : null,
 								systemKind: m.workspace.systemKind,
 								encrypted: m.workspace.encrypted === true,
+								waitingForCheck: m.workspace.encrypted === true && !heldKeys.has(m.workspace.id),
 								createdAt: m.workspace.createdAt.toISOString(),
 								updatedAt: m.workspace.updatedAt.toISOString(),
 							};

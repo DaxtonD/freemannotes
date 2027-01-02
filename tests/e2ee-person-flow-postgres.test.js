@@ -58,6 +58,7 @@ const { toBase64Url, fromBase64Url } = require('../src/core/e2ee/base64url.ts');
 const { parseCreatePayload, writeWorkspaceKeys, setUpIdentity } = require('../server/e2eeKeys');
 const { createE2eeRouter } = require('../server/e2eeRouter');
 const { createE2eePeopleRouter } = require('../server/e2eePeopleRouter');
+const { createWorkspaceRouter } = require('../server/workspaceRouter');
 
 const url = process.env.E2EE_TEST_DATABASE_URL;
 const WORDS = ['anchor', 'velvet', 'orbit', 'harvest', 'pigeon', 'timber'];
@@ -71,7 +72,7 @@ describe('checking a person in, device to device, on PostgreSQL', { skip: !url &
 		const { PrismaClient } = require('@prisma/client');
 		prisma = new PrismaClient({ datasources: { db: { url } } });
 		const quiet = { waiting: async () => {}, checkStarted: async () => {}, nudged: async () => {}, admitted: async () => {} };
-		bridge.routers = [createE2eePeopleRouter({ prisma, notices: quiet }), createE2eeRouter({ prisma })];
+		bridge.routers = [createE2eePeopleRouter({ prisma, notices: quiet }), createE2eeRouter({ prisma }), createWorkspaceRouter({ prisma })];
 	});
 
 	after(async () => {
@@ -164,6 +165,10 @@ describe('checking a person in, device to device, on PostgreSQL', { skip: !url &
 	it('Dan checks Jake in; Jake opens the same workspace key, keeps his own copy, and writes his recovery copy', async () => {
 		const { dan, jake, w } = await family();
 		assert.equal(await opensHere(jake, w), null, 'nothing to open before');
+		const before = await as(jake.id, () => require.cache[networkPath].exports.fetchWithTimeout('/api/workspaces', { method: 'GET' }));
+		assert.equal((await before.json()).workspaces.find((row) => row.id === w).waitingForCheck, true, 'the list says he waits');
+		const dansList = await as(dan.id, () => require.cache[networkPath].exports.fetchWithTimeout('/api/workspaces', { method: 'GET' }));
+		assert.equal((await dansList.json()).workspaces.find((row) => row.id === w).waitingForCheck, false, 'not the one who made it');
 		const { joiner, holder } = await check(dan, jake, w);
 		assert.equal(joiner.getSnapshot().state.stage, 'done', JSON.stringify(joiner.getSnapshot()));
 		assert.deepEqual(holder.getSnapshot().state, { stage: 'done' });
@@ -171,6 +176,13 @@ describe('checking a person in, device to device, on PostgreSQL', { skip: !url &
 		assert.equal(await prisma.e2eePersonTrust.count({ where: { userId: jake.id, subjectUserId: dan.id } }), 1, 'Jake recorded Dan');
 		assert.equal(await prisma.e2eePersonTrust.count({ where: { userId: dan.id, subjectUserId: jake.id } }), 1, 'Dan recorded Jake');
 
+		// The workspace list stops saying "waiting" only once he holds a key.
+		const listed = async () => {
+			const response = await as(jake.id, () => require.cache[networkPath].exports.fetchWithTimeout('/api/workspaces', { method: 'GET' }));
+			assert.equal(response.status, 200);
+			return (await response.json()).workspaces.find((row) => row.id === w);
+		};
+		assert.equal((await listed()).waitingForCheck, false, 'let in: Dan sealed the key to his device');
 		const adopted = await as(jake.id, () => adoptWorkspaceKeys({ store: jake.store, api: createBecomeDeviceApi(), userId: jake.id, workspaceIds: [w] }));
 		assert.deepEqual(adopted, { opened: [w], failed: [] });
 		assert.deepEqual(Buffer.from(await opensHere(jake, w)), Buffer.from(await opensHere(dan, w)), 'the very same key');

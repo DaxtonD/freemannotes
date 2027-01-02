@@ -26,6 +26,7 @@ export function mapWorkspaceList(value: unknown): SidebarWorkspaceListItem[] {
 				// The server's "yes" is believed; its "no" isn't, for a workspace this device knows is
 				// encrypted (e2ee/encryptedWorkspaceSet.ts).
 				encrypted: encryptedPerDevice(id, workspace.encrypted === true),
+				waitingForCheck: workspace.waitingForCheck === true,
 				createdAt: typeof workspace.createdAt === 'string' ? workspace.createdAt : new Date(0).toISOString(),
 				updatedAt: typeof workspace.updatedAt === 'string' ? workspace.updatedAt : typeof workspace.createdAt === 'string' ? workspace.createdAt : new Date(0).toISOString(),
 			};

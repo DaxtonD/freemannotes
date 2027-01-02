@@ -135,14 +135,17 @@ async function listOwnTrust(prisma, { userId }) {
  * workspace with them, so each side of a check can hold what it was handed against what the server
  * says (a server that showed one key in the check and another here is caught). Their devices' public
  * keys go only to someone who may let people in, and only while the person is waiting: those are the
- * devices the key gets sealed to. No names or labels: the keys and what signs them.
+ * devices the key gets sealed to. No device labels: the keys and what signs them.
  */
 async function readPersonKeys(prisma, { callerUserId, subjectUserId: rawSubject, workspaceId: rawWorkspaceId }) {
 	const subjectUserId = userIdField(rawSubject, 'person');
 	const workspaceId = workspaceIdField(rawWorkspaceId);
 	if (!(await bothInEncrypted(prisma, [callerUserId, subjectUserId], workspaceId))) throw notFound();
 	const identity = await identityOf(prisma, subjectUserId);
-	const result = { userId: subjectUserId, identityPublicKey: identity ? identity.toString('base64url') : null };
+	// The name too: someone in the workspace with them sees it in the members list anyway, and the screen
+	// says who is checking you in.
+	const user = await prisma.user.findUnique({ where: { id: subjectUserId }, select: { name: true } });
+	const result = { userId: subjectUserId, name: user?.name ?? null, identityPublicKey: identity ? identity.toString('base64url') : null };
 	if (identity && callerUserId !== subjectUserId
 		&& (await mayCheckPeopleIn(prisma, { userId: callerUserId, workspaceId }))
 		&& (await awaitingCheck(prisma, { userId: subjectUserId, workspaceId }))) {

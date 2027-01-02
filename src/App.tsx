@@ -108,6 +108,7 @@ import { createRoomKeyResolver } from './core/e2ee/roomKeys';
 import { createBecomeDeviceApi } from './core/e2ee/pairingApi';
 import { useDeviceChecks } from './components/Encryption/useDeviceChecks';
 import { EncryptedWorkspaceLocked } from './components/Encryption/EncryptedWorkspaceLocked';
+import { PEOPLE_NEWS_EVENT, usePersonChecks } from './components/Encryption/usePersonChecks';
 import { forgetPasskeyCopies } from './core/e2ee/passkeyCopiesHere';
 import { forgetCachedOwnDevices } from './core/e2ee/ownDevicesHere';
 import { forgetLockedWorkspaces } from './core/e2ee/lockedWorkspacesHere';
@@ -1436,6 +1437,18 @@ export function App(): React.JSX.Element {
 	// Or keys this device made itself offline that lost to another device's, and this workspace isn't one made under them.
 	// Or Start over locked it: then on every device, whatever keys it holds (the relay drops edits to it).
 	const encryptedWorkspaceLockedHere = Boolean(activeEncryptedWorkspaceName) && (deviceChecks.keysHere === false || deviceChecks.outOfDateHere || deviceChecks.supersededHere || deviceChecks.archivedHere !== null);
+	// Waiting to be checked in (plan decision 66): the panel and the check take the grid's place (usePersonChecks.tsx).
+	const maybeLetInRef = React.useRef<() => void>(() => undefined);
+	const activeWaiting = sidebarWorkspaces.find((workspace) => workspace.id === authWorkspaceId && workspace.waitingForCheck) ?? null;
+	const personChecks = usePersonChecks({
+		t,
+		userId: authUserId,
+		appDeviceId: deviceId,
+		online: !authOfflineMode && connection.state !== 'offline',
+		waiting: activeWaiting ? { id: activeWaiting.id, name: activeWaiting.name, ownerUserId: activeWaiting.ownerUserId, ownerName: activeWaiting.ownerName ?? null } : null,
+		keysHere: deviceChecks.keysHere,
+		onMaybeLetIn: () => maybeLetInRef.current(),
+	});
 	// The server says this device was removed, but no device of the person's signed it, so the keys
 	// stayed (decision 55). Preferences > Encryption keeps saying so; this says it once a session too.
 	const unsignedRemovalHere = deviceChecks.unsignedRemoval;
@@ -7401,7 +7414,12 @@ export function App(): React.JSX.Element {
 
 	React.useEffect(() => {
 		loadSidebarWorkspacesRef.current = loadSidebarWorkspaces;
-	}, [loadSidebarWorkspaces]);
+		// Let in to an encrypted workspace: the list says so, and its rooms try their keys again.
+		maybeLetInRef.current = () => {
+			if (authUserId) manager.setEncryptedRoomKeyResolver(createRoomKeyResolver(deviceKeyStore(), authUserId, createBecomeDeviceApi()));
+			void loadSidebarWorkspaces().catch(() => undefined);
+		};
+	}, [authUserId, loadSidebarWorkspaces, manager]);
 
 	React.useEffect(() => {
 		if (typeof window === 'undefined') return;
@@ -8454,6 +8472,10 @@ export function App(): React.JSX.Element {
 						}
 						if (payload.type === 'workspace-metadata-changed' && payload.reason === 'e2ee-pairing') {
 							window.dispatchEvent(new Event(PAIRING_NEWS_EVENT));
+							return;
+						}
+						if (payload.type === 'workspace-metadata-changed' && payload.reason === 'e2ee-people') {
+							window.dispatchEvent(new Event(PEOPLE_NEWS_EVENT));
 							return;
 						}
 						if (payload.type === 'workspace-metadata-changed' && payload.reason === 'inbox_updated') {
@@ -12645,7 +12667,8 @@ export function App(): React.JSX.Element {
 					</section>
 
 				{/* An encrypted workspace without its keys here says so in the grid's place, and offers the two ways in. */}
-				{isNoteGridSurfaceActive && encryptedWorkspaceLockedHere ? (
+				{isNoteGridSurfaceActive && personChecks.takesOverGrid ? personChecks.panel : null}
+				{isNoteGridSurfaceActive && encryptedWorkspaceLockedHere && !personChecks.takesOverGrid ? (
 					<EncryptedWorkspaceLocked
 						t={t}
 						workspaceName={activeEncryptedWorkspaceName || t('workspace.unnamed')}
@@ -12662,7 +12685,7 @@ export function App(): React.JSX.Element {
 					/>
 				) : null}
 				{/* NoteGrid stays mounted in bubble/inbox mode (display:none) so DocumentManager keeps docs loaded. */}
-				<div style={{ display: isNoteGridSurfaceActive && !encryptedWorkspaceLockedHere ? undefined : 'none', position: 'relative' }}>
+				<div style={{ display: isNoteGridSurfaceActive && !encryptedWorkspaceLockedHere && !personChecks.takesOverGrid ? undefined : 'none', position: 'relative' }}>
 					<NoteGrid
 						key={stableWorkspaceKeyRef.current}
 						// Width behavior (desktop vs mobile, portrait/landscape) is centralized in NoteGrid.
@@ -13700,6 +13723,7 @@ export function App(): React.JSX.Element {
 			/>
 
 			{deviceChecks.element}
+			{personChecks.element}
 			{encryptedSignOut.element}
 			<ShareNotificationsModal
 				isOpen={isShareNotificationsOpen}

@@ -25,6 +25,8 @@ type WorkspaceRow = {
 	// Encrypted is decided when a workspace is made and never changes, so a cached copy can't go
 	// stale. Older rows lack it: missing means no.
 	encrypted?: boolean;
+	// Waiting to be checked in (plan decision 66). Changes once, when they're let in; the next list fixes it.
+	waitingForCheck?: boolean;
 	createdAt: string;
 	updatedAt: string;
 };
@@ -70,6 +72,8 @@ export type CachedWorkspaceListItem = {
 	ownerProfileImage?: string | null;
 	systemKind?: string | null;
 	encrypted?: boolean;
+	/** Encrypted, and this person is waiting to be checked in to it (plan decision 66): nothing opens yet. */
+	waitingForCheck?: boolean;
 	createdAt: string;
 	updatedAt: string;
 	pendingSync?: boolean;
@@ -340,6 +344,7 @@ export async function readCachedWorkspaceSnapshot(userId: string, deviceId: stri
 						systemKind: workspace.systemKind ?? null,
 						// Or the device's own list says so: a server "no" never makes it out of here.
 						encrypted: workspace.encrypted === true || isEncryptedWorkspaceHere(workspace.id, userId),
+						waitingForCheck: workspace.waitingForCheck === true,
 						createdAt: asIsoString(workspace.createdAt),
 						updatedAt: asIsoString(workspace.updatedAt, asIsoString(workspace.createdAt)),
 						pendingSync: false,
@@ -388,6 +393,7 @@ export async function cacheWorkspaceSnapshot(args: {
 				ownerProfileImage: workspace.ownerProfileImage ?? null,
 				systemKind: typeof workspace.systemKind === 'string' ? workspace.systemKind : null,
 				encrypted: workspace.encrypted === true || isEncryptedWorkspaceHere(workspace.id, args.userId),
+				waitingForCheck: workspace.waitingForCheck === true,
 				createdAt: asIsoString(workspace.createdAt, now),
 				updatedAt: asIsoString(workspace.updatedAt, asIsoString(workspace.createdAt, now)),
 			};

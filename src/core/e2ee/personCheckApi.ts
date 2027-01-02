@@ -3,6 +3,7 @@
 // in. Same errors, timeout and no-store as the check between your own devices (pairingApi.ts), so the
 // flows treat both alike. Every body that holds bytes is base64url, as the server sends it.
 
+import type { SetupPayload } from './keyStore';
 import type { PairingAbortReason, PairingMessage, PairingMessageType, PairingRead, PairingSession, PairingStatus } from './pairingApi';
 import { e2eeCall as call, e2eePathPart as id } from './pairingApi';
 
@@ -24,6 +25,7 @@ export type AwaitingPerson = {
 /** Another member's keys, as the server describes them. Trusted by nothing until checked. */
 export type PersonKeys = {
 	userId: string;
+	name?: string | null;
 	identityPublicKey: string | null;
 	/** Only to someone who may let them in, while they wait. */
 	devices?: Array<{ deviceKeyId: string; devicePublicKeys: string; deviceSignature: string }>;
@@ -107,6 +109,14 @@ export async function admitPerson(
 /** Let in to someone else's workspace: this person's first recovery copy of its key. */
 export async function addRecoveryCopy(workspaceId: string, body: { epoch: number; wrapped: string; recoveryGeneration: number }): Promise<void> {
 	await call(`/api/workspaces/${id(workspaceId)}/e2ee-keys/recovery`, { method: 'POST', body, requestName: 'e2ee-recovery-copy-add' });
+}
+
+/**
+ * Sets up encryption to join someone else's workspace (POST /api/e2ee/setup): this person's identity and
+ * this device, with the first-setup password's pass inside. workspaceKeys.ts prepareJoinSetup makes it.
+ */
+export function setUpToJoin(setup: SetupPayload & { grant: string }): Promise<{ deviceKeyId: string }> {
+	return call('/api/e2ee/setup', { method: 'POST', body: { setup }, requestName: 'e2ee-setup-join' });
 }
 
 /** What the person-check flows and letPersonIn need from the server; tests supply the server's own routes. */
