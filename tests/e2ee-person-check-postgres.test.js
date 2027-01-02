@@ -24,6 +24,7 @@ const { admissionMessage, trustMessage } = require('../server/e2eeAdmission');
 const { isCheckedIn } = require('../server/e2eePeople');
 const { listPairingRequests, acceptPairing } = require('../server/e2eePairing');
 const { removeWorkspaceMember, changeWorkspaceMemberRole } = require('../server/workspaceMembers');
+const { revokeOwnDevice } = require('../server/e2eeKeys');
 const { createE2eePeopleRouter } = require('../server/e2eePeopleRouter');
 const { createPeopleNotices } = require('../server/e2eePeopleNotices');
 
@@ -302,6 +303,33 @@ describe('checking a person in, on PostgreSQL', { skip: !url && 'set E2EE_TEST_D
 			assert.equal((await admit(dan, w, await admissionBody(dan, jake, w))).status, 201);
 			assert.equal(await prisma.e2eePairingSession.count({ where: { id: opened.body.sessionId } }), 0);
 		});
+
+		it("let in, and their only device removed before it opened anything: waiting again, and let in again with no check", async () => {
+			const { dan, jake, w } = await family();
+			await route({ url: '/api/e2ee/people/trust', as: dan.id, body: await trustBody(dan, jake, w) });
+			assert.equal((await admit(dan, w, await admissionBody(dan, jake, w))).status, 201);
+			await revoke(jake, jake.device);
+			await nothingKept(w, jake);
+			const row = (await route({ method: 'GET', url: '/api/e2ee/people/awaiting', as: dan.id })).body.people.find((r) => r.workspaceId === w && r.userId === jake.id);
+			assert.equal(row?.checkedBefore, true, "back in Dan's bell, as someone he's checked before");
+			const phone = await addDevice(jake.id, jake.identity);
+			assert.equal((await admit(dan, w, await admissionBody(dan, jake, w, { deviceKeyIds: [phone] }))).status, 201);
+		});
+	});
+
+	async function revoke(who, deviceKeyId) {
+		const { signDeviceRemoval } = require('../src/core/crypto/deviceRemovalSignature.ts');
+		const signature = Buffer.from(await signDeviceRemoval(who.identity, { userId: who.id, deviceKeyId })).toString('base64url');
+		return revokeOwnDevice(prisma, { userId: who.id, keyId: deviceKeyId, raw: { signature } });
+	}
+
+	it("a check stops when the device answering it is removed, and only that device's", async () => {
+		const world = await family();
+		const { s, send } = await checkUpToConfirms(world);
+		await revoke(world.dan, world.dan.device);
+		const row = await prisma.e2eePairingSession.findUnique({ where: { id: s.id } });
+		assert.deepEqual({ status: row.status, reason: row.abortReason }, { status: 'aborted', reason: 'access-changed' });
+		assert.equal((await send('joiner', 'handover', randomBytes(120))).body.code, 'E2EE_CHECK_ACCESS_CHANGED');
 	});
 
 	// ── trust and lookups ─────────────────────────────────────────────────────

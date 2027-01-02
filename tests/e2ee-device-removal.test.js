@@ -114,6 +114,42 @@ describe('removing a device, through the real routes', () => {
 	});
 });
 
+describe('removing a device that had let people in, or been let in', () => {
+	const wrapRow = (workspaceId, userId, recipient) => ({ workspaceId, userId, recipient, epoch: 0, wrapped: Buffer.alloc(8), senderUserId: userId });
+
+	it("stops a check of someone else it was answering, and only that one", async () => {
+		const { userId, workspaceIds, phoneStore, phoneKeyId, laptopKeyId } = await phoneAndLaptop();
+		const session = (holderDeviceKeyId) => ({
+			id: randomUUID(), purpose: 'person', userId: randomUUID(), holderUserId: userId, holderDeviceKeyId,
+			workspaceId: workspaceIds[0], status: 'answering', expiresAt: new Date(Date.now() + 600_000),
+		});
+		const fromLaptop = await bridge.db.e2eePairingSession.create({ data: session(laptopKeyId) });
+		const fromPhone = await bridge.db.e2eePairingSession.create({ data: session(phoneKeyId) });
+		await removeOwnDevice({ store: phoneStore, userId, deviceKeyId: laptopKeyId, send: revokeOwnDevice });
+		const after = async (id) => bridge.db.e2eePairingSession.findUnique({ where: { id } });
+		assert.equal((await after(fromLaptop.id)).status, 'aborted');
+		assert.equal((await after(fromLaptop.id)).abortReason, 'access-changed', 'both sides are told one of them dropped out');
+		assert.equal((await after(fromPhone.id)).status, 'answering', 'a check answered on the phone carries on');
+	});
+
+	it('forgets an admission that has nothing left behind it, so they wait to be let in again', async () => {
+		const { userId, workspaceIds, phoneStore, laptopKeyId } = await phoneAndLaptop();
+		const stranded = randomUUID();
+		const safe = randomUUID();
+		for (const workspaceId of [stranded, safe]) {
+			await bridge.db.e2eeAdmission.create({ data: { workspaceId, userId, identityKey: Buffer.alloc(32), admittedByUserId: randomUUID(), signature: Buffer.alloc(64) } });
+			await bridge.db.e2eeWorkspaceKey.create({ data: wrapRow(workspaceId, userId, laptopKeyId) });
+		}
+		// In `safe` the laptop opened its copy and wrote the recovery one; in `stranded` it never did.
+		await bridge.db.e2eeWorkspaceKey.create({ data: wrapRow(safe, userId, serverKeys.RECOVERY_RECIPIENT) });
+		await removeOwnDevice({ store: phoneStore, userId, deviceKeyId: laptopKeyId, send: revokeOwnDevice });
+		const admission = (workspaceId) => bridge.db.e2eeAdmission.findUnique({ where: { workspaceId_userId: { workspaceId, userId } } });
+		assert.equal(await admission(stranded), null, 'nothing left to open it with: back to waiting');
+		assert.ok(await admission(safe), 'the recovery copy still opens it');
+		assert.ok(await bridge.db.e2eeWorkspaceKey.findFirst({ where: { workspaceId: workspaceIds[0], userId } }), 'their own workspace keeps its copies');
+	});
+});
+
 describe('a removal the server claims, without a signature to show for it', () => {
 	it('is not acted on: marked removed with no signature reads as removed-unsigned', async () => {
 		const { userId, laptopStore, laptopKeyId } = await phoneAndLaptop();

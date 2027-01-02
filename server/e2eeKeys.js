@@ -494,22 +494,44 @@ async function revokeOwnDevice(prisma, { userId, keyId, raw }) {
 	const revocationSignature = device.revocationSignature ?? signature;
 	// Decision 49a: the browser it's in is signed out too, every sign-in made there before now.
 	const browser = browserIdOf(device.knownDeviceId);
-	const signOut = browser
-		? [prisma.browserSignOut.upsert({
-			where: { userId_knownDeviceId: { userId, knownDeviceId: browser } },
-			create: { userId, knownDeviceId: browser, signedOutAt: new Date() },
-			update: { signedOutAt: new Date() },
-		})]
-		: [];
-	await prisma.$transaction([
-		prisma.e2eeDevice.update({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, data: { revokedAt, revocationSignature } }),
-		prisma.e2eeWorkspaceKey.deleteMany({ where: { userId, recipient: deviceKeyId } }),
+	await prisma.$transaction(async (tx) => {
+		await tx.e2eeDevice.update({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, data: { revokedAt, revocationSignature } });
+		await tx.e2eeWorkspaceKey.deleteMany({ where: { userId, recipient: deviceKeyId } });
 		// A new recovery key still waiting for it is never picked up now.
-		prisma.e2eeRecoveryDelivery.deleteMany({ where: { userId, deviceKeyId } }),
-		prisma.e2eePairingSession.updateMany({ where: { userId, holderDeviceKeyId: deviceKeyId, status: { in: ['waiting', 'answering'] } }, data: { status: 'aborted' } }),
-		...signOut,
-	]);
+		await tx.e2eeRecoveryDelivery.deleteMany({ where: { userId, deviceKeyId } });
+		await tx.e2eePairingSession.updateMany({ where: { userId, holderDeviceKeyId: deviceKeyId, status: { in: ['waiting', 'answering'] } }, data: { status: 'aborted' } });
+		// A check of someone else it was answering stops too (decision 66): that session's userId is the
+		// person being checked, so the line above never matched it, and a lost phone mid-check must not
+		// finish letting somebody in.
+		await tx.e2eePairingSession.updateMany({
+			where: { purpose: 'person', holderUserId: userId, holderDeviceKeyId: deviceKeyId, status: { in: ['waiting', 'answering'] } },
+			data: { status: 'aborted', abortReason: 'access-changed' },
+		});
+		if (browser) {
+			await tx.browserSignOut.upsert({
+				where: { userId_knownDeviceId: { userId, knownDeviceId: browser } },
+				create: { userId, knownDeviceId: browser, signedOutAt: new Date() },
+				update: { signedOutAt: new Date() },
+			});
+		}
+		await forgetEmptyAdmissions(tx, userId);
+	});
 	return { deviceKeyId, revokedAt: revokedAt.toISOString(), signedOut: Boolean(browser) };
+}
+
+/**
+ * Someone let in to a workspace whose device copies have all gone before any of their devices
+ * opened one (so no recovery copy of theirs was ever written) holds nothing for it. Left as it was,
+ * the admission says they're in and the missing key says they aren't: their panel says "waiting" and
+ * nobody's bell offers to let them in. Forgetting the admission puts them back to waiting, and whoever
+ * checked them lets them in again with no pictures (their trust row is untouched).
+ */
+async function forgetEmptyAdmissions(tx, userId) {
+	const admissions = await tx.e2eeAdmission.findMany({ where: { userId }, select: { workspaceId: true } });
+	for (const { workspaceId } of admissions) {
+		const left = await tx.e2eeWorkspaceKey.findFirst({ where: { workspaceId, userId }, select: { id: true } });
+		if (!left) await tx.e2eeAdmission.deleteMany({ where: { workspaceId, userId } });
+	}
 }
 
 module.exports = {
