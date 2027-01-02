@@ -161,7 +161,7 @@ async function publishWorkspaceInviteMetadataChange(onWorkspaceMetadataChanged, 
 	}
 }
 
-function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
+function createInviteRouter({ prisma, onWorkspaceMetadataChanged, onJoinedEncryptedWorkspace = null }) {
 	function requireAuth(req, res) {
 		if (!req.auth || !req.auth.userId) {
 			jsonResponse(res, 401, { error: 'Not authenticated' });
@@ -646,6 +646,15 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 					invalidateMembershipCache(session.userId, invite.workspaceId);
 
 					jsonResponse(res, 200, { ok: true, workspaceId: invite.workspaceId, workspaceName: getWorkspaceDisplayName(workspace.name), role: normalizeWorkspaceRole(invite.role) });
+					// Joined an encrypted workspace: they wait to be checked in, and whoever can do it hears once
+					// (server/e2eePeopleNotices.js). After the answer, never in its way.
+					if (typeof onJoinedEncryptedWorkspace === 'function' && await isWorkspaceEncrypted(prisma, invite.workspaceId)) {
+						try {
+							void onJoinedEncryptedWorkspace({ workspaceId: invite.workspaceId, userId: session.userId });
+						} catch (error) {
+							console.warn('[invite] could not tell anyone a person is waiting:', error?.message || error);
+						}
+					}
 					await publishWorkspaceInviteMetadataChange(
 						onWorkspaceMetadataChanged,
 						{

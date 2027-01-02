@@ -23,6 +23,7 @@
 const { invalidateMembershipCache } = require('./workspaceAccess');
 const { accessChanged } = require('./liveConnections');
 const { canManageWorkspace } = require('./workspaceRoles');
+const { endChecksOf } = require('./e2eePersonCheck');
 
 /** Email invitations to this workspace that this person hasn't used. Null when they have no email. */
 async function unusedInvitesOf(tx, { workspaceId, userId }) {
@@ -41,6 +42,9 @@ async function removeWorkspaceMember(prisma, { workspaceId, userId, actorUserId 
 		// An encrypted workspace's key, wrapped for them, goes with them (encrypted-workspaces-plan.md,
 		// decision 36). A copy still in a device's memory is what key rotation, later, is for.
 		await tx.e2eeWorkspaceKey.deleteMany({ where: { workspaceId, userId } });
+		// A check they were part of, either side, stops for both (plan decision 66). Their admission goes with
+		// the membership row, by itself (a foreign key).
+		await endChecksOf(tx, { userId, workspaceId });
 
 		const now = new Date();
 		const links = await tx.shareAccessToken.findMany({
@@ -76,6 +80,8 @@ async function changeWorkspaceMemberRole(prisma, { workspaceId, userId, fromRole
 		await tx.workspaceMember.update({ where: { userId_workspaceId: { userId, workspaceId } }, data: { role } });
 		const unused = await unusedInvitesOf(tx, { workspaceId, userId });
 		if (unused) await tx.inviteToken.updateMany({ where: unused, data: { role } });
+		// No longer allowed to let people in: a check they were answering stops for both sides.
+		if (canManageWorkspace(fromRole) && !canManageWorkspace(role)) await endChecksOf(tx, { userId, workspaceId, asHolderOnly: true });
 	});
 	// Otherwise somebody who's no longer an admin could go on being one for another 30 seconds.
 	invalidateMembershipCache(userId, workspaceId);

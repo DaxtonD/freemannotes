@@ -1225,6 +1225,26 @@ that fails if it's broken:
   `src/core/sharingRefusal.ts`) until the screens for inviting and checking in arrive with the rest of
   phase 6. `tests/encrypted-workspace-sharing.test.js`, `tests/sharing-refusal.test.js` and
   `tests/e2ee-people-postgres.test.js` cover it.
+- **Checking a person in is the device check with two people in it** (`server/e2eePersonCheck.js`,
+  routes in `server/e2eePeopleRouter.js`). It shares `e2ee_pairing_session` with your own devices'
+  checks, as `purpose 'person'`, and **every own-device query in `server/e2eePairing.js` filters on
+  `purpose: 'own-device'`**: a person's check belongs to the one being checked in, so without the filter
+  their own other devices would list it as "one of your devices wants the keys" and could answer it. A
+  new query there needs the filter too. The differences: a side is its token AND its account; the
+  session opens empty, because the joiner's commitment binds who answered (`ceremony.ts`), so the joiner
+  commits only after someone has; both sides hand over their identity key before the joiner's `done`;
+  and every step checks again that the joiner is still in and the holder still may let people in
+  (`mayCheckPeopleIn`), ending the check `access-changed` for both otherwise. Removal and demotion end
+  them straight away, in their own transaction (`endChecksOf` in `server/workspaceMembers.js`).
+- **Letting them in needs the admitter's own trust row for the key the person has now**
+  (`server/e2eeAdmission.js`). Each side signs a trust row after the check; the admission is signed
+  by the admitter, goes in with the key sealed to the person's live devices or not at all, and needs
+  that trust row, so the same route serves someone checked before (no pictures) and a first check.
+  Trust rows are never changed or deleted; someone who starts over has a new key and stops matching.
+  The server can't make a key trustworthy: the device accepts a sealed key only if it was signed by its
+  own person or someone they checked (step 4). Who's told is `server/e2eePeopleNotices.js`; the bell's
+  "check in" item is worked out from who's waiting (`listAwaiting`), not stored.
+  `tests/e2ee-person-check-postgres.test.js` covers it on a real database.
 
 The relay's wire format exists twice, `server/encryptedRelayProtocol.js` and
 `src/core/encryptedRelay/protocol.ts`; `tests/encrypted-relay-protocol.test.js` encodes with each and

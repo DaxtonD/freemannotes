@@ -45,6 +45,11 @@ const BODY_SIZES = {
 };
 const MESSAGE_TYPES = ['commit', 'key', 'reveal', 'encapsulation', 'confirm', 'handover', 'done'];
 const OPEN_STATUSES = ['waiting', 'answering'];
+// Checking a person in (server/e2eePersonCheck.js) shares this table. Every query here is for checks
+// between your own devices only: a person's check belongs to the one being checked in, and without
+// this their own other devices would list it as "one of your devices wants the keys", and could
+// answer it.
+const OWN_DEVICE = 'own-device';
 
 function gone() {
 	return new E2eeRequestError('this check has ended or expired; start again from the device that asked', 410, 'E2EE_PAIRING_GONE');
@@ -91,8 +96,11 @@ function descriptor(sessionId, userId) {
 /**
  * Which messages may come next, as `side:type`, given those so far: commit, key, reveal,
  * encapsulation, then both confirms in either order, then the hand-over, then done.
+ *
+ * Checking a person, both sides hand over (each its identity key and user id, decision 66), in
+ * either order, before the joiner's done.
  */
-function expectedNext(messages) {
+function expectedNext(messages, purpose = OWN_DEVICE) {
 	const has = (side, type) => messages.some((message) => message.side === side && message.type === type);
 	if (!has('joiner', 'commit')) return ['joiner:commit'];
 	if (!has('holder', 'key')) return ['holder:key'];
@@ -102,7 +110,10 @@ function expectedNext(messages) {
 	if (!has('joiner', 'confirm')) confirms.push('joiner:confirm');
 	if (!has('holder', 'confirm')) confirms.push('holder:confirm');
 	if (confirms.length > 0) return confirms;
-	if (!has('holder', 'handover')) return ['holder:handover'];
+	const handovers = [];
+	if (!has('holder', 'handover')) handovers.push('holder:handover');
+	if (purpose === 'person' && !has('joiner', 'handover')) handovers.push('joiner:handover');
+	if (handovers.length > 0) return handovers;
 	if (!has('joiner', 'done')) return ['joiner:done'];
 	return [];
 }
@@ -126,7 +137,7 @@ async function readMessagesAfter(prisma, sessionId, afterSeq) {
 /** The caller's session, live, and which side their token is. Someone else's session reads as gone. */
 async function openSession(prisma, userId, sessionId, token, now) {
 	const session = await prisma.e2eePairingSession.findFirst({
-		where: { id: sessionId, userId },
+		where: { id: sessionId, userId, purpose: OWN_DEVICE },
 		select: { id: true, status: true, abortReason: true, expiresAt: true, joinerTokenHash: true, holderTokenHash: true },
 	});
 	if (!session || session.expiresAt.getTime() <= now) throw gone();
@@ -152,7 +163,7 @@ async function createPairing({ prisma, userId, sessionId, appDeviceId, label, co
 	// Expired requests go whenever a new one is made: the table only ever holds minutes of them.
 	await prisma.e2eePairingSession.deleteMany({ where: { expiresAt: { lte: new Date(now) } } });
 	const open = await prisma.e2eePairingSession.findMany({
-		where: { userId, status: { in: OPEN_STATUSES } },
+		where: { userId, purpose: OWN_DEVICE, status: { in: OPEN_STATUSES } },
 		orderBy: { createdAt: 'asc' },
 		select: { id: true },
 	});
@@ -187,7 +198,7 @@ async function createPairing({ prisma, userId, sessionId, appDeviceId, label, co
 /** Requests nobody has answered yet, newest first: what the bell shows on the person's other devices. */
 async function listPairingRequests({ prisma, userId, now = Date.now() }) {
 	const rows = await prisma.e2eePairingSession.findMany({
-		where: { userId, status: 'waiting', expiresAt: { gt: new Date(now) } },
+		where: { userId, purpose: OWN_DEVICE, status: 'waiting', expiresAt: { gt: new Date(now) } },
 		orderBy: { createdAt: 'desc' },
 		select: { id: true, joinerLabel: true, joinerAppDeviceId: true, createdAt: true, expiresAt: true },
 	});
@@ -208,11 +219,11 @@ async function acceptPairing({ prisma, userId, sessionId, deviceKeyId, now = Dat
 	if (!device || device.revokedAt) throw new E2eeRequestError('that device is not one of yours', 403, 'E2EE_NOT_YOUR_DEVICE');
 	const token = newToken();
 	const claimed = await prisma.e2eePairingSession.updateMany({
-		where: { id, userId, status: 'waiting', expiresAt: { gt: new Date(now) } },
+		where: { id, userId, purpose: OWN_DEVICE, status: 'waiting', expiresAt: { gt: new Date(now) } },
 		data: { status: 'answering', holderTokenHash: hashToken(token), holderDeviceKeyId: keyId },
 	});
 	if (claimed.count === 0) {
-		const session = await prisma.e2eePairingSession.findFirst({ where: { id, userId }, select: { status: true, expiresAt: true } });
+		const session = await prisma.e2eePairingSession.findFirst({ where: { id, userId, purpose: OWN_DEVICE }, select: { status: true, expiresAt: true } });
 		if (!session || session.expiresAt.getTime() <= now || !OPEN_STATUSES.includes(session.status)) throw gone();
 		throw new E2eeRequestError('another of your devices is answering', 409, 'E2EE_PAIRING_TAKEN');
 	}
@@ -273,7 +284,7 @@ async function readPairingMessages({ prisma, userId, sessionId, token, after, no
 async function endPairing({ prisma, userId, sessionId, token, reason, now = Date.now() }) {
 	const id = sessionIdField(sessionId);
 	const session = await prisma.e2eePairingSession.findFirst({
-		where: { id, userId },
+		where: { id, userId, purpose: OWN_DEVICE },
 		select: { status: true, expiresAt: true, joinerTokenHash: true, holderTokenHash: true },
 	});
 	if (!session || session.expiresAt.getTime() <= now) throw gone();
@@ -311,13 +322,30 @@ async function answeringAppDeviceIds(prisma, userId, askingAppDeviceId = '') {
 /** What the asking device called itself, for the inbox's record of how a check ended. */
 async function pairingLabel(prisma, userId, sessionId) {
 	const id = sessionIdField(sessionId);
-	const row = await prisma.e2eePairingSession.findFirst({ where: { id, userId }, select: { id: true, joinerLabel: true } });
+	const row = await prisma.e2eePairingSession.findFirst({ where: { id, userId, purpose: OWN_DEVICE }, select: { id: true, joinerLabel: true } });
 	return row ? { sessionId: row.id, label: row.joinerLabel || '' } : null;
 }
 
 module.exports = {
 	MAX_OPEN_SESSIONS,
 	SESSION_LIFETIME_MS,
+	// For checking a person in (server/e2eePersonCheck.js), which passes messages the same way.
+	shared: {
+		APP_DEVICE_ID_MAX_CHARS,
+		BODY_SIZES,
+		LABEL_MAX_CHARS,
+		MESSAGE_TYPES,
+		OPEN_STATUSES,
+		cleanText,
+		endSession,
+		gone,
+		hashToken,
+		newToken,
+		notYourSide,
+		readMessagesAfter,
+		sessionIdField,
+		tokenMatches,
+	},
 	acceptPairing,
 	answeringAppDeviceIds,
 	createPairing,

@@ -179,6 +179,9 @@ function makeWorld() {
 		}),
 		// Encrypted workspaces' wrapped keys: removing a member deletes theirs (server/workspaceMembers.js).
 		e2eeWorkspaceKey: table([]),
+		// ...and ends any check they were part of (server/e2eePersonCheck.js endChecksOf).
+		e2eePairingSession: table([]),
+		e2eePairingMessage: table([]),
 		$transaction: async (work) => (typeof work === 'function' ? work(prisma) : Promise.all(work)),
 	};
 	// The routes read a collaborator with its invitation, placement and user.

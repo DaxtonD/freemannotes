@@ -497,6 +497,8 @@ let accessKeyRouter = null;
 let appLockRouter = null;
 /** @type {ReturnType<import('./server/e2eeRouter').createE2eeRouter> | null} */
 let e2eeRouter = null;
+/** @type {ReturnType<import('./server/e2eePeopleRouter').createE2eePeopleRouter> | null} */
+let e2eePeopleRouter = null;
 /** @type {ReturnType<import('./server/noteStates').createNoteStatesRouter> | null} */
 let noteStatesRouter = null;
 
@@ -782,10 +784,38 @@ if (DATABASE_URL.length > 0) {
 			workspaceRouter = null;
 		}
 
+		// Wakes these people's open apps about people in an encrypted workspace (plan decision 66): a
+		// check's other side, a waiting panel, the bell's "check in" item. Names nothing: the apps fetch.
+		const wakeForPeople = (userIds, workspaceId, reason = 'e2ee-people') => {
+			// No one named means EVERYONE connected to broadcastWorkspaceMetadataChanged: never that here.
+			const named = Array.isArray(userIds) ? userIds.filter((id) => typeof id === 'string' && id) : [];
+			if (named.length === 0) return;
+			const normalized = normalizeWorkspaceMetadataEvent({
+				type: 'workspace-metadata-changed',
+				reason,
+				workspaceId: workspaceId || null,
+				userIds: named,
+				origin: SERVER_INSTANCE_ID,
+			});
+			if (!normalized) return;
+			broadcastWorkspaceMetadataChanged(normalized);
+			if (redis) void publishWorkspaceMetadataEvent(redis, normalized).catch(() => undefined);
+		};
+		// Pushes and inbox lines about people being checked in (server/e2eePeopleNotices.js), shared by the
+		// invite router (someone joined and waits) and the people router (checks and admissions).
+		const { createPeopleNotices } = require('./server/e2eePeopleNotices');
+		const peopleNotices = createPeopleNotices({
+			prisma,
+			sendPushToUser: (...args) => require('./server/pushService').sendPushToUser(...args),
+			emitActivity: (...args) => require('./server/activityEmitter').emitActivity(...args),
+			wake: wakeForPeople,
+		});
+
 		try {
 			const { createInviteRouter } = require('./server/inviteRouter');
 			inviteRouter = createInviteRouter({
 				prisma,
+				onJoinedEncryptedWorkspace: (joined) => peopleNotices.waiting(joined),
 				onWorkspaceMetadataChanged: async (event) => {
 					const normalized = normalizeWorkspaceMetadataEvent({
 						...event,
@@ -1000,6 +1030,19 @@ if (DATABASE_URL.length > 0) {
 		} catch (err) {
 			console.error('[server] Failed to initialize encrypted workspaces keys router:', err.message);
 			e2eeRouter = null;
+		}
+
+		try {
+			const { createE2eePeopleRouter } = require('./server/e2eePeopleRouter');
+			e2eePeopleRouter = createE2eePeopleRouter({
+				prisma,
+				notices: peopleNotices,
+				onPeopleChanged: (userIds, workspaceId) => wakeForPeople(userIds, workspaceId),
+			});
+			console.info('[server] Encrypted workspaces people router initialized');
+		} catch (err) {
+			console.error('[server] Failed to initialize encrypted workspaces people router:', err.message);
+			e2eePeopleRouter = null;
 		}
 
 		try {
@@ -1348,6 +1391,10 @@ const server = http.createServer(async (req, res) => {
 
 		// ── Encrypted workspaces: your own keys (ahead of the workspaces router, which shares a prefix) ──
 		if (e2eeRouter && e2eeRouter(req, res)) {
+			return;
+		}
+		// ── …and people in them: checks and admissions (also ahead of the workspaces router) ──
+		if (e2eePeopleRouter && e2eePeopleRouter(req, res)) {
 			return;
 		}
 
