@@ -44,6 +44,7 @@ const { normalizeWorkspaceRole, canManageWorkspace } = require('./workspaceRoles
 const { accessChanged } = require('./liveConnections');
 const { E2eeRequestError, parseCreatePayload, writeWorkspaceKeys } = require('./e2eeKeys');
 const { isSetupGrantValid } = require('./e2eeSetupGrant');
+const { NOT_CHECKED_IN, isWaitingInEncrypted } = require('./e2eePeople');
 const { forgetEmptyArchive } = require('./e2eeStartOver');
 const { isEncryptedCreationEnabled } = require('./encryptionSwitch');
 
@@ -417,6 +418,12 @@ function createWorkspaceRouter({ prisma, onWorkspaceMetadataChanged = null }) {
 					const member = await findLiveWorkspaceMembership(prisma, session.userId, workspaceId, { role: true });
 					if (!member || !canManageWorkspace(member.role)) {
 						jsonResponse(res, 403, { error: 'Forbidden' });
+						return;
+					}
+					// An admin of an encrypted workspace who hasn't been checked in yet has no say in it (plan
+					// decision 66; inviteRouter.js says why).
+					if (await isWaitingInEncrypted(prisma, { userId: session.userId, workspaceId })) {
+						jsonResponse(res, 403, NOT_CHECKED_IN);
 						return;
 					}
 

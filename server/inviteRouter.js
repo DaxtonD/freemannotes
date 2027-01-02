@@ -9,13 +9,15 @@ const { createRateLimiter } = require('./rateLimit');
 const { findLiveWorkspace, findLiveWorkspaceMembership, invalidateMembershipCache } = require('./workspaceAccess');
 const { normalizeWorkspaceRole: normalizeStoredWorkspaceRole, canManageWorkspace } = require('./workspaceRoles');
 const { changeWorkspaceMemberRole, removeWorkspaceMember } = require('./workspaceMembers');
-const { EncryptedWorkspaceError, encryptedWorkspaceResponse, isWorkspaceEncrypted } = require('./encryptedWorkspaces');
+const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
+const { isWaitingInEncrypted, mayCheckPeopleIn } = require('./e2eePeople');
 
-// Nobody is invited into an end-to-end encrypted workspace until its keys can be given to people
-// other than its owner (plan phase 6): a new member would get in with nothing to read anything with,
-// and the app has told the owner invitations don't work there yet. Sending one is refused, and so is
-// accepting one, in case it was sent before this check. Taking people out and changing their role
-// still work: those only ever take access away or keep it as it is.
+// An end-to-end encrypted workspace takes people by invitation, like any other (plan decision 66), but
+// joining it opens nothing: the new member waits until someone who holds its key checks them in with
+// the pictures, and only then does the key reach their devices. So only someone who could do that
+// check may send one. Until they're checked in, a member's role does nothing there, admin included
+// (requireWorkspaceAdmin). Join-by-link stays off for encrypted workspaces (shareRouter.js): a link
+// lets in whoever has it, and nobody would know whom to check.
 
 // Per person. Both need you to be signed in, so there's no need to go by address, and counting invites
 // per workspace would let somebody send as many emails as they liked by making more workspaces.
@@ -81,7 +83,12 @@ function normalizeAssignableWorkspaceRole(input) {
 async function requireWorkspaceAdmin(prisma, userId, workspaceId) {
 	const member = await findLiveWorkspaceMembership(prisma, userId, workspaceId, { role: true });
 	if (!member) return null;
-	return canManageWorkspace(member.role) ? { ...member, role: normalizeWorkspaceRole(member.role) } : null;
+	if (!canManageWorkspace(member.role)) return null;
+	// An admin of an encrypted workspace who hasn't been checked in yet is an admin in name only: they
+	// can't invite, remove or change anyone, or see or cancel invitations, until they have its key
+	// (plan decision 66). Letting people in and out is sharing, and sharing takes the key.
+	if (await isWaitingInEncrypted(prisma, { userId, workspaceId })) return null;
+	return { ...member, role: normalizeWorkspaceRole(member.role) };
 }
 
 async function listWorkspaceInviteState(prisma, workspaceId, baseUrl) {
@@ -267,9 +274,14 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 						jsonResponse(res, 403, { error: 'Personal workspace cannot be shared' });
 						return;
 					}
-					// Before looking anybody up, so no email goes out and nobody is told about it.
-					if (await isWorkspaceEncrypted(prisma, workspace.id)) {
-						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(workspace.id, 'invite people into it yet')));
+					// An encrypted workspace takes people by invitation (plan decision 66), from someone who can
+					// then check them in: they'll hold its key, and it isn't locked by Start over. Before
+					// looking anybody up, so a refusal sends no email and tells nobody anything.
+					if (await isWorkspaceEncrypted(prisma, workspace.id) && !(await mayCheckPeopleIn(prisma, { userId: session.userId, workspaceId: workspace.id }))) {
+						jsonResponse(res, 409, {
+							error: "Only someone who can open this encrypted workspace can invite people into it, and not while it's locked.",
+							code: 'E2EE_CANT_INVITE',
+						});
 						return;
 					}
 					const workspaceLabel = getWorkspaceDisplayName(workspace.name);
@@ -620,12 +632,8 @@ function createInviteRouter({ prisma, onWorkspaceMetadataChanged }) {
 						jsonResponse(res, 403, { error: 'Invite email does not match current user' });
 						return;
 					}
-					// After the email check, so only the person it was sent to learns this. Left unused:
-					// once the workspace can take new people it is theirs to accept, if it hasn't expired.
-					if (await isWorkspaceEncrypted(prisma, workspace.id)) {
-						jsonResponse(res, 409, encryptedWorkspaceResponse(new EncryptedWorkspaceError(workspace.id, 'add people to it yet')));
-						return;
-					}
+					// An encrypted workspace is joined the same way; the person then waits to be checked in
+					// before anything in it opens for them (plan decision 66).
 
 					await prisma.$transaction(async (tx) => {
 						await tx.workspaceMember.upsert({

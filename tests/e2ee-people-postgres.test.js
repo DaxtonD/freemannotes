@@ -16,14 +16,19 @@ process.env.AUTH_BCRYPT_ROUNDS = '4';
 process.env.APP_URL = 'https://notes.test';
 process.env.AUTH_ALLOW_REGISTER = 'true';
 
+require('ts-node/register/transpile-only');
+
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const { randomUUID, randomBytes, createHash } = require('node:crypto');
-const { checkFacts, mayCheckPeopleIn, awaitingCheck } = require('../server/e2eePeople');
+const { checkFacts, mayCheckPeopleIn, awaitingCheck, isCheckedIn, isWaitingInEncrypted, mayHoldOwnKey } = require('../server/e2eePeople');
 const { removeWorkspaceMember } = require('../server/workspaceMembers');
+const { setUpIdentity } = require('../server/e2eeKeys');
+const identityKeys = require('../src/core/crypto/identityKeys.ts');
+const deviceKeys = require('../src/core/crypto/deviceKeys.ts');
 
 const url = process.env.E2EE_TEST_DATABASE_URL;
 const DAY = 24 * 60 * 60 * 1000;
@@ -516,6 +521,143 @@ describe('people in an encrypted workspace, on PostgreSQL', { skip: !url && 'set
 			const maria = await person('Maria');
 			await prisma.e2eePersonTrust.create({ data: { userId: maria, subjectUserId: world.jake, subjectIdentityKey: world.jakeKey, signature: randomBytes(66) } });
 			assert.equal((await checkFacts(prisma, { callerUserId: world.dan, workspaceId: world.w, subjectUserId: world.jake })).checkedBefore, false);
+		});
+	});
+	// ── step 2: joining, and the doors that stay shut until someone is checked in ──
+
+	function route(router, { method = 'POST', url: reqUrl, body, auth }) {
+		return new Promise((resolve) => {
+			const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
+			Object.assign(req, { method, url: reqUrl, auth, socket: { remoteAddress: '203.0.115.9' }, headers: { host: 'notes.test', origin: 'http://notes.test' } });
+			const res = {
+				headersSent: false,
+				setHeader() {},
+				getHeader() {},
+				writeHead(status) { this.statusCode = status; this.headersSent = true; },
+				end(text) { resolve({ status: this.statusCode, body: text ? JSON.parse(text) : null }); },
+			};
+			router(req, res);
+		});
+	}
+
+	describe('joining by invitation, through the real routes', () => {
+		it('the owner invites, the person accepts, and they are in it waiting: no key, a role that does nothing yet', async () => {
+			const { createInviteRouter } = require('../server/inviteRouter');
+			const invites = createInviteRouter({ prisma });
+			const dan = await person('Dan');
+			const jake = await person('Jake');
+			const w = await workspace(dan, { encrypted: true, name: 'Family' });
+			const jakeEmail = (await prisma.user.findUnique({ where: { id: jake }, select: { email: true } })).email;
+
+			const sent = await route(invites, { url: `/api/workspaces/${w}/invites`, auth: { userId: dan, workspaceId: w }, body: { identifier: jakeEmail, role: 'ADMIN', sendEmail: false } });
+			assert.equal(sent.status, 201, JSON.stringify(sent.body));
+			const invite = await prisma.inviteToken.findFirst({ where: { workspaceId: w }, select: { token: true } });
+			const accepted = await route(invites, { url: '/api/invites/accept', auth: { userId: jake, workspaceId: w }, body: { token: invite.token } });
+			assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+
+			assert.ok(await awaitingCheck(prisma, { userId: jake, workspaceId: w }));
+			assert.equal(await isCheckedIn(prisma, { userId: jake, workspaceId: w }), false);
+			assert.equal(await isWaitingInEncrypted(prisma, { userId: jake, workspaceId: w }), true);
+			assert.equal(await prisma.e2eeWorkspaceKey.count({ where: { workspaceId: w, userId: jake } }), 0);
+
+			// Invited as an admin, but not checked in: can't invite anyone, or take Dan's people out.
+			const sam = await person('Sam');
+			await join(w, sam);
+			const samEmail = (await prisma.user.findUnique({ where: { id: sam }, select: { email: true } })).email;
+			assert.equal((await route(invites, { url: `/api/workspaces/${w}/invites`, auth: { userId: jake, workspaceId: w }, body: { identifier: 'someone@example.com', role: 'EDITOR', sendEmail: false } })).status, 403);
+			assert.equal((await route(invites, { method: 'DELETE', url: `/api/workspaces/${w}/members/${sam}`, auth: { userId: jake, workspaceId: w }, body: {} })).status, 403);
+			assert.ok(await prisma.workspaceMember.findUnique({ where: { userId_workspaceId: { userId: sam, workspaceId: w } } }), samEmail);
+
+			// The check screen's facts count from the invitation, which is on record now.
+			const facts = await checkFacts(prisma, { callerUserId: dan, workspaceId: w, subjectUserId: jake });
+			assert.equal(facts.shared, 'never');
+		});
+
+		it("nobody without the key can invite: a waiting admin, or anyone while it's locked", async () => {
+			const { createInviteRouter } = require('../server/inviteRouter');
+			const invites = createInviteRouter({ prisma });
+			const { dan, w } = await family();
+			const archive = await prisma.e2eeIdentityArchive.create({ data: { userId: dan, identityPublicKey: randomBytes(32), identityWrapped: randomBytes(80), recoveryKit: randomBytes(80), recoveryGeneration: 0 } });
+			await prisma.workspace.update({ where: { id: w }, data: { e2eeLockedArchiveId: archive.id } });
+			const answer = await route(invites, { url: `/api/workspaces/${w}/invites`, auth: { userId: dan, workspaceId: w }, body: { identifier: 'someone@example.com', role: 'EDITOR', sendEmail: false } });
+			assert.equal(answer.status, 409);
+			assert.equal(answer.body.code, 'E2EE_CANT_INVITE');
+			assert.equal(await prisma.inviteToken.count({ where: { workspaceId: w } }), 0);
+		});
+
+		it('renaming it is for someone checked in, whatever their role', async () => {
+			const { createWorkspaceRouter } = require('../server/workspaceRouter');
+			const workspaces = createWorkspaceRouter({ prisma });
+			const { dan, w } = await family();
+			const adam = await person('Adam');
+			await join(w, adam, 'ADMIN');
+			const refused = await route(workspaces, { method: 'PATCH', url: `/api/workspaces/${w}`, auth: { userId: adam, workspaceId: w }, body: { name: `Hijacked ${randomUUID().slice(0, 6)}` } });
+			assert.equal(refused.status, 403);
+			assert.equal(refused.body.code, 'E2EE_NOT_CHECKED_IN');
+			const renamed = await route(workspaces, { method: 'PATCH', url: `/api/workspaces/${w}`, auth: { userId: dan, workspaceId: w }, body: { name: `Family ${randomUUID().slice(0, 6)}` } });
+			assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+		});
+
+		it("someone else replaying a create with Family's id gets no key, whatever they send", async () => {
+			const { createWorkspaceRouter } = require('../server/workspaceRouter');
+			const workspaces = createWorkspaceRouter({ prisma });
+			const { jake, w } = await family();
+			await prisma.e2eeDevice.create({ data: { userId: jake, keyId: 'b'.repeat(32), encodedPublicKeys: randomBytes(1218), signature: randomBytes(66) } });
+			const answer = await route(workspaces, {
+				url: '/api/workspaces',
+				auth: { userId: jake, workspaceId: w },
+				body: { id: w, name: `Mine ${randomUUID().slice(0, 6)}`, encrypted: true, e2ee: { deviceKeyId: 'b'.repeat(32), workspaceKey: { forDevice: randomBytes(1248).toString('base64url'), forRecovery: randomBytes(80).toString('base64url') } } },
+			});
+			assert.ok(answer.status >= 400, `refused (${answer.status})`);
+			assert.equal(await prisma.e2eeWorkspaceKey.count({ where: { workspaceId: w, userId: jake } }), 0);
+		});
+	});
+
+	describe('your own copy of the key', () => {
+		it("the maker may; someone else only with an admission for the identity they have now", async () => {
+			const { dan, jake, jakeKey, w } = await family();
+			assert.equal(await mayHoldOwnKey(prisma, { userId: dan, workspaceId: w }), true);
+			assert.equal(await mayHoldOwnKey(prisma, { userId: jake, workspaceId: w }), false);
+			await admit(w, jake, dan, jakeKey);
+			assert.equal(await mayHoldOwnKey(prisma, { userId: jake, workspaceId: w }), true);
+			await identity(jake, randomBytes(32));
+			assert.equal(await mayHoldOwnKey(prisma, { userId: jake, workspaceId: w }), false, 'an admission for an identity they replaced');
+
+			const plain = await workspace(dan, { name: 'Recipes' });
+			assert.equal(await mayHoldOwnKey(prisma, { userId: dan, workspaceId: plain }), false, 'an ordinary workspace has no key');
+			assert.equal(await isWaitingInEncrypted(prisma, { userId: jake, workspaceId: plain }), false);
+		});
+	});
+
+	describe('setting up with no workspace of your own', () => {
+		async function setupFor(userId) {
+			const identityKey = await identityKeys.generateIdentityKey();
+			const device = await deviceKeys.generateDeviceKeys();
+			const signature = await identityKeys.signDeviceKeys(identityKey, userId, device.encoded);
+			const b64 = (bytes) => Buffer.from(bytes).toString('base64url');
+			return {
+				raw: { setup: { identityPublicKey: b64(identityKey.publicKey), identityWrapped: b64(randomBytes(80)), recoveryKit: b64(randomBytes(96)), devicePublicKeys: b64(device.encoded), deviceSignature: b64(signature), appDeviceId: 'phone' } },
+				keyId: Buffer.from(device.keyId).toString('hex'),
+			};
+		}
+
+		it('the same setup twice at once keeps one identity and one device', async () => {
+			const jake = await person('Jake');
+			const { raw, keyId } = await setupFor(jake);
+			const results = await Promise.all([1, 2].map(() => setUpIdentity(prisma, { userId: jake, raw, mayCreateIdentity: async () => true })));
+			assert.deepEqual(results.map((r) => r.deviceKeyId), [keyId, keyId]);
+			assert.equal(await prisma.e2eeIdentity.count({ where: { userId: jake } }), 1);
+			assert.equal(await prisma.e2eeDevice.count({ where: { userId: jake } }), 1);
+		});
+
+		it('keeps nothing without the pass, or when the device is not signed by the identity', async () => {
+			const jake = await person('Jake');
+			const { raw } = await setupFor(jake);
+			await assert.rejects(setUpIdentity(prisma, { userId: jake, raw, mayCreateIdentity: async () => false }), (err) => err.code === 'E2EE_PASSWORD_NEEDED');
+			const unsigned = { setup: { ...raw.setup, deviceSignature: randomBytes(66).toString('base64url') } };
+			await assert.rejects(setUpIdentity(prisma, { userId: jake, raw: unsigned, mayCreateIdentity: async () => true }), (err) => err.code === 'E2EE_BAD_SIGNATURE');
+			assert.equal(await prisma.e2eeIdentity.count({ where: { userId: jake } }), 0);
+			assert.equal(await prisma.e2eeDevice.count({ where: { userId: jake } }), 0);
 		});
 	});
 });

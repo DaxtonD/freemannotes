@@ -22,7 +22,7 @@ const WS_ENCRYPTED = randomUUID();
 const WS_PLAIN = randomUUID();
 const session = { userId: USER, workspaceId: WS_ENCRYPTED };
 
-function makePrisma({ role = 'EDITOR', tombstones = [] } = {}) {
+function makePrisma({ role = 'EDITOR', tombstones = [], checkedIn = true } = {}) {
 	const documents = new Map();
 	const trash = new Map();
 	const prisma = {
@@ -35,6 +35,8 @@ function makePrisma({ role = 'EDITOR', tombstones = [] } = {}) {
 			findFirst: async ({ where }) => (where.userId === USER && (where.workspaceId === WS_ENCRYPTED || where.workspaceId === WS_PLAIN) && role ? { role } : null),
 		},
 		noteCollaborator: { findFirst: async () => null },
+		// Holding a copy of the workspace key is being checked in (server/e2eePeople.js).
+		e2eeWorkspaceKey: { findFirst: async ({ where }) => (checkedIn && where.userId === USER ? { id: 'key' } : null) },
 		deletedEncryptedRoom: {
 			findUnique: async ({ where }) => (tombstones.includes(where.docId) ? { docId: where.docId } : null),
 		},
@@ -114,6 +116,18 @@ describe("an encrypted note's trash time", () => {
 		}
 		assert.equal(editor.trash.size, 0);
 		assert.equal((await setEncryptedNoteTrashed({ prisma: editor, session: null, room: `${WS_ENCRYPTED}:a`, trashed: true })).status, 401);
+	});
+
+	it('is refused, either way, to a member still waiting to be checked in (plan decision 66)', async () => {
+		const room = `${WS_ENCRYPTED}:note-1`;
+		const waiting = makePrisma({ role: 'ADMIN', checkedIn: false });
+		for (const trashed of [true, false]) {
+			const answer = await setEncryptedNoteTrashed({ prisma: waiting, session, room, trashed });
+			assert.equal(answer.status, 403, `trashed: ${trashed}`);
+			assert.equal(answer.body.code, 'E2EE_NOT_CHECKED_IN');
+		}
+		assert.equal(waiting.trash.size, 0);
+		assert.equal(waiting.documents.size, 0);
 	});
 
 	it('is refused for an ordinary workspace (its notes say it themselves) and for a deleted note', async () => {
@@ -197,6 +211,15 @@ describe("the server's list of trashed encrypted notes", () => {
 		assert.equal((await listEncryptedTrash({ prisma, session, workspaceId: 'not-an-id' })).status, 400);
 		assert.equal((await listEncryptedTrash({ prisma, session, workspaceId: WS_PLAIN })).status, 409);
 		assert.equal((await listEncryptedTrash({ prisma, session: null, workspaceId: WS_ENCRYPTED })).status, 401);
+	});
+
+	it("isn't for a member still waiting to be checked in: it would tell them which notes exist", async () => {
+		const prisma = makePrisma({ role: 'ADMIN', checkedIn: false });
+		prisma.encryptedNoteTrash.findMany = async () => [{ docId: `${WS_ENCRYPTED}:a`, trashedAt: new Date() }];
+		const answer = await listEncryptedTrash({ prisma, session, workspaceId: WS_ENCRYPTED });
+		assert.equal(answer.status, 403);
+		assert.equal(answer.body.code, 'E2EE_NOT_CHECKED_IN');
+		assert.equal(answer.body.trashed, undefined);
 	});
 });
 

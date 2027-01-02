@@ -14,8 +14,13 @@
 // "trashed" would have started the owner's auto-delete, so 30 days later the note was gone for
 // everyone (found by the server review). Out of the trash, anyone who can write the note: keeping
 // it is always the safe direction.
+//
+// A member of the workspace who is still waiting to be checked in (plan decision 66) can do neither,
+// and can't have the list: they can't read a single note, so a role alone mustn't let them start an
+// auto-delete, undo one, or learn which notes exist.
 
 const { resolveNoteRoomAccess } = require('./roomAccess');
+const { NOT_CHECKED_IN, isCheckedIn } = require('./e2eePeople');
 const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 const { canonicalUuid } = require('./canonicalUuid');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
@@ -49,12 +54,12 @@ async function setEncryptedNoteTrashed({ prisma, session, room, trashed }) {
 	if (!(await isWorkspaceEncrypted(prisma, workspaceId))) {
 		return answer(409, { error: 'This workspace is not encrypted', code: 'WORKSPACE_NOT_ENCRYPTED' });
 	}
-	if (trashed) {
-		// More than the role asked for, so the 30 s membership cache is skipped: somebody removed a
-		// moment ago is out now (server/workspaceAccess.js).
-		const member = await findLiveWorkspaceMembership(prisma, session.userId, workspaceId, { role: true, workspaceId: true });
-		if (!member || !canEditWorkspaceContent(normalizeWorkspaceRole(member.role, 'VIEWER'))) return answer(403, { error: 'Forbidden' });
-	}
+	// More than the role asked for, so the 30 s membership cache is skipped: somebody removed a moment
+	// ago is out now (server/workspaceAccess.js).
+	const member = await findLiveWorkspaceMembership(prisma, session.userId, workspaceId, { role: true, workspaceId: true });
+	// A member still waiting to be checked in has no say over the notes, either way (plan decision 66).
+	if (member && !(await isCheckedIn(prisma, { userId: session.userId, workspaceId }))) return answer(403, NOT_CHECKED_IN);
+	if (trashed && (!member || !canEditWorkspaceContent(normalizeWorkspaceRole(member.role, 'VIEWER')))) return answer(403, { error: 'Forbidden' });
 
 	return prisma.$transaction(async (tx) => {
 		const tombstone = await tx.deletedEncryptedRoom.findUnique({ where: { docId: docName }, select: { docId: true } });
@@ -83,8 +88,9 @@ async function setEncryptedNoteTrashed({ prisma, session, room, trashed }) {
 /**
  * Which of an encrypted workspace's notes the server believes are in the trash, so a device can
  * compare with its own copies and correct either side (decision 45d's reconciliation: a restore that
- * never reached the server would otherwise have the note auto-deleted). Any live member may ask: the
- * same thing is in the notes themselves, which every member reads.
+ * never reached the server would otherwise have the note auto-deleted). Any live member who has been
+ * checked in may ask: the same thing is in the notes themselves, which they can read. One still
+ * waiting can't, and would learn which notes exist.
  *
  * @returns {Promise<{ status: number, body: object }>}
  */
@@ -97,6 +103,7 @@ async function listEncryptedTrash({ prisma, session, workspaceId }) {
 	if (!(await isWorkspaceEncrypted(prisma, id))) {
 		return answer(409, { error: 'This workspace is not encrypted', code: 'WORKSPACE_NOT_ENCRYPTED' });
 	}
+	if (!(await isCheckedIn(prisma, { userId: session.userId, workspaceId: id }))) return answer(403, NOT_CHECKED_IN);
 	const rows = await prisma.encryptedNoteTrash.findMany({ where: { workspaceId: id }, select: { docId: true, trashedAt: true } });
 	return answer(200, { trashed: rows.map((row) => ({ room: row.docId, trashedAt: row.trashedAt.toISOString() })) });
 }

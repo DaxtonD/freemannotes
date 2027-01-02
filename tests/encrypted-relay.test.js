@@ -100,6 +100,8 @@ async function makeWorld() {
 	const store = memoryStore();
 	// Workspaces Start over locked (server/e2eeStartOver.js): read, never written.
 	const lockedWorkspaces = new Set();
+	// Members still waiting to be checked in (server/e2eePeople.js): everyone else is.
+	const waiting = new Set();
 	// pauseAccessChecks(): a membership lookup reads its answer, then waits to hand it over, the way a
 	// database query that started before a change answers after it.
 	let accessGate = null;
@@ -123,6 +125,7 @@ async function makeWorld() {
 		checkSessionEnded: async () => null,
 		resolveAccess: (session, raw) => resolveNoteRoomAccess({ prisma, session, raw }),
 		isEncryptedWorkspace: async (workspaceId) => workspaceId === encryptedWs,
+		isCheckedIn: async (userId) => !waiting.has(userId),
 		isLockedWorkspace: async (workspaceId) => lockedWorkspaces.has(workspaceId),
 		trackConnection,
 	});
@@ -134,6 +137,7 @@ async function makeWorld() {
 		encryptedWs,
 		plainWs,
 		lockedWorkspaces,
+		waiting,
 		store,
 		relay,
 		port: server.address().port,
@@ -435,6 +439,37 @@ describe('encrypted relay', () => {
 		// The tampered first update is skipped, and the second builds on it, so Yjs holds the second
 		// back until the first arrives. Nothing forged got in, and nothing half-applied shows.
 		assert.equal(text(reader), '');
+	});
+
+	// The timeout turns a missing check into a failure: without it the refused socket just stays open and
+	// the test waits on its close for ever.
+	it('refuses a member still waiting to be checked in, before saying whether the note was deleted', { timeout: 10_000 }, async () => {
+		const world = await makeWorld();
+		const newcomer = world.person('ADMIN');
+		world.waiting.add(newcomer.userId);
+		const refused = world.raw(newcomer);
+		assert.deepEqual(await refused.closed, { code: 1008, reason: 'not-checked-in' });
+
+		world.store.deleted.add(`${world.encryptedWs}:gone`);
+		const deletedRoom = world.raw(newcomer, `${world.encryptedWs}:gone`);
+		assert.deepEqual(await deletedRoom.closed, { code: 1008, reason: 'not-checked-in' });
+		const member = world.person();
+		assert.deepEqual(await world.raw(member, `${world.encryptedWs}:gone`).closed, { code: 1008, reason: 'deleted' }, 'a checked-in member is told');
+
+		// Checked in: the same person gets the room.
+		world.waiting.delete(newcomer.userId);
+		const reader = world.client(newcomer);
+		await waitFor(() => reader.synced, 'synced once checked in');
+	});
+
+	it('will not start without being told who is checked in', () => {
+		assert.throws(() => createEncryptedRelay({
+			store: memoryStore(),
+			getSession: () => null,
+			checkSessionEnded: async () => null,
+			resolveAccess: async () => ({ ok: false }),
+			isEncryptedWorkspace: async () => true,
+		}), /isCheckedIn/);
 	});
 
 	it('refuses ordinary rooms, strangers and broken messages', async () => {

@@ -60,6 +60,7 @@ const MAX_HELD_MESSAGES = 64;
  *   checkSessionEnded: (session: object) => Promise<string | null>,
  *   resolveAccess: (session: object, raw: string) => Promise<{ ok: boolean, docName?: string, workspaceId?: string, readOnly?: boolean, reason?: string }>,
  *   isEncryptedWorkspace: (workspaceId: string) => Promise<boolean>,
+ *   isCheckedIn: (userId: string, workspaceId: string) => Promise<boolean>,
  *   isLockedWorkspace?: (workspaceId: string) => Promise<boolean>,
  *   trackConnection?: (conn: import('ws').WebSocket, entry: object) => void,
  *   log?: (level: 'info' | 'warn' | 'error', message: string, details?: object) => void,
@@ -74,6 +75,9 @@ function createEncryptedRelay(deps) {
 		checkSessionEnded,
 		resolveAccess,
 		isEncryptedWorkspace,
+		// Checked in to the workspace, or its maker (server/e2eePeople.js). No default: forgetting it would
+		// quietly let every member in, checked or not.
+		isCheckedIn,
 		// Start over locked it (server/e2eeStartOver.js): read, never written, until the old phrase opens it.
 		isLockedWorkspace = async () => false,
 		trackConnection = () => {},
@@ -81,6 +85,7 @@ function createEncryptedRelay(deps) {
 		sessionEndedCode = 4001,
 		pingIntervalMs = 30_000,
 	} = deps;
+	if (typeof isCheckedIn !== 'function') throw new TypeError('createEncryptedRelay needs isCheckedIn');
 
 	const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
 	/** docName -> { conns: Map<WebSocket, Peer>, queue: Promise<void> } */
@@ -173,6 +178,13 @@ function createEncryptedRelay(deps) {
 		// Ordinary rooms belong to /yjs. Storing one here would hide it from everything that reads notes.
 		if (!(await isEncryptedWorkspace(access.workspaceId))) {
 			close(conn, 1008, 'not-encrypted');
+			return null;
+		}
+		// A member still waiting to be checked in has nothing to read these with, and gets nothing to
+		// hold on to either: not the ciphertext, not who's typing (plan decision 66). Before 'deleted',
+		// so they don't learn which notes were deleted.
+		if (!(await isCheckedIn(session.userId, access.workspaceId))) {
+			close(conn, 1008, 'not-checked-in');
 			return null;
 		}
 		if (await store.isDeleted(access.docName)) {

@@ -19,7 +19,7 @@ const USER = randomUUID();
 const WS_ENCRYPTED = randomUUID();
 const WS_PLAIN = randomUUID();
 
-function makePrisma({ role = 'EDITOR', rows = [] } = {}) {
+function makePrisma({ role = 'EDITOR', rows = [], checkedIn = true } = {}) {
 	const documents = new Map(rows.map((docId) => [docId, { id: randomUUID(), docId, workspaceId: docId.split(':')[0] }]));
 	const tombstones = new Map();
 	const log = [];
@@ -34,6 +34,8 @@ function makePrisma({ role = 'EDITOR', rows = [] } = {}) {
 		workspaceMember: {
 			findFirst: async ({ where }) => (where.userId === USER ? { role } : null),
 		},
+		// Holding a copy of the workspace key is being checked in (server/e2eePeople.js).
+		e2eeWorkspaceKey: { findFirst: async ({ where }) => (checkedIn && where.userId === USER ? { id: 'key' } : null) },
 		document: {
 			findUnique: async ({ where }) => documents.get(where.docId) ?? null,
 			delete: async ({ where }) => {
@@ -103,6 +105,19 @@ describe('deleting an encrypted note', () => {
 		assert.deepEqual(prisma.tombstones.get(room), { docId: room, workspaceId: WS_ENCRYPTED });
 		assert.equal(prisma.documents.has(room), false);
 		assert.deepEqual(closed, [room]);
+	});
+
+	it('is refused to an editor still waiting to be checked in, and nothing is touched', async () => {
+		const room = `${WS_ENCRYPTED}:note-1`;
+		const prisma = makePrisma({ role: 'ADMIN', rows: [room], checkedIn: false });
+		const closed = [];
+		const handle = createApiRouter({ prisma, adapter: {}, onEncryptedRoomDeleted: (docName) => closed.push(docName) });
+		const answer = await request(handle, { url: '/api/notes/note-1/document' });
+		assert.equal(answer.status, 403);
+		assert.equal(answer.body.code, 'E2EE_NOT_CHECKED_IN');
+		assert.deepEqual(prisma.log, []);
+		assert.equal(prisma.documents.has(room), true);
+		assert.deepEqual(closed, []);
 	});
 
 	it('tombstones a note that never reached the server, so a copy elsewhere can\'t create it', async () => {

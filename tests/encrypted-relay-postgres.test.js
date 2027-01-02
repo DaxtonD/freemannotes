@@ -228,6 +228,8 @@ describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DA
 		const ws = await prisma.workspace.create({ data: { name: `e2ee-test-${randomUUID()}`, encrypted: true, ownerUserId: owner.id } });
 		created.push(ws.id);
 		await prisma.workspaceMember.create({ data: { userId: owner.id, workspaceId: ws.id, role: 'OWNER' } });
+		// Its maker holds its key, as every real one does; only a member checked in may report the trash.
+		await prisma.e2eeWorkspaceKey.create({ data: { workspaceId: ws.id, userId: owner.id, recipient: 'recovery', wrapped: Buffer.from(randomBytes(64)), senderUserId: owner.id } });
 		const session = { userId: owner.id, workspaceId: ws.id };
 		const oldNote = `${ws.id}:old`;
 		const newNote = `${ws.id}:new`;
@@ -263,6 +265,7 @@ describe('encrypted workspaces on PostgreSQL', { skip: !url && 'set E2EE_TEST_DA
 			checkSessionEnded: async () => null,
 			resolveAccess: async () => ({ ok: true, docName: room, workspaceId: ws.id, readOnly: false }),
 			isEncryptedWorkspace: (workspaceId) => isWorkspaceEncrypted(prisma, workspaceId),
+			isCheckedIn: async () => true,
 		});
 		const server = http.createServer();
 		server.on('upgrade', (req, socket, head) => relay.handleUpgrade(req, socket, head));

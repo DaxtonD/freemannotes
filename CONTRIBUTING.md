@@ -1204,14 +1204,27 @@ that fails if it's broken:
   person has encrypted workspaces already. **Off must never take anything away:** don't gate the relay,
   keys, pairing, recovery, Start over or sign-out on it, or switching a server off would lock people out of
   their notes. A queued create refused this way keeps its key and stays queued.
-- **Nobody else gets in yet.** That means no share links, no workspace invitations, and no inviting
-  someone to a single note. Each is answered 409 `WORKSPACE_ENCRYPTED` by its route (`shareRouter.js`,
-  `inviteRouter.js`, `noteShareRouter.js` on create and on accept), before the person is looked up. That
-  holds until phase 6, when keys can reach other people. The device doesn't ask when it knows
-  (`refuseSharingIfEncrypted` in `src/core/sharingRefusal.ts`), and drops a queued one the server
-  refuses, saying so. The share windows grey those controls in place with `share.encryptedNotYet` above
-  the buttons, rather than hiding them. Declining, withdrawing and taking people off still work.
-  `tests/encrypted-workspace-sharing.test.js` and `tests/sharing-refusal.test.js` cover it.
+- **People get in by invitation only, and then wait to be checked in** (plan decision 66). Share links
+  and inviting someone to a single note are still answered 409 `WORKSPACE_ENCRYPTED` by their routes
+  (`shareRouter.js`, `noteShareRouter.js` on create and on accept), before the person is looked up: a
+  link lets in whoever has it, and nobody would know whom to check. A workspace invitation
+  (`inviteRouter.js`) goes through, but only from someone who could check the person in afterwards
+  (`mayCheckPeopleIn` in `server/e2eePeople.js`: an owner or admin holding the key, not locked), else
+  409 `E2EE_CANT_INVITE`. Joining hands over no key.
+- **A member who hasn't been checked in has nothing there yet**, whatever their role. "Checked in"
+  means holding any copy of the workspace's key (`isCheckedIn`); the maker's go in with the workspace,
+  everyone else's only with an admission. Until then the relay closes their rooms 1008
+  `not-checked-in` (before it would say `deleted`), and they can't delete a note, report one trashed or
+  restored, list the trash, invite, remove or re-role anyone, see or withdraw invitations, or rename the
+  workspace: 403 `E2EE_NOT_CHECKED_IN`, or plain 403 from the admin checks. An invited admin could
+  otherwise remove the real members, and an invited editor delete notes they can't even read. Your own
+  copy of the key (`addOwnDeviceWrap`) needs you to be the maker or hold an admission for the identity
+  you have now (`mayHoldOwnKey`). Setting up encryption to join someone else's workspace is
+  `POST /api/e2ee/setup`: the same first setup and password pass as a first workspace, with no workspace.
+  The device still refuses invitations before asking (`refuseSharingIfEncrypted` in
+  `src/core/sharingRefusal.ts`) until the screens for inviting and checking in arrive with the rest of
+  phase 6. `tests/encrypted-workspace-sharing.test.js`, `tests/sharing-refusal.test.js` and
+  `tests/e2ee-people-postgres.test.js` cover it.
 
 The relay's wire format exists twice, `server/encryptedRelayProtocol.js` and
 `src/core/encryptedRelay/protocol.ts`; `tests/encrypted-relay-protocol.test.js` encodes with each and

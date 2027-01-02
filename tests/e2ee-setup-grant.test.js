@@ -226,3 +226,108 @@ describe('storing a first identity', () => {
 		assert.equal(source.split('writeWorkspaceKeys(tx,').length - 1, 2, 'and there are no others');
 	});
 });
+
+// Plan decision 66: someone invited into an encrypted workspace somebody else made sets up their own
+// encryption with no workspace of their own, then waits to be checked in. The same first setup, behind
+// the same password pass.
+describe('POST /api/e2ee/setup: encryption set up to join someone else\'s workspace', () => {
+	function routerFor(db) {
+		const router = createE2eeRouter({ prisma: db });
+		return (body, { userId, method = 'POST', origin = 'http://notes.test' } = {}) => new Promise((resolve) => {
+			const req = Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]);
+			Object.assign(req, { method, url: '/api/e2ee/setup', headers: { host: 'notes.test', origin }, auth: userId ? { userId, knownDeviceId: 'browser-1' } : null });
+			const res = {
+				headersSent: false,
+				setHeader() {},
+				writeHead(status, headers) { this.status = status; this.headers = headers; },
+				end(text) { this.headersSent = true; resolve({ status: this.status, headers: this.headers, body: text ? JSON.parse(text) : null }); },
+			};
+			assert.equal(router(req, res), true);
+		});
+	}
+	const setupOnly = (person, grant) => ({ setup: setupPayload(person, grant).setup });
+
+	it('needs the pass: without one nothing is kept', async () => {
+		const person = await makePerson();
+		const db = dbWith([{ id: person.userId, passwordHash: HASH }]);
+		const post = routerFor(db);
+		for (const grant of [undefined, 'nonsense', grants.mintSetupGrant({ userId: randomUUID(), passwordHash: HASH }).grant]) {
+			const answer = await post(setupOnly(person, grant), { userId: person.userId });
+			assert.equal(answer.status, 403);
+			assert.equal(answer.body.code, 'E2EE_PASSWORD_NEEDED');
+		}
+		assert.equal(db.e2eeIdentity.rows.size, 0);
+		assert.equal(db.e2eeDevice.rows.size, 0);
+	});
+
+	it('with the pass, keeps the identity and this device and no workspace key; a replay changes nothing', async () => {
+		const person = await makePerson();
+		const db = dbWith([{ id: person.userId, passwordHash: HASH }]);
+		const post = routerFor(db);
+		const { grant } = grants.mintSetupGrant({ userId: person.userId, passwordHash: HASH });
+		const answer = await post(setupOnly(person, grant), { userId: person.userId });
+		assert.equal(answer.status, 200);
+		assert.equal(answer.headers['Cache-Control'], 'no-store');
+		assert.equal(answer.body.deviceKeyId, Buffer.from(person.device.keyId).toString('hex'));
+		const stored = await db.e2eeIdentity.findUnique({ where: { userId: person.userId } });
+		assert.ok(Buffer.from(stored.identityPublicKey).equals(Buffer.from(person.identity.publicKey)));
+		const device = [...db.e2eeDevice.rows.values()][0];
+		assert.equal(device.knownDeviceId, 'browser-1', 'the browser comes from the session, never the body');
+		assert.equal(device.appDeviceId, 'phone-1');
+		assert.equal(db.e2eeWorkspaceKey.rows.size, 0, 'joining hands nobody a key');
+
+		// Replayed (the answer got lost): the same device, and the pass isn't needed again.
+		const again = await post(setupOnly(person, undefined), { userId: person.userId });
+		assert.equal(again.status, 200);
+		assert.equal(again.body.deviceKeyId, answer.body.deviceKeyId);
+		assert.equal(db.e2eeIdentity.rows.size, 1);
+		assert.equal(db.e2eeDevice.rows.size, 1);
+	});
+
+	it('refuses a second, different identity, and keys the identity did not sign', async () => {
+		const person = await makePerson();
+		const db = dbWith([{ id: person.userId, passwordHash: HASH }]);
+		const post = routerFor(db);
+		const { grant } = grants.mintSetupGrant({ userId: person.userId, passwordHash: HASH });
+		const unsigned = { ...person, signature: randomBytes(66) };
+		const bad = await post(setupOnly(unsigned, grant), { userId: person.userId });
+		assert.equal(bad.status, 400);
+		assert.equal(bad.body.code, 'E2EE_BAD_SIGNATURE');
+		assert.equal(db.e2eeIdentity.rows.size, 0, 'nothing written before the signature is checked');
+
+		assert.equal((await post(setupOnly(person, grant), { userId: person.userId })).status, 200);
+		const impostor = await makePerson();
+		const other = { ...impostor, userId: person.userId, signature: await identityKeys.signDeviceKeys(impostor.identity, person.userId, impostor.device.encoded) };
+		const refused = await post(setupOnly(other, grant), { userId: person.userId });
+		assert.equal(refused.status, 409);
+		assert.equal(refused.body.code, 'E2EE_IDENTITY_EXISTS');
+		assert.equal(db.e2eeDevice.rows.size, 1);
+	});
+
+	it('will not bring back a device that was removed', async () => {
+		const person = await makePerson();
+		const db = dbWith([{ id: person.userId, passwordHash: HASH }]);
+		const post = routerFor(db);
+		const { grant } = grants.mintSetupGrant({ userId: person.userId, passwordHash: HASH });
+		await post(setupOnly(person, grant), { userId: person.userId });
+		[...db.e2eeDevice.rows.values()][0].revokedAt = new Date();
+		const answer = await post(setupOnly(person, grant), { userId: person.userId });
+		assert.equal(answer.status, 409);
+		assert.equal(answer.body.code, 'E2EE_DEVICE_REVOKED');
+	});
+
+	it('signed in, from our own pages, POST only, and capped', async () => {
+		const person = await makePerson();
+		const db = dbWith([{ id: person.userId, passwordHash: HASH }]);
+		const post = routerFor(db);
+		const { grant } = grants.mintSetupGrant({ userId: person.userId, passwordHash: HASH });
+		assert.equal((await post(setupOnly(person, grant), {})).status, 401);
+		assert.equal((await post(setupOnly(person, grant), { userId: person.userId, origin: 'https://evil.example' })).status, 403);
+		assert.equal((await post(setupOnly(person, grant), { userId: person.userId, method: 'GET' })).status, 405);
+		assert.equal((await post({ setup: { ...setupOnly(person, grant).setup, identityWrapped: 'A'.repeat(17 * 1024) } }, { userId: person.userId })).status, 400);
+		// A good setup padded past 16 KiB: only the body cap can refuse this one, since every field is fine.
+		assert.equal((await post({ ...setupOnly(person, grant), padding: 'A'.repeat(17 * 1024) }, { userId: person.userId })).status, 400, 'the body cap');
+		assert.equal((await post({}, { userId: person.userId })).status, 400);
+		assert.equal(db.e2eeIdentity.rows.size, 0);
+	});
+});

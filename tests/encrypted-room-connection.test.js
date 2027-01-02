@@ -87,6 +87,7 @@ async function makeWorld() {
 		checkSessionEnded: async () => null,
 		resolveAccess: (session, raw) => resolveNoteRoomAccess({ prisma, session, raw }),
 		isEncryptedWorkspace: async (id) => id === workspaceId,
+		isCheckedIn: async () => true,
 		trackConnection,
 	});
 	const server = http.createServer((req, res) => res.end());

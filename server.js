@@ -89,6 +89,7 @@ const {
 const { announceNoteAccessChanged, resolveDocAccess } = require('./server/noteShareRouter');
 const { resolveNoteRoomAccess } = require('./server/roomAccess');
 const { isWorkspaceEncrypted, isWorkspaceLocked } = require('./server/encryptedWorkspaces');
+const { isCheckedIn } = require('./server/e2eePeople');
 const { createEncryptedRelay, createPrismaEncryptedRoomStore } = require('./server/encryptedRelay');
 const {
 	REGISTRY_CROSSOVER_REASON,
@@ -1705,6 +1706,7 @@ const encryptedRelay = prisma
 		checkSessionEnded: (session) => whySessionEnded(prisma, session),
 		resolveAccess: (session, raw) => resolveNoteRoomAccess({ prisma, session, raw }),
 		isEncryptedWorkspace: (workspaceId) => isWorkspaceEncrypted(prisma, workspaceId),
+		isCheckedIn: (userId, workspaceId) => isCheckedIn(prisma, { userId, workspaceId }),
 		isLockedWorkspace: (workspaceId) => isWorkspaceLocked(prisma, workspaceId),
 		trackConnection,
 		sessionEndedCode: SESSION_ENDED_CODE,

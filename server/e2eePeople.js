@@ -22,8 +22,58 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { canManageWorkspace } = require('./workspaceRoles');
+const { isWorkspaceEncrypted } = require('./encryptedWorkspaces');
 
 const CREATED_VIA = new Set(['first-account', 'invitation', 'sign-up', 'admin']);
+
+/**
+ * What a member who hasn't been checked in is told when they try something that needs the key. The
+ * code is for the app, which shows the waiting screen instead (plan decision 66, board 12).
+ */
+const NOT_CHECKED_IN = {
+	error: "You haven't been checked in to this encrypted workspace yet. Someone who can open it checks you in.",
+	code: 'E2EE_NOT_CHECKED_IN',
+};
+
+/**
+ * Has this person been checked in to this encrypted workspace, or made it? Holding any copy of its key
+ * is what that means: the maker's go in with the workspace, and everyone else's only after an
+ * admission (e2eeKeys.js refuses any other way in). The server can't tell a real check from a fake
+ * one; this keeps its own state honest and shuts doors early, and the encryption does the rest.
+ */
+async function isCheckedIn(db, { userId, workspaceId }) {
+	if (!userId || !workspaceId) return false;
+	const key = await db.e2eeWorkspaceKey.findFirst({ where: { workspaceId, userId }, select: { id: true } });
+	return Boolean(key);
+}
+
+/**
+ * True for a member of an encrypted workspace who hasn't been checked in: in it, but with nothing to
+ * do there yet. Their role counts for nothing until then. An invited admin can't remove people, an
+ * invited editor can't delete notes they can't read, and neither can learn which notes exist.
+ * False for an ordinary workspace, whatever the caller's role.
+ */
+async function isWaitingInEncrypted(db, { userId, workspaceId }) {
+	if (!(await isWorkspaceEncrypted(db, workspaceId))) return false;
+	return !(await isCheckedIn(db, { userId, workspaceId }));
+}
+
+/**
+ * May this person store their OWN copy of this workspace's key (for one of their devices, or their
+ * recovery)? The person who made it may. Anyone else only with an admission for the identity key they
+ * have now: one made for an identity they've since replaced is no longer theirs to use.
+ */
+async function mayHoldOwnKey(db, { userId, workspaceId }) {
+	if (!userId || !workspaceId) return false;
+	const workspace = await db.workspace.findUnique({ where: { id: workspaceId }, select: { ownerUserId: true, encrypted: true } });
+	if (!workspace || !workspace.encrypted) return false;
+	if (workspace.ownerUserId === userId) return true;
+	const [identity, admission] = await Promise.all([
+		db.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } }),
+		db.e2eeAdmission.findUnique({ where: { workspaceId_userId: { workspaceId, userId } }, select: { identityKey: true } }),
+	]);
+	return Boolean(identity && admission && Buffer.from(admission.identityKey).equals(Buffer.from(identity.identityPublicKey)));
+}
 
 /**
  * May this person check others in to this workspace? A member who may decide who gets in (OWNER or
@@ -207,6 +257,10 @@ async function checkFacts(db, { callerUserId, workspaceId, subjectUserId }) {
 }
 
 module.exports = {
+	NOT_CHECKED_IN,
+	isCheckedIn,
+	isWaitingInEncrypted,
+	mayHoldOwnKey,
 	mayCheckPeopleIn,
 	awaitingCheck,
 	sharedHistory,

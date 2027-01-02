@@ -1,10 +1,10 @@
 'use strict';
 
-// No share links and no workspace invitations into an end-to-end encrypted workspace, until its keys
-// can be given to people other than its owner (encrypted-workspaces-plan.md, phase 6). Somebody let
-// in now would join with nothing to read anything with, and the app has told the owner links and
-// invitations don't work there. Making one is refused, and so is using one made before the check.
-// Taking access away still works.
+// Who can be let into an end-to-end encrypted workspace, and how (encrypted-workspaces-plan.md).
+// Share links: never, not to the workspace and not to a note in it (decision 8): a link lets in whoever
+// has it, and nobody would know whom to check. Workspace invitations: yes (decision 66), from someone
+// who holds its key and so can check the person in afterwards; joining opens nothing until they're
+// checked in, and until then their role does nothing there. Taking access away always works.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -122,28 +122,56 @@ describe('share links into an encrypted workspace', () => {
 	});
 });
 
+/** Alice made it, so she holds its key: a copy of it, as the create route leaves her. */
+function aliceHoldsTheKey(world) {
+	world.prisma.e2eeWorkspaceKey.rows.push({ id: randomUUID(), workspaceId: world.ws, userId: world.alice.id, recipient: 'recovery', epoch: 0, senderUserId: world.alice.id });
+}
+
+const holdsKey = (world, user) => world.prisma.e2eeWorkspaceKey.rows.some((row) => row.workspaceId === world.ws && row.userId === user.id);
+
 describe('inviting people into an encrypted workspace', () => {
-	it('is refused before anybody is looked up, and nothing is kept', async () => {
+	it('the owner, who holds its key, can invite; the person joins and waits to be checked in', async () => {
 		const world = encryptedWorld();
-		assert.deepEqual(outcome(await inviteBob(world)), ENCRYPTED);
-		// Somebody this admin doesn't know gets the same answer, not "not found": nobody is looked up.
-		assert.deepEqual(outcome(await world.call.aliceMembers('POST', `/api/workspaces/${world.ws}/invites`, { identifier: 'nobody@example.com', role: 'EDITOR', sendEmail: false })), ENCRYPTED);
+		aliceHoldsTheKey(world);
+		assert.equal((await inviteBob(world)).status, 201);
+		const invite = world.prisma.inviteToken.rows.at(-1);
+		assert.equal((await world.call.bobMembers('POST', '/api/invites/accept', { token: invite.token })).status, 200);
+		assert.equal(isMember(world), true);
+		assert.equal(holdsKey(world, world.bob), false, 'joining hands over no key: that waits for the check');
+	});
+
+	it("an admin who can't open it can't invite: nothing is looked up and nothing is kept", async () => {
+		const world = encryptedWorld();
+		aliceHoldsTheKey(world);
+		// Still waiting to be checked in: an admin in name only.
+		const adam = world.addPerson('Adam', 'ADMIN');
+		assert.equal((await inviteBob(world, adam.members)).status, 403);
+		assert.equal((await adam.members('POST', `/api/workspaces/${world.ws}/invites`, { identifier: 'nobody@example.com', role: 'EDITOR', sendEmail: false })).status, 403);
+		assert.equal(world.prisma.inviteToken.rows.length, 0);
+	});
+
+	it("nobody invites into one that Start over locked: nobody could check them in", async () => {
+		const world = encryptedWorld();
+		aliceHoldsTheKey(world);
+		world.prisma.workspace.rows.find((row) => row.id === world.ws).e2eeLockedArchiveId = randomUUID();
+		assert.deepEqual(outcome(await inviteBob(world)), [409, 'E2EE_CANT_INVITE']);
+		assert.deepEqual(outcome(await world.call.aliceMembers('POST', `/api/workspaces/${world.ws}/invites`, { identifier: 'nobody@example.com', role: 'EDITOR', sendEmail: false })), [409, 'E2EE_CANT_INVITE']);
 		assert.equal(world.prisma.inviteToken.rows.length, 0);
 	});
 
 	it('somebody who can\'t invite is told that instead', async () => {
 		const world = encryptedWorld();
+		aliceHoldsTheKey(world);
 		const editor = world.addPerson('Eddie', 'EDITOR');
 		assert.equal((await inviteBob(world, editor.members)).status, 403);
 	});
 
-	it('one sent before the check can\'t be accepted, and is left as it was', async () => {
+	it('one sent before invitations were allowed can be accepted now, and is used up', async () => {
 		const world = encryptedWorld();
 		const invite = await oldInvite(world);
-		assert.deepEqual(outcome(await world.call.bobMembers('POST', '/api/invites/accept', { token: invite.token })), ENCRYPTED);
-		assert.deepEqual(outcome(await world.call.bobMembers('POST', '/api/invites/accept', { inviteId: invite.id })), ENCRYPTED);
-		assert.equal(isMember(world), false);
-		assert.equal(world.prisma.inviteToken.rows.find((row) => row.id === invite.id).used, false);
+		assert.equal((await world.call.bobMembers('POST', '/api/invites/accept', { token: invite.token })).status, 200);
+		assert.equal(isMember(world), true);
+		assert.equal(world.prisma.inviteToken.rows.find((row) => row.id === invite.id).used, true);
 	});
 
 	it('somebody else\'s invitation is still just "not yours"', async () => {
@@ -155,6 +183,7 @@ describe('inviting people into an encrypted workspace', () => {
 
 	it('it can still be declined or withdrawn', async () => {
 		const world = encryptedWorld();
+		aliceHoldsTheKey(world);
 		const declined = await oldInvite(world);
 		assert.equal((await world.call.bobMembers('POST', `/api/invites/${declined.id}/decline`)).status, 200);
 		const withdrawn = await oldInvite(world);
@@ -163,19 +192,41 @@ describe('inviting people into an encrypted workspace', () => {
 
 	it('people already in it can still be given another role or taken out', async () => {
 		const world = encryptedWorld();
+		aliceHoldsTheKey(world);
 		const member = world.addPerson('Mel', 'EDITOR');
 		assert.equal((await world.call.aliceMembers('PATCH', `/api/workspaces/${world.ws}/members/${member.user.id}`, { role: 'VIEWER' })).status, 200);
 		assert.equal((await world.call.aliceMembers('DELETE', `/api/workspaces/${world.ws}/members/${member.user.id}`)).status, 200);
 		assert.equal(isMember(world, member.user), false);
 	});
 
-	it('a plain workspace\'s invitations work as before', async () => {
+	it("an admin still waiting to be checked in can't change anyone, take anyone out, or see or withdraw invitations", async () => {
+		const world = encryptedWorld();
+		aliceHoldsTheKey(world);
+		const adam = world.addPerson('Adam', 'ADMIN');
+		const mel = world.addPerson('Mel', 'EDITOR');
+		const pending = await oldInvite(world);
+		assert.equal((await adam.members('PATCH', `/api/workspaces/${world.ws}/members/${mel.user.id}`, { role: 'VIEWER' })).status, 403);
+		assert.equal((await adam.members('DELETE', `/api/workspaces/${world.ws}/members/${mel.user.id}`)).status, 403);
+		assert.equal((await adam.members('GET', `/api/workspaces/${world.ws}/invites`)).status, 403);
+		assert.equal((await adam.members('POST', `/api/workspaces/${world.ws}/invites/${pending.id}/cancel`)).status, 403);
+		assert.equal(isMember(world, mel.user), true);
+		assert.equal(world.members.find((row) => row.userId === mel.user.id && row.workspaceId === world.ws).role, 'EDITOR');
+		assert.equal(world.prisma.inviteToken.rows.find((row) => row.id === pending.id).used, false);
+
+		// Once checked in, the same admin can.
+		world.prisma.e2eeWorkspaceKey.rows.push({ id: randomUUID(), workspaceId: world.ws, userId: adam.user.id, recipient: 'recovery', epoch: 0, senderUserId: world.alice.id });
+		assert.equal((await adam.members('PATCH', `/api/workspaces/${world.ws}/members/${mel.user.id}`, { role: 'VIEWER' })).status, 200);
+	});
+
+	it('a plain workspace\'s invitations work as before, whoever holds what', async () => {
 		forgetEncryptedWorkspaces();
 		const world = makeWorld();
 		assert.equal((await inviteBob(world)).status, 201);
 		const invite = world.prisma.inviteToken.rows.at(-1);
 		assert.equal((await world.call.bobMembers('POST', '/api/invites/accept', { token: invite.token })).status, 200);
 		assert.equal(isMember(world), true);
+		const adam = world.addPerson('Adam', 'ADMIN');
+		assert.equal((await adam.members('GET', `/api/workspaces/${world.ws}/invites`)).status, 200);
 	});
 });
 

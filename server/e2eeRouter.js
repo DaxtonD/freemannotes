@@ -4,6 +4,8 @@
 // server/e2eePairing.js; encrypted-workspaces-plan.md decisions 35 and 46-49).
 //
 //   GET  /api/e2ee/me                                  your identity row and your devices
+//   POST /api/e2ee/setup                               set up encrypted workspaces with no workspace
+//                                                      of your own, to join someone else's (decision 66)
 //   GET  /api/workspaces/:id/e2ee-keys?device=<keyId>  your wrapped keys for one workspace
 //   POST /api/workspaces/:id/e2ee-keys                 add your own device's copy of its key
 //   POST /api/e2ee/devices                             register another of your devices
@@ -35,11 +37,11 @@
 const { enforceSameOrigin } = require('./auth');
 const { canonicalUuid } = require('./canonicalUuid');
 const { isWorkspaceEncrypted, isWorkspaceLocked } = require('./encryptedWorkspaces');
-const { E2eeRequestError, addOwnDeviceWrap, keyIdField, readOwnE2ee, readOwnWorkspaceKeys, registerOwnDevice, revokeOwnDevice } = require('./e2eeKeys');
+const { E2eeRequestError, addOwnDeviceWrap, keyIdField, readOwnE2ee, readOwnWorkspaceKeys, registerOwnDevice, revokeOwnDevice, setUpIdentity } = require('./e2eeKeys');
 const { acceptPairing, createPairing, endPairing, listPairingRequests, pairingLabel, postPairingMessage, readPairingMessages } = require('./e2eePairing');
 const { listOwnPasskeyWraps, putOwnPasskeyWrap, readOwnDelivery, replaceRecovery } = require('./e2eeRecovery');
 const { listEncryptedTrash, setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
-const { issueSetupGrant } = require('./e2eeSetupGrant');
+const { isSetupGrantValid, issueSetupGrant } = require('./e2eeSetupGrant');
 const { listOwnArchives, moveArchive, restoreArchive, startOver } = require('./e2eeStartOver');
 const { readJsonBody } = require('./jsonBody');
 const { createRateLimiter } = require('./rateLimit');
@@ -57,6 +59,9 @@ const ARCHIVE_PATH = /^\/api\/e2ee\/archives\/([^/]+)\/(restore|move)$/;
 const TRASH_BODY_MAX_BYTES = 4 * 1024;
 const PASSWORD_BODY_MAX_BYTES = 4 * 1024;
 const DEVICE_BODY_MAX_BYTES = 4 * 1024;
+// A first setup: device keys (1218 bytes) and a signature, plus a wrapped identity key and a recovery
+// kit of at most 4 KiB each, all base64: under 13 KiB at the caps.
+const SETUP_BODY_MAX_BYTES = 16 * 1024;
 const WRAP_BODY_MAX_BYTES = 16 * 1024;
 const PAIRING_BODY_MAX_BYTES = 8 * 1024;
 // A passkey's copy is about 80 bytes. A new phrase carries every workspace's recovery copy (about
@@ -184,6 +189,21 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 				const result = await issueSetupGrant(prisma, { userId, password: body.password, limiter: setupGrantTries, now: t });
 				if (result.headers && !res.headersSent) for (const [name, value] of Object.entries(result.headers)) res.setHeader(name, value);
 				sendJson(res, result.status, result.body);
+				return;
+			}
+
+			if (route.kind === 'setup') {
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const body = await readObjectBody(req, SETUP_BODY_MAX_BYTES);
+				const result = await setUpIdentity(prisma, {
+					userId,
+					raw: body,
+					knownDeviceId: req.auth.knownDeviceId,
+					mayCreateIdentity: (tx, grant) => isSetupGrantValid(tx, { userId, grant, now: t }),
+				});
+				// The person's other devices, if any, hear that encryption is set up now.
+				pairingChanged(userId);
+				sendJson(res, 200, result);
 				return;
 			}
 
@@ -382,6 +402,7 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 	function routeFor(pathname) {
 		if (pathname === '/api/e2ee/me') return { kind: 'me' };
 		if (pathname === '/api/e2ee/setup-grant') return { kind: 'setup-grant' };
+		if (pathname === '/api/e2ee/setup') return { kind: 'setup' };
 		if (pathname === '/api/e2ee/trash') return { kind: 'trash' };
 		if (pathname === '/api/e2ee/devices') return { kind: 'devices' };
 		if (pathname === '/api/e2ee/pairing') return { kind: 'pairing' };

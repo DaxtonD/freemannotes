@@ -53,6 +53,8 @@ async function phoneMakes(db, phoneStore, userId, workspaceIds) {
 	for (const [index, workspaceId] of workspaceIds.entries()) {
 		const payload = await keys.prepareEncryptedWorkspace({ store: phoneStore, userId, workspaceId, appDeviceId: 'phone', phraseWords: index === 0 ? WORDS : null });
 		const parsed = serverKeys.parseCreatePayload(JSON.parse(JSON.stringify(payload)));
+		// The workspace itself, as the create route makes it in the same transaction.
+		await db.workspace.create({ data: { id: workspaceId, ownerUserId: userId } });
 		await serverKeys.writeWorkspaceKeys(db, { mayCreateIdentity: async () => true, userId, workspaceId, payload: parsed });
 		await keys.confirmSetup(phoneStore, userId);
 	}

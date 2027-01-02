@@ -41,6 +41,7 @@ const {
 	encryptedWorkspaceResponse,
 	isWorkspaceEncrypted,
 } = require('./encryptedWorkspaces');
+const { NOT_CHECKED_IN, isCheckedIn } = require('./e2eePeople');
 const { flushMentionsYouCanReach } = require('./mentionFlush');
 const { normalizeWorkspaceRole, canEditWorkspaceContent, canViewWorkspace } = require('./workspaceRoles');
 const { loadDigestCounts } = require('./noteDigestCounts');
@@ -1773,6 +1774,12 @@ function createApiRouter({ prisma, adapter, timezone = null, onWorkspaceMetadata
 					if (await isWorkspaceEncrypted(prisma, workspaceId)) {
 						if (row && row.workspaceId !== workspaceId) {
 							jsonResponse(res, 403, { error: 'Forbidden' });
+							return;
+						}
+						// A member still waiting to be checked in can't read a note, so their role doesn't
+						// let them delete one either (plan decision 66).
+						if (!(await isCheckedIn(prisma, { userId: req.auth.userId, workspaceId }))) {
+							jsonResponse(res, 403, NOT_CHECKED_IN);
 							return;
 						}
 						await prisma.$transaction(async (tx) => {

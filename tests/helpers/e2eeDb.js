@@ -128,6 +128,8 @@ function makeDb() {
 		// What a new phrase and Start over ask of it: whether a workspace is live, encrypted, locked.
 		workspace: table((row) => row.id, { deletedAt: null, encrypted: true, e2eeLockedArchiveId: null }),
 		workspaceMember: table((row) => `${row.userId}|${row.workspaceId}`, { role: 'OWNER' }),
+		// Who was checked in to an encrypted workspace (server/e2eePeople.js, plan decision 66).
+		e2eeAdmission: table((row) => `${row.workspaceId}|${row.userId}`),
 		e2eeIdentityArchive: table((row) => row.id, { devices: [] }),
 		user: table((row) => row.id, { disabled: false }),
 	};

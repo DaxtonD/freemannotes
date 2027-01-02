@@ -16,6 +16,7 @@
 // signs with that code and verifies with this, so the two can't drift apart quietly.
 
 const crypto = require('node:crypto');
+const { NOT_CHECKED_IN, mayHoldOwnKey } = require('./e2eePeople');
 
 const FORMAT_VERSION = 1;
 const ALG_SIG_ED25519 = 0x05;
@@ -150,26 +151,31 @@ function parseCreatePayload(raw) {
 		setup: null,
 		deviceKeyId: null,
 	};
-	if (raw.setup) {
-		const setup = raw.setup;
-		if (typeof setup !== 'object') throw new E2eeRequestError('setup: must be an object');
-		const encodedPublicKeys = bytesField(setup.devicePublicKeys, 'device public keys', { exact: ENCODED_DEVICE_KEYS_LENGTH });
-		if (encodedPublicKeys[0] !== FORMAT_VERSION || encodedPublicKeys[1] !== ALG_DEVICE_KEYS) throw new E2eeRequestError('device public keys: unknown format');
-		const appDeviceId = typeof setup.appDeviceId === 'string' ? setup.appDeviceId.slice(0, 200) : '';
-		out.setup = {
-			// The pass from the account password (server/e2eeSetupGrant.js), needed only for a first identity.
-			grant: typeof setup.grant === 'string' ? setup.grant.slice(0, 200) : '',
-			identityPublicKey: bytesField(setup.identityPublicKey, 'identity public key', { exact: IDENTITY_PUBLIC_LENGTH }),
-			identityWrapped: bytesField(setup.identityWrapped, 'wrapped identity key', SMALL_BLOB),
-			recoveryKit: bytesField(setup.recoveryKit, 'recovery kit', SMALL_BLOB),
-			encodedPublicKeys,
-			deviceSignature: bytesField(setup.deviceSignature, 'device signature', { exact: SIGNATURE_LENGTH }),
-			appDeviceId,
-		};
-	} else {
-		out.deviceKeyId = keyIdField(raw.deviceKeyId);
-	}
+	if (raw.setup) out.setup = parseSetup(raw.setup);
+	else out.deviceKeyId = keyIdField(raw.deviceKeyId);
 	return out;
+}
+
+/**
+ * A first setup: the identity (its public key, its private key wrapped under the recovery master key,
+ * the recovery kit) and this device's signed public keys. It comes with a first encrypted workspace, or
+ * on its own when someone joins an encrypted workspace somebody else made (POST /api/e2ee/setup).
+ */
+function parseSetup(setup) {
+	if (!setup || typeof setup !== 'object') throw new E2eeRequestError('setup: must be an object');
+	const encodedPublicKeys = bytesField(setup.devicePublicKeys, 'device public keys', { exact: ENCODED_DEVICE_KEYS_LENGTH });
+	if (encodedPublicKeys[0] !== FORMAT_VERSION || encodedPublicKeys[1] !== ALG_DEVICE_KEYS) throw new E2eeRequestError('device public keys: unknown format');
+	const appDeviceId = typeof setup.appDeviceId === 'string' ? setup.appDeviceId.slice(0, 200) : '';
+	return {
+		// The pass from the account password (server/e2eeSetupGrant.js), needed only for a first identity.
+		grant: typeof setup.grant === 'string' ? setup.grant.slice(0, 200) : '',
+		identityPublicKey: bytesField(setup.identityPublicKey, 'identity public key', { exact: IDENTITY_PUBLIC_LENGTH }),
+		identityWrapped: bytesField(setup.identityWrapped, 'wrapped identity key', SMALL_BLOB),
+		recoveryKit: bytesField(setup.recoveryKit, 'recovery kit', SMALL_BLOB),
+		encodedPublicKeys,
+		deviceSignature: bytesField(setup.deviceSignature, 'device signature', { exact: SIGNATURE_LENGTH }),
+		appDeviceId,
+	};
 }
 
 /**
@@ -189,52 +195,16 @@ function browserIdOf(knownDeviceId) {
  */
 async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDeviceId = '', mayCreateIdentity = async () => false }) {
 	let deviceKeyId = payload.deviceKeyId;
-	const existingIdentity = await tx.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } });
 	const recoveryGeneration = payload.recoveryGeneration ?? 0;
 
+	// ONLY for the person who made the workspace: this hands `userId` a key with no admission (plan
+	// decision 66). Its one caller runs it in the transaction that makes the workspace, or replays that
+	// for the workspace's owner and nobody else (workspaceRouter.js; tests/e2ee-people-postgres.test.js
+	// tries it as someone else). Anyone else's copy comes through an admission.
 	if (payload.setup) {
-		const setup = payload.setup;
-		if (existingIdentity) {
-			if (!Buffer.from(existingIdentity.identityPublicKey).equals(setup.identityPublicKey)) {
-				throw new E2eeRequestError('you already have an encrypted-workspaces identity', 409, 'E2EE_IDENTITY_EXISTS');
-			}
-			// A setup replayed after a new phrase carries a recovery copy under the old key.
-			await holdGeneration(tx, userId, recoveryGeneration);
-		} else {
-			// A first identity starts at generation 0, so that's all a first setup can have sealed under.
-			if (recoveryGeneration !== 0) throw recoveryChanged();
-			// Whoever stores the first identity owns the account's encryption: not on a cookie alone.
-			if (!(await mayCreateIdentity())) {
-				throw new E2eeRequestError('type your password to set up encrypted workspaces', 403, 'E2EE_PASSWORD_NEEDED');
-			}
-			await tx.e2eeIdentity.create({
-				data: {
-					userId,
-					identityPublicKey: setup.identityPublicKey,
-					identityWrapped: setup.identityWrapped,
-					recoveryKit: setup.recoveryKit,
-				},
-			});
-		}
-		if (!verifyDeviceKeySignature(setup.identityPublicKey, userId, setup.encodedPublicKeys, setup.deviceSignature)) {
-			throw new E2eeRequestError("this device's keys aren't signed by your identity", 400, 'E2EE_BAD_SIGNATURE');
-		}
-		deviceKeyId = deviceKeyIdOf(setup.encodedPublicKeys);
-		const existingDevice = await tx.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true } });
-		if (existingDevice?.revokedAt) throw new E2eeRequestError('that device was removed', 409, 'E2EE_DEVICE_REVOKED');
-		if (!existingDevice) {
-			await tx.e2eeDevice.create({
-				data: {
-					userId,
-					keyId: deviceKeyId,
-					appDeviceId: setup.appDeviceId,
-					knownDeviceId: browserIdOf(knownDeviceId),
-					encodedPublicKeys: setup.encodedPublicKeys,
-					signature: setup.deviceSignature,
-				},
-			});
-		}
+		deviceKeyId = await writeSetup(tx, { userId, setup: payload.setup, recoveryGeneration, knownDeviceId, mayCreateIdentity });
 	} else {
+		const existingIdentity = await tx.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } });
 		if (!existingIdentity) throw new E2eeRequestError('set up encrypted workspaces first', 409, 'E2EE_NO_IDENTITY');
 		// The recovery copy must be under today's recovery master key, not one a new phrase replaced.
 		await holdGeneration(tx, userId, recoveryGeneration);
@@ -251,6 +221,88 @@ async function writeWorkspaceKeys(tx, { userId, workspaceId, payload, knownDevic
 		}
 	}
 	return { deviceKeyId };
+}
+
+/**
+ * Stores a first setup's identity and device, inside the caller's transaction, and returns the
+ * device's key id. Safe to replay: the same identity again only adds the device if it's missing; a
+ * different one is refused (decision 34). `recoveryGeneration` is what a recovery copy in the same
+ * request was sealed under; null when there's none (a setup on its own).
+ */
+async function writeSetup(tx, { userId, setup, recoveryGeneration, knownDeviceId = '', mayCreateIdentity = async () => false }) {
+	// Before anything is written: a setup whose device the identity didn't sign keeps nothing.
+	if (!verifyDeviceKeySignature(setup.identityPublicKey, userId, setup.encodedPublicKeys, setup.deviceSignature)) {
+		throw new E2eeRequestError("this device's keys aren't signed by your identity", 400, 'E2EE_BAD_SIGNATURE');
+	}
+	const existingIdentity = await tx.e2eeIdentity.findUnique({ where: { userId }, select: { identityPublicKey: true } });
+	if (existingIdentity) {
+		if (!Buffer.from(existingIdentity.identityPublicKey).equals(setup.identityPublicKey)) {
+			throw new E2eeRequestError('you already have an encrypted-workspaces identity', 409, 'E2EE_IDENTITY_EXISTS');
+		}
+		// A setup replayed after a new phrase carries a recovery copy under the old key.
+		if (recoveryGeneration !== null) await holdGeneration(tx, userId, recoveryGeneration);
+	} else {
+		// A first identity starts at generation 0, so that's all a first setup can have sealed under.
+		if (recoveryGeneration !== null && recoveryGeneration !== 0) throw recoveryChanged();
+		// Whoever stores the first identity owns the account's encryption: not on a cookie alone.
+		if (!(await mayCreateIdentity())) {
+			throw new E2eeRequestError('type your password to set up encrypted workspaces', 403, 'E2EE_PASSWORD_NEEDED');
+		}
+		await tx.e2eeIdentity.create({
+			data: {
+				userId,
+				identityPublicKey: setup.identityPublicKey,
+				identityWrapped: setup.identityWrapped,
+				recoveryKit: setup.recoveryKit,
+			},
+		});
+	}
+	const deviceKeyId = deviceKeyIdOf(setup.encodedPublicKeys);
+	const existingDevice = await tx.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true } });
+	if (existingDevice?.revokedAt) throw new E2eeRequestError('that device was removed', 409, 'E2EE_DEVICE_REVOKED');
+	if (!existingDevice) {
+		await tx.e2eeDevice.create({
+			data: {
+				userId,
+				keyId: deviceKeyId,
+				appDeviceId: setup.appDeviceId,
+				knownDeviceId: browserIdOf(knownDeviceId),
+				encodedPublicKeys: setup.encodedPublicKeys,
+				signature: setup.deviceSignature,
+			},
+		});
+	}
+	return deviceKeyId;
+}
+
+/**
+ * POST /api/e2ee/setup: encrypted workspaces set up with no workspace of your own, for someone who has
+ * joined one somebody else made (plan decision 66). The same first setup, behind the same password
+ * pass, as making your first encrypted workspace; after it the person waits to be checked in.
+ *
+ * `mayCreateIdentity(tx, grant)` says whether the pass is good (server/e2eeSetupGrant.js).
+ * @returns {Promise<{ deviceKeyId: string }>}
+ */
+async function setUpIdentity(prisma, { userId, raw, knownDeviceId = '', mayCreateIdentity }) {
+	if (!raw || typeof raw !== 'object') throw new E2eeRequestError('setting up needs your identity and this device');
+	const setup = parseSetup(raw.setup);
+	const attempt = () => prisma.$transaction(async (tx) => ({
+		deviceKeyId: await writeSetup(tx, {
+			userId,
+			setup,
+			recoveryGeneration: null,
+			knownDeviceId,
+			mayCreateIdentity: () => mayCreateIdentity(tx, setup.grant),
+		}),
+	}));
+	try {
+		return await attempt();
+	} catch (error) {
+		// The same setup twice at once (a replay racing the original): the other one stored it. Once
+		// more sees it, and says whether it's this identity or a different one.
+		if (error?.code !== 'P2002') throw error;
+		return attempt();
+	}
 }
 
 function toBase64Url(bytes) {
@@ -349,6 +401,9 @@ async function addOwnDeviceWrap(prisma, { userId, workspaceId, raw }) {
 	const wrapped = bytesField(raw.wrapped, 'sealed workspace key', SEALED_BLOB);
 	const device = await prisma.e2eeDevice.findUnique({ where: { userId_keyId: { userId, keyId: deviceKeyId } }, select: { revokedAt: true } });
 	if (!device || device.revokedAt) throw new E2eeRequestError('that device is not one of yours', 403, 'E2EE_NOT_YOUR_DEVICE');
+	// Made it, or checked in with the identity you have now (plan decision 66). Holding a recovery copy
+	// (below) already says so; this says it without trusting that every copy got there the right way.
+	if (!(await mayHoldOwnKey(prisma, { userId, workspaceId }))) throw new E2eeRequestError(NOT_CHECKED_IN.error, 403, NOT_CHECKED_IN.code);
 	const recovery = await prisma.e2eeWorkspaceKey.findUnique({
 		where: { workspaceId_userId_recipient_epoch: { workspaceId, userId, recipient: RECOVERY_RECIPIENT, epoch } },
 		select: { id: true },
@@ -430,12 +485,15 @@ module.exports = {
 	holdGeneration,
 	keyIdField,
 	parseCreatePayload,
+	parseSetup,
 	recoveryChanged,
 	readOwnE2ee,
 	readOwnWorkspaceKeys,
 	registerOwnDevice,
 	revokeOwnDevice,
+	setUpIdentity,
 	verifyDeviceKeySignature,
 	verifyIdentitySignature,
+	writeSetup,
 	writeWorkspaceKeys,
 };

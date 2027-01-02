@@ -39,7 +39,7 @@ function installRouterBridge({ now = () => Date.now() } = {}) {
 		},
 		/** An encrypted workspace with this person as its owner, as the key routes' membership check needs. */
 		addEncryptedWorkspace(workspaceId, userId) {
-			bridge.db.workspace.rows.set(workspaceId, { id: workspaceId, encrypted: true, deletedAt: null, e2eeLockedArchiveId: null });
+			bridge.db.workspace.rows.set(workspaceId, { id: workspaceId, ownerUserId: userId, encrypted: true, deletedAt: null, e2eeLockedArchiveId: null });
 			bridge.db.workspaceMember.rows.set(`${userId}|${workspaceId}`, { userId, workspaceId, role: 'OWNER' });
 		},
 	};

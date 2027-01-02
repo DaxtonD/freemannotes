@@ -278,6 +278,7 @@ describe('your devices, server side', () => {
 		const db = makeDb();
 		const { userId, keyId } = await personWithDevice(db);
 		const workspaceId = randomUUID();
+		await db.workspace.create({ data: { id: workspaceId, ownerUserId: userId } });
 		const raw = { deviceKeyId: keyId, epoch: 0, wrapped: bytesOf(120) };
 		await assert.rejects(serverKeys.addOwnDeviceWrap(db, { userId, workspaceId, raw }), code('E2EE_NO_KEY'));
 		await db.e2eeWorkspaceKey.create({ data: { workspaceId, userId, recipient: 'recovery', epoch: 0, wrapped: Buffer.alloc(64), senderUserId: userId } });
@@ -286,6 +287,24 @@ describe('your devices, server side', () => {
 		assert.equal(Buffer.from(db.e2eeWorkspaceKey.rows.get(`${workspaceId}|${userId}|${keyId}|0`).wrapped)[0], 7, 'the first copy stays');
 		await assert.rejects(serverKeys.addOwnDeviceWrap(db, { userId, workspaceId, raw: { ...raw, deviceKeyId: 'f'.repeat(32) } }), code('E2EE_NOT_YOUR_DEVICE'));
 		await assert.rejects(serverKeys.addOwnDeviceWrap(db, { userId, workspaceId, raw: { ...raw, epoch: -1 } }), /whole number/);
+	});
+
+	// Plan decision 66: someone else's workspace takes their copy only once they've been checked in, and
+	// only for the identity they have now. Holding a recovery row isn't taken as proof on its own.
+	it("in someone else's workspace, takes a copy only with an admission for the identity you have now", async () => {
+		const db = makeDb();
+		const { userId, keyId, identity } = await personWithDevice(db);
+		const workspaceId = randomUUID();
+		await db.workspace.create({ data: { id: workspaceId, ownerUserId: randomUUID() } });
+		await db.e2eeWorkspaceKey.create({ data: { workspaceId, userId, recipient: 'recovery', epoch: 0, wrapped: Buffer.alloc(64), senderUserId: userId } });
+		const raw = { deviceKeyId: keyId, epoch: 0, wrapped: bytesOf(120) };
+		await assert.rejects(serverKeys.addOwnDeviceWrap(db, { userId, workspaceId, raw }), code('E2EE_NOT_CHECKED_IN'));
+
+		await db.e2eeAdmission.create({ data: { workspaceId, userId, identityKey: Buffer.alloc(32, 1), admittedByUserId: randomUUID(), signature: Buffer.alloc(66) } });
+		await assert.rejects(serverKeys.addOwnDeviceWrap(db, { userId, workspaceId, raw }), code('E2EE_NOT_CHECKED_IN'), 'an admission for another identity');
+
+		db.e2eeAdmission.rows.get(`${workspaceId}|${userId}`).identityKey = Buffer.from(identity.publicKey);
+		assert.deepEqual(await serverKeys.addOwnDeviceWrap(db, { userId, workspaceId, raw }), { created: true });
 	});
 });
 
@@ -463,6 +482,7 @@ describe('the whole check, with the real crypto', () => {
 		const db = makeDb();
 		const userId = randomUUID();
 		const workspaceId = randomUUID();
+		await db.workspace.create({ data: { id: workspaceId, ownerUserId: userId } });
 
 		// The phone made the encrypted workspace (phase 3): the server keeps what it always keeps.
 		const phoneStore = createMemoryKeyStore();
