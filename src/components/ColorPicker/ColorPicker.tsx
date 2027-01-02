@@ -176,7 +176,8 @@ export function ColorPicker(props: ColorPickerProps) {
 						className={styles.hexInput}
 						type="text"
 						value={hexDraft ?? hex}
-						maxLength={7}
+						// Room for a pasted value with spaces around it; normalizeHexColor trims them.
+						maxLength={16}
 						spellCheck={false}
 						autoCapitalize="off"
 						autoComplete="off"

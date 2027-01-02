@@ -71,17 +71,38 @@ export function CustomThemePicker(props: {
 		};
 	}, []);
 
-	// Typing a hex value raises a phone's keyboard over a picker at the bottom of the screen, so
-	// there it's shown and the row's own field takes typing. Decided once, so it can't swap mid-use.
-	const [hexTypeable] = React.useState(() => typeof window === 'undefined' || !window.matchMedia?.('(pointer: coarse)').matches);
+	// Typing in the hex field raises a phone's keyboard over the bottom of the screen, where the
+	// picker sits, so the picker rides up above it: the part of the screen the keyboard covers,
+	// measured the way the checklist editors do (innerHeight minus the visible viewport's bottom).
+	// A browser that shrinks the page for the keyboard instead reads 0, and the layer shrinks with
+	// the page. The sample steps aside meanwhile, as there's no room for both above a keyboard.
+	const [keyboardInset, setKeyboardInset] = React.useState(0);
+	React.useEffect(() => {
+		const viewport = typeof window !== 'undefined' ? window.visualViewport : null;
+		if (!viewport) return undefined;
+		const measure = () => setKeyboardInset(Math.max(0, Math.round(window.innerHeight - (viewport.offsetTop + viewport.height))));
+		measure();
+		viewport.addEventListener('resize', measure);
+		viewport.addEventListener('scroll', measure);
+		return () => {
+			viewport.removeEventListener('resize', measure);
+			viewport.removeEventListener('scroll', measure);
+		};
+	}, []);
 
 	const backdrop = useBackdropDismiss(props.onDone);
 
 	if (typeof document === 'undefined') return null;
 	const label = props.labelOf(colorKey);
 	return createPortal(
-		<div className={styles.layer} role="presentation" data-custom-theme-picker="" {...backdrop}>
-			{needsThemeSample(colorKey) ? <ThemeSample t={t} /> : null}
+		<div
+			className={styles.layer}
+			role="presentation"
+			data-custom-theme-picker=""
+			style={keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined}
+			{...backdrop}
+		>
+			{needsThemeSample(colorKey) && keyboardInset === 0 ? <ThemeSample t={t} /> : null}
 			<div ref={dockRef} className={styles.dock} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
 				<div className={styles.nav}>
 					<button
@@ -107,7 +128,7 @@ export function CustomThemePicker(props: {
 				<ColorPicker
 					key={colorKey}
 					initialColor={props.draft[colorKey]}
-					allowHexInput={hexTypeable}
+					allowHexInput
 					applyLabel={t('common.done')}
 					onApply={props.onDone}
 					onChange={(hex) => props.onColorChange(colorKey, hex)}
