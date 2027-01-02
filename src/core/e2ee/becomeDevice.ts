@@ -10,7 +10,10 @@
 //                        keep the person here, then adopt the workspaces' keys
 //   adoptWorkspaceKeys:  for each encrypted workspace this device has no key for, open the recovery
 //                        copy and seal the key to this device. Also what a device does for a workspace
-//                        one of the person's OTHER devices makes later.
+//                        one of the person's OTHER devices makes later. And, for someone let in to
+//                        another person's workspace (decision 66), open the copy that person sealed
+//                        to this device, if they're someone this person checked, then write this
+//                        person's own recovery copy so their other devices get in the usual way.
 //
 // What makes it safe against the server:
 //   - the identity private key is authenticated by the master key (AES-GCM), so the server can't hand
@@ -20,15 +23,17 @@
 //   - the server works out this device's key id itself, and it has to match the one made here.
 
 import { type Bytes, equalBytes, toHex, wipe } from '../crypto/bytes';
-import { type KeyDescriptor, sealKeyForDevice, unwrapSecret } from '../crypto/contentKeys';
+import { type KeyDescriptor, openSealedKey, sealKeyForDevice, unwrapSecret, wrapSecret } from '../crypto/contentKeys';
 import { generateDeviceKeys } from '../crypto/deviceKeys';
 import { CryptoFormatError, DecryptionError, UntrustedKeyError } from '../crypto/errors';
 import { importIdentityKey, type IdentityKeyPair, signDeviceKeys } from '../crypto/identityKeys';
 import { openRecoveryKit } from '../crypto/recovery';
 import { fromBase64Url, toBase64Url } from './base64url';
 import type { KeyStore, StoredPerson } from './keyStore';
+import type { TrustRow } from './personCheckApi';
+import { loadTrustedPeople, type TrustedPeople } from './trustedPeople';
 import { phraseSecret } from './recoveryPhrase';
-import { type CarriedKey, isSupersededSetup, openKeysToCarryOver, sealCarriedKeys } from './workspaceKeys';
+import { type CarriedKey, deviceKeysOf, isSupersededSetup, openKeysToCarryOver, sealCarriedKeys } from './workspaceKeys';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const RECOVERY_RECIPIENT = 'recovery';
@@ -43,6 +48,10 @@ export interface BecomeDeviceApi {
 	readWorkspaceKeys(workspaceId: string, deviceKeyId: string): Promise<Array<{ recipient: string; epoch: number; wrapped: string; senderUserId: string }>>;
 	/** POST /api/workspaces/:id/e2ee-keys. */
 	addDeviceWrap(workspaceId: string, body: { deviceKeyId: string; epoch: number; wrapped: string }): Promise<void>;
+	/** GET /api/e2ee/people/trust. Without it (and the next), keys sealed by other people are left alone. */
+	readOwnTrust?(): Promise<TrustRow[]>;
+	/** POST /api/workspaces/:id/e2ee-keys/recovery: this person's first recovery copy of someone else's workspace. */
+	addRecoveryCopy?(workspaceId: string, body: { epoch: number; wrapped: string; recoveryGeneration: number }): Promise<void>;
 }
 
 /** This device already holds this person's keys: there's nothing to become. */
@@ -287,6 +296,8 @@ export async function adoptWorkspaceKeys(args: {
 	const deviceKeyId = toHex(person.device.keyId);
 	const opened: string[] = [];
 	const failed: string[] = [];
+	// Who this person checked, fetched once, only if some workspace has a key from someone else.
+	let trusted: TrustedPeople | null = null;
 	for (const raw of args.workspaceIds) {
 		const workspaceId = String(raw || '').trim().toLowerCase();
 		if (!UUID.test(workspaceId)) {
@@ -326,6 +337,13 @@ export async function adoptWorkspaceKeys(args: {
 					if (workspaceKey) wipe(workspaceKey);
 				}
 			}
+			// Still missing: a copy sealed to this device by someone who let this person in.
+			const heldNow = new Set((await args.store.getWorkspaceKeys(args.userId, workspaceId)).map((key) => key.epoch));
+			const fromOthers = rows.filter((row) => row.recipient === deviceKeyId && row.senderUserId !== args.userId && !heldNow.has(row.epoch));
+			if (fromOthers.length > 0 && args.api.readOwnTrust && args.api.addRecoveryCopy) {
+				trusted ??= await loadTrustedPeople({ api: { readOwnTrust: () => args.api.readOwnTrust!() }, userId: args.userId, ownIdentityPublicKey: person.identityPublicKey });
+				for (const row of fromOthers) await adoptFromSomeoneElse({ ...args, person, workspaceId, row, trusted });
+			}
 			const nowHave = new Set((await args.store.getWorkspaceKeys(args.userId, workspaceId)).map((key) => key.epoch));
 			if (nowHave.has(0)) opened.push(workspaceId);
 			else failed.push(workspaceId);
@@ -335,4 +353,58 @@ export async function adoptWorkspaceKeys(args: {
 		}
 	}
 	return { opened, failed };
+}
+
+/**
+ * A workspace key sealed to this device by someone who let this person in (decision 66). It opens only
+ * if that sender is someone this person checked, with the identity key they had then: anyone else, a
+ * server-made key included, is refused (decision 24). Then this person's recovery copy goes to the
+ * server first, so their other devices can get in; only once it's there is the key kept here, sealed by
+ * this person themselves, so a failure leaves nothing half done and the next try starts clean. After
+ * that the key reads like any other of theirs (openWorkspaceKey).
+ */
+async function adoptFromSomeoneElse(args: {
+	store: KeyStore;
+	api: BecomeDeviceApi;
+	userId: string;
+	person: StoredPerson;
+	workspaceId: string;
+	row: { epoch: number; wrapped: string; senderUserId: string };
+	trusted: TrustedPeople;
+}): Promise<void> {
+	const { person, workspaceId, row } = args;
+	const descriptor = workspaceKeyDescriptor(workspaceId, row.epoch);
+	// Looked up by the sender the server names. The signature is what decides: a copy really signed by
+	// someone else this person checked would open under their key too, and that's still a key from
+	// someone checked; one signed by anybody unchecked opens under no key here, whatever the label says.
+	const candidates = args.trusted.get(row.senderUserId) ?? [];
+	if (candidates.length === 0) throw new UntrustedKeyError('workspace key: sealed by someone this person has not checked');
+	let workspaceKey: Bytes | null = null;
+	for (const senderIdentity of candidates) {
+		try {
+			workspaceKey = await openSealedKey({ sealed: fromBase64Url(row.wrapped), descriptor, recipient: deviceKeysOf(person), senderIdentity });
+			break;
+		} catch (error) {
+			if (!(error instanceof DecryptionError)) throw error;
+		}
+	}
+	if (!workspaceKey) throw new UntrustedKeyError('workspace key: not signed by the person it says it is from');
+	try {
+		const forRecovery = await wrapSecret(person.recoveryMasterKey, workspaceKey, descriptor);
+		await args.api.addRecoveryCopy!(workspaceId, { epoch: row.epoch, wrapped: toBase64Url(forRecovery), recoveryGeneration: person.recoveryGeneration ?? 0 });
+		const sealed = await sealKeyForDevice({
+			secret: workspaceKey,
+			descriptor,
+			recipient: {
+				userId: args.userId,
+				identityPublicKey: person.identityPublicKey,
+				encodedDeviceKeys: person.device.encoded,
+				deviceSignature: person.device.signature,
+			},
+			sender: identityOf(person),
+		});
+		await args.store.putWorkspaceKey({ userId: args.userId, workspaceId, epoch: row.epoch, sealed, senderUserId: args.userId });
+	} finally {
+		wipe(workspaceKey);
+	}
 }

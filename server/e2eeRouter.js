@@ -8,6 +8,7 @@
 //                                                      of your own, to join someone else's (decision 66)
 //   GET  /api/workspaces/:id/e2ee-keys?device=<keyId>  your wrapped keys for one workspace
 //   POST /api/workspaces/:id/e2ee-keys                 add your own device's copy of its key
+//   POST /api/workspaces/:id/e2ee-keys/recovery        let in to someone else's: your first recovery copy
 //   POST /api/e2ee/devices                             register another of your devices
 //   POST /api/e2ee/devices/:keyId/revoke               remove one of your devices
 //   GET  /api/e2ee/pairing                             requests from your devices nobody answered yet
@@ -37,7 +38,7 @@
 const { enforceSameOrigin } = require('./auth');
 const { canonicalUuid } = require('./canonicalUuid');
 const { isWorkspaceEncrypted, isWorkspaceLocked } = require('./encryptedWorkspaces');
-const { E2eeRequestError, addOwnDeviceWrap, keyIdField, readOwnE2ee, readOwnWorkspaceKeys, registerOwnDevice, revokeOwnDevice, setUpIdentity } = require('./e2eeKeys');
+const { E2eeRequestError, addOwnDeviceWrap, addOwnRecoveryCopy, keyIdField, readOwnE2ee, readOwnWorkspaceKeys, registerOwnDevice, revokeOwnDevice, setUpIdentity } = require('./e2eeKeys');
 const { acceptPairing, createPairing, endPairing, listPairingRequests, pairingLabel, postPairingMessage, readPairingMessages } = require('./e2eePairing');
 const { listOwnPasskeyWraps, putOwnPasskeyWrap, readOwnDelivery, replaceRecovery } = require('./e2eeRecovery');
 const { listEncryptedTrash, setEncryptedNoteTrashed } = require('./encryptedNoteFacts');
@@ -48,6 +49,7 @@ const { createRateLimiter } = require('./rateLimit');
 const { findLiveWorkspaceMembership } = require('./workspaceAccess');
 
 const WORKSPACE_KEYS_PATH = /^\/api\/workspaces\/([^/]+)\/e2ee-keys$/;
+const WORKSPACE_RECOVERY_COPY_PATH = /^\/api\/workspaces\/([^/]+)\/e2ee-keys\/recovery$/;
 const DEVICE_REVOKE_PATH = /^\/api\/e2ee\/devices\/([^/]+)\/revoke$/;
 const PAIRING_PATH = /^\/api\/e2ee\/pairing\/([^/]+)\/(accept|messages|abort)$/;
 const PASSKEY_WRAP_PATH = /^\/api\/e2ee\/passkey-wraps\/([^/]+)$/;
@@ -285,6 +287,16 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 				return;
 			}
 
+			if (route.kind === 'workspace-recovery-copy') {
+				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
+				const workspaceId = await liveEncryptedMember(userId, route.workspaceId);
+				if (await isWorkspaceLocked(prisma, workspaceId)) throw new E2eeRequestError('this workspace is locked until your old recovery phrase opens it', 409, 'E2EE_WORKSPACE_LOCKED');
+				const body = await readObjectBody(req, WRAP_BODY_MAX_BYTES);
+				const result = await addOwnRecoveryCopy(prisma, { userId, workspaceId, raw: body });
+				sendJson(res, result.created ? 201 : 200, result);
+				return;
+			}
+
 			if (route.kind === 'devices') {
 				if (method !== 'POST') return void sendJson(res, 405, { error: 'Method not allowed' });
 				const body = await readObjectBody(req, DEVICE_BODY_MAX_BYTES);
@@ -414,6 +426,8 @@ function createE2eeRouter({ prisma, onPairingChanged = null, onPairingRequested 
 		if (match) return { kind: `archive-${match[2]}`, archiveId: decodeSegment(match[1]) };
 		match = PASSKEY_WRAP_PATH.exec(pathname);
 		if (match) return { kind: 'passkey-wrap', credentialId: decodeSegment(match[1]) };
+		match = WORKSPACE_RECOVERY_COPY_PATH.exec(pathname);
+		if (match) return { kind: 'workspace-recovery-copy', workspaceId: decodeSegment(match[1]) };
 		match = WORKSPACE_KEYS_PATH.exec(pathname);
 		if (match) return { kind: 'workspace-keys', workspaceId: decodeSegment(match[1]) };
 		match = DEVICE_REVOKE_PATH.exec(pathname);

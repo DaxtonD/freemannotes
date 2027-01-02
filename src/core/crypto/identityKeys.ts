@@ -44,7 +44,10 @@ export type SignaturePurpose =
 	| 'passkey-wrap'
 	| 'device-removal'
 	| 'archive-restore'
-	| 'archive-move';
+	| 'archive-move'
+	// Checking people in to an encrypted workspace (personSignatures.ts, plan decision 66).
+	| 'person-trust'
+	| 'admission';
 
 export async function generateIdentityKey(): Promise<IdentityKeyPair> {
 	const pair = await generateEd25519(true);

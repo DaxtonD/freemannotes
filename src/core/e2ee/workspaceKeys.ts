@@ -56,7 +56,8 @@ function canonicalWorkspaceId(workspaceId: string): string {
 	return id;
 }
 
-function deviceKeysOf(person: StoredPerson): DeviceKeys {
+/** This device's own keys, as the crypto layer takes them. */
+export function deviceKeysOf(person: StoredPerson): DeviceKeys {
 	return {
 		public: decodeDevicePublicKeys(person.device.encoded),
 		encoded: person.device.encoded,
@@ -181,6 +182,26 @@ export async function prepareEncryptedWorkspace(args: {
 	} finally {
 		wipe(workspaceKey);
 	}
+}
+
+/**
+ * Setting up encryption to join someone else's workspace (decision 66): the person's identity, this
+ * device's keys and their recovery, made here, with no workspace of their own. Returns what
+ * POST /api/e2ee/setup takes as `setup` (confirmSetup once the server has it), or null when this
+ * person is already set up here and the server has it.
+ */
+export async function prepareJoinSetup(args: {
+	store: KeyStore;
+	userId: string;
+	appDeviceId: string;
+	phraseWords: readonly string[];
+	onProgress?: (fraction: number) => void;
+}): Promise<SetupPayload | null> {
+	const existing = await args.store.getPerson(args.userId);
+	if (existing) return existing.pendingSetup ?? null;
+	if (args.phraseWords.length === 0) throw new PhraseRequiredError();
+	const person = await setUpPerson(args);
+	return person.pendingSetup ?? null;
 }
 
 /** The server has accepted this person's setup: later workspaces just name this device. */

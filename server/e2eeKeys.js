@@ -421,6 +421,45 @@ async function addOwnDeviceWrap(prisma, { userId, workspaceId, raw }) {
 }
 
 /**
+ * A person let in to someone else's workspace writes their own recovery copy of its key (plan
+ * decision 66): their first device opened the copy sealed to it by whoever let them in, and wraps the
+ * key under their recovery master key, so every other device of theirs gets in the usual way
+ * (decision 46). The caller has already checked live membership and that the workspace is encrypted.
+ *
+ * Only for someone who may hold the key (its maker, or let in with the identity they have now), at an
+ * epoch they already hold a device copy for on a live device (so it's a key that was given to them),
+ * under their current recovery phrase, and never over an existing copy. The server can't tell a good
+ * copy from a bad one; a bad one only ever hurts the person who wrote it.
+ */
+async function addOwnRecoveryCopy(prisma, { userId, workspaceId, raw }) {
+	if (!raw || typeof raw !== 'object') throw new E2eeRequestError('a recovery copy needs its epoch, its wrapped key and your phrase generation');
+	const epoch = raw.epoch === undefined ? 0 : raw.epoch;
+	if (!Number.isSafeInteger(epoch) || epoch < 0) throw new E2eeRequestError('epoch: must be a whole number');
+	const generation = raw.recoveryGeneration;
+	if (!Number.isSafeInteger(generation) || generation < 0) throw new E2eeRequestError('recoveryGeneration: must be a whole number');
+	const wrapped = bytesField(raw.wrapped, 'wrapped workspace key', SMALL_BLOB);
+	if (!(await mayHoldOwnKey(prisma, { userId, workspaceId }))) throw new E2eeRequestError(NOT_CHECKED_IN.error, 403, NOT_CHECKED_IN.code);
+	const devices = (await prisma.e2eeDevice.findMany({ where: { userId, revokedAt: null }, select: { keyId: true } })).map((device) => device.keyId);
+	const given = devices.length > 0
+		? await prisma.e2eeWorkspaceKey.findFirst({ where: { workspaceId, userId, epoch, recipient: { in: devices } }, select: { id: true } })
+		: null;
+	if (!given) throw new E2eeRequestError('you have no key for that workspace at that epoch', 409, 'E2EE_NO_KEY');
+	try {
+		return await prisma.$transaction(async (tx) => {
+			await holdGeneration(tx, userId, generation);
+			const where = { workspaceId_userId_recipient_epoch: { workspaceId, userId, recipient: RECOVERY_RECIPIENT, epoch } };
+			if (await tx.e2eeWorkspaceKey.findUnique({ where, select: { id: true } })) return { created: false };
+			await tx.e2eeWorkspaceKey.create({ data: { workspaceId, userId, recipient: RECOVERY_RECIPIENT, epoch, wrapped, senderUserId: userId } });
+			return { created: true };
+		});
+	} catch (error) {
+		// Written by another of their devices at the same moment.
+		if (error?.code === 'P2002') return { created: false };
+		throw error;
+	}
+}
+
+/**
  * The bytes a device signs, with the person's identity key, to remove one of their devices
  * (decision 55). src/core/crypto/deviceRemovalSignature.ts builds the same; the device key id is the
  * 32-character hex form used everywhere else.
@@ -478,6 +517,7 @@ module.exports = {
 	RECOVERY_RECIPIENT,
 	SIGNATURE_LENGTH,
 	addOwnDeviceWrap,
+	addOwnRecoveryCopy,
 	bytesField,
 	deviceKeyIdOf,
 	deviceRemovalMessage,

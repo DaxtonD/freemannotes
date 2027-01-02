@@ -98,7 +98,9 @@ function descriptor(sessionId, userId) {
  * encapsulation, then both confirms in either order, then the hand-over, then done.
  *
  * Checking a person, both sides hand over (each its identity key and user id, decision 66), in
- * either order, before the joiner's done.
+ * either order. Then the joiner's done (it has checked the holder's identity and recorded it), then
+ * the holder's (it has let them in), which ends it: each side reads the other's hand-over before its
+ * done, so ending can't delete one the other hasn't read.
  */
 function expectedNext(messages, purpose = OWN_DEVICE) {
 	const has = (side, type) => messages.some((message) => message.side === side && message.type === type);
@@ -115,6 +117,7 @@ function expectedNext(messages, purpose = OWN_DEVICE) {
 	if (purpose === 'person' && !has('joiner', 'handover')) handovers.push('joiner:handover');
 	if (handovers.length > 0) return handovers;
 	if (!has('joiner', 'done')) return ['joiner:done'];
+	if (purpose === 'person' && !has('holder', 'done')) return ['holder:done'];
 	return [];
 }
 

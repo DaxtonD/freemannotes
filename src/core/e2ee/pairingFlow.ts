@@ -31,7 +31,7 @@ import { fromBase64Url, toBase64Url } from './base64url';
 import { becomeDevice, type BecomeDeviceApi } from './becomeDevice';
 import type { KeyStore } from './keyStore';
 import * as defaultTransport from './pairingApi';
-import { PairingRequestError, PairingUnreachableError, type PairingMessage, type PairingMessageType, type PairingSession } from './pairingApi';
+import { PairingRequestError, PairingUnreachableError, type PairingMessage, type PairingMessageType, type PairingRead, type PairingSession } from './pairingApi';
 
 // Only how soon a missed wake is made up for: every step waits on a person, so a second or two is
 // unnoticeable, and it's a handful of tiny requests for the few minutes a check lasts.
@@ -55,6 +55,8 @@ export type PairingEndReason =
 	| 'not-me'
 	/** It ran out of time, or the server no longer has it. */
 	| 'gone'
+	/** Checking a person in: one of the two can't take part any more (taken out, no longer allowed, turned off). */
+	| 'access-changed'
 	/** Anything else: the server refused something it shouldn't have, or becoming a device failed. */
 	| 'failed';
 
@@ -85,9 +87,11 @@ export type HolderState =
 export type FlowSnapshot<State> = { state: State; unreachable: boolean };
 
 type Transport = Pick<typeof defaultTransport, 'createPairing' | 'acceptPairing' | 'readPairingMessages' | 'postPairingMessage' | 'abortPairing'>;
+/** What the shared part of a flow uses: reading, sending and ending. A person's check has its own routes for these (personCheckApi.ts). */
+export type MessageTransport = Pick<typeof defaultTransport, 'readPairingMessages' | 'postPairingMessage' | 'abortPairing'>;
 
 export type Timers = { setInterval: (fn: () => void, ms: number) => unknown; clearInterval: (handle: unknown) => void };
-const browserTimers: Timers = {
+export const browserTimers: Timers = {
 	setInterval: (fn, ms) => setInterval(fn, ms),
 	clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
 };
@@ -96,6 +100,7 @@ const browserTimers: Timers = {
 function endingFromAbort(reason: string | undefined): PairingEndReason {
 	if (reason === 'mismatch') return 'mismatch';
 	if (reason === 'not-me') return 'not-me';
+	if (reason === 'access-changed') return 'access-changed';
 	return 'ended-elsewhere';
 }
 
@@ -104,13 +109,17 @@ export function endReasonFor(error: unknown): PairingEndReason {
 	if (error instanceof CeremonyError) return error.code === 'confirmation-mismatch' || error.code === 'commitment-mismatch' ? 'mismatch' : 'failed';
 	if (error instanceof PairingRequestError) {
 		if (error.code === 'E2EE_PAIRING_TAKEN') return 'taken';
+		if (error.code === 'E2EE_CHECK_ACCESS_CHANGED') return 'access-changed';
 		if (error.code === 'E2EE_PAIRING_GONE' || error.status === 404 || error.status === 410) return 'gone';
 	}
 	return 'failed';
 }
 
-/** What both flows share: state, listeners, polling, an outbox, and reading messages in order. */
-abstract class Flow<State extends { stage: string }> {
+/**
+ * What every flow shares: state, listeners, polling, an outbox, and reading messages in order. Checking
+ * a person in (personCheckFlow.ts) builds on it too, over its own routes.
+ */
+export abstract class Flow<State extends { stage: string }, T extends MessageTransport = Transport> {
 	protected sessionId = '';
 	protected token = '';
 	protected lastSeq = 0;
@@ -124,7 +133,7 @@ abstract class Flow<State extends { stage: string }> {
 
 	protected constructor(
 		initial: State,
-		protected readonly transport: Transport,
+		protected readonly transport: T,
 		private readonly timers: Timers,
 		private readonly pollMs: number,
 	) {
@@ -286,6 +295,8 @@ abstract class Flow<State extends { stage: string }> {
 	private async readOnce(): Promise<void> {
 		const read = await this.reach(() => this.transport.readPairingMessages(this.sessionId, this.token, this.lastSeq));
 		if (!read.ok) return;
+		await this.beforeMessages(read.value);
+		if (!this.isOpen) return;
 		for (const message of read.value.messages) {
 			if (!this.isOpen) return;
 			this.lastSeq = Math.max(this.lastSeq, message.seq);
@@ -306,6 +317,8 @@ abstract class Flow<State extends { stage: string }> {
 	protected abstract handle(message: PairingMessage): Promise<void>;
 	protected abstract abortCeremony(): void;
 	protected async afterSent(_type: PairingMessageType): Promise<void> {}
+	/** Sees each read before its messages are handled (a person's check learns there who answered). */
+	protected async beforeMessages(_read: PairingRead): Promise<void> {}
 	protected onServerDone(): void {}
 }
 

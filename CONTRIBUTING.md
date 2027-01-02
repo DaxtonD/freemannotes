@@ -1245,6 +1245,22 @@ that fails if it's broken:
   own person or someone they checked (step 4). Who's told is `server/e2eePeopleNotices.js`; the bell's
   "check in" item is worked out from who's waiting (`listAwaiting`), not stored.
   `tests/e2ee-person-check-postgres.test.js` covers it on a real database.
+- **On the device, a key from someone else is trusted once, at adoption, and then never again**
+  (`adoptFromSomeoneElse` in `src/core/e2ee/becomeDevice.ts`). A workspace key sealed to this device by
+  another person opens only if that sender is in the person's own trust rows with the key they had
+  (`src/core/e2ee/trustedPeople.ts`, each row checked against the person's OWN identity, so the server
+  can't add one). Then the person's recovery copy goes to the server first, and only then is the key kept
+  here, re-sealed by the person themselves: from there `openWorkspaceKey` still refuses anything not
+  sealed by its own person, and every other device of theirs gets in through the recovery copy. Don't
+  teach `openWorkspaceKey` to accept other senders; put any new way in through adoption. The check itself
+  is `src/core/e2ee/personCheckFlow.ts` (the same `Flow` as `pairingFlow.ts`): each side holds the
+  identity handed over in the checked channel against what the server shows, and it ends with the
+  joiner's `done` (it has recorded who checked it) and then the holder's (it let them in), so nobody is
+  let in before their device trusts the key coming. `letPersonIn` seals only to devices signed by the
+  checked identity; one that isn't stops the lot. What both sides sign is in
+  `src/core/crypto/personSignatures.ts`, held byte-for-byte against the server by
+  `tests/e2ee-person-signatures.test.js`; `tests/e2ee-person-flow-postgres.test.js` runs two people's
+  devices end to end.
 
 The relay's wire format exists twice, `server/encryptedRelayProtocol.js` and
 `src/core/encryptedRelay/protocol.ts`; `tests/encrypted-relay-protocol.test.js` encodes with each and

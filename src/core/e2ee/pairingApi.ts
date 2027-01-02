@@ -29,7 +29,8 @@ export type PairingMessageType = 'commit' | 'key' | 'reveal' | 'encapsulation' |
 export type PairingStatus = 'waiting' | 'answering' | 'done' | 'aborted';
 
 export type PairingMessage = { seq: number; side: PairingSide; type: PairingMessageType; body: string };
-export type PairingSession = { sessionId: string; purpose: 'own-device'; keyHolderUserId: string; joinerUserId: string };
+// 'person' is checking someone else in to an encrypted workspace (personCheckFlow.ts); everything here is 'own-device'.
+export type PairingSession = { sessionId: string; purpose: 'own-device' | 'person'; keyHolderUserId: string; joinerUserId: string };
 /** A request from another of your devices that nobody has answered yet. */
 export type PairingRequest = { sessionId: string; label: string; appDeviceId: string; createdAt: string; expiresAt: string };
 
@@ -78,6 +79,9 @@ async function call<T>(path: string, init: { method?: 'GET' | 'POST' | 'PUT'; bo
 
 const id = (value: string): string => encodeURIComponent(value);
 
+/** For the other e2ee API modules (personCheckApi.ts): the same errors, timeout and no-store. */
+export { call as e2eeCall, id as e2eePathPart };
+
 /** The joiner asks. It picks the session id itself, because the commitment it sends is bound to it. */
 export function createPairing(args: { sessionId: string; appDeviceId: string; label: string; commitment: string }): Promise<{ session: PairingSession; token: string; expiresAt: string }> {
 	return call('/api/e2ee/pairing', { method: 'POST', body: args, requestName: 'e2ee-pairing-create' });
@@ -120,9 +124,12 @@ export function acceptPairing(sessionId: string, deviceKeyId: string): Promise<{
 
 /** Messages after `after` (a sequence number), and where the check stands. The token travels in a header, never the address. */
 /** Why an aborted check stopped (server/e2eePairing.js endPairing). */
-export type PairingAbortReason = 'cancelled' | 'mismatch' | 'not-me';
+// access-changed only ever comes from the server: a person's check stopped because one side can't take part any more.
+export type PairingAbortReason = 'cancelled' | 'mismatch' | 'not-me' | 'access-changed';
 
-export function readPairingMessages(sessionId: string, token: string, after: number): Promise<{ status: PairingStatus; side: PairingSide; expiresAt: string; messages: PairingMessage[]; abortReason?: PairingAbortReason }> {
+export type PairingRead = { status: PairingStatus; side: PairingSide; expiresAt: string; messages: PairingMessage[]; abortReason?: PairingAbortReason; session?: PairingSession };
+
+export function readPairingMessages(sessionId: string, token: string, after: number): Promise<PairingRead> {
 	return call(`/api/e2ee/pairing/${id(sessionId)}/messages?after=${Math.max(0, Math.floor(after))}`, {
 		headers: { 'X-Pairing-Token': token },
 		requestName: 'e2ee-pairing-read',
@@ -274,6 +281,16 @@ export function createBecomeDeviceApi(): BecomeDeviceApi {
 		},
 		async addDeviceWrap(workspaceId, body) {
 			await call(`/api/workspaces/${id(workspaceId)}/e2ee-keys`, { method: 'POST', body, requestName: 'e2ee-workspace-key-add' });
+		},
+		// For a key someone else sealed to this device after letting this person in (becomeDevice.ts
+		// adoptFromSomeoneElse). The same calls as personCheckApi.ts's, written here so the two files
+		// don't import each other.
+		async readOwnTrust() {
+			const body = await call<{ trust?: Array<{ subjectUserId: string; subjectIdentityKey: string; signature: string; createdAt: string }> }>('/api/e2ee/people/trust', { requestName: 'e2ee-people-trust-read' });
+			return Array.isArray(body?.trust) ? body.trust : [];
+		},
+		async addRecoveryCopy(workspaceId, body) {
+			await call(`/api/workspaces/${id(workspaceId)}/e2ee-keys/recovery`, { method: 'POST', body, requestName: 'e2ee-recovery-copy-add' });
 		},
 	};
 }

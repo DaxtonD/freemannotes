@@ -203,7 +203,11 @@ describe('checking a person in, on PostgreSQL', { skip: !url && 'set E2EE_TEST_D
 		const admitted = await route({ url: `/api/workspaces/${w}/e2ee-admissions`, as: dan.id, body: await admissionBody(dan, jake, w) });
 		assert.equal(admitted.status, 201, JSON.stringify(admitted.body));
 		assert.ok(told.some((event) => event.name === 'admitted' && event.subjectUserId === jake.id && event.admitterUserId === dan.id));
-		assert.equal((await send('joiner', 'done')).status, 201, 'the check ends with the joiner');
+		const joinerDone = await send('joiner', 'done');
+		assert.deepEqual([joinerDone.status, joinerDone.body.status], [201, 'answering'], 'not over until the holder says so');
+		assert.equal((await send('joiner', 'handover', randomBytes(120))).status, 409);
+		const holderDone = await send('holder', 'done');
+		assert.deepEqual([holderDone.status, holderDone.body.status], [201, 'done'], 'the holder has the last word');
 
 		assert.equal(await isCheckedIn(prisma, { userId: jake.id, workspaceId: w }), true);
 		const copy = await prisma.e2eeWorkspaceKey.findFirst({ where: { workspaceId: w, userId: jake.id } });

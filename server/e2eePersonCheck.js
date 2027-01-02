@@ -11,8 +11,9 @@
 //   - The joiner's first message binds who answered (ceremony.ts puts both user ids in the
 //     commitment), so it can't come with the request the way it does between your own devices. The
 //     session opens empty, someone answers, the joiner reads who, and commits. From there the messages
-//     are the same, except that both sides hand over (each its identity key and user id) before the
-//     joiner's done.
+//     are the same, except that both sides hand over (each its identity key and user id), and both
+//     say done: the joiner once it has recorded who checked it, then the holder once it has let them
+//     in. The holder's done ends it.
 //   - Every step checks again that both may still take part: the joiner a member still waiting, the
 //     holder still allowed to let people in. Taken out, demoted, locked or disabled mid-check, and the
 //     check ends with 'access-changed' for both sides.
@@ -216,7 +217,8 @@ async function postPersonMessage({ prisma, userId, sessionId: rawSessionId, toke
 			if (error?.code === 'P2002' && attempt === 0) continue;
 			throw error;
 		}
-		if (type === 'done') {
+		// The holder's done is the last word (expectedNext): only then is it over.
+		if (type === 'done' && side === 'holder') {
 			await endSession(prisma, sessionId, 'done');
 			return { seq, status: 'done' };
 		}
