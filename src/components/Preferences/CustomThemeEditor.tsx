@@ -1,4 +1,5 @@
 import React from 'react';
+import { normalizeHexColor } from '../../core/colorContrast';
 import {
 	CUSTOM_THEME_BASE_KEYS,
 	CUSTOM_THEME_DERIVED_KEYS,
@@ -14,6 +15,9 @@ import styles from './PreferencesModal.module.css';
 //
 // Nothing moves as colours change: the status line keeps its height whether it says anything or not,
 // and the nine appear UNDER the four, so the four never shift.
+//
+// Each row: its name, its hex value as a field (paste one in from elsewhere, or tweak a digit), and a
+// swatch that opens the picker (CustomThemePicker) with the Appearance window out of the way.
 
 const LABEL_KEYS: Record<CustomThemeKey, string> = {
 	'--color-app-bg': 'prefs.customThemeBackground',
@@ -31,6 +35,56 @@ const LABEL_KEYS: Record<CustomThemeKey, string> = {
 	'--color-overlay': 'prefs.customThemeOverlay',
 };
 
+/** The translation key of a colour's name. */
+export function customThemeLabelKey(key: CustomThemeKey): string {
+	return LABEL_KEYS[key];
+}
+
+const FULL_HEX = /^#?[0-9a-fA-F]{6}$/;
+
+/**
+ * A colour's hex value, typed or pasted. Six digits apply as they're typed, so pasting shows at once;
+ * three ("#fa0") only on Enter or leaving the field, since they're on the way to six far more often
+ * than they're meant.
+ */
+function HexField(props: { id: string; value: string; ariaLabel: string; onChange: (hex: string) => void }): React.JSX.Element {
+	const [text, setText] = React.useState<string | null>(null);
+	const shown = props.value.toUpperCase();
+	const commit = (raw: string): void => {
+		const hex = normalizeHexColor(raw);
+		if (hex && hex.toLowerCase() !== props.value.toLowerCase()) props.onChange(hex);
+	};
+	return (
+		<input
+			id={props.id}
+			type="text"
+			className={styles.customThemeHex}
+			value={text ?? shown}
+			maxLength={16}
+			spellCheck={false}
+			autoCapitalize="off"
+			autoComplete="off"
+			autoCorrect="off"
+			aria-label={props.ariaLabel}
+			onFocus={() => setText(shown)}
+			onChange={(event) => {
+				const next = event.target.value;
+				setText(next);
+				if (FULL_HEX.test(next.trim())) commit(next.trim());
+			}}
+			onBlur={(event) => {
+				commit(event.target.value.trim());
+				setText(null);
+			}}
+			onKeyDown={(event) => {
+				if (event.key !== 'Enter') return;
+				event.preventDefault();
+				event.currentTarget.blur();
+			}}
+		/>
+	);
+}
+
 export type CustomThemeStatus = 'saved' | 'not-saved' | null;
 
 export function CustomThemeEditor(props: {
@@ -42,6 +96,8 @@ export function CustomThemeEditor(props: {
 	onBaseColorChange: (key: CustomThemeKey, value: string) => void;
 	/** One of the nine: just that one. */
 	onDerivedColorChange: (key: CustomThemeKey, value: string) => void;
+	/** The swatch was pressed: open the picker on this colour. */
+	onOpenPicker: (key: CustomThemeKey) => void;
 	onStartFrom: (which: 'light' | 'dark') => void;
 	onUndo: () => void;
 	canUndo: boolean;
@@ -61,16 +117,23 @@ export function CustomThemeEditor(props: {
 
 	const row = (key: CustomThemeKey, onChange: (key: CustomThemeKey, value: string) => void) => {
 		const id = `custom-theme-${key.replace(/^--color-/, '')}`;
+		const label = t(LABEL_KEYS[key]);
 		return (
 			<div key={key} className={styles.customThemeRow}>
-				<label htmlFor={id} className={styles.customThemeLabel}>{t(LABEL_KEYS[key])}</label>
-				<span className={styles.customThemeHex} aria-hidden="true">{draft[key].toUpperCase()}</span>
-				<input
+				<label htmlFor={id} className={styles.customThemeLabel}>{label}</label>
+				<HexField
 					id={id}
-					type="color"
-					className={styles.customThemeSwatch}
 					value={draft[key]}
-					onChange={(event) => onChange(key, event.target.value)}
+					ariaLabel={t('prefs.customThemeHexField').replace('{name}', label)}
+					onChange={(hex) => onChange(key, hex)}
+				/>
+				<button
+					type="button"
+					className={styles.customThemeSwatch}
+					style={{ backgroundColor: draft[key] }}
+					onClick={() => props.onOpenPicker(key)}
+					aria-label={t('prefs.customThemeChangeColor').replace('{name}', label)}
+					title={t('prefs.customThemeChangeColor').replace('{name}', label)}
 				/>
 			</div>
 		);
