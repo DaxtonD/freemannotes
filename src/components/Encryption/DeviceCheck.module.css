@@ -453,3 +453,27 @@
 		margin: 28px auto;
 	}
 }
+
+/* Checking someone in: the "New to you" box (canvas board 14). Always in the flow, never on top, so
+ * the buttons under it sit where the screen opened with them. */
+.warningBox {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 12px 14px;
+	border: 1px solid color-mix(in srgb, var(--color-warning, #b7791f) 45%, transparent);
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--color-warning, #b7791f) 10%, var(--color-surface));
+}
+
+.warningTitle {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 700;
+}
+
+.warningBody {
+	margin: 0;
+	font-size: 15px;
+	line-height: 1.45;
+}

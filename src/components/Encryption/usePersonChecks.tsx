@@ -3,12 +3,14 @@ import { createBecomeDeviceApi, PairingRequestError, PairingUnreachableError } f
 import { thisDeviceName } from '../../core/e2ee/deviceNames';
 import { announceKeysChanged } from '../../core/e2ee/keysHere';
 import { deviceKeyStore } from '../../core/e2ee/keyStore';
-import { readPersonKeys, setUpToJoin } from '../../core/e2ee/personCheckApi';
+import { type AwaitingPerson, type CheckFacts, listAwaiting, readCheckFacts, readPersonKeys, setUpToJoin } from '../../core/e2ee/personCheckApi';
 import { PersonJoinerFlow } from '../../core/e2ee/personCheckFlow';
 import { confirmSetup, discardUnconfirmedSetup, prepareJoinSetup } from '../../core/e2ee/workspaceKeys';
 import { useFlowSnapshot } from './deviceCheckShared';
+import { CheckSomeoneIn } from './CheckSomeoneIn';
 import { JoinEncryptionSteps } from './JoinEncryptionSteps';
 import { WaitingToBeCheckedIn } from './WaitingToBeCheckedIn';
+import { useWakeOnPeopleNews } from './peopleNews';
 
 // People in an encrypted workspace, on this device (encrypted-workspaces-plan.md decision 66): the
 // waiting panel and the check from the side of the person being checked in, and setting up encryption
@@ -21,28 +23,9 @@ import { WaitingToBeCheckedIn } from './WaitingToBeCheckedIn';
 // the flow moves when the server wakes it (/ws/metadata, reason "e2ee-people"), when the page comes
 // back, and when the connection does.
 
-/** The window event App fires when /ws/metadata says something about people checks moved. */
-export const PEOPLE_NEWS_EVENT = 'freemannotes:e2ee-people';
+export { PEOPLE_NEWS_EVENT } from './peopleNews';
 
 export type WaitingWorkspace = { id: string; name: string; ownerUserId: string | null; ownerName: string | null };
-
-function useWakeOnPeopleNews(enabled: boolean, wake: () => void): void {
-	const wakeRef = React.useRef(wake);
-	wakeRef.current = wake;
-	React.useEffect(() => {
-		if (!enabled) return;
-		const run = () => wakeRef.current();
-		const onVisible = () => { if (document.visibilityState === 'visible') run(); };
-		window.addEventListener(PEOPLE_NEWS_EVENT, run);
-		window.addEventListener('online', run);
-		document.addEventListener('visibilitychange', onVisible);
-		return () => {
-			window.removeEventListener(PEOPLE_NEWS_EVENT, run);
-			window.removeEventListener('online', run);
-			document.removeEventListener('visibilitychange', onVisible);
-		};
-	}, [enabled]);
-}
 
 export function usePersonChecks(args: {
 	t: (key: string) => string;
@@ -54,11 +37,26 @@ export function usePersonChecks(args: {
 	keysHere: boolean | null;
 	/** Someone may have let this person in: reload the workspace list, and let waiting rooms try their keys again. */
 	onMaybeLetIn: () => void;
-}): { takesOverGrid: boolean; panel: React.ReactNode; element: React.ReactNode } {
+	/** The check screen is about to open over whatever opened it (the bell closes). */
+	onCheckScreenOpen?: () => void;
+}): {
+	takesOverGrid: boolean;
+	panel: React.ReactNode;
+	element: React.ReactNode;
+	/** People waiting for this person to check them in: the bell's cards. */
+	awaiting: readonly AwaitingPerson[];
+	/** Which card is fetching its facts before the check screen opens ("workspaceId|userId"). */
+	openingFor: string | null;
+	/** A locale key when a card couldn't open, said on the card. */
+	bellProblem: string | null;
+	checkPerson: (person: AwaitingPerson) => void;
+} {
 	const { t, userId, waiting, keysHere, online } = args;
 	const waitingId = waiting?.id ?? null;
 	const onMaybeLetInRef = React.useRef(args.onMaybeLetIn);
 	onMaybeLetInRef.current = args.onMaybeLetIn;
+	const onCheckScreenOpenRef = React.useRef(args.onCheckScreenOpen);
+	onCheckScreenOpenRef.current = args.onCheckScreenOpen;
 
 	// No keys here: does this account have encryption at all? If it does, the locked panel's ways in
 	// (another device, the phrase) apply; if not, it sets up to join.
@@ -157,6 +155,40 @@ export function usePersonChecks(args: {
 		}
 	}, [args.appDeviceId, userId]);
 
+	// ---- letting people in ----------------------------------------------------------------------
+
+	// Who is waiting for this person to check them in. Online only: it's a question for the server,
+	// and the check itself needs both online anyway.
+	const [awaiting, setAwaiting] = React.useState<AwaitingPerson[]>([]);
+	const refreshAwaiting = React.useCallback(() => {
+		if (!userId || !online) return;
+		void listAwaiting().then(setAwaiting).catch(() => undefined);
+	}, [online, userId]);
+	React.useEffect(() => {
+		if (!userId) setAwaiting([]);
+		else refreshAwaiting();
+	}, [refreshAwaiting, userId]);
+	useWakeOnPeopleNews(Boolean(userId), refreshAwaiting);
+
+	// The check screen opens with its facts already there, so nothing arrives late and moves the buttons.
+	const [openingFor, setOpeningFor] = React.useState<string | null>(null);
+	const [bellProblem, setBellProblem] = React.useState<string | null>(null);
+	const [checking, setChecking] = React.useState<{ person: AwaitingPerson; facts: CheckFacts } | null>(null);
+	const checkPerson = React.useCallback((person: AwaitingPerson) => {
+		const key = `${person.workspaceId}|${person.userId}`;
+		setOpeningFor(key);
+		setBellProblem(null);
+		void readCheckFacts(person.userId, person.workspaceId)
+			.then((facts) => {
+				onCheckScreenOpenRef.current?.();
+				setChecking({ person, facts });
+			})
+			.catch(() => setBellProblem('checkIn.factsFailed'))
+			.finally(() => setOpeningFor((current) => (current === key ? null : current)));
+	}, []);
+	// The live row, so a check that appears after a nudge is seen by the screen.
+	const checkingRow = checking ? awaiting.find((row) => row.workspaceId === checking.person.workspaceId && row.userId === checking.person.userId) ?? checking.person : null;
+
 	const takesOverGrid = Boolean(waitingId) && (keysHere === true || needsSetUp);
 	const panel = takesOverGrid && waiting ? (
 		<WaitingToBeCheckedIn
@@ -184,5 +216,19 @@ export function usePersonChecks(args: {
 			onJoin={(words, grant) => void join(words, grant)}
 		/>
 	) : null;
-	return { takesOverGrid, panel, element };
+	const checkElement = checking && checkingRow && userId ? (
+		<CheckSomeoneIn
+			t={t}
+			userId={userId}
+			person={checkingRow}
+			facts={checking.facts}
+			online={online}
+			onRefresh={refreshAwaiting}
+			onClose={() => {
+				setChecking(null);
+				refreshAwaiting();
+			}}
+		/>
+	) : null;
+	return { takesOverGrid, panel, element: <>{element}{checkElement}</>, awaiting, openingFor, bellProblem, checkPerson };
 }

@@ -1448,6 +1448,7 @@ export function App(): React.JSX.Element {
 		waiting: activeWaiting ? { id: activeWaiting.id, name: activeWaiting.name, ownerUserId: activeWaiting.ownerUserId, ownerName: activeWaiting.ownerName ?? null } : null,
 		keysHere: deviceChecks.keysHere,
 		onMaybeLetIn: () => maybeLetInRef.current(),
+		onCheckScreenOpen: () => setIsShareNotificationsOpen(false),
 	});
 	// The server says this device was removed, but no device of the person's signed it, so the keys
 	// stayed (decision 55). Preferences > Encryption keeps saying so; this says it once a session too.
@@ -2936,7 +2937,7 @@ export function App(): React.JSX.Element {
 	// as both a pending invitation AND an unread inbox item in the same count, in the
 	// same panel. If you ever find yourself adding one of these to the other, the two
 	// surfaces have stopped meaning different things and the confusion is back.
-	const totalNotificationCount = pendingShareNotificationCount + pendingReminderNotificationCount + ((hasAppUpdateNotification || hasAppUpdatedNotification) ? 1 : 0) + (importCompletedNotification ? 1 : 0) + deviceChecks.requests.length;
+	const totalNotificationCount = pendingShareNotificationCount + pendingReminderNotificationCount + ((hasAppUpdateNotification || hasAppUpdatedNotification) ? 1 : 0) + (importCompletedNotification ? 1 : 0) + deviceChecks.requests.length + personChecks.awaiting.length;
 	const inboxBadgeCount = inboxUnreadCount + pendingSelfMentions.length;
 	// Rendered in three places (both header variants plus the inbox entry in the view
 	// picker), so it lives here rather than being copy-pasted and drifting apart.
@@ -13729,6 +13730,10 @@ export function App(): React.JSX.Element {
 				isOpen={isShareNotificationsOpen}
 				onClose={() => setIsShareNotificationsOpen(false)}
 				deviceRequests={deviceChecks.requests}
+				peopleWaiting={personChecks.awaiting}
+				openingPersonFor={personChecks.openingFor}
+				peopleProblem={personChecks.bellProblem}
+				onCheckPerson={personChecks.checkPerson}
 				onAnswerDeviceRequest={(request) => {
 					setIsShareNotificationsOpen(false);
 					deviceChecks.answer(request);

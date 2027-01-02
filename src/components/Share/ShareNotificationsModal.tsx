@@ -22,6 +22,8 @@ import type { PairingRequest } from '../../core/e2ee/pairingApi';
 import { useI18n } from '../../core/i18n';
 import { useBodyScrollLock } from '../../core/useBodyScrollLock';
 import styles from './CollaborationModal.module.css';
+import type { AwaitingPerson } from '../../core/e2ee/personCheckApi';
+import { PeopleWaitingCards } from './PeopleWaitingCards';
 
 type Props = {
 	isOpen: boolean;
@@ -51,6 +53,11 @@ type Props = {
 	/** Your other devices asking for your encrypted workspaces' keys; only a device holding them lists any. */
 	deviceRequests?: readonly PairingRequest[];
 	onAnswerDeviceRequest?: (request: PairingRequest) => void;
+	/** People waiting for you to check them in to an encrypted workspace (usePersonChecks.tsx). */
+	peopleWaiting?: readonly AwaitingPerson[];
+	openingPersonFor?: string | null;
+	peopleProblem?: string | null;
+	onCheckPerson?: (person: AwaitingPerson) => void;
 };
 
 // 'shared-folder' is a new folder, typed in; `existing:<name>` is one of the folders already there.
@@ -206,6 +213,7 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 	const hasAnyShareNotifications = hasWorkspaceInvites || hasNoteInvites || hasFailedLinks || hasFiredReminders || hasPendingReminderNotifications;
 	const hasAppNotification = hasAppUpdate || hasAppUpdated || hasImportCompleted;
 	const deviceRequests = props.deviceRequests ?? [];
+	const peopleWaiting = props.peopleWaiting ?? [];
 	const modalTitle = t('share.notifications');
 	const modalSubtitle = hasAppNotification ? t('prefs.notificationsSubtitle') : t('share.notificationsSubtitle');
 	const emptyStateLabel = t('share.noNotifications');
@@ -397,7 +405,9 @@ export function ShareNotificationsModal(props: Props): React.JSX.Element | null 
 				<div className={styles.modalBody}>
 					{error ? <div className={styles.error}>{error}</div> : null}
 					{notice ? <div className={styles.info}>{notice}</div> : null}
-				{visibleInvitations.length === 0 && workspaceInvites.length === 0 && failedLinkNotifications.length === 0 && firedReminders.length === 0 && deviceRequests.length === 0 && !hasAppNotification ? <div className={styles.empty}>{emptyStateLabel}</div> : null}
+				{visibleInvitations.length === 0 && workspaceInvites.length === 0 && failedLinkNotifications.length === 0 && firedReminders.length === 0 && deviceRequests.length === 0 && peopleWaiting.length === 0 && !hasAppNotification ? <div className={styles.empty}>{emptyStateLabel}</div> : null}
+
+				<PeopleWaitingCards t={t} people={peopleWaiting} openingFor={props.openingPersonFor ?? null} problem={props.peopleProblem ?? null} onCheck={(person) => props.onCheckPerson?.(person)} />
 
 				{deviceRequests.length > 0 ? (
 					<div className={`${styles.section} ${styles.notificationList}`}>

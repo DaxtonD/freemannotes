@@ -130,6 +130,87 @@ describe('setting up to join', () => {
 	});
 });
 
+describe('checking someone in: who they are, before the pictures', () => {
+	const { CheckSomeoneIn } = require('../src/components/Encryption/CheckSomeoneIn.tsx');
+	const person = { workspaceId: 'w1', workspaceName: 'Family', userId: 'u2', name: 'Jake', email: 'jake.new@example.com', joinedAt: null, hasIdentity: true, checkedBefore: false, openCheckId: null };
+	const facts = { userId: 'u2', name: 'Jake', email: 'jake.new@example.com', accountMadeAt: '2027-01-01T12:00:00.000Z', createdVia: 'sign-up', shared: 'never', sharedSince: null, hasIdentity: true, checkedBefore: false };
+	const screen = (props = {}, lock = null) => {
+		globalThis.window = { localStorage: { getItem: () => (lock ? JSON.stringify(lock) : null), setItem() {}, removeItem() {} }, addEventListener() {}, removeEventListener() {} };
+		try {
+			return decode(renderToStaticMarkup(React.createElement(CheckSomeoneIn, { t, userId: 'u1', person, facts, online: true, onClose() {}, onRefresh() {}, ...props })));
+		} finally {
+			delete globalThis.window;
+		}
+	};
+
+	it('new to you: the facts, then the yellow box, then Start', () => {
+		const html = screen();
+		assert.match(html, /Check in Jake/);
+		assert.match(html, /Who you're checking/);
+		assert.match(html, /jake\.new@example\.com/);
+		assert.match(html, /You've never shared anything with this account/);
+		assert.match(html, /Account made .*2027.*, by signing up/);
+		assert.match(html, /New to you/);
+		assert.match(html, /reach Jake on a number or chat you already had/);
+		assert.match(html, />Start the check</);
+		assert.ok(html.indexOf('New to you') < html.indexOf('Start the check'), 'the box sits above the buttons from the start');
+	});
+
+	it('someone known: since when, no box', () => {
+		const html = screen({ facts: { ...facts, shared: 'since', sharedSince: '2026-03-02T00:00:00.000Z', createdVia: 'invitation' } });
+		assert.match(html, /You've shared with this account since .*2026/);
+		assert.match(html, /by an invitation from the server's admin/);
+		assert.doesNotMatch(html, /New to you/);
+		assert.match(screen({ facts: { ...facts, shared: 'undated' } }), /You've shared with this account before/);
+	});
+
+	it('checked before: let them in, no pictures', () => {
+		const html = screen({ facts: { ...facts, checkedBefore: true }, person: { ...person, checkedBefore: true } });
+		assert.match(html, /You checked Jake before, with the keys they have now/);
+		assert.match(html, />Let Jake in</);
+		assert.doesNotMatch(html, /New to you/);
+	});
+
+	it('not set up yet: nothing to check them in with, Start greyed', () => {
+		const html = screen({ facts: { ...facts, hasIdentity: false } });
+		assert.match(html, /Jake hasn't set up encryption yet/);
+		assert.match(html, /disabled=""[^>]*>Start the check/);
+	});
+
+	it('Start asks for the fingerprint when the lock has one, the password otherwise', () => {
+		assert.match(screen(), /Start asks for your password first/);
+		assert.match(screen(), /type="password"/);
+		const withFingerprint = screen({}, { enabled: true, passkeys: [{ id: 'p1', credentialId: 'c1', label: 'Phone' }] });
+		assert.match(withFingerprint, /Start asks for your fingerprint first/);
+		assert.doesNotMatch(withFingerprint, /type="password"/);
+	});
+
+	it('offline says so, and Start waits', () => {
+		const html = screen({ online: false });
+		assert.match(html, /You're offline/);
+		assert.match(html, /disabled=""[^>]*>Start the check/);
+	});
+});
+
+describe("the bell's cards", () => {
+	const { PeopleWaitingCards } = require('../src/components/Share/PeopleWaitingCards.tsx');
+	const cards = (props) => decode(renderToStaticMarkup(React.createElement(PeopleWaitingCards, { t, people: [], openingFor: null, problem: null, onCheck() {}, ...props })));
+	const jake = { workspaceId: 'w1', workspaceName: 'Family', userId: 'u2', name: 'Jake', email: 'jake@example.com', joinedAt: null, hasIdentity: true, checkedBefore: false, openCheckId: null };
+
+	it('someone waiting: who, where, and what it takes', () => {
+		const html = cards({ people: [jake] });
+		assert.match(html, /Jake joined Family/);
+		assert.match(html, /You'll need them on a call or next to you/);
+		assert.match(html, />Check in Jake</);
+	});
+
+	it('someone checked before says so; opening says so; nothing when nobody waits', () => {
+		assert.match(cards({ people: [{ ...jake, checkedBefore: true }] }), />Let Jake in</);
+		assert.match(cards({ people: [jake], openingFor: 'w1|u2' }), /Opening…/);
+		assert.equal(cards({ people: [] }), '');
+	});
+});
+
 describe('the words', () => {
 	it('every checkIn string is in English, Spanish and the built-in fallback', () => {
 		const es = locale('es');
@@ -142,7 +223,7 @@ describe('the words', () => {
 			assert.ok(fallbackKeys.has(key), `FALLBACK_MESSAGES is missing checkIn.${key}`);
 		}
 		// And the screens only use keys that exist.
-		for (const file of ['WaitingToBeCheckedIn.tsx', 'JoinEncryptionSteps.tsx']) {
+		for (const file of ['WaitingToBeCheckedIn.tsx', 'JoinEncryptionSteps.tsx', 'CheckSomeoneIn.tsx', '../Share/PeopleWaitingCards.tsx']) {
 			const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'Encryption', file), 'utf8');
 			for (const [, key] of source.matchAll(/'checkIn\.(\w+)'/g)) assert.ok(en.checkIn[key], `${file} uses checkIn.${key}, which doesn't exist`);
 		}
